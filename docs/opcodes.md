@@ -2,6 +2,8 @@
 
 Draft, last updated 16 December 2026. Generated from one table; 278 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
+**Approved 16 December 2026:** Marc accepted this set as the starting point for implementation. Opcodes can still be added or changed when implementation or benchmarks require it; every change is recorded here.
+
 IDs are dense (0, 1, 2…) so that the interpreter's `switch` compiles to a single jump table. They are **not stable** until the module format is frozen at version 1: bytecode is always produced by the compiler of the same version.
 
 ## Conventions

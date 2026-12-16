@@ -148,7 +148,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 278 opcodes in 18 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 278 opcodes in 18 families. **Approved by Marc on 16 December 2026** as the set to implement. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
