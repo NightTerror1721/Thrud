@@ -12,6 +12,7 @@ Open `Thrud.slnx` in Visual Studio 2026. You need the .NET 10 SDK, which `global
 dotnet build Thrud.slnx
 dotnet test --solution Thrud.slnx
 dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter '*'
+dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick   # VM against C# and Lua, in a minute
 ```
 
 To check the core with NativeAOT, open "Developer PowerShell for VS"; it needs the C++ tools:

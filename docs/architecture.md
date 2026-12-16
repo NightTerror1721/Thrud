@@ -116,7 +116,7 @@ Conclusions:
 - Fusing frequent instructions pays off: it saves 19% in this loop.
 - The IL backend can match C# in numeric code.
 
-This is a minimal loop with only 8 opcodes, no instruction limit and no memory access, measured only on CoreCLR. A `switch` with hundreds of cases may behave worse, so the measurement must be repeated with the real VM, on NativeAOT and on IL2CPP. The comparison with Lua and GDScript is still missing, because it needs test programs written in Thrud.
+This is a minimal loop with only 8 opcodes, no instruction limit and no memory access, measured only on CoreCLR. A `switch` with hundreds of cases may behave worse, so it was repeated with the real VM, against Lua and on NativeAOT: see [vm.md](vm.md#measured-results). GDScript and IL2CPP are measured in the engine prototype.
 
 ## Engine boundary
 
@@ -178,7 +178,7 @@ struct Mover {
 **Decided 16 December 2026:** the VM, its bytecode and its internal structure come first. Their design is agreed before any implementation starts.
 
 1. Design the VM: bytecode, instruction set, internal structure.
-2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#.
+2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#. **Done 16 December 2026**; results in [vm.md](vm.md#measured-results).
 3. Specify the minimal language (integers, floats, booleans, structs, functions and control flow) and compile it down to the VM.
 4. **Prototype in both engines:** the same script moves thousands of objects in Godot and in Unity, including IL2CPP. Measure the cost of crossing the boundary and correct the design before growing the language.
 5. Add IL and the tests that compare backends.

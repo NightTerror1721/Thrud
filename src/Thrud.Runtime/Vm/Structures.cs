@@ -1,0 +1,274 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Runtime;
+
+// Unmanaged structures of a running instance. docs/vm.md explains the design.
+
+/// <summary>Precedes the data of every heap object. Objects are aligned to 16 bytes.</summary>
+[StructLayout(LayoutKind.Sequential, Size = 16)]
+internal struct ObjectHeader
+{
+    public uint Strong;
+
+    /// <summary>Weak references, plus one held by all the strong ones together.</summary>
+    public uint Weak;
+
+    /// <summary>Index in the instance's type table.</summary>
+    public int Type;
+
+    /// <summary>Elements of an array or bytes of a string.</summary>
+    public int Length;
+}
+
+internal struct FieldSlot
+{
+    public int Offset;
+    public FieldKind Kind;
+}
+
+internal unsafe struct InterfaceEntry
+{
+    public TypeDescriptor* Interface;
+    public RuntimeFunction** Itable;
+}
+
+internal unsafe struct TypeDescriptor
+{
+    public int Id;
+    public TypeKind Kind;
+
+    /// <summary>The first reference is at offset 0, the place that the pending list uses for its link.</summary>
+    public bool RefAtZero;
+    public bool WeakAtZero;
+    public bool IsAbstract;
+
+    /// <summary>Position in the hierarchy; also the index of this type in its own <see cref="Ancestors"/>.</summary>
+    public int Depth;
+
+    /// <summary>Bytes of data, or bytes per element in arrays.</summary>
+    public int Size;
+    public int Alignment;
+    public int RefCount;
+    public int WeakCount;
+    public int FieldCount;
+    public int VTableLength;
+    public int InterfaceCount;
+
+    public TypeDescriptor** Ancestors;
+    public RuntimeFunction** VTable;
+
+    /// <summary>Offsets of the strong references in the data, or in each element, in ascending order.</summary>
+    public int* Refs;
+    public int* WeakRefs;
+
+    /// <summary>Scalar fields with structs flattened, parents first.</summary>
+    public FieldSlot* Fields;
+    public InterfaceEntry* Interfaces;
+    public TypeDescriptor** TypeArguments;
+
+    /// <summary>The type of the arrays of this type, created when first needed.</summary>
+    public TypeDescriptor* ArrayOf;
+    public TypeDescriptor* Element;
+}
+
+internal unsafe struct HandlerEntry
+{
+    public int Start;
+    public int End;
+    public int Target;
+    public int Register;
+
+    /// <summary>Class caught, or null for any.</summary>
+    public TypeDescriptor* Type;
+}
+
+internal unsafe struct RuntimeFunction
+{
+    public Instruction* Code;
+    public ModuleContext* Module;
+
+    /// <summary>Set only for game functions.</summary>
+    public delegate*<HostContext*, ulong*, Status> Host;
+
+    /// <summary>In registers.</summary>
+    public int FrameSize;
+
+    /// <summary>Registers to zero on entry, from <see cref="FirstOwned"/>: the owned ones and the memory area.</summary>
+    public int Cleanup;
+
+    public int FirstOwned;
+    public int StrongCount;
+    public int WeakCount;
+
+    /// <summary>First register of the memory area.</summary>
+    public int FirstMemory;
+    public int MemoryRefCount;
+    public int MemoryWeakCount;
+    public int ParameterCount;
+    public int ResultCount;
+    public int HandlerCount;
+
+    /// <summary>Index in the instance's list of functions, for traces.</summary>
+    public int Id;
+
+    public int* MemoryRefs;
+    public int* MemoryWeakRefs;
+    public RegisterKind* Parameters;
+    public HandlerEntry* Handlers;
+}
+
+/// <summary>A module linked into an instance: what instructions index with their 16 and 32-bit operands.</summary>
+internal unsafe struct ModuleContext
+{
+    public RuntimeFunction** Functions;
+    public RuntimeFunction** HostFunctions;
+    public byte* Globals;
+    public TypeDescriptor** Types;
+    public ObjectHeader** Literals;
+    public byte** Constants;
+    public byte** ImportedGlobals;
+}
+
+/// <summary>An active call.</summary>
+internal unsafe struct CallRecord
+{
+    /// <summary>
+    /// Where the caller continues. Instructions are aligned to 8 bytes, so the low 3 bits are free for
+    /// <see cref="ReturnTag"/>: one test on return covers every unusual case.
+    /// </summary>
+    public nuint ReturnIp;
+    public RuntimeFunction* Function;
+    public ulong* CallerBase;
+
+    /// <summary>Environment of the function value being run, or null.</summary>
+    public ulong Environment;
+}
+
+internal static class ReturnTag
+{
+    public const nuint Mask = 7;
+
+    /// <summary>The caller is the host.</summary>
+    public const nuint Host = 1;
+
+    /// <summary>The frame is the first of a new stack chunk, so it does not overlap the caller's window.</summary>
+    public const nuint Chunk = 2;
+
+    /// <summary>The frame is the first of a coroutine.</summary>
+    public const nuint Coroutine = 4;
+}
+
+/// <summary>Header of a piece of value stack. The registers follow it.</summary>
+[StructLayout(LayoutKind.Sequential, Size = 32)]
+internal unsafe struct StackChunk
+{
+    public StackChunk* Previous;
+
+    /// <summary>One emptied chunk is kept, so that calling across the boundary in a loop does not allocate.</summary>
+    public StackChunk* Next;
+    public int Capacity;
+
+    public static ulong* Registers(StackChunk* chunk) => (ulong*)(chunk + 1);
+}
+
+internal enum CoroutineState
+{
+    Suspended,
+
+    /// <summary>Running, or waiting for a coroutine that it resumed.</summary>
+    Active,
+    Finished,
+}
+
+/// <summary>A value stack and a call stack: the main ones or those of a coroutine.</summary>
+internal unsafe struct StackContext
+{
+    public StackChunk* Chunk;
+    public ulong* StackEnd;
+    public CallRecord* CallStart;
+    public CallRecord* CallEnd;
+
+    // Execution point, valid while another context runs.
+    public Instruction* Ip;
+    public ulong* Base;
+    public CallRecord* CallTop;
+
+    // Only for coroutines.
+    public StackContext* Resumer;
+    public ulong* Retained;
+    public int RetainedCount;
+    public int HostDepth;
+    public CoroutineState State;
+    public bool Started;
+}
+
+/// <summary>Data of a coroutine object. The list of objects to destroy puts its link in the first 8 bytes.</summary>
+[StructLayout(LayoutKind.Explicit)]
+internal struct CoroutineData
+{
+    [FieldOffset(8)] public StackContext Context;
+}
+
+/// <summary>All the state that the interpreter works on.</summary>
+internal unsafe struct ExecState
+{
+    // Execution point. The interpreter keeps it in locals and writes it back when it leaves its loop.
+    public Instruction* Ip;
+    public ulong* Base;
+    public CallRecord* CallTop;
+    public long Budget;
+
+    // Limits of the current context.
+    public ulong* StackEnd;
+    public CallRecord* CallEnd;
+
+    public TypeDescriptor** Types;
+    public delegate*<ExecState*, ulong*, Status>* Intrinsics;
+    public StackContext* Context;
+
+    /// <summary>Exception on its way to the host, with one count.</summary>
+    public ObjectHeader* Exception;
+
+    /// <summary>Used when there is no memory to create an exception.</summary>
+    public ObjectHeader* SpareException;
+
+    /// <summary>Number of host calls into the VM in progress.</summary>
+    public int HostDepth;
+    public int MaxCallDepth;
+    public int PanicMessage;
+    public HostContext Host;
+    public StackContext Main;
+    public HeapState Heap;
+}
+
+/// <summary>What a host function receives: its way back to the instance that called it.</summary>
+public unsafe struct HostContext
+{
+    internal ExecState* State;
+    internal GCHandle Handle;
+    internal ulong CurrentEnvironment;
+
+    /// <summary>The instance that is calling.</summary>
+    public readonly Instance Instance => Unsafe.As<Instance>(Handle.Target!);
+
+    /// <summary>The object given in <see cref="InstanceOptions.UserData"/>.</summary>
+    public readonly object? UserData => Instance.UserData;
+
+    /// <summary>Environment of the function value through which the function was called, or 0.</summary>
+    public readonly ulong Environment => CurrentEnvironment;
+
+    /// <summary>
+    /// Describes an error for the script, which can catch it as a <c>HostException</c>. Return the result
+    /// from the host function.
+    /// </summary>
+    public readonly Status Fail(string message) => Instance.SetHostError("", message);
+
+    /// <summary>Throws an exception object in the script, taking over its count. Return the result.</summary>
+    public readonly Status Throw(ulong exception)
+    {
+        Unwinder.SetException(State, (ObjectHeader*)exception);
+        return Status.Exception;
+    }
+}

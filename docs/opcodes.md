@@ -1,8 +1,10 @@
 # Thrud opcodes
 
-Draft, last updated 16 December 2026. Generated from one table; 278 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 16 December 2026. Generated from one table; 282 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 **Approved 16 December 2026:** Marc accepted this set as the starting point for implementation. Opcodes can still be added or changed when implementation or benchmarks require it; every change is recorded here.
+
+Changes since then: `RefTake`, `WeakMove`, `LdIndWeak` and `StIndWeak` added (there was no way out of the owned area, nor to return a weak reference or reach one in a global or an array); `NewArray` and `NewArrayDyn` charge the budget; `NewDyn` checks its type.
 
 IDs are dense (0, 1, 2…) so that the interpreter's `switch` compiles to a single jump table. They are **not stable** until the module format is frozen at version 1: bytecode is always produced by the compiler of the same version.
 
@@ -29,7 +31,7 @@ if off <= 0:
 ip += off
 ```
 
-A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forward jumps are free. Calls charge the runtime constant `CallCost`.
+A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forward jumps are free. Calls charge the runtime constant `CallCost` = 4, plus 1 for every 8 registers the frame zeroes, and every exception charges 100 (see vm.md, *Limits*).
 
 **References.** Registers that hold references are of three kinds, fixed per register in the function descriptor: *owned strong* and *owned weak* (in the owned area, zeroed on entry, released by `Ret` and by unwinding) and *borrowed* (parameters, call windows, `…RefB` loads and pointers; never released).
 
@@ -57,15 +59,15 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Globals](#globals) | 183–196 | 14 |
 | [Object fields](#object-fields) | 197–212 | 16 |
 | [Array elements](#array-elements) | 213–226 | 14 |
-| [Through a pointer](#through-a-pointer) | 227–241 | 15 |
-| [References and objects](#references-and-objects) | 242–256 | 15 |
-| [Inheritance and interfaces](#inheritance-and-interfaces) | 257–263 | 7 |
-| [Function values](#function-values) | 264–267 | 4 |
-| [Coroutines](#coroutines) | 268–270 | 3 |
-| [Modules and generics](#modules-and-generics) | 271–277 | 7 |
-| **Total** | 0–277 | **278** |
+| [Through a pointer](#through-a-pointer) | 227–243 | 17 |
+| [References and objects](#references-and-objects) | 244–260 | 17 |
+| [Inheritance and interfaces](#inheritance-and-interfaces) | 261–267 | 7 |
+| [Function values](#function-values) | 268–271 | 4 |
+| [Coroutines](#coroutines) | 272–274 | 3 |
+| [Modules and generics](#modules-and-generics) | 275–281 | 7 |
+| **Total** | 0–281 | **282** |
 
-IDs 278–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 282–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -83,7 +85,7 @@ Jumps, calls and returns. Every jump with an offset ≤ 0 charges the budget (se
 | 7 `0x0007` | `Call` | ABx | A: window start · Bx: function index | `see Calls: push record; base += A; check stack and depth; zero owned area; charge CallCost; ip = entry` | StackOverflow, BudgetExhausted | Calls a Thrud function of the same module. Arguments are at r[A…], results come back at r[A…]. |
 | 8 `0x0008` | `CallHost` | ABx | A: window start · Bx: import index | `charge CallCost; s = imports[Bx](ctx, &r[A]); if s != Ok: trap(s)` | HostError, InvalidHandle, BudgetExhausted, any trap the host returns | Calls a game function through the import table resolved at load time. The adapter reads arguments from r[A…] and writes results there. Called through a non-inlined helper that holds the try/catch. A host function may re-enter the VM. |
 | 9 `0x0009` | `CallIntrinsic` | ABx | A: window start · Bx: intrinsic id | `s = intrinsics[Bx](inst, &r[A]); if s != Ok: trap(s)` | OutOfMemory, IndexOutOfRange, others listed per intrinsic | Calls a runtime-provided function (math, strings, collections) with the same convention as CallHost. Intrinsics are trusted and do not charge CallCost; long-running ones charge their own cost. |
-| 10 `0x000A` | `Ret` | ABC | A: first result · B: result count | `copy r[A..A+B) to r[0..B); release owned area; pop record` | — | Returns B results. Result references must not be in the owned area (the compiler moves them out with RefMove first). |
+| 10 `0x000A` | `Ret` | ABC | A: first result · B: result count | `copy r[A..A+B) to r[0..B); release owned area; pop record` | — | Returns B results. Result references must not be in the owned area (the compiler takes them out with RefTake first). |
 | 11 `0x000B` | `Ret1` | A | A: result | `r[0] = r[A]; release owned area; pop record` | — | Returns one register. |
 | 12 `0x000C` | `Ret0` | — | — | `release owned area; pop record` | — | Returns without results. |
 | 13 `0x000D` | `Throw` | ABC | A: exception (owned reference) | `e = r[A]; r[A] = 0; unwind(e)` | the thrown exception | Throws an exception object: searches the handler tables from the current instruction outward and continues at the first handler whose type matches. Ownership of the exception moves to the unwinder. Frames left behind release their owned areas. If no handler matches, the host receives Status.Exception with the object. |
@@ -399,6 +401,8 @@ Access through a borrowed pointer produced by GlobPtr, FldPtr, ElemPtr, FramePtr
 | 239 `0x00EF` | `StIndRef` | ABC | A: reference · B: pointer · C: byte offset | `p = r[B] + C; v = r[A]; retain(v); old = *p; *p = v; release(old)` | — | Stores a reference: counts the new one, releases the old one. Increment before release, so storing an object over itself is safe. |
 | 240 `0x00F0` | `FramePtr` | ABx | A: borrowed pointer · Bx: byte offset | `r[A] = frame.memory + Bx` | — | Address of a local in the frame's memory area, for ref, in and out. Locals whose address is taken live in this area, packed like heap memory, so every pointer has the same layout whatever it points to. The area is zeroed on entry and its reference fields are released by Ret and by unwinding. |
 | 241 `0x00F1` | `ViewPtr` | ABC+W | A: borrowed pointer · B: view (pointer in B, length in B+1) · C: index · W: stride and offset | `i = u32(r[C]); if i >= u32(r[B+1]): trap(IndexOutOfRange); r[A] = r[B] + i × W.stride + W.offset` | IndexOutOfRange | Address of an element of a memory view (batches over engine data), with a bounds check. |
+| 242 `0x00F2` | `LdIndWeak` | ABC | A: owned weak · B: pointer · C: byte offset | `v = *(r[B]+C); weakRetain(v); ownWeak(A, v)` | — | Loads a weak reference into a weak register. With StIndWeak, the way to weak references in globals, arrays and the memory area. |
+| 243 `0x00F3` | `StIndWeak` | ABC | A: weak · B: pointer · C: byte offset | `p = r[B]+C; v = r[A]; weakRetain(v); old = *p; *p = v; weakRelease(old)` | — | Stores a weak reference. |
 
 ## References and objects
 
@@ -406,21 +410,23 @@ Reference counting and allocation. own(A, v) releases the previous value of owne
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 242 `0x00F2` | `RefCopy` | ABC | A: owned · B: reference (owned or borrowed) | `v = r[B]; retain(v); own(A, v)` | — | Copies a reference and counts it. |
-| 243 `0x00F3` | `RefMove` | ABC | A: owned · B: owned or call result | `v = r[B]; r[B] = 0; own(A, v)` | — | Moves an owned reference without touching counts; B becomes null. Always follows a call that returns a reference. |
-| 244 `0x00F4` | `RefRelease` | ABC | A: owned | `release(r[A]); r[A] = 0` | — | Releases an owned reference and sets the register to null. Reaching zero queues the object on the pending list; freeing is iterative, never recursive. |
-| 245 `0x00F5` | `CheckNotNull` | ABC | A: reference or presence flag | `if r[A] == 0: trap(NullReference)` | NullReference | Force-unwrap (x!): traps if the reference, or the presence flag of a nullable value, is null. Works on every nullable representation, because all of them use 0 for none: references, handles, function and interface values, and the bool flag of nullable value types. |
-| 246 `0x00F6` | `RefEq` | ABC | A: bool · B · C | `w32(A, r[B] == r[C] ? 1 : 0)` | — | Identity comparison of two references. |
-| 247 `0x00F7` | `IsNull` | ABC | A: bool · B: reference | `w32(A, r[B] == 0 ? 1 : 0)` | — | Tests a nullable or weak reference for null. |
-| 248 `0x00F8` | `WeakFromRef` | ABC | A: owned weak · B: reference | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Makes a weak reference from a strong one. |
-| 249 `0x00F9` | `WeakUpgrade` | ABC | A: owned · B: weak | `v = r[B]; if v != 0 && strong(v) > 0: retain(v) else v = 0; own(A, v)` | — | Gets a strong reference from a weak one, or null if the object was destroyed. |
-| 250 `0x00FA` | `WeakCopy` | ABC | A: owned weak · B: weak | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Copies a weak reference. |
-| 251 `0x00FB` | `WeakRelease` | ABC | A: owned weak | `weakRelease(r[A]); r[A] = 0` | — | Releases a weak reference. When the weak count also reaches zero after destruction, the memory is freed. |
-| 252 `0x00FC` | `New` | ABx | A: owned · Bx: class type index | `v = alloc(type Bx), zeroed, strong = 1; own(A, v)` | OutOfMemory | Creates a class instance with every field zero. |
-| 253 `0x00FD` | `NewArray` | ABC | A: owned · B: length (s32) · C: array type index | `n = s32(r[B]); if n < 0: trap(IndexOutOfRange); v = alloc(16 + n × elemSize), zeroed; own(A, v)` | IndexOutOfRange, OutOfMemory | Creates an array of n zeroed elements. |
-| 254 `0x00FE` | `ArrayLen` | ABC | A: i32 · B: array | `w32(A, len(r[B]))` | — | Length of an array or string. |
-| 255 `0x00FF` | `Utf8Next` | ABC | A: char · B: string · C: byte index (updated) | `i = u32(r[C]); if i >= len(r[B]): w32(A, 0xFFFFFFFF) else: (c, n) = decodeUtf8(r[B] + 16 + i); w32(A, c); w32(C, i + n)` | — | Decodes the char at a byte index of a UTF-8 string and advances the index; 0xFFFFFFFF at the end. Strings are always valid UTF-8, so decoding never fails. This is the loop of for c in s.chars(). |
-| 256 `0x0100` | `LoadStr` | ABx | A: owned · Bx: string constant index | `v = instance.strings[Bx]; retain(v); own(A, v)` | — | Loads a string literal (created once per instance at load time). |
+| 244 `0x00F4` | `RefCopy` | ABC | A: owned · B: reference (owned or borrowed) | `v = r[B]; retain(v); own(A, v)` | — | Copies a reference and counts it. |
+| 245 `0x00F5` | `RefMove` | ABC | A: owned · B: owned or call result | `v = r[B]; r[B] = 0; own(A, v)` | — | Moves an owned reference without touching counts; B becomes null. A call that returns a reference is followed by this, by a RefRelease, or by a return that passes the reference on. |
+| 246 `0x00F6` | `RefTake` | ABC | A: any register outside the owned area · B: owned, strong or weak | `r[A] = r[B]; r[B] = 0` | — | Takes a reference out of the owned area with its count, to return it; B becomes null. Unlike RefMove, it does not release what A held, because registers outside the owned area own nothing and can hold anything. |
+| 247 `0x00F7` | `RefRelease` | ABC | A: owned | `release(r[A]); r[A] = 0` | — | Releases an owned reference and sets the register to null. Reaching zero queues the object on the pending list; freeing is iterative, never recursive. |
+| 248 `0x00F8` | `CheckNotNull` | ABC | A: reference or presence flag | `if r[A] == 0: trap(NullReference)` | NullReference | Force-unwrap (x!): traps if the reference, or the presence flag of a nullable value, is null. Works on every nullable representation, because all of them use 0 for none: references, handles, function and interface values, and the bool flag of nullable value types. |
+| 249 `0x00F9` | `RefEq` | ABC | A: bool · B · C | `w32(A, r[B] == r[C] ? 1 : 0)` | — | Identity comparison of two references. |
+| 250 `0x00FA` | `IsNull` | ABC | A: bool · B: reference | `w32(A, r[B] == 0 ? 1 : 0)` | — | Tests a nullable or weak reference for null. |
+| 251 `0x00FB` | `WeakFromRef` | ABC | A: owned weak · B: reference | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Makes a weak reference from a strong one. |
+| 252 `0x00FC` | `WeakUpgrade` | ABC | A: owned · B: weak | `v = r[B]; if v != 0 && strong(v) > 0: retain(v) else v = 0; own(A, v)` | — | Gets a strong reference from a weak one, or null if the object was destroyed. |
+| 253 `0x00FD` | `WeakCopy` | ABC | A: owned weak · B: weak | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Copies a weak reference. |
+| 254 `0x00FE` | `WeakMove` | ABC | A: owned weak · B: owned weak or call result | `v = r[B]; r[B] = 0; ownWeak(A, v)` | — | Moves a weak reference without touching counts; B becomes null. Receives the weak references that a call returns. |
+| 255 `0x00FF` | `WeakRelease` | ABC | A: owned weak | `weakRelease(r[A]); r[A] = 0` | — | Releases a weak reference. When the weak count also reaches zero after destruction, the memory is freed. |
+| 256 `0x0100` | `New` | ABx | A: owned · Bx: class type index | `v = alloc(type Bx), zeroed, strong = 1; own(A, v)` | OutOfMemory | Creates a class instance with every field zero. |
+| 257 `0x0101` | `NewArray` | ABC | A: owned · B: length (s32) · C: array type index | `n = s32(r[B]); if n < 0: trap(IndexOutOfRange); budget -= n × elemSize / 16; if budget < 0: trap(BudgetExhausted); v = alloc(16 + n × elemSize), zeroed; own(A, v)` | IndexOutOfRange, BudgetExhausted, OutOfMemory | Creates an array of n zeroed elements. Charges 1 for every 16 bytes of elements, because zeroing them takes time in proportion. |
+| 258 `0x0102` | `ArrayLen` | ABC | A: i32 · B: array | `w32(A, len(r[B]))` | — | Length of an array or string. |
+| 259 `0x0103` | `Utf8Next` | ABC | A: char · B: string · C: byte index (updated) | `i = u32(r[C]); if i >= len(r[B]): w32(A, 0xFFFFFFFF) else: (c, n) = decodeUtf8(r[B] + 16 + i); w32(A, c); w32(C, i + n)` | — | Decodes the char at a byte index of a UTF-8 string and advances the index; 0xFFFFFFFF at the end. Strings are always valid UTF-8, so decoding never fails. This is the loop of for c in s.chars(). |
+| 260 `0x0104` | `LoadStr` | ABx | A: owned · Bx: string constant index | `v = instance.strings[Bx]; retain(v); own(A, v)` | — | Loads a string literal (created once per instance at load time). |
 
 ## Inheritance and interfaces
 
@@ -428,13 +434,13 @@ Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces).
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 257 `0x0101` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. |
-| 258 `0x0102` | `CallIface` | ABC | A: window start (r[A] = object) · B: itable register · C: method slot | `f = ((Function**)r[B])[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method through the itable carried by the interface value. No search at call time: same cost as CallVirt. |
-| 259 `0x0103` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
-| 260 `0x0104` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
-| 261 `0x0105` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
-| 262 `0x0106` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
-| 263 `0x0107` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
+| 261 `0x0105` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. |
+| 262 `0x0106` | `CallIface` | ABC | A: window start (r[A] = object) · B: itable register · C: method slot | `f = ((Function**)r[B])[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method through the itable carried by the interface value. No search at call time: same cost as CallVirt. |
+| 263 `0x0107` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
+| 264 `0x0108` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
+| 265 `0x0109` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
+| 266 `0x010A` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
+| 267 `0x010B` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
 
 ## Function values
 
@@ -442,10 +448,10 @@ A function value is two registers: a pointer to the function's descriptor and it
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 264 `0x0108` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
-| 265 `0x0109` | `LoadHostFunc` | ABx | A: function register · Bx: import index | `r[A] = &imports[Bx].descriptor` | — | Loads a game function as a function value, so it can be stored or passed as a callback. The descriptor is marked as a host function. Scripts only reach descriptors of imports the game granted; the host can also return such values from its API. |
-| 266 `0x010A` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; if f.isHost: call f as CallHost does (env passed to the adapter) else call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted, HostError | Calls a function value: a Thrud function, a closure or a game function. One predictable branch on the descriptor's kind. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
-| 267 `0x010B` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
+| 268 `0x010C` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
+| 269 `0x010D` | `LoadHostFunc` | ABx | A: function register · Bx: import index | `r[A] = &imports[Bx].descriptor` | — | Loads a game function as a function value, so it can be stored or passed as a callback. The descriptor is marked as a host function. Scripts only reach descriptors of imports the game granted; the host can also return such values from its API. |
+| 270 `0x010E` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; if f.isHost: call f as CallHost does (env passed to the adapter) else call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted, HostError | Calls a function value: a Thrud function, a closure or a game function. One predictable branch on the descriptor's kind. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
+| 271 `0x010F` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
 
 ## Coroutines
 
@@ -453,9 +459,9 @@ Stackful coroutines (decided 16 December 2026). A coroutine is a reference-type 
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 268 `0x010C` | `CoCreate` | ABC | A: owned coroutine · B: function value (function in B, environment in B+1) · C: argument count | `v = new coroutine with a stack chunk from the instance pool; copy r[B+2..B+2+C) as the arguments of its first frame; own(A, v)` | OutOfMemory | Creates a suspended coroutine that will run the function value with the given arguments. Arguments follow the function value in registers B+2…. Reference arguments are retained, since the coroutine outlives the call. |
-| 269 `0x010D` | `CoResume` | ABC | A: window start · B: coroutine · C: value count | `pass r[A..A+C) to the coroutine; switch to its stacks; on Yield or return, switch back: r[A] = state (0 suspended, 1 finished), results at r[A+1…]` | InvalidCoroutine, and any exception the coroutine does not catch | Resumes a coroutine until it yields or finishes. An exception escaping the coroutine finishes it and is rethrown in the resumer. Resuming a running or finished coroutine raises InvalidCoroutine. Charges CallCost. |
-| 270 `0x010E` | `Yield` | ABC | A: first value · B: value count | `pass r[A..A+B) to the resumer; switch back to the resumer's stacks; when resumed, the values passed to CoResume arrive at r[A…]` | InvalidCoroutine | Suspends the current coroutine and returns values to whoever resumed it. Only valid inside a co fn (checked by the compiler and the verifier). It is a safe point: the whole state is in the coroutine's stacks, which is what makes it serializable. |
+| 272 `0x0110` | `CoCreate` | ABC | A: owned coroutine · B: function value (function in B, environment in B+1) · C: argument count | `v = new coroutine with a stack chunk from the instance pool; copy r[B+2..B+2+C) as the arguments of its first frame; own(A, v)` | OutOfMemory | Creates a suspended coroutine that will run the function value with the given arguments. Arguments follow the function value in registers B+2…. Reference arguments are retained, since the coroutine outlives the call. |
+| 273 `0x0111` | `CoResume` | ABC | A: window start · B: coroutine · C: value count | `pass r[A..A+C) to the coroutine; switch to its stacks; on Yield or return, switch back: r[A] = state (0 suspended, 1 finished), results at r[A+1…]` | InvalidCoroutine, and any exception the coroutine does not catch | Resumes a coroutine until it yields or finishes. An exception escaping the coroutine finishes it and is rethrown in the resumer. Resuming a running or finished coroutine raises InvalidCoroutine. Charges CallCost. Values sent are borrowed; those of the first resume are ignored, because no Yield is waiting for them. References received carry a count, as from a call. |
+| 274 `0x0112` | `Yield` | ABC | A: first value · B: value count | `pass r[A..A+B) to the resumer; switch back to the resumer's stacks; when resumed, the values passed to CoResume arrive at r[A…]` | InvalidCoroutine | Suspends the current coroutine and returns values to whoever resumed it. Only valid inside a co fn (checked by the compiler and the verifier). It is a safe point: the whole state is in the coroutine's stacks, which is what makes it serializable. A must be a local or a window register, and references yielded carry a count (RefTake), as those returned do. |
 
 ## Modules and generics
 
@@ -463,10 +469,10 @@ Access to other modules' globals, and the type operations that generic code shar
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 271 `0x010F` | `ExtGlobPtr` | ABx | A: borrowed pointer · Bx: imported global index | `r[A] = module.importedGlobals[Bx]` | — | Address of a public global of another module, resolved at link time. Read and written with the Ind family. |
-| 272 `0x0110` | `LoadType` | ABx | A: type handle · Bx: type index | `r[A] = module.types[Bx]` | — | Loads a type handle (a pointer to a type descriptor): for typeof, and to pass type arguments to shared generic code. |
-| 273 `0x0111` | `LdTypeArg` | ABC | A: type handle · B: object · C: type argument index | `r[A] = typeOf(r[B]).typeArgs[C]` | — | Gets a type argument from an instance of a generic class, inside its shared methods. |
-| 274 `0x0112` | `NewDyn` | ABC | A: owned · B: type handle | `v = alloc(r[B]), zeroed, strong = 1; own(A, v)` | OutOfMemory | New with a type known only at run time. |
-| 275 `0x0113` | `NewArrayDyn` | ABC | A: owned · B: length (s32) · C: element type handle | `as NewArray, with the array type built from r[C]` | IndexOutOfRange, OutOfMemory | NewArray with an element type known only at run time. |
-| 276 `0x0114` | `IsTypeDyn` | ABC | A: bool · B: reference · C: type handle | `as IsType or IsIface, with the type in r[C]` | — | Type test against a type known only at run time. |
-| 277 `0x0115` | `CheckTypeDyn` | ABC | A: reference · B: type handle | `as CheckType, with the type in r[B]` | InvalidCast | Checked cast to a type known only at run time. |
+| 275 `0x0113` | `ExtGlobPtr` | ABx | A: borrowed pointer · Bx: imported global index | `r[A] = module.importedGlobals[Bx]` | — | Address of a public global of another module, resolved at link time. Read and written with the Ind family. |
+| 276 `0x0114` | `LoadType` | ABx | A: type handle · Bx: type index | `r[A] = module.types[Bx]` | — | Loads a type handle (a pointer to a type descriptor): for typeof, and to pass type arguments to shared generic code. |
+| 277 `0x0115` | `LdTypeArg` | ABC | A: type handle · B: object · C: type argument index | `r[A] = typeOf(r[B]).typeArgs[C]` | — | Gets a type argument from an instance of a generic class, inside its shared methods. |
+| 278 `0x0116` | `NewDyn` | ABC | A: owned · B: type handle | `if r[B] is not a class that can be instantiated: trap(InvalidCast); v = alloc(r[B]), zeroed, strong = 1; own(A, v)` | InvalidCast, OutOfMemory | New with a type known only at run time. |
+| 279 `0x0117` | `NewArrayDyn` | ABC | A: owned · B: length (s32) · C: element type handle | `as NewArray, with the array type built from r[C]` | IndexOutOfRange, BudgetExhausted, OutOfMemory | NewArray with an element type known only at run time. |
+| 280 `0x0118` | `IsTypeDyn` | ABC | A: bool · B: reference · C: type handle | `as IsType or IsIface, with the type in r[C]` | — | Type test against a type known only at run time. |
+| 281 `0x0119` | `CheckTypeDyn` | ABC | A: reference · B: type handle | `as CheckType, with the type in r[B]` | InvalidCast | Checked cast to a type known only at run time. |

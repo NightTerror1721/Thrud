@@ -1,0 +1,555 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
+using System.Text;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Runtime;
+
+/// <summary>A script function, ready to be called from the host.</summary>
+public readonly unsafe struct FunctionHandle
+{
+    internal readonly Instance? Owner;
+    internal readonly RuntimeFunction* Function;
+    internal readonly ulong Environment;
+
+    internal FunctionHandle(Instance owner, RuntimeFunction* function, ulong environment = 0)
+    {
+        Owner = owner;
+        Function = function;
+        Environment = environment;
+    }
+
+    public bool IsNull => Function is null;
+
+    public int ParameterCount => Function->ParameterCount;
+
+    public int ResultCount => Function->ResultCount;
+}
+
+/// <summary>What a debugger can see when a script stops at a breakpoint.</summary>
+public readonly record struct BreakpointHit(string Module, string Function, int Instruction, int Line);
+
+/// <summary>
+/// A sandbox: the memory, the limits and the globals of one or more modules. It belongs to one thread; only
+/// <see cref="ReleaseDeferred"/> can be called from another.
+/// </summary>
+/// <remarks>
+/// References travel as <see cref="ulong"/>. Those that the host receives as results, or creates, carry a
+/// count that it must give back with <see cref="Release"/>. Arguments stay the caller's.
+/// </remarks>
+public sealed unsafe partial class Instance : IDisposable
+{
+    /// <summary>Most calls host → script → host → script… Each one uses the .NET stack.</summary>
+    private const int MaxHostDepth = 100;
+
+    private readonly Dictionary<string, LinkedModule> _modules = [];
+    private readonly List<(LinkedModule? Module, FunctionDefinition Function)> _functions = [];
+    private readonly ConcurrentQueue<ulong> _releases = new();
+    private ExecState* _state;
+    private string _hostErrorType = "";
+    private string _hostErrorMessage = "";
+
+    internal Instance(ThrudRuntime runtime, InstanceOptions options)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.HeapBytes, 64 * 1024);
+
+        // Keeps reference counts from ever overflowing 32 bits: each count needs 8 bytes of memory.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.HeapBytes, 16L * 1024 * 1024 * 1024);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.StackBytes, 1024);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.CallDepth, 1);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.InstructionBudget);
+        Runtime = runtime;
+        Options = options;
+
+        _state = (ExecState*)NativeMemory.AlignedAlloc((nuint)sizeof(ExecState), 64);
+        NativeMemory.Clear(_state, (nuint)sizeof(ExecState));
+        ExecState* s = _state;
+        s->Heap.Limit = options.HeapBytes;
+        s->MaxCallDepth = options.CallDepth;
+        s->Budget = options.InstructionBudget;
+        s->Host.State = s;
+
+        // Weak, so that an instance that nobody disposes can still be collected.
+        s->Host.Handle = GCHandle.Alloc(this, GCHandleType.Weak);
+        CreateMainStacks();
+        s->Intrinsics = (delegate*<ExecState*, ulong*, Status>*)Blocks.AllocatePointers<byte>(Intrinsics.Count);
+        Intrinsics.CopyTable(s->Intrinsics);
+        CreateStandardTypes();
+        _resumeStubs = CreateResumeStubs();
+    }
+
+    ~Instance() => Free();
+
+    public ThrudRuntime Runtime { get; }
+
+    public InstanceOptions Options { get; }
+
+    /// <summary>The object given in <see cref="InstanceOptions.UserData"/>.</summary>
+    public object? UserData => Options.UserData;
+
+    /// <summary>Details of the last error that scripts cannot catch.</summary>
+    public TrapInfo LastTrap { get; private set; }
+
+    /// <summary>Bytes taken from <see cref="InstanceOptions.HeapBytes"/>.</summary>
+    public long HeapUsed => State->Heap.Used;
+
+    /// <summary>Heap blocks in use. It walks the whole heap: only for tests and diagnostics.</summary>
+    public int LiveBlocks => Heap.CountBlocks(&State->Heap);
+
+    /// <summary>What is left of the instruction budget of the call in progress, or of the last one.</summary>
+    public long RemainingBudget => State->Budget;
+
+    /// <summary>Called when a script reaches a breakpoint, with the script stopped until it returns.</summary>
+    public Action<Instance, BreakpointHit>? BreakpointReached { get; set; }
+
+    internal NativeBlocks Blocks { get; } = new();
+
+    internal ExecState* State
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_state is null, this);
+            return _state;
+        }
+    }
+
+    /// <summary>
+    /// Links modules and runs their initializers, in the order given. Modules that import each other must be
+    /// loaded together; the others, after the ones they import.
+    /// </summary>
+    /// <returns>Ok, or the status with which an initializer failed.</returns>
+    /// <exception cref="ModuleLoadException">Something the modules import is missing or does not match.</exception>
+    public Status Load(params ReadOnlySpan<ThrudModule> modules)
+    {
+        foreach (LinkedModule module in new Linker(this).Link(modules))
+        {
+            if (module.Module.Initializer >= 0)
+            {
+                Status status = Invoke(new FunctionHandle(this, module.Context->Functions[module.Module.Initializer]), [], []);
+                if (status != Status.Ok)
+                {
+                    return status;
+                }
+            }
+        }
+
+        return Status.Ok;
+    }
+
+    /// <summary>Finds a public function.</summary>
+    /// <param name="signature">If given, the signature it must have.</param>
+    /// <returns>The function, or a null handle if it does not exist.</returns>
+    public FunctionHandle GetFunction(string module, string name, string? signature = null)
+    {
+        if (_modules.GetValueOrDefault(module) is not { } linked
+            || linked.FindFunction(name) is not (>= 0 and int index)
+            || (signature is not null && !linked.Module.Functions[index].Signature.Equals(Signature.Parse(signature))))
+        {
+            return default;
+        }
+
+        return new FunctionHandle(this, linked.Context->Functions[index]);
+    }
+
+    /// <summary>Makes a function value that came from a script callable. The host must keep its environment alive.</summary>
+    /// <returns>The function, or a null handle for a null value or one of the game's own functions.</returns>
+    public FunctionHandle GetFunctionValue(ulong function, ulong environment)
+    {
+        var pointer = (RuntimeFunction*)function;
+        return pointer is null || pointer->Host is not null ? default : new FunctionHandle(this, pointer, environment);
+    }
+
+    /// <summary>The bytes of a public global, which stay in place while the instance exists.</summary>
+    public Span<byte> GetGlobal(string module, string name)
+    {
+        if (_modules.GetValueOrDefault(module) is { } linked && linked.FindGlobal(name) is { } global)
+        {
+            return new Span<byte>(linked.Context->Globals + global.Offset, linked.SizeOf(global));
+        }
+
+        throw new ArgumentException($"'{module}.{name}' is not a public global.", nameof(name));
+    }
+
+    /// <summary>
+    /// Calls a script function. Does not allocate managed memory. It can be called from a host function that
+    /// a script is calling, and then it shares what is left of the budget.
+    /// </summary>
+    /// <returns>
+    /// Ok with the results; <see cref="Status.Exception"/>, with the exception in <see cref="TakeException"/>;
+    /// or an error that scripts cannot catch, with its details in <see cref="LastTrap"/>.
+    /// </returns>
+    public Status Invoke(FunctionHandle function, ReadOnlySpan<ulong> arguments, Span<ulong> results)
+    {
+        ExecState* s = State;
+        RuntimeFunction* f = function.Function;
+        if (function.Owner != this || f is null || arguments.Length != f->ParameterCount || results.Length < f->ResultCount)
+        {
+            ThrowInvalidCall(function);
+        }
+
+        return Run(s, f, function.Environment, arguments, results[..f->ResultCount]);
+    }
+
+    /// <summary>Resumes a suspended coroutine, as a script does.</summary>
+    /// <param name="values">Values for the <c>yield</c> that suspended it; at most 16.</param>
+    /// <param name="results">Receives what it yields or returns, up to its length; at most 32.</param>
+    /// <param name="isFinished">Whether the coroutine has ended, with or without an error.</param>
+    public Status Resume(ulong coroutine, ReadOnlySpan<ulong> values, Span<ulong> results, out bool isFinished)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(values.Length, MaxResumeValues);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(results.Length, MaxResumeResults);
+        Span<ulong> arguments = stackalloc ulong[MaxResumeValues + 1];
+        arguments.Clear();
+        arguments[0] = coroutine;
+        values.CopyTo(arguments[1..]);
+        Span<ulong> window = stackalloc ulong[MaxResumeResults + 1];
+        Status status = Run(State, &_resumeStubs[values.Length], 0, arguments, window);
+        isFinished = status != Status.Ok || window[0] != 0;
+        if (status == Status.Ok)
+        {
+            window.Slice(1, results.Length).CopyTo(results);
+        }
+
+        return status;
+    }
+
+    /// <summary>Takes the exception that ended the last call. The caller gets its count.</summary>
+    /// <returns>The exception object, or 0.</returns>
+    public ulong TakeException() => (ulong)Unwinder.TakeException(State);
+
+    /// <summary>Describes an exception object for a log: type, message, host type and stack trace.</summary>
+    public string DescribeException(ulong exception)
+    {
+        ExecState* s = State;
+        if (!TypeSystem.IsInstance(s, exception, s->Types[(int)StandardType.Exception]))
+        {
+            return exception == 0 ? "none" : TypeNameOf(exception);
+        }
+
+        var text = new StringBuilder(TypeNameOf(exception));
+        var data = (ExceptionData*)((ObjectHeader*)exception + 1);
+        if (TypeSystem.IsInstance(s, exception, s->Types[(int)StandardType.HostException])
+            && data->HostType != 0 && ((ObjectHeader*)data->HostType)->Length > 0)
+        {
+            text.Append(" (").Append(GetString(data->HostType)).Append(')');
+        }
+
+        if (data->Message != 0)
+        {
+            text.Append(": ").Append(GetString(data->Message));
+        }
+
+        // A script can put any object in the field.
+        if (data->Trace != 0 && ((ObjectHeader*)data->Trace)->Type == (int)StandardType.TraceArray)
+        {
+            AppendTrace(text, (ObjectHeader*)data->Trace);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>Name of an object's class.</summary>
+    public string TypeNameOf(ulong reference) => _typeNames[State->Types[((ObjectHeader*)reference)->Type]->Id];
+
+    /// <summary>Creates a script string, with one count for the caller.</summary>
+    /// <returns>The string, or 0 if the instance has no memory left.</returns>
+    public ulong CreateString(ReadOnlySpan<char> text)
+    {
+        // Lone surrogates become U+FFFD, so the result is always valid.
+        int length = Encoding.UTF8.GetByteCount(text);
+        ObjectHeader* o = Strings.CreateUninitialized(State, length, length == text.Length);
+        if (o != null)
+        {
+            Encoding.UTF8.GetBytes(text, new Span<byte>(o + 1, length));
+        }
+
+        return (ulong)o;
+    }
+
+    /// <summary>Copies a script string.</summary>
+    public string GetString(ulong reference) => Encoding.UTF8.GetString(GetUtf8(reference));
+
+    /// <summary>The bytes of a script string, valid while the string is.</summary>
+    public ReadOnlySpan<byte> GetUtf8(ulong reference) => Strings.Bytes(reference);
+
+    public void Retain(ulong reference) => Heap.Retain(reference);
+
+    public void Release(ulong reference) => Heap.Release(State, reference);
+
+    /// <summary>
+    /// Queues a release from any thread, such as that of the .NET finalizers. It happens the next time that
+    /// the host calls the instance.
+    /// </summary>
+    public void ReleaseDeferred(ulong reference) => _releases.Enqueue(reference);
+
+    /// <summary>Puts a breakpoint at an instruction of a function, or removes it.</summary>
+    /// <exception cref="InvalidOperationException">The instance is not debuggable.</exception>
+    public void SetBreakpoint(FunctionHandle function, int instruction, bool isEnabled = true)
+    {
+        if (!Options.IsDebuggable)
+        {
+            throw new InvalidOperationException($"Create the instance with {nameof(InstanceOptions.IsDebuggable)}.");
+        }
+
+        if (function.Owner != this)
+        {
+            throw new ArgumentException("The function is null or belongs to another instance.", nameof(function));
+        }
+
+        ReadOnlySpan<Instruction> original = OriginalCode(function.Function->Id);
+        int position = 0;
+        while (position < instruction && position < original.Length)
+        {
+            position += OpCodeInfo.Get(original[position].Op).Length;
+        }
+
+        if (position != instruction || position >= original.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(instruction), instruction, "No instruction starts there.");
+        }
+
+        Instruction ins = original[instruction];
+        function.Function->Code[instruction] = isEnabled ? new Instruction(OpCode.Break, ins.A, ins.Bx) : ins;
+    }
+
+    public void Dispose()
+    {
+        if (_state is not null && _state->HostDepth > 0)
+        {
+            throw new InvalidOperationException("The instance is running.");
+        }
+
+        Free();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Records an error for <see cref="DescribeHostError"/> to put in the script's exception.</summary>
+    internal Status SetHostError(string type, string message)
+    {
+        _hostErrorType = type;
+        _hostErrorMessage = message;
+        return Status.HostError;
+    }
+
+    internal void DescribeHostError(ExceptionData* exception)
+    {
+        exception->Message = CreateString(_hostErrorMessage.Length > 0 ? _hostErrorMessage : "The game reported an error.");
+        exception->HostType = CreateString(_hostErrorType);
+        _hostErrorMessage = _hostErrorType = "";
+    }
+
+    internal void RecordTrap(Status status)
+    {
+        ExecState* s = _state;
+        RuntimeFunction* f = s->CallTop->Function;
+        BreakpointHit place = Locate(f->Id, (int)(s->Ip - f->Code));
+        string message = status == Status.Panic && s->PanicMessage >= 0
+            ? GetString((ulong)f->Module->Literals[s->PanicMessage])
+            : "";
+        LastTrap = new TrapInfo(status, $"{place.Module}.{place.Function}", place.Instruction, place.Line, message);
+    }
+
+    /// <summary>Tells the debugger and returns the opcode that the breakpoint replaced.</summary>
+    internal OpCode HandleBreakpoint()
+    {
+        RuntimeFunction* f = _state->CallTop->Function;
+        int position = (int)(_state->Ip - f->Code);
+        BreakpointReached?.Invoke(this, Locate(f->Id, position));
+        return OriginalCode(f->Id)[position].Op;
+    }
+
+    internal LinkedModule? FindModule(string name) => _modules.GetValueOrDefault(name);
+
+    internal void AddModule(LinkedModule module)
+    {
+        module.Module.AddUser();
+        _modules.Add(module.Module.Name, module);
+    }
+
+    /// <summary>Gives a function its number for traces.</summary>
+    internal int AddFunction(LinkedModule? module, FunctionDefinition function)
+    {
+        _functions.Add((module, function));
+        return _functions.Count - 1;
+    }
+
+    private Status Run(
+        ExecState* s, RuntimeFunction* f, ulong environment, ReadOnlySpan<ulong> arguments, Span<ulong> results)
+    {
+        // The script that is calling the host, if any, continues from here afterwards.
+        Instruction* ip = s->Ip;
+        ulong* callerBase = s->Base;
+        ulong hostEnvironment = s->Host.CurrentEnvironment;
+        if (s->HostDepth == 0)
+        {
+            s->Budget = Options.InstructionBudget;
+            if (!_releases.IsEmpty)
+            {
+                ReleaseQueued(s);
+            }
+        }
+
+        if (s->Exception != null)
+        {
+            Unwinder.SetException(s, null);
+        }
+
+        Status status = Push(s, f, environment, arguments);
+        if (status == Status.Ok)
+        {
+            s->HostDepth++;
+            try
+            {
+                status = Interpreter.Run(s);
+            }
+            finally
+            {
+                // Run does not throw, except for a bug in the VM or in a debugger. Then this lets Dispose work.
+                s->HostDepth--;
+            }
+
+            if (status == Status.Ok)
+            {
+                for (int i = 0; i < results.Length; i++)
+                {
+                    results[i] = s->Base[i];
+                }
+            }
+        }
+        else
+        {
+            LastTrap = new TrapInfo(status, "", 0, 0, "");
+        }
+
+        s->Host.CurrentEnvironment = hostEnvironment;
+        s->Ip = ip;
+        s->Base = callerBase;
+        GC.KeepAlive(this);
+        return status;
+    }
+
+    private static Status Push(ExecState* s, RuntimeFunction* f, ulong environment, ReadOnlySpan<ulong> arguments)
+    {
+        if (s->HostDepth >= MaxHostDepth)
+        {
+            return Status.StackOverflow;
+        }
+
+        RuntimeFunction* caller = s->CallTop->Function;
+        ulong* window = caller == null ? StackChunk.Registers(s->Context->Chunk) : s->Base + caller->FrameSize;
+        if (window + f->FrameSize > s->StackEnd || s->CallTop + 1 >= s->CallEnd)
+        {
+            fixed (ulong* source = arguments)
+            {
+                Status status = Frames.PushSlow(s, f, window, source, ReturnTag.Host, null, environment);
+                if (status != Status.Ok)
+                {
+                    return status;
+                }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                window[i] = arguments[i];
+            }
+
+            CallRecord* record = ++s->CallTop;
+            record->ReturnIp = ReturnTag.Host;
+            record->Function = f;
+            record->CallerBase = null;
+            record->Environment = environment;
+            s->Base = window;
+        }
+
+        if (f->Cleanup != 0)
+        {
+            Frames.Prepare(s->Base, f);
+        }
+
+        s->Ip = f->Code;
+        return Status.Ok;
+    }
+
+    private void ReleaseQueued(ExecState* s)
+    {
+        while (_releases.TryDequeue(out ulong reference))
+        {
+            Heap.Release(s, reference);
+        }
+    }
+
+    [DoesNotReturn]
+    private void ThrowInvalidCall(FunctionHandle function)
+    {
+        if (function.IsNull)
+        {
+            throw new ArgumentException("The function is null.", nameof(function));
+        }
+
+        throw new ArgumentException(function.Owner != this
+            ? "The function belongs to another instance."
+            : $"The function takes {function.ParameterCount} registers and returns {function.ResultCount}.", nameof(function));
+    }
+
+    private void AppendTrace(StringBuilder text, ObjectHeader* trace)
+    {
+        int* frames = (int*)(trace + 1);
+        for (int i = 0; i + 1 < trace->Length; i += 2)
+        {
+            // A script can write in the array, so its contents are not trusted.
+            if ((uint)frames[i] < (uint)_functions.Count)
+            {
+                BreakpointHit place = Locate(frames[i], frames[i + 1]);
+                text.Append("\n  at ").Append(place.Module).Append('.').Append(place.Function);
+                _ = place.Line > 0
+                    ? text.Append(", line ").Append(place.Line)
+                    : text.Append(", instruction ").Append(place.Instruction);
+            }
+        }
+    }
+
+    private BreakpointHit Locate(int function, int instruction)
+    {
+        (LinkedModule? module, FunctionDefinition definition) = _functions[function];
+        int line = 0;
+        foreach (LineEntry entry in definition.Lines)
+        {
+            if (entry.Instruction > instruction)
+            {
+                break;
+            }
+
+            line = entry.Line;
+        }
+
+        return new BreakpointHit(module?.Module.Name ?? "host", definition.Name, instruction, line);
+    }
+
+    private ReadOnlySpan<Instruction> OriginalCode(int function)
+    {
+        (LinkedModule? module, FunctionDefinition definition) = _functions[function];
+        return module!.Module.CodeOf(definition);
+    }
+
+    private void Free()
+    {
+        if (_state is null)
+        {
+            return;
+        }
+
+        foreach (LinkedModule module in _modules.Values)
+        {
+            module.Module.RemoveUser();
+        }
+
+        Heap.FreeAll(&_state->Heap);
+        Blocks.Free();
+        _state->Host.Handle.Free();
+        NativeMemory.AlignedFree(_state);
+        _state = null;
+    }
+}

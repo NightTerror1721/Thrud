@@ -2,7 +2,9 @@
 
 Draft, last updated 16 December 2026. Everything is a **proposal** unless marked **decided** or **measured**. The decisions taken on the open questions are listed at the end. The opcode-by-opcode reference is [opcodes.md](opcodes.md).
 
-This document designs the VM before any of it is implemented (roadmap step 1). It refines the "Bytecode and VM" section of [architecture.md](architecture.md); where the two differ, this document is newer and the difference is listed under [Changes to architecture.md](#changes-to-architecturemd).
+**Implemented 16 December 2026** (roadmap step 2) in `src/Thrud.Runtime/Vm` and `src/Thrud.Runtime/Bytecode`. The text describes what the code does; what is designed but not implemented yet says so, and [What the implementation changed](#what-the-implementation-changed) lists the differences with the first design.
+
+This document was written before implementing the VM (roadmap step 1). It refines the "Bytecode and VM" section of [architecture.md](architecture.md); where the two differ, this document is newer and the difference is listed under [Changes to architecture.md](#changes-to-architecturemd).
 
 ## Goals
 
@@ -43,7 +45,7 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
  └───────────────────────────────────────────────────────────────┘
 ```
 
-- A **module** is the output of compiling one script or mod. Its code is shared by every instance that loads it.
+- A **module** is the output of compiling one script or mod. Its code is shared by every instance that loads it, and stays in memory until the module is disposed and the last of those instances is closed.
 - An **instance** is a sandbox: its own memory, limits and globals. A mod is usually one instance; a game may put all its own scripts in one instance.
 - The **interpreter** is stateless. Everything it needs is in unmanaged memory owned by the instance, so a trap or a budget stop leaves a state that can be inspected, unwound, or (later) resumed.
 
@@ -119,6 +121,8 @@ Every instruction is **8 bytes**, little-endian, aligned to 8 bytes. **Decided 1
 - What costs is the number of dispatches. Lua's 7-bit opcode, 8-bit registers (at most 255 per function) and small constants force extra instructions (`EXTRAARG`, constant loads) that a 16/32-bit operand never needs, and flattened structs need more registers than Lua does.
 - Aligned 16-bit fields are read with one load each, with no shifting or masking.
 
+**Struct, not `ulong` with shifts (measured 16 December 2026, Ryzen 7 9800X3D).** Marc asked whether reading the instruction once as a `ulong` and extracting the operands with shifts would be faster. The struct is only a name for parts of the 8 bytes: in the JIT's output each operand is a single `movzx reg, word ptr [ip+n]`. The whole VM was built both ways and the nine programs run alternately, four times each: with `ulong` eight programs were 6–11% slower and the integer loop tied. The struct stays.
+
 | Format | Layout (bits) | Used for |
 |---|---|---|
 | `ABC` | op 16 · A 16 · B 16 · C 16 | Three registers, or two registers and a 16-bit immediate |
@@ -178,16 +182,16 @@ Elements are always bounds-checked in this first set. Unchecked variants, for in
 
 Counting the typed variants, the base set is around 200 opcodes. A large `switch` does not fill the L1 instruction cache by itself: the cache holds 64-byte lines, and only the handlers a script actually runs are loaded. The jump table is data, not code.
 
-**Measured 16 December 2026** (`benchmarks/Thrud.Benchmarks/Dispatch/LargeSwitchBenchmark.cs`, cloud Intel Xeon 2.3 GHz, .NET 10.0.16; to repeat on Marc's Ryzen): the same loop run by a `switch` of 8 cases and by one of 250 cases (242 synthetic), and a 122-instruction loop body that uses 8 or 120 different opcodes.
+**Measured 16 December 2026** (`benchmarks/Thrud.Benchmarks/Dispatch/LargeSwitchBenchmark.cs`, cloud Intel Xeon 2.3 GHz and Ryzen 7 9800X3D, .NET 10.0.16): the same loop run by a `switch` of 8 cases and by one of 250 cases (242 synthetic), and a 122-instruction loop body that uses 8 or 120 different opcodes.
 
-| Variant | Result |
-|---|---:|
-| Loop, 8-case switch | 6.26 ns per iteration |
-| Loop, 250-case switch | 5.26 ns per iteration |
-| 250 cases, body with 8 different opcodes | 1.43 ns per instruction |
-| 250 cases, body with 120 different opcodes | 1.45 ns per instruction |
+| Variant | Xeon | Ryzen |
+|---|---:|---:|
+| Loop, 8-case switch, per iteration | 6.26 ns | 3.53 ns |
+| Loop, 250-case switch, per iteration | 5.26 ns | 4.03 ns |
+| 250 cases, body with 8 different opcodes, per instruction | 1.43 ns | 0.89 ns |
+| 250 cases, body with 120 different opcodes, per instruction | 1.45 ns | 0.90 ns |
 
-- The 250-case `switch` is not slower; the difference in the first two rows is code layout, not size.
+- The 250-case `switch` is faster on one machine and 14% slower on the other, so its size is not what decides; code layout is the likely cause, but this was not proved.
 - Spreading execution over 120 handlers costs nothing measurable: the handler working set fits in L1.
 - The JIT compiled the 250-case method with full optimizations (15.6 KB of IL, 12 KB of machine code, about 48 bytes per handler) and kept `ip` and the register pointer in CPU registers throughout.
 
@@ -196,7 +200,7 @@ The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes o
 - A handler does one simple thing or calls a non-inlined helper. Allocation, release to zero, host calls and traps are always helpers.
 - The interpreter method's IL size and the JIT's output are checked in CI once it exists (a test that fails above a budget, and a disassembly check on release builds).
 - If it ever becomes necessary, the set splits in two levels: the hot opcodes in the main `switch`, the rare ones (unusual conversions, debugging, some intrinsics) behind an `Ext` opcode that dispatches to a second `switch` in another method. The common path pays nothing; rare opcodes pay one extra dispatch.
-- The measurement must still be repeated with the real handlers on NativeAOT and IL2CPP.
+- With the real 282 handlers, RyuJIT compiles `Interpreter.Run` with full optimizations to 11,567 bytes, and `ip`, the register pointer, the call record, the module and the budget stay in CPU registers. All handlers share one indirect jump. NativeAOT is measured below; IL2CPP is still to be measured.
 
 ### Superinstructions
 
@@ -207,7 +211,7 @@ New fused instructions are added only when a benchmark shows they pay off, and o
 Each instance owns two unmanaged stacks, allocated once with its limits:
 
 - **Value stack:** the registers of every active frame, contiguous. The frame base is the only pointer the interpreter needs to address registers.
-- **Call stack:** one 24-byte record per active call: return instruction pointer, caller frame base offset, function index, flags, and the environment of a function value (null for `Call`). Kept apart so frames stay dense and the unwinder can walk calls without decoding frames.
+- **Call stack:** one 32-byte record per active call: return instruction pointer, function, caller's frame base and the environment of a function value (null for `Call`). The low 3 bits of the return pointer mark the records that need more work on return: entry from the host, change of stack chunk and end of a coroutine. Kept apart so frames stay dense and the unwinder can walk calls without decoding frames.
 
 Layout of a function's frame, decided by the compiler and stored in the function descriptor:
 
@@ -215,31 +219,19 @@ Layout of a function's frame, decided by the compiler and stored in the function
  base ─►┌──────────────────────┐
         │ parameters / results │  written by the caller; results overwrite them
         ├──────────────────────┤
-        │ owned references     │  zeroed on entry; released on trap
+        │ owned references     │  strong, then weak; zeroed on entry, released on exit
+        ├──────────────────────┤
+        │ memory area          │  address-taken locals, packed; zeroed on entry
         ├──────────────────────┤
         │ other locals & temps │  not zeroed (the compiler proves definite assignment)
         ├──────────────────────┤
         │ outgoing call window │  arguments for the next call
-        ├──────────────────────┤
-        │ memory area          │  address-taken locals, packed; zeroed on entry
         └──────────────────────┘◄─ base + frameSize
 ```
 
-Function descriptor (in the module, 40 bytes):
+The window must be last: a callee's frame starts at the window and overwrites everything after it. (The first design had the memory area after it, and calls destroyed it.)
 
-| Field | Size | Use |
-|---|---:|---|
-| Code offset | 4 | First instruction |
-| Code length | 4 | In instructions |
-| Frame size | 2 | Registers |
-| Parameter registers | 2 | |
-| Result registers | 2 | |
-| Owned reference area | 2 + 2 + 2 | First register, strong count, weak count |
-| Flags | 2 | Leaf, has loops, uses host calls… |
-| Max call window | 2 | |
-| Memory area | 2 + 2 | Size in bytes; index of its reference-offset list in the types section |
-| Handler table | 4 + 2 | First entry and count in the handlers section |
-| Name and debug info | 4 + 4 | Indexes into the debug section |
+A function in the module file has its name, flags (`Public`, `Coroutine`), signature, position and length of its code, the size of each part of the frame, the offsets of the references inside the memory area and its exception handlers. The linker turns it into a `RuntimeFunction` in unmanaged memory, with pointers instead of indexes.
 
 ## Calls and returns
 
@@ -254,12 +246,12 @@ Calls use **overlapping windows**, as in Lua: the caller writes the arguments at
 5. Charge the call to the budget (see [Limits](#limits)).
 6. Jump to the callee's first instruction.
 
-`Ret A, B`: copy B registers from `r[A]` to the start of the frame (register 0), release the owned reference area (strong, then weak), pop the record, continue in the caller. The caller finds the results at the start of its window. `Ret1` and `Ret0` are the one-result and no-result forms. Because `Ret` releases the owned area itself, the compiler emits no `RefRelease` before returning, and a reference being returned is first moved out of the owned area with `RefMove`.
+`Ret A, B`: copy B registers from `r[A]` to the start of the frame (register 0), release the owned reference area (strong, then weak), pop the record, continue in the caller. The caller finds the results at the start of its window. `Ret1` and `Ret0` are the one-result and no-result forms. Because `Ret` releases the owned area itself, the compiler emits no `RefRelease` before returning, and a reference being returned is first taken out of the owned area with `RefTake`. (`RefMove` does not work for that: it releases what its destination held, and a window register may hold anything.)
 
 Rules for references across calls (from architecture.md: parameters borrowed, results counted):
 
 - Reference arguments are **borrowed**: the caller keeps its own owned copy elsewhere in its frame and writes only the pointer into the window. The window never owns anything, so it never needs releasing.
-- A returned reference arrives **already counted** in the window. The next instruction after the call must be a `RefMove` into an owned register or a `RefRelease`; the compiler always emits one, and the verifier checks it.
+- A returned reference arrives **already counted** in the window. It must be moved to an owned register (`RefMove`, `WeakMove`), released or returned before any instruction that can fail, because unwinding only knows the owned area; the verifier checks it.
 
 **Direct calls first.** `Call` names a fixed function, so the IL backend can call it directly; the compiler uses it for every non-virtual method and for virtual methods it can resolve statically (sealed classes, final methods, known dynamic type). Dynamic dispatch uses `CallVirt` and `CallIface`, and function values use `CallFunc`, below.
 
@@ -279,7 +271,7 @@ The generated adapter reads its arguments straight from the window registers and
 Status Instance.Invoke(FunctionHandle f, ReadOnlySpan<ulong> args, Span<ulong> results);
 ```
 
-Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide the registers. Re-entrancy is allowed: a host function may call back into the same instance; depth and budget keep counting.
+Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide the registers. Re-entrancy is allowed: a host function may call back into the same instance; depth and budget keep counting, and there is a limit of 100 nested entries, because each one uses the .NET stack.
 
 ## Structs in registers
 
@@ -346,7 +338,7 @@ How these language features map to the VM (**decided 16 December 2026**, Marc):
 ### Representation
 
 - A coroutine is a reference-type object that owns a **value stack and a call stack of its own**. The interpreter already reads every register through `base` and keeps the stacks in `ExecState`, so switching coroutine is swapping those pointers: no copying, no OS thread, no .NET `async`.
-- `CoCreate` makes one from a function value and its arguments; `CoResume` runs it until it yields or finishes; `Yield` suspends it, passing values both ways. Waiting is a library function that yields a request (time, event, frame) to the game's scheduler, which resumes the coroutine when it is due.
+- `CoCreate` makes one from a function value and its arguments; `CoResume` runs it until it yields or finishes; `Yield` suspends it, passing values both ways. References that come out of a coroutine carry a count, like results; those sent into it are borrowed, like arguments. The values of the first resume are ignored, because no `Yield` is waiting for them: the arguments go in `CoCreate`. Waiting is a library function that yields a request (time, event, frame) to the game's scheduler, which resumes the coroutine when it is due.
 - Stacks are made of **chunks** (start at 1 KiB, double up to 64 KiB, then 64 KiB each) taken from a per-instance pool. A frame never spans two chunks, so registers stay contiguous and `FramePtr` pointers stay valid: nothing is ever moved.
 - A finished or released coroutine unwinds its frames (releasing their references) and returns its chunks to the pool. Coroutines count towards the instance's memory limit and have their own depth limit.
 
@@ -373,7 +365,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 **Decided 16 December 2026** (Marc): strings are UTF-8 internally.
 
 - A string is an immutable reference-type object: the 16-byte header, whose length field is the size **in bytes**, followed by the bytes. Strings are always valid UTF-8: every way of creating one from bytes validates them.
-- A flag in the header marks strings that are pure ASCII, so for them byte index equals character index and indexing is constant time.
+- Strings that are pure ASCII have their own type, `std.ascii_string`, a subclass of `std.string` (the header has no room for a flag), so for them byte index equals character index and indexing is constant time.
 - Characters (`char`, 32-bit) are reached by iterating: `Utf8Next` decodes one character and advances a byte index. Indexing by character position on a non-ASCII string is linear, so the library offers iteration and byte-index slices instead of `s[i]`.
 - Ordinal comparison is a byte comparison, because UTF-8 preserves the order of code points. Equality first compares pointers. Hashing runs on the bytes.
 - Literals are stored in UTF-8 in the module and interned once per instance (`LoadStr`).
@@ -433,7 +425,7 @@ The VM side of the engine boundary (architecture.md, "Engine boundary"):
 
 | Resource | Check | Where |
 |---|---|---|
-| Instructions | Budget counter | Backward jumps and calls |
+| Instructions | Budget counter | Backward jumps, calls and exceptions |
 | Stack size | `newBase + frameSize ≤ stackEnd` | Calls |
 | Call depth | Counter | Calls |
 | Heap | Bytes allocated ≤ instance limit | Allocation |
@@ -442,7 +434,9 @@ The VM side of the engine boundary (architecture.md, "Engine boundary"):
 
 - A **jump with offset ≤ 0** subtracts `1 − offset`: the number of instructions in the loop body, the jump included, so even a jump to itself costs 1. The offset is in the instruction, so the charge costs one subtraction and one branch, and needs no extra operand.
 - `Switch` tables may only jump forward, so they never charge.
-- A **call** subtracts a fixed cost.
+- A **call** subtracts a fixed cost, `CallCost` = 4, plus 1 for every 8 registers that the frame must zero (owned references and memory area). Most functions own fewer than 8, so they pay only the fixed part; without it, calling a function with a huge frame would be almost free. Creating a coroutine costs the same, over its whole frame.
+- An **exception** subtracts 100, caught or not. A handler can be placed before the code that fails, which makes a loop without any backward jump.
+- Instructions and intrinsics whose work depends on a size (`NewArray`, `string.concat`, `array.copy`…) subtract 1 per 16 bytes. Otherwise a short loop creating large arrays would run for minutes within its budget. `string.index_of` charges what it really compares, because with repetitive strings that is far more than the length of the text.
 - When the counter goes below zero, `BudgetExhausted`.
 
 The IL backend can charge exactly the same amounts, since they are constants of the bytecode, which keeps both backends equivalent on when they stop. The budget is not a precise instruction count, but it is deterministic and bounds the work.
@@ -455,31 +449,38 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 
 | Section | Contents |
 |---|---|
-| Header | Magic `THRD`, format version, flags, section offsets |
-| Types | Struct and class layouts: size, alignment, field offsets, which fields hold references |
-| Constants | 64-bit constants, struct constants, jump tables, string literals (UTF-8) |
-| Functions | Descriptors (above) |
+| Header | Magic `THRD`, format version, section offsets, module name, initializer |
+| Types | Struct and class layouts: size, alignment, fields with their offsets, virtual methods, interfaces |
+| Constants | Groups of 64-bit constants, jump tables, string literals (UTF-8) |
+| Functions | Descriptors (above), with their exception handlers: protected range, handler start, caught type, register for the exception |
 | Code | All instructions, 8-byte aligned |
 | Imports | Symbols from other modules and host functions: module, name, kind, signature or layout hash (see [modules.md](modules.md)) |
-| Exports | Every public symbol: functions, globals, constants, types, generic definitions |
-| Metadata | Attributes and reflection data (field names and types) for the editor and the serializer |
-| Globals | Size and initial values of the module's global area |
-| Handlers | Exception handler entries, per function: protected range, handler start, caught type, register for the exception |
-| Debug (optional) | Function names, line table (instruction offset → line), local names |
+| Globals | Name, type and offset of each global, and the initial contents of the global area |
+| Debug | Line table (instruction → line) and source file |
 
-Loading checks the header and sizes, resolves imports into the instance's table, allocates globals and, for bytecode not produced by our compiler on the same machine, runs the verifier.
+Exports are not a section: public types, functions and globals carry a flag. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
+
+`ThrudModule.Load` checks every size, offset and index, so a corrupt file gives `InvalidModuleException` and nothing else. Tests load all the truncated versions of a module and 40,000 corrupted ones. The format version stays at 0, with no compatibility between versions, until the language is usable.
 
 ## Verification
 
-Mods are distributed as source and compiled at load time (architecture.md), so the verifier is not on the normal path, but the format is designed so that one is possible and linear:
+Mods are distributed as source and compiled at load time (architecture.md), so the verifier is mainly a safety net against our own compiler's mistakes. It runs on every load unless `InstanceOptions.Verify` is false.
 
-- Every register operand is within the frame, and `MovN`-style ranges fit.
-- Every function declares the **kind of each register** (scalar, owned reference, borrowed reference, handle) in its descriptor's debug-independent part; each instruction's operands must match.
-- Jumps land on instruction starts within the same function, never on an extension word.
-- Calls and imports match their signatures; each call returning a reference is followed by `RefMove` or `RefRelease`.
-- Every path ends in `Ret`.
+**First pass, each instruction on its own:** the opcode exists; registers are inside the frame and not in the memory area; only reference instructions write owned registers; jumps and handlers land on the start of an instruction of the same function; the code cannot run past its end; `Switch` only jumps forward; indexes, constants, shifts and offsets are in range; types are of the right kind (`New` with a class that is not abstract…); globals are accessed with their type; `co fn` functions are only called from others.
 
-The verifier and the bytecode loader will be fuzzed.
+**Second pass, following the paths:** what each register holds (number, reference, pointer, function…) is inferred from the signatures, the owned areas and the instructions, so the module does not declare it. It checks that:
+
+- operands are what the instruction expects and are written before being read, on every path;
+- arguments and results match the signatures of direct, host and intrinsic calls;
+- a call overwrites its window and everything after it;
+- a counted reference outside the owned area is moved, released or returned exactly once, and before anything that can fail.
+
+**What it does not prove.** Bytecode from an untrusted source is **not safe** even if it passes, so a game must only load modules it compiled itself:
+
+- Field offsets, virtual slots and interface slots, because instructions do not say the class of the object.
+- Arguments and results of `CallVirt`, `CallIface`, `CallFunc`, `CoResume` and `Yield`.
+- Null references, and whether the owner of a borrowed reference or pointer is still alive.
+- That a 64-bit number read from memory is really a function, an itable or a type: those kinds share their load instructions with integers.
 
 ## Debugging
 
@@ -549,15 +550,52 @@ Roadmap step 2 implements this design with programs written directly in bytecode
 
 Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCLR and NativeAOT. GDScript and IL2CPP are measured in the engine prototype (roadmap step 4).
 
-## Implementation order (roadmap step 2)
+### Measured results
 
-1. `Instruction`, `OpCode`, module format, a builder API and a disassembler.
-2. A text assembler for tests and benchmarks.
-3. Interpreter: scalars, control flow, calls, budget, traps.
-4. Instance: stacks, limits, globals, host imports, `Invoke`.
-5. Benchmarks against C# and Lua; repeat the dispatch measurement with the full opcode count.
-6. Heap, objects, arrays, strings and reference counting (needed for the sieve, binary trees, strings and dictionaries). Given the target workload, this step must not slip.
-7. Verifier (can wait until external bytecode is needed).
+**Measured 16 December 2026** on a Ryzen 7 9800X3D, Windows 11, .NET 10.0.16, with BenchmarkDotNet (`benchmarks/Thrud.Benchmarks/Vm`). Mean time in µs; Lua is 5.4 through KeraLua, without JIT. The programs are written by hand in bytecode, so they show the VM, not the future compiler.
+
+| Program | C# | Lua | Thrud | Thrud ÷ C# | Lua ÷ Thrud |
+|---|---:|---:|---:|---:|---:|
+| Integer loop | 789 | 6732 | 5410 | 6.9 | 1.2 |
+| Fibonacci | 739 | 7349 | 3328 | 4.5 | 2.2 |
+| N-body | 40.7 | 1268 | 664 | 16 | 1.9 |
+| Event handlers | 30.7 | 800 | 244 | 7.9 | 3.3 |
+| Host call loop | 108 | 2399 | 603 | 5.6 | 4.0 |
+| Strings | 104 | 2104 | 867 | 8.4 | 2.4 |
+| Dictionary | 505 | 2047 | 4304 | 8.5 | **0.48** |
+| Sieve | 141 | 2829 | 1219 | 8.7 | 2.3 |
+| Binary trees | 125 | 4037 | 958 | 7.7 | 4.2 |
+
+With NativeAOT (one of three similar runs of `--quick`, medians in µs):
+
+| Program | C# | Lua | Thrud | Lua ÷ Thrud |
+|---|---:|---:|---:|---:|
+| Integer loop | 768 | 6744 | 5127 | 1.3 |
+| Fibonacci | 680 | 7140 | 4083 | 1.7 |
+| N-body | 37.0 | 1231 | 648 | 1.9 |
+| Event handlers | 28.7 | 1198 | 271 | 4.4 |
+| Host call loop | 76.4 | 3404 | 658 | 5.2 |
+| Strings | 195 | 2363 | 1124 | 2.1 |
+| Dictionary | 868 | 2022 | 4997 | **0.40** |
+| Sieve | 131 | 2789 | 1217 | 2.3 |
+| Binary trees | 166 | 5057 | 1204 | 4.2 |
+
+- Thrud is faster than Lua in eight of nine programs, and most where games spend their time: events, host calls and short-lived objects. It allocates no managed memory.
+- **The dictionary is about twice as slow as Lua.** The hash table itself is written in bytecode, while Lua's is C. The standard library's dictionary should therefore be native, through intrinsics.
+- **The integer loop is unstable between processes:** earlier runs with the same loop code gave 3.3 ms instead of 5.1–5.4. The cause is unknown. The shared indirect jump is the first suspect, and finding out is the most promising next optimization of dispatch.
+- The distance to C# is what the IL and C# backends are for.
+
+## What the implementation changed
+
+**Found 16 December 2026** while implementing and testing:
+
+- **Frame layout:** the memory area moved before the locals, so that calls do not overwrite it.
+- **Four new opcodes**, 282 in total: `RefTake` (take a reference out of the owned area to return or yield it), `WeakMove` (receive a weak reference from a call), `LdIndWeak` and `StIndWeak` (weak references in globals and arrays).
+- **Budget:** creating arrays, large frames, exceptions and the intrinsics that work on many bytes also charge it.
+- **Call records** take 32 bytes instead of 24, with pointers instead of indexes.
+- **Register kinds** are inferred by the verifier instead of stored in the module.
+- **ASCII strings** are marked by type instead of by a flag.
+- **Not implemented yet**, because they need the compiler or an engine: metadata and attributes, exported constants and generic definitions, serialization, and the string builder and collections of the standard library.
 
 ## Changes to architecture.md
 

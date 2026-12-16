@@ -6,10 +6,12 @@
 
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="KeraLua" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Thrud.Runtime\Thrud.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Thrud.Compiler\Thrud.Compiler.csproj" />
   </ItemGroup>
 
 </Project>

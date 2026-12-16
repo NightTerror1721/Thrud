@@ -1,0 +1,759 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace Thrud.Benchmarks.Vm;
+
+/// <summary>
+/// The programs planned in docs/vm.md. The bytecode is what a simple compiler would produce: no trick that
+/// needs knowledge of the whole program.
+/// </summary>
+internal static class Workloads
+{
+    private const double TimeStep = 0.01;
+
+    /// <summary>x, y, z, vx, vy, vz and mass.</summary>
+    private static readonly double[][] s_bodies =
+    [
+        [0, 0, 0, 0, 0, 0, 39.47841760435743],
+        [4.841431442464721, -1.1603200440274284, -0.10362204447112311, 0.606326392995832, 2.81198684491626, -0.02521836165988763, 0.03769367487038949],
+        [8.34336671824458, 4.124798564124305, -0.4035234171143214, -1.0107743461787924, 1.8256623712304119, 0.008415761376584154, 0.011286326131968767],
+        [12.894369562139131, -15.111151401698631, -0.22330757889265573, 1.0827910064415354, 0.8687130181696082, -0.010832637401363636, 0.0017237240570597112],
+        [15.379697114850917, -25.919314609987964, 0.17925877295037118, 0.979090732243898, 0.5946989986476762, -0.034755955504078104, 0.0020336868699246304],
+    ];
+
+    public static Workload[] All { get; } =
+    [
+        new("loop", Loop,
+            """
+            function run()
+              local sum = 1
+              for i = 0, 999999 do
+                sum = (sum * 31 + i) ~ (sum >> 7)
+              end
+              return sum
+            end
+            """,
+            """
+            public fn run() -> (i64) {
+              var sum, i, n, t
+              LoadK32 sum, 1
+              LoadK32 i, 0
+              LoadK64 n, 1000000
+            loop:
+              ShrUK64 t, sum, 7
+              MulK64 sum, sum, 31
+              Add64 sum, sum, i
+              Xor64 sum, sum, t
+              AddK64 i, i, 1
+              JmpLtS64 i, n, loop
+              Ret1 sum
+            }
+            """),
+
+        new("fib", () => Fib(27),
+            """
+            local function fib(n)
+              if n < 2 then return n end
+              return fib(n - 1) + fib(n - 2)
+            end
+            function run() return fib(27) end
+            """,
+            """
+            fn fib(n: i32) -> (i32) {
+              var a
+              JmpGeSK32 n, 2, more
+              Ret1 n
+            more:
+              AddK32 w0, n, -1
+              Call w0, fib
+              Mov a, w0
+              AddK32 w0, n, -2
+              Call w0, fib
+              Add32 w0, a, w0
+              Ret1 w0
+            }
+            public fn run() -> (i64) {
+              LoadK32 w0, 27
+              Call w0, fib
+              Ret1 w0
+            }
+            """),
+
+        new("nbody", NBody, NBodyInLua(), NBodyInThrud()) { IsFloat = true },
+
+        new("events", Events,
+            """
+            function run(creature, amount)
+              local hp = get_hp(creature) - amount
+              if hp <= 0 then
+                hp = 100
+              end
+              set_hp(creature, hp)
+              return hp
+            end
+            """,
+            """
+            import host game.get_hp(handle) -> (i32)
+            import host game.set_hp(handle, i32)
+            public fn run(creature: handle, amount: i32) -> (i32) {
+              var hp
+              Mov w0, creature
+              CallHost w0, get_hp
+              Sub32 hp, w0, amount
+              JmpGtSK32 hp, 0, alive
+              LoadK32 hp, 100
+            alive:
+              Mov w0, creature
+              Mov w1, hp
+              CallHost w0, set_hp
+              Ret1 hp
+            }
+            """) { EventCalls = 10_000 },
+
+        new("host", Host,
+            $$"""
+            function run()
+              local sum = 0
+              for i = 1, 100000 do
+                sum = sum + get_hp({{(long)Game.Handle}})
+              end
+              return sum
+            end
+            """,
+            $$"""
+            import host game.get_hp(handle) -> (i32)
+            public fn run() -> (i64) {
+              var sum, i, n, creature
+              LoadK64 creature, {{(long)Game.Handle}}
+              LoadK32 sum, 0
+              LoadK32 i, 0
+              LoadK32 n, 100000
+            loop:
+              Mov w0, creature
+              CallHost w0, get_hp
+              Add32 sum, sum, w0
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              Ret1 sum
+            }
+            """),
+
+        new("strings", StringBuilding,
+            """
+            function run()
+              local total = 0
+              for i = 0, 9999 do
+                local s = "item " .. i .. ":" .. i % 10
+                total = total + #s
+                if s == "item 500:0" then total = total + 1000000 end
+              end
+              return total
+            end
+            """,
+            """
+            public fn run() -> (i64) {
+              strong item, colon, target, s, t
+              var i, total, digit
+              LoadStr item, "item "
+              LoadStr colon, ":"
+              LoadStr target, "item 500:0"
+              LoadK32 i, 0
+              LoadK32 total, 0
+            loop:
+              Mov w0, i
+              CallIntrinsic w0, string.from_i32
+              RefMove t, w0
+              Mov w0, item
+              Mov w1, t
+              CallIntrinsic w0, string.concat
+              RefMove s, w0
+              Mov w0, s
+              Mov w1, colon
+              CallIntrinsic w0, string.concat
+              RefMove s, w0
+              LoadK32 digit, 10
+              RemS32 w0, i, digit
+              CallIntrinsic w0, string.from_i32
+              RefMove t, w0
+              Mov w0, s
+              Mov w1, t
+              CallIntrinsic w0, string.concat
+              RefMove s, w0
+              ArrayLen w0, s
+              Add32 total, total, w0
+              Mov w0, s
+              Mov w1, target
+              CallIntrinsic w0, string.equals
+              JmpIfNot w0, next
+              LoadK32 w0, 1000000
+              Add32 total, total, w0
+            next:
+              AddK32 i, i, 1
+              JmpLtSK32 i, 10000, loop
+              Ret1 total
+            }
+            """),
+
+        new("dictionary", Dictionary,
+            """
+            local keys, items = {}, {}
+            for i = 0, 99 do
+              keys[i] = "item " .. i
+              items[keys[i]] = { count = 0 }
+            end
+            function run()
+              local total = 0
+              for i = 0, 99999 do
+                local item = items[keys[i * 7 % 100]]
+                item.count = i
+                total = total + item.count
+              end
+              return total
+            end
+            """,
+            """
+            import type std.string
+            class Item {
+              count: i32
+            }
+            class Dictionary {
+              hashes: ref
+              keys: ref
+              values: ref
+              mask: i32
+            }
+            array Numbers = u32
+            array Strings = ref string
+            array Items = ref Item
+            global keys: ref
+            global items: ref
+            init setup
+            fn setup() {
+              strong d, a, s, item
+              var i, n
+              New d, Dictionary
+              LoadK32 n, 256
+              NewArray a, n, Numbers
+              StFldRef a, d, Dictionary.hashes
+              NewArray a, n, Strings
+              StFldRef a, d, Dictionary.keys
+              NewArray a, n, Items
+              StFldRef a, d, Dictionary.values
+              LoadK32 n, 255
+              StFld32 n, d, Dictionary.mask
+              StGlobRef d, items
+              LoadK32 n, 100
+              NewArray a, n, Strings
+              StGlobRef a, keys
+              LoadK32 i, 0
+            next:
+              Mov w0, i
+              CallIntrinsic w0, string.from_i32
+              RefMove s, w0
+              LoadStr item, "item "
+              Mov w0, item
+              Mov w1, s
+              CallIntrinsic w0, string.concat
+              RefMove s, w0
+              StElemRef s, a, i
+              New item, Item
+              Mov w0, d
+              Mov w1, s
+              Mov w2, item
+              Call w0, insert
+              AddK32 i, i, 1
+              JmpLtS32 i, n, next
+              Ret0
+            }
+            ; Returns the slot of a key, or where it would go.
+            fn find(d: ref, key: ref, hash: u32) -> (i32) {
+              strong hashes, keys
+              var i, h, mask, k
+              LdFldRef hashes, d, Dictionary.hashes
+              LdFldRef keys, d, Dictionary.keys
+              LdFld32 mask, d, Dictionary.mask
+              Mov i, hash
+            probe:
+              And32 i, i, mask
+              LdElemRefB k, keys, i
+              JmpIfNull k, found
+              LdElem32 h, hashes, i
+              JmpNe32 h, hash, other
+              RefEq h, k, key
+              JmpIf h, found
+              Mov w0, k
+              Mov w1, key
+              CallIntrinsic w0, string.equals
+              JmpIf w0, found
+            other:
+              AddK32 i, i, 1
+              Jmp probe
+            found:
+              Ret1 i
+            }
+            fn insert(d: ref, key: ref, item: ref) {
+              strong a
+              var i, hash
+              window 3
+              Mov w0, key
+              CallIntrinsic w0, string.hash
+              Mov hash, w0
+              Mov w0, d
+              Mov w1, key
+              Mov w2, hash
+              Call w0, find
+              Mov i, w0
+              LdFldRef a, d, Dictionary.hashes
+              StElem32 hash, a, i
+              LdFldRef a, d, Dictionary.keys
+              StElemRef key, a, i
+              LdFldRef a, d, Dictionary.values
+              StElemRef item, a, i
+              Ret0
+            }
+            fn get(d: ref, key: ref) -> (ref) {
+              strong a, item
+              window 3
+              Mov w0, key
+              CallIntrinsic w0, string.hash
+              Mov w2, w0
+              Mov w0, d
+              Mov w1, key
+              Call w0, find
+              LdFldRef a, d, Dictionary.values
+              LdElemRef item, a, w0
+              RefTake w0, item
+              Ret1 w0
+            }
+            public fn run() -> (i64) {
+              strong d, names, item
+              var i, n, k, total
+              LdGlobRef d, items
+              LdGlobRef names, keys
+              LoadK32 i, 0
+              LoadK32 n, 100000
+              LoadK64 total, 0
+            loop:
+              LoadK32 w0, 100
+              MulK32 k, i, 7
+              RemS32 k, k, w0
+              LdElemRefB w1, names, k
+              Mov w0, d
+              Call w0, get
+              RefMove item, w0
+              StFld32 i, item, Item.count
+              LdFld32 w0, item, Item.count
+              ExtS32To64 w0, w0
+              Add64 total, total, w0
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              Ret1 total
+            }
+            """),
+
+        new("sieve", Sieve,
+            """
+            function run()
+              local composite, count = {}, 0
+              for i = 0, 99999 do composite[i] = false end
+              for i = 2, 99999 do
+                if not composite[i] then
+                  count = count + 1
+                  for j = i + i, 99999, i do composite[j] = true end
+                end
+              end
+              return count
+            end
+            """,
+            """
+            array Flags = bool
+            public fn run() -> (i64) {
+              strong composite
+              var n, i, j, t, count, yes
+              LoadK32 n, 100000
+              NewArray composite, n, Flags
+              LoadK32 count, 0
+              LoadK32 yes, 1
+              LoadK32 i, 2
+            next:
+              LdElem8U t, composite, i
+              JmpIf t, skip
+              AddK32 count, count, 1
+              Add32 j, i, i
+              JmpLeS32 n, j, skip
+            mark:
+              StElem8 yes, composite, j
+              Add32 j, j, i
+              JmpLtS32 j, n, mark
+            skip:
+              AddK32 i, i, 1
+              JmpLtS32 i, n, next
+              Ret1 count
+            }
+            """),
+
+        new("trees", () => Count(Build(14)),
+            """
+            local function build(depth)
+              if depth == 0 then return {} end
+              return { left = build(depth - 1), right = build(depth - 1) }
+            end
+            local function count(node)
+              if node.left == nil then return 1 end
+              return count(node.left) + count(node.right) + 1
+            end
+            function run() return count(build(14)) end
+            """,
+            """
+            class Node {
+              left: ref
+              right: ref
+            }
+            fn build(depth: i32) -> (ref) {
+              strong node, child
+              New node, Node
+              JmpEqK32 depth, 0, done
+              AddK32 depth, depth, -1
+              Mov w0, depth
+              Call w0, build
+              RefMove child, w0
+              StFldRef child, node, Node.left
+              Mov w0, depth
+              Call w0, build
+              RefMove child, w0
+              StFldRef child, node, Node.right
+            done:
+              RefTake w0, node
+              Ret1 w0
+            }
+            fn count(node: ref) -> (i32) {
+              var sum
+              LdFldRefB w0, node, Node.left
+              JmpIfNotNull w0, inner
+              LoadK32 sum, 1
+              Ret1 sum
+            inner:
+              Call w0, count
+              AddK32 sum, w0, 1
+              LdFldRefB w0, node, Node.right
+              Call w0, count
+              Add32 sum, sum, w0
+              Ret1 sum
+            }
+            public fn run() -> (i64) {
+              strong tree
+              LoadK32 w0, 14
+              Call w0, build
+              RefMove tree, w0
+              Mov w0, tree
+              Call w0, count
+              Ret1 w0
+            }
+            """),
+    ];
+
+    private static readonly string[] s_keys = [.. Enumerable.Range(0, 100).Select(i => "item " + i)];
+    private static readonly Dictionary<string, Item> s_items = s_keys.ToDictionary(k => k, _ => new Item());
+
+    private static long Loop()
+    {
+        long sum = 1;
+        for (long i = 0; i < 1_000_000; i++)
+        {
+            sum = ((sum * 31) + i) ^ (sum >>> 7);
+        }
+
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Fib(int n) => n < 2 ? n : Fib(n - 1) + Fib(n - 2);
+
+    private static long Events()
+    {
+        long sum = 0;
+        for (int i = 0; i < 10_000; i++)
+        {
+            sum += OnDamage(Game.Target, i & 15);
+        }
+
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int OnDamage(Creature creature, int amount)
+    {
+        int hp = Game.GetHp(creature) - amount;
+        if (hp <= 0)
+        {
+            hp = 100;
+        }
+
+        Game.SetHp(creature, hp);
+        return hp;
+    }
+
+    private static long Host()
+    {
+        long sum = 0;
+        for (int i = 0; i < 100_000; i++)
+        {
+            sum += Game.GetHp(Game.Target);
+        }
+
+        return sum;
+    }
+
+    private static long StringBuilding()
+    {
+        long total = 0;
+        for (int i = 0; i < 10_000; i++)
+        {
+            string s = "item " + i + ":" + (i % 10);
+            total += s.Length;
+            if (s == "item 500:0")
+            {
+                total += 1_000_000;
+            }
+        }
+
+        return total;
+    }
+
+    private static long Dictionary()
+    {
+        long total = 0;
+        for (int i = 0; i < 100_000; i++)
+        {
+            Item item = s_items[s_keys[i * 7 % 100]];
+            item.Count = i;
+            total += item.Count;
+        }
+
+        return total;
+    }
+
+    private static long Sieve()
+    {
+        var composite = new bool[100_000];
+        int count = 0;
+        for (int i = 2; i < composite.Length; i++)
+        {
+            if (!composite[i])
+            {
+                count++;
+                for (int j = i + i; j < composite.Length; j += i)
+                {
+                    composite[j] = true;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private static Node Build(int depth) => depth == 0 ? new Node(null, null) : new Node(Build(depth - 1), Build(depth - 1));
+
+    private static int Count(Node node) => node.Left is null ? 1 : Count(node.Left) + Count(node.Right!) + 1;
+
+    private static long NBody()
+    {
+        Body[] bodies = [.. s_bodies.Select(b => new Body { X = b[0], Y = b[1], Z = b[2], Vx = b[3], Vy = b[4], Vz = b[5], Mass = b[6] })];
+        for (int step = 0; step < 1000; step++)
+        {
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                ref Body a = ref bodies[i];
+                for (int j = i + 1; j < bodies.Length; j++)
+                {
+                    ref Body b = ref bodies[j];
+                    double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+                    double square = (dx * dx) + (dy * dy) + (dz * dz);
+                    double force = TimeStep / (square * Math.Sqrt(square));
+                    double fa = b.Mass * force, fb = a.Mass * force;
+                    a.Vx -= dx * fa;
+                    a.Vy -= dy * fa;
+                    a.Vz -= dz * fa;
+                    b.Vx += dx * fb;
+                    b.Vy += dy * fb;
+                    b.Vz += dz * fb;
+                }
+            }
+
+            foreach (ref Body b in bodies.AsSpan())
+            {
+                b.X += TimeStep * b.Vx;
+                b.Y += TimeStep * b.Vy;
+                b.Z += TimeStep * b.Vz;
+            }
+        }
+
+        return BitConverter.DoubleToInt64Bits(bodies[0].X + bodies[1].Y);
+    }
+
+    private static string NBodyInLua()
+    {
+        string[] names = ["x", "y", "z", "vx", "vy", "vz", "mass"];
+        IEnumerable<string> bodies = s_bodies.Select(b => "{ " + string.Join(", ", names.Select((n, i) => n + " = " + Text(b[i]))) + " }");
+        return $$"""
+            local sqrt = math.sqrt
+            function run()
+              local bodies = { {{string.Join(", ", bodies)}} }
+              for step = 1, 1000 do
+                for i = 1, 5 do
+                  local a = bodies[i]
+                  for j = i + 1, 5 do
+                    local b = bodies[j]
+                    local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+                    local square = dx * dx + dy * dy + dz * dz
+                    local force = 0.01 / (square * sqrt(square))
+                    local fa, fb = b.mass * force, a.mass * force
+                    a.vx = a.vx - dx * fa
+                    a.vy = a.vy - dy * fa
+                    a.vz = a.vz - dz * fa
+                    b.vx = b.vx + dx * fb
+                    b.vy = b.vy + dy * fb
+                    b.vz = b.vz + dz * fb
+                  end
+                end
+                for i = 1, 5 do
+                  local b = bodies[i]
+                  b.x = b.x + 0.01 * b.vx
+                  b.y = b.y + 0.01 * b.vy
+                  b.z = b.z + 0.01 * b.vz
+                end
+              end
+              return bodies[1].x + bodies[2].y
+            end
+            """;
+    }
+
+    private static string NBodyInThrud()
+    {
+        var setup = new StringBuilder();
+        for (int i = 0; i < s_bodies.Length; i++)
+        {
+            setup.AppendLine(CultureInfo.InvariantCulture, $"  LoadK32 i, {i}\n  ElemPtr a, bodies, i, 56");
+            for (int field = 0; field < 7; field++)
+            {
+                setup.AppendLine(CultureInfo.InvariantCulture, $"  LoadK64 x, {Text(s_bodies[i][field])}\n  StInd64 x, a, {field * 8}");
+            }
+        }
+
+        var forces = new StringBuilder();
+        var moves = new StringBuilder();
+        foreach (string axis in (string[])["x", "y", "z"])
+        {
+            forces.AppendLine(CultureInfo.InvariantCulture, $"""
+                  LdInd64 x, a, Body.v{axis}
+                  MulF64 y, d{axis}, fa
+                  SubF64 x, x, y
+                  StInd64 x, a, Body.v{axis}
+                  LdInd64 x, b, Body.v{axis}
+                  MulF64 y, d{axis}, fb
+                  AddF64 x, x, y
+                  StInd64 x, b, Body.v{axis}
+                """);
+            moves.AppendLine(CultureInfo.InvariantCulture, $"""
+                  LdInd64 x, a, Body.{axis}
+                  LdInd64 y, a, Body.v{axis}
+                  MulF64 y, step, y
+                  AddF64 x, x, y
+                  StInd64 x, a, Body.{axis}
+                """);
+        }
+
+        return $$"""
+            struct Body {
+              x: f64
+              y: f64
+              z: f64
+              vx: f64
+              vy: f64
+              vz: f64
+              mass: f64
+            }
+            array Bodies = Body
+            public fn run() -> (f64) {
+              strong bodies
+              var a, b, i, j, n, steps, x, y, dx, dy, dz, square, fa, fb, step
+              LoadK32 n, 5
+              NewArray bodies, n, Bodies
+              LoadK64 step, 0.01
+            {{setup}}
+              LoadK32 steps, 0
+            again:
+              LoadK32 i, 0
+            outer:
+              ElemPtr a, bodies, i, 56
+              AddK32 j, i, 1
+              JmpLeS32 n, j, last
+            inner:
+              ElemPtr b, bodies, j, 56
+              LdInd64 x, a, Body.x
+              LdInd64 y, b, Body.x
+              SubF64 dx, x, y
+              LdInd64 x, a, Body.y
+              LdInd64 y, b, Body.y
+              SubF64 dy, x, y
+              LdInd64 x, a, Body.z
+              LdInd64 y, b, Body.z
+              SubF64 dz, x, y
+              MulF64 square, dx, dx
+              MulF64 x, dy, dy
+              AddF64 square, square, x
+              MulF64 x, dz, dz
+              AddF64 square, square, x
+              SqrtF64 x, square
+              MulF64 x, square, x
+              DivF64 x, step, x
+              LdInd64 y, b, Body.mass
+              MulF64 fa, y, x
+              LdInd64 y, a, Body.mass
+              MulF64 fb, y, x
+            {{forces}}
+              AddK32 j, j, 1
+              JmpLtS32 j, n, inner
+            last:
+              AddK32 i, i, 1
+              JmpLtS32 i, n, outer
+              LoadK32 i, 0
+            move:
+              ElemPtr a, bodies, i, 56
+            {{moves}}
+              AddK32 i, i, 1
+              JmpLtS32 i, n, move
+              AddK32 steps, steps, 1
+              JmpLtSK32 steps, 1000, again
+              LoadK32 i, 0
+              ElemPtr a, bodies, i, 56
+              LdInd64 x, a, Body.x
+              LoadK32 i, 1
+              ElemPtr a, bodies, i, 56
+              LdInd64 y, a, Body.y
+              AddF64 x, x, y
+              Ret1 x
+            }
+            """;
+    }
+
+    /// <summary>Always with a decimal point, because without one Lua and the assembler read an integer.</summary>
+    private static string Text(double value)
+    {
+        string text = value.ToString("R", CultureInfo.InvariantCulture);
+        return text.Contains('.', StringComparison.Ordinal) ? text : text + ".0";
+    }
+
+    private sealed class Item
+    {
+        public int Count { get; set; }
+    }
+
+    private sealed record Node(Node? Left, Node? Right);
+
+    private struct Body
+    {
+        public double X, Y, Z, Vx, Vy, Vz, Mass;
+    }
+}
