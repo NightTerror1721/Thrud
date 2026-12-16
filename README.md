@@ -1,12 +1,12 @@
 # Thrud
 
-Lenguaje de scripting para videojuegos con tipado estático fuerte, escrito en C# 14 y .NET 10.
+A statically and strongly typed scripting language for games, written in C# 14 and .NET 10.
 
-El diseño está en [docs/arquitectura.md](docs/arquitectura.md).
+The design is in [docs](docs/README.md).
 
-## Desarrollo
+## Development
 
-Abre `Thrud.slnx` en Visual Studio 2026. Hace falta el SDK de .NET 10, que `global.json` fija aunque haya otro más nuevo instalado.
+Open `Thrud.slnx` in Visual Studio 2026. You need the .NET 10 SDK, which `global.json` selects even if a newer one is installed.
 
 ```powershell
 dotnet build Thrud.slnx
@@ -14,7 +14,7 @@ dotnet test --solution Thrud.slnx
 dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter '*'
 ```
 
-Para comprobar el núcleo con NativeAOT, abre «Developer PowerShell for VS»; necesita las herramientas de C++:
+To check the core with NativeAOT, open "Developer PowerShell for VS"; it needs the C++ tools:
 
 ```powershell
 dotnet publish tests/Thrud.AotSmoke -c Release -r win-x64

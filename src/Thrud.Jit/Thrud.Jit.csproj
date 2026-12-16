@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Bytecode a IL. Necesita JIT: queda fuera de las builds NativeAOT e IL2CPP. -->
+  <!-- Bytecode to IL. Needs a JIT, so NativeAOT and IL2CPP builds leave it out. -->
   <ItemGroup>
     <ProjectReference Include="..\Thrud.Runtime\Thrud.Runtime.csproj" />
   </ItemGroup>

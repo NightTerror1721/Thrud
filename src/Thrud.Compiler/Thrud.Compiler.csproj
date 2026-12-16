@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Analisis, comprobacion de tipos, IR tipada y emisores de bytecode y C#. -->
+  <!-- Parsing, type checking, typed IR, and bytecode and C# emitters. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

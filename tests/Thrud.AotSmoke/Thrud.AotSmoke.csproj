@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Se publica con NativeAOT para comprobar que el nucleo no depende del JIT. -->
+  <!-- Published with NativeAOT to check that the core does not depend on the JIT. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <PublishAot>true</PublishAot>

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Thrud.Benchmarks.Dispatch;
 
-// Experimento desechable para elegir la técnica de despacho. No es el bytecode de Thrud.
+// Throwaway experiment to choose the dispatch technique. This is not the Thrud bytecode.
 //
 //   for (i = 0; i < n; i++) { acc += i * 3; acc ^= i; }
 
@@ -20,7 +20,7 @@ internal readonly struct Instr(Op op, short a, short b = 0, short c = 0)
 
 internal static unsafe class DispatchPrograms
 {
-    // Registros: 0 = n, 1 = acc, 2 = i, 3 = temporal, 4 = condición.
+    // Registers: 0 = n, 1 = acc, 2 = i, 3 = temporary, 4 = condition.
     public static readonly Instr[] Simple =
     [
         new(Op.MulImm, 3, 2, 3),
@@ -107,7 +107,7 @@ internal static unsafe class DispatchPrograms
         return r[ip->A];
     }
 
-    /// <summary>Traduce el programa fusionado a IL, con un local por registro.</summary>
+    /// <summary>Translates the fused program to IL, with one local per register.</summary>
     public static Func<long, long> CompileToIl()
     {
         var method = new DynamicMethod("thrud_dispatch", typeof(long), [typeof(long)], typeof(DispatchPrograms).Module);

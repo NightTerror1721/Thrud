@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Nucleo de ejecucion: memoria no administrada, formato de bytecode y VM. -->
+  <!-- Execution core: unmanaged memory, bytecode format and VM. -->
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>

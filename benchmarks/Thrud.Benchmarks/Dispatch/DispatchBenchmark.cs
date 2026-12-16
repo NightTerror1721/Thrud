@@ -16,7 +16,7 @@ public unsafe class DispatchBenchmark
         long[] results = [Il(), SwitchSimple(), SwitchFused(), PointersSimple(), PointersFused()];
         if (results.Any(r => r != expected))
         {
-            throw new InvalidOperationException("Las variantes no dan el mismo resultado.");
+            throw new InvalidOperationException("The variants do not give the same result.");
         }
     }
 

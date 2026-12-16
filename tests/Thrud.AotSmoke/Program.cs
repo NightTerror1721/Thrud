@@ -3,7 +3,7 @@ using Thrud.Runtime.Memory;
 
 if (RuntimeFeature.IsDynamicCodeSupported)
 {
-    Console.Error.WriteLine("Este programa debe publicarse con NativeAOT.");
+    Console.Error.WriteLine("This program must be published with NativeAOT.");
     return 2;
 }
 
