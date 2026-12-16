@@ -439,4 +439,4 @@ Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCL
 
 Also decided the same day: instructions are 8 bytes (see *Instruction encoding*).
 
-**Proposed 16 December 2026, pending Marc's choice:** the full integer range `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (Marc's request) and a 32-bit `char` holding any Unicode scalar value, like Rust and Swift, rather than a 16-bit UTF-16 unit as in C#. Small integers reuse the 32-bit opcodes; they add `DivS8`, `DivS16` (the `MIN / -1` check) and `Sat8S`, `Sat8U`, `Sat16S`, `Sat16U` (saturating float conversion). `char` adds only `CheckChar`.
+**Decided 16 December 2026:** the full integer range `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (Marc's request) and a 32-bit `char` holding any Unicode scalar value, like Rust and Swift, rather than a 16-bit UTF-16 unit as in C#. Small integers reuse the 32-bit opcodes; they add `DivS8`, `DivS16` (the `MIN / -1` check) and `Sat8S`, `Sat8U`, `Sat16S`, `Sat16U` (saturating float conversion). `char` adds only `CheckChar`.
