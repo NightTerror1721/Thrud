@@ -319,7 +319,11 @@ How these language features map to the VM (**decided 16 December 2026**, Marc):
 
 - **Properties** are methods: a getter function and a setter function, called with `Call`, `CallVirt` or `CallIface` like any method, so they can be virtual and part of interfaces. An auto-property has a hidden backing field. The compiler inlines trivial getters and setters of non-virtual properties, which leaves a single `LdFld`/`StFld`. No opcodes.
 - **Constructors** are functions. For a class: `New` (zeroed object) followed by `Call` to the constructor with the object as `self`; a constructor calls its parent's first. For a struct: a function that returns the flattened fields. Static constructors run once per instance, when the module is loaded. No opcodes.
-- **Enums.** Simple enums (named constants over an integer type, including flags) are that integer: they use the integer opcodes and `Switch`. Enums whose cases carry data are pending Marc's choice; as value types they would be a tag plus the cases' fields, tested with `Switch` on the tag, with no new opcodes either.
+- **Enums** (decided: cases can carry data, as in Swift and Rust). An enum is a value type.
+  - Without data, it is its integer tag: integer opcodes and `Switch`, flags included.
+  - With data, it is the tag plus the fields of its cases. In registers every case's fields are flattened one after another, with no overlap, so a reference field always has its own owned register (zero when its case is not active) and unwinding stays simple. In memory, scalar fields of different cases share the same bytes; reference fields never share bytes with anything else, for the same reason.
+  - `match` is `Switch` on the tag, then ordinary register or field access. No new opcodes.
+  - An enum whose cases refer to the enum itself (a tree, a list) needs a reference somewhere, as in Rust: the recursive case holds a class or an array.
 - **`ref`, `in` and `out`** are borrowed pointers, read and written with the `Ind` family. A pointer can point to a field (`FldPtr`), an element (`ElemPtr`), a global (`GlobPtr`) or a local (`FramePtr`). Locals whose address is taken live in the frame's **memory area**, packed like heap memory, so a pointer has the same layout whatever it points to. The compiler enforces C#'s safety rules: a reference never outlives what it points to, is never stored in the heap, and keeps the owner of a field or element alive while it exists. `in` is read-only and `out` must be assigned before returning, both checked by the compiler.
 
 ## Function values and closures
