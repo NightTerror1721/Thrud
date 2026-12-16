@@ -1,6 +1,6 @@
 # Thrud opcodes
 
-Draft, last updated 16 December 2026. Generated from one table; 262 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 16 December 2026. Generated from one table; 263 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 IDs are dense (0, 1, 2…) so that the interpreter's `switch` compiles to a single jump table. They are **not stable** until the module format is frozen at version 1: bytecode is always produced by the compiler of the same version.
 
@@ -56,12 +56,12 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Object fields](#object-fields) | 195–210 | 16 |
 | [Array elements](#array-elements) | 211–224 | 14 |
 | [Through a pointer](#through-a-pointer) | 225–238 | 14 |
-| [References and objects](#references-and-objects) | 239–251 | 13 |
-| [Inheritance and interfaces](#inheritance-and-interfaces) | 252–258 | 7 |
-| [Function values](#function-values) | 259–261 | 3 |
-| **Total** | 0–261 | **262** |
+| [References and objects](#references-and-objects) | 239–252 | 14 |
+| [Inheritance and interfaces](#inheritance-and-interfaces) | 253–259 | 7 |
+| [Function values](#function-values) | 260–262 | 3 |
+| **Total** | 0–262 | **263** |
 
-IDs 262–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 263–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -402,16 +402,17 @@ Reference counting and allocation. own(A, v) releases the previous value of owne
 | 239 `0x00EF` | `RefCopy` | ABC | A: owned · B: reference (owned or borrowed) | `v = r[B]; retain(v); own(A, v)` | — | Copies a reference and counts it. |
 | 240 `0x00F0` | `RefMove` | ABC | A: owned · B: owned or call result | `v = r[B]; r[B] = 0; own(A, v)` | — | Moves an owned reference without touching counts; B becomes null. Always follows a call that returns a reference. |
 | 241 `0x00F1` | `RefRelease` | ABC | A: owned | `release(r[A]); r[A] = 0` | — | Releases an owned reference and sets the register to null. Reaching zero queues the object on the pending list; freeing is iterative, never recursive. |
-| 242 `0x00F2` | `RefEq` | ABC | A: bool · B · C | `w32(A, r[B] == r[C] ? 1 : 0)` | — | Identity comparison of two references. |
-| 243 `0x00F3` | `IsNull` | ABC | A: bool · B: reference | `w32(A, r[B] == 0 ? 1 : 0)` | — | Tests a nullable or weak reference for null. |
-| 244 `0x00F4` | `WeakFromRef` | ABC | A: owned weak · B: reference | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Makes a weak reference from a strong one. |
-| 245 `0x00F5` | `WeakUpgrade` | ABC | A: owned · B: weak | `v = r[B]; if v != 0 && strong(v) > 0: retain(v) else v = 0; own(A, v)` | — | Gets a strong reference from a weak one, or null if the object was destroyed. |
-| 246 `0x00F6` | `WeakCopy` | ABC | A: owned weak · B: weak | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Copies a weak reference. |
-| 247 `0x00F7` | `WeakRelease` | ABC | A: owned weak | `weakRelease(r[A]); r[A] = 0` | — | Releases a weak reference. When the weak count also reaches zero after destruction, the memory is freed. |
-| 248 `0x00F8` | `New` | ABx | A: owned · Bx: class type index | `v = alloc(type Bx), zeroed, strong = 1; own(A, v)` | OutOfMemory | Creates a class instance with every field zero. |
-| 249 `0x00F9` | `NewArray` | ABC | A: owned · B: length (s32) · C: array type index | `n = s32(r[B]); if n < 0: trap(IndexOutOfRange); v = alloc(16 + n × elemSize), zeroed; own(A, v)` | IndexOutOfRange, OutOfMemory | Creates an array of n zeroed elements. |
-| 250 `0x00FA` | `ArrayLen` | ABC | A: i32 · B: array | `w32(A, len(r[B]))` | — | Length of an array or string. |
-| 251 `0x00FB` | `LoadStr` | ABx | A: owned · Bx: string constant index | `v = instance.strings[Bx]; retain(v); own(A, v)` | — | Loads a string literal (created once per instance at load time). |
+| 242 `0x00F2` | `CheckNotNull` | ABC | A: reference or presence flag | `if r[A] == 0: trap(NullReference)` | NullReference | Force-unwrap (x!): traps if the reference, or the presence flag of a nullable value, is null. Works on every nullable representation, because all of them use 0 for none: references, handles, function and interface values, and the bool flag of nullable value types. |
+| 243 `0x00F3` | `RefEq` | ABC | A: bool · B · C | `w32(A, r[B] == r[C] ? 1 : 0)` | — | Identity comparison of two references. |
+| 244 `0x00F4` | `IsNull` | ABC | A: bool · B: reference | `w32(A, r[B] == 0 ? 1 : 0)` | — | Tests a nullable or weak reference for null. |
+| 245 `0x00F5` | `WeakFromRef` | ABC | A: owned weak · B: reference | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Makes a weak reference from a strong one. |
+| 246 `0x00F6` | `WeakUpgrade` | ABC | A: owned · B: weak | `v = r[B]; if v != 0 && strong(v) > 0: retain(v) else v = 0; own(A, v)` | — | Gets a strong reference from a weak one, or null if the object was destroyed. |
+| 247 `0x00F7` | `WeakCopy` | ABC | A: owned weak · B: weak | `v = r[B]; weakRetain(v); ownWeak(A, v)` | — | Copies a weak reference. |
+| 248 `0x00F8` | `WeakRelease` | ABC | A: owned weak | `weakRelease(r[A]); r[A] = 0` | — | Releases a weak reference. When the weak count also reaches zero after destruction, the memory is freed. |
+| 249 `0x00F9` | `New` | ABx | A: owned · Bx: class type index | `v = alloc(type Bx), zeroed, strong = 1; own(A, v)` | OutOfMemory | Creates a class instance with every field zero. |
+| 250 `0x00FA` | `NewArray` | ABC | A: owned · B: length (s32) · C: array type index | `n = s32(r[B]); if n < 0: trap(IndexOutOfRange); v = alloc(16 + n × elemSize), zeroed; own(A, v)` | IndexOutOfRange, OutOfMemory | Creates an array of n zeroed elements. |
+| 251 `0x00FB` | `ArrayLen` | ABC | A: i32 · B: array | `w32(A, len(r[B]))` | — | Length of an array or string. |
+| 252 `0x00FC` | `LoadStr` | ABx | A: owned · Bx: string constant index | `v = instance.strings[Bx]; retain(v); own(A, v)` | — | Loads a string literal (created once per instance at load time). |
 
 ## Inheritance and interfaces
 
@@ -419,13 +420,13 @@ Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces).
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 252 `0x00FC` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. |
-| 253 `0x00FD` | `CallIface` | ABC | A: window start (r[A] = object) · B: itable register · C: method slot | `f = ((Function**)r[B])[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method through the itable carried by the interface value. No search at call time: same cost as CallVirt. |
-| 254 `0x00FE` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
-| 255 `0x00FF` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
-| 256 `0x0100` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
-| 257 `0x0101` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
-| 258 `0x0102` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
+| 253 `0x00FD` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. |
+| 254 `0x00FE` | `CallIface` | ABC | A: window start (r[A] = object) · B: itable register · C: method slot | `f = ((Function**)r[B])[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method through the itable carried by the interface value. No search at call time: same cost as CallVirt. |
+| 255 `0x00FF` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
+| 256 `0x0100` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
+| 257 `0x0101` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
+| 258 `0x0102` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
+| 259 `0x0103` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
 
 ## Function values
 
@@ -433,6 +434,6 @@ A function value is two registers: a pointer to the function's descriptor and it
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 259 `0x0103` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
-| 260 `0x0104` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted | Calls a function value, plain or closure. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
-| 261 `0x0105` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
+| 260 `0x0104` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
+| 261 `0x0105` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted | Calls a function value, plain or closure. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
+| 262 `0x0106` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |

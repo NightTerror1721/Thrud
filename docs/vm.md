@@ -73,6 +73,16 @@ How object-oriented features map to the VM for value types:
 - **Interfaces** are implemented by value types like by classes. Code that is generic over an interface (`fn f<T: Damageable>(x: T)`) is **monomorphized**: compiled once per concrete type, with static calls and no boxing. Only when a value type is stored as an interface value (`let d: Damageable = health`) is it boxed, which allocates. The compiler reports every boxing, so it never happens unnoticed in a frame.
 - A boxed value is an ordinary heap object of a compiler-generated reference type with the same fields and the itables of the value type's interfaces. Unboxing is `CheckType` followed by field loads, and produces a copy.
 
+### Nullable types
+
+**Decided 16 December 2026** (Marc): every type, value or reference, has a nullable version `T?` that is a different type from `T`.
+
+- **Nullable references** have the same representation as non-nullable ones: a pointer, with 0 for null. `T` to `T?` costs nothing; the difference is enforced by the compiler. Field and element instructions only ever receive non-nullable references, which is why they need no null check.
+- **Nullable value types** are a presence flag plus the value, like C#'s `Nullable<T>`. In registers the flag is one extra `bool` register before the flattened fields; in memory it is one byte before the packed value, with the value's alignment.
+- **No flag where 0 already means none:** engine handles, function values (function pointer 0) and interface values (object 0) use the same space when nullable.
+- **Opcodes:** tests and `if let`/`?.`/`??` use `JmpIfNull`, `JmpIfNotNull`, `IsNull`, `JmpIf` and `JmpIfNot` on the pointer or the flag. Force-unwrap `x!` is `CheckNotNull`, which traps with `NullReference` when the register is 0; it works on every representation because all of them use 0 for none. That is the only opcode specific to nullability.
+- Boxing a `T?` gives null when it has no value, as in C#.
+
 ## Values and registers
 
 A frame is an array of **8-byte registers** (architecture.md). Every scalar value takes exactly one register, whatever its size:
@@ -138,7 +148,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 262 opcodes in 16 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 263 opcodes in 16 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -150,7 +160,7 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Compare and jump | 30 | Fused, 16-bit offset; `K` forms against a constant; float `NotLt`/`NotLe` because of NaN |
 | Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
-| References and objects | 13 | `RefCopy`, `RefMove`, `RefRelease`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
+| References and objects | 14 | `RefCopy`, `RefMove`, `RefRelease`, `CheckNotNull`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
 | Inheritance and interfaces | 7 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
 | Function values | 3 | `LoadFunc`, `CallFunc`, `LdEnv` |
 
@@ -327,7 +337,7 @@ The interpreter never throws. Every failing path sets a **trap** and leaves the 
 |---|---|
 | `DivideByZero`, `Overflow` | Integer division |
 | `IndexOutOfRange` | Element instructions |
-| `NullReference` | Explicit null checks only |
+| `NullReference` | `CheckNotNull` (force-unwrap `x!`) only |
 | `BudgetExhausted` | Backward jumps and calls |
 | `StackOverflow` | Calls (stack size or depth) |
 | `OutOfMemory` | `New`, `NewArray`, intrinsics |
