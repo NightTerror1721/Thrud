@@ -1,0 +1,471 @@
+# Thrud language reference
+
+Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L25` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
+
+A version in Spanish, with examples for every entry, is in the interactive artifact. If they disagree, this document wins.
+
+## Contents
+
+1. [Files and program](#files-and-program)
+2. [Lexical details](#lexical-details)
+3. [Keywords](#keywords)
+4. [Types](#types)
+5. [Conversions](#conversions)
+6. [Variables and scope](#variables-and-scope)
+7. [Operators](#operators)
+8. [Null](#null)
+9. [Control flow](#control-flow)
+10. [Patterns](#patterns)
+11. [Functions](#functions)
+12. [Function values](#function-values)
+13. [Structs](#structs)
+14. [Classes](#classes)
+15. [Properties and indexers](#properties-and-indexers)
+16. [Interfaces](#interfaces)
+17. [Enums](#enums)
+18. [Operators of a type and extensions](#operators-of-a-type-and-extensions)
+19. [Generics](#generics)
+20. [Collections](#collections)
+21. [Strings](#strings)
+22. [Errors](#errors)
+23. [Events](#events)
+24. [Coroutines](#coroutines)
+25. [Memory](#memory)
+26. [Modules](#modules)
+27. [Attributes, reflection and saving](#attributes-reflection-and-saving)
+28. [The game's side](#the-games-side)
+29. [Basic library](#basic-library)
+30. [Warnings](#warnings)
+
+## Files and program
+
+A file has, in this order: module attributes, an optional `module` line, the imports and the declarations. Declarations can use others written below. Statements outside a function are an error.
+
+When things run:
+
+1. Compiling: constants are computed and types checked.
+2. Loading: globals and `static` members are initialized in order of dependency, then static constructors run. Imported modules go first.
+3. Playing: the game calls handlers, events are raised, coroutines continue.
+4. Closing: all memory is freed at once, without running script code.
+
+## Lexical details
+
+- UTF-8, with or without BOM; line ends LF or CRLF. Indentation has no meaning. Names are case-sensitive.
+- An unclosed `/* */` is an error reported where it opens. `///` not followed by a declaration is a warning.
+- `_` alone is not a name. `_` inside a number separates digits, but not at its start or end. There is no octal.
+- An integer literal without suffix or context is `i32`; if it does not fit it is an error, never an `i64`. In a floating-point context, it takes that type. `-2147483648` and `-128i8` are accepted.
+- Floating-point literals need digits on both sides of the point and are rounded to the nearest value. Infinity and NaN are `f32.Infinity` and `f32.NaN`.
+- A `char` literal has exactly one Unicode scalar value.
+- Escapes other than `\n \r \t \0 \\ \" \' \u{…}` (1 to 6 hexadecimal digits) are errors. Equal literals are stored once.
+- In an interpolation, an expression with a `:` outside parentheses must be parenthesized, because `:` starts the format. `$"""` interpolates over several lines.
+- In `"""`, the first and last line breaks do not count; a line with less indentation than the closing quotes is an error.
+- `null` does not determine a type: `let x = null` is an error.
+- Lists and maps accept a trailing comma. Empty ones are `[]` and `[:]` and need a known type.
+- A block `{ … }` on its own is a statement and creates a scope.
+
+## Keywords
+
+The lists are in [language.md](language.md#keywords). Words with more than one use:
+
+| Word | Uses |
+|---|---|
+| `in` | Read-only parameter; separator of `for` |
+| `ref` | Parameter by reference; `for ref` |
+| `if` | Statement, expression, and extra condition of `case` and `catch` |
+| `else` | `if`, and `let … else` |
+| `as` | Conversion to a subclass; new name in an `import` |
+| `class`, `struct`, `enum` | Declaration; generic constraint |
+| `constructor` | Declaration; `static constructor`; generic constraint |
+| `this` | Current object; call to another constructor; name of an indexer |
+| `super` | Call to the parent's constructor; the parent's version of a member |
+| `try` | Statement; `try?` expression |
+| `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
+| `checked` | Expression `checked(…)`; block `checked { … }` |
+
+Names of types such as `i32`, `string` or `List` are predefined names, not keywords.
+
+## Types
+
+### Value and reference types
+
+| | Value | Reference |
+|---|---|---|
+| Which | Numbers, `bool`, `char`, structs, enums, tuples, `T[N]`, `Span`, game objects, function values | Classes, `T[]`, `List`, `Map`, `Set`, `string`, interfaces, `any` |
+| Assigning | Copies the value | Copies the reference |
+| `==` | Contents | Identity, unless the type defines it (as `string` does) |
+
+### Members of numbers
+
+- **Integers:** `Min`, `Max`, `abs()`, `sign()`, `min`, `max`, `clamp(a, b)`, `pow(n)`, `mod(n)` (never negative for a positive `n`), `countOnes()`, `leadingZeros()`, `trailingZeros()`, `toString()`, `parse`, `tryParse`. `abs()` of the minimum throws `OverflowException`; `clamp` with `a > b` throws `ArgumentException`.
+- **Floating point:** `Min`, `Max`, `Epsilon`, `Infinity`, `NaN`, `isNaN`, `isFinite`, `isNear(y, tolerance)`, `abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round` (halves to even), `truncate`, `sqrt`, `pow`, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `lerp`, `toRadians`, `toDegrees`. IEEE 754: division by zero gives an infinity or NaN.
+- **`char`:** `isLetter`, `isDigit`, `isWhitespace`, `isUpper`, `isLower`, `toUpper()`, `toLower()`, `digitValue` (`i32?`). It is compared by code and has no arithmetic.
+- Arithmetic between two `i8`, `i16`, `u8` or `u16` gives that same type, not `i32` as in C#.
+- `bool` does not convert to or from numbers.
+
+### Other types
+
+- `void` cannot be the type of a variable; it appears in `Event<void>` and `Coroutine<void>`. `never` is the type of `throw`, `return` inside an expression, `panic()` and `unreachable()`; a function `-> never` that can end normally is an error.
+- `any` has `toString()`, `hash()` and `==`. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
+- **Tuples** have two or more elements, reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
+- **`T[N]`:** `N` is a positive constant. A constant index out of range is a compile error. Copying it copies all the elements. It converts to `Span<T>`.
+- **Function types:** `ref`, `in` and `out` belong to the type; names and default values do not. Two function types fit only if they are identical. `co fn(A)` is the type of a coroutine function.
+- **Game objects** are 8-byte handles with `isValid`. `==` compares whether they are the same game object. Scripts cannot create them with a constructor or inherit from them, but can extend them.
+- An alias creates no new type and can be generic: `type Filter<T> = fn(T) -> bool`.
+
+### Zero value
+
+Only types for which all zeros is valid have one: numbers, `bool`, `char`, any `T?`, enums with a case 0 without data, and structs, tuples and `T[N]` made of those and without private fields. It is used by `Array<T>(n)` and by a `T[N]` without initial value. Ordinary variables never take it on their own.
+
+## Conversions
+
+Implicit ones, besides numbers (L5): `T` to `T?`; subclass to parent; type to an interface it implements and to `any` (boxing value types); `T[]`, `List<T>` and `T[N]` to `Span<T>`; a literal to the type of its context if it fits.
+
+| Form | Behavior |
+|---|---|
+| `i32(3.99)`, `i32(-3.99)` | 3, -3: truncates |
+| `u8(300)`, `u32(-1)` | Wraps |
+| `i32(1.0e20)`, `i32(f32.NaN)` | Saturates; NaN gives 0 |
+| `checked(u8(x))` | `OverflowException` if out of range or NaN. Losing decimals is not a failure |
+| `i32.parse(s)`, `i32.tryParse(s)` | `FormatException`, or null. Accepts spaces around and a sign; the decimal point is always `.` |
+| `char(n)` | `InvalidCharException` if it is not a scalar value |
+| `x as T`, `x as! T` | Null, or `InvalidCastException`. An impossible conversion is a compile error; one to a parent, a warning. They also unbox from `any` and interfaces |
+
+There are no implicit conversions defined by users.
+
+## Variables and scope
+
+- A `let` local without initial value needs a type, and is assigned exactly once on each path, never inside a loop that started after its declaration.
+- `let` with a struct forbids changing its fields and calling its `mut` methods; with an object, the object can change.
+- `const`: numbers, `bool`, `char`, `string`, and enums without data. Its value uses only literals, other constants and operators. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
+- Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
+- A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
+- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing from other modules: `public var score: i32 { get; private set } = 0`, where `private` means this module.
+- `_ = f()` discards a result on purpose. Ignoring one without it is allowed, except for functions with `[MustUse]`.
+
+## Operators
+
+Precedence is in [language.md](language.md#expressions-and-operators). Operands, arguments (also named ones), and the parts of `a[i()] = f()` are evaluated left to right; the assignment is last.
+
+| Operator | Rules |
+|---|---|
+| `a + b` | Numbers, `string + string`, user types. Integers wrap |
+| `a - b`, `a * b` | Numbers and user types |
+| `a / b` | Integers truncate toward zero; by zero `DivideByZeroException`; minimum by -1 `OverflowException`. A constant zero divisor is a compile error |
+| `a % b` | Sign of the first operand. Integers: by zero, `DivideByZeroException` |
+| `-a` | Not on unsigned types. There is no unary `+` |
+| `a++`, `a--` | Statements only; no prefix form |
+| `a == b` | Operands of comparable types. `NaN` equals nothing. Arrays, lists and maps compare identity; `equals` compares contents. Function values: same function and environment. `T?`: null equals only null |
+| `a === b` | Identity; references only |
+| `< <= > >=` | Numbers, `char`, `string` (by code), `Comparable<T>`. False with NaN. Not on nullable values |
+| `&&`, `\|\|`, `!` | `bool` only; the second operand only if needed |
+| `& \| ^ ~` | Integers, `[Flags]` enums, and `bool` except `~`, always evaluating both |
+| `<<`, `>>` | Only the low bits of the count are used, as in C#. Never fail |
+| `a = b` | Target: `var`, field, element, property with `set`, tuple of those, `_` |
+| `a += b`, etc. | `a` is evaluated once |
+| `a ??= b` | `b` is evaluated only if `a` is null |
+| `.Name` | Looks the name up in the expected type: enum cases and static members of that same type |
+| `a?.b` | If `a` is null, the whole rest of the chain is skipped, arguments included. Also as a target: `a?.b = x` |
+| `a[i]` | `IndexOutOfRangeException`. No negative indexes. With a range gives a `Span`; either end can be omitted |
+| `a!` | `NullReferenceException` if null; a warning on a non-nullable value |
+| `a ?? b` | `b` only if `a` is null; `b` can be `throw` |
+| `a..b`, `a..=b` | `Range<T>` of integers or `char`, with `contains`, `step(n)` and `reversed()`. Floating-point ranges only for `contains` and patterns. Start after end means empty. A `step` below 1 throws `ArgumentException` |
+| `a is …` | Type or pattern. Its variables exist only where the pattern surely matched. False for null. No `is not` |
+| `a with { f: x }` | Struct, or tuple with names |
+| `checked(…)` | Affects `+ - * /`, negation, `++`, `--`, compound assignments and conversions between integers or to them, written inside |
+
+## Null
+
+- `void?` and `T??` do not exist. With `T = i32?`, `T?` is `i32?`, so `map.get(k)` cannot tell "missing" from "null": use `containsKey`.
+- `if let`, `while let` and `let … else` can be combined with `&&`, not with `||`. `if var x = y` gives a copy that can change.
+- **Narrowing** (L7) covers `!= null`, `== null` followed by leaving, and `&&`. Only locals and parameters; it ends when the variable is assigned, and does not apply to a `var` that a closure can change.
+- Interpolating a null writes `null`.
+
+## Control flow
+
+- Conditions are `bool`. Braces are mandatory.
+- `if` as an expression needs `else`, and both sides a common type. `null` on one side makes it nullable; a side that never ends does not count. Only in `if` and `match` is the last expression of a block its value.
+- `while true` without `break` is known not to end. The condition of `do … while` can use variables of the block.
+- `for` over a range: the ends are computed once; the variable is new on each iteration and cannot be assigned; `1..=i32.Max` ends correctly.
+- `for` over a collection gives copies of values. Adding or removing elements throws `InvalidOperationException` on the next iteration; replacing one is allowed.
+- `for ref`: arrays, lists, `T[N]`, `Span`. Not maps, sets or ranges. The variable cannot be stored, captured or alive across a wait.
+- `iterator()` can return a concrete type that implements `Iterator<T>`, and `for` uses it without boxing.
+- `break` and `continue` accept a label. `match` is not a loop, so `break` inside it leaves the surrounding loop. An unused label is a warning.
+- A function with a result must end every path with `return`, `throw` or something that does not end. Unreachable code is a warning, unless it depends on a constant.
+
+## Patterns
+
+Besides the table in [language.md](language.md#pattern-matching):
+
+- The ends of a range pattern are literals or constants.
+- `.Damage` without parentheses ignores the data. Inside there can be any pattern: `.Damage(> 50, _)`.
+- `is Boss { phase: 2 }` combines type and fields.
+- Both sides of `|` must give the same names with the same types.
+- A case with `if` does not count as covering its values. `[Flags]` enums always need `case _`.
+- Outside `match`, patterns work in `is`. `let`, `var` and `for` accept tuples only.
+
+## Functions
+
+- Order: attributes, modifiers, `fn`, name, type parameters, parameters, `yields`, result, `where`, body.
+- Parameters behave as `let`.
+- Default values: constants, `null`, enum cases without data, or structs made of them. They go last, before `params`. An `override` cannot change them. The name of a parameter of a public function is part of its interface.
+- `params`: one, the last, of type `Span<T>`.
+- `ref` accepts `var` variables and fields, elements of arrays and lists, and other `ref`s; not properties, map elements, `let` or results. Two `ref` can point to the same place.
+- `in` does not allow calling `mut` methods. Worth it from about 8 fields.
+- `out` accepts `out let x`, an existing variable or `out _`.
+- **Overload resolution:** discard those that do not accept the arguments; prefer no conversion, then the closest ones; then non-generic, and those that use neither default values nor `params`; otherwise, an error. Functions cannot differ only in the result, in parameter names, or in `ref` against `out`.
+- A nested function can be called before its declaration if the variables it uses already have a value.
+- Tail calls are not guaranteed to reuse the frame.
+
+| Modifier | Global | Struct | Class | Interface | Extension |
+|---|---|---|---|---|---|
+| `public` | Yes | Yes | Yes | Implicit | Yes |
+| `private` | No | Yes | Yes | No | Yes |
+| `protected` | No | No | Yes | No | No |
+| `static` | No | Yes | Yes | No | Yes |
+| `mut` | No | Yes, and enums | No | Yes | On structs |
+| `virtual` `abstract` `override` `sealed` | No | No | Yes | No | No |
+| `co` | Yes | Yes, without `mut` | Yes | Yes | Yes |
+
+## Function values
+
+- A function name is a value. With overloads, the expected type chooses; without one, it is an error.
+- `enemy.attack` keeps `enemy` alive; on a struct it keeps a copy. A `mut` method cannot be taken as a value.
+- Lambda parameter types come from the context or are written; the result type is always deduced. `return` leaves the lambda only.
+- A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a `mut fn`.
+- A name captured with `[weak x]` is nullable inside.
+- `co () => { … }` is a coroutine lambda, launched with `start`.
+- Allocates: a lambda that captures, and a method with its object, each time it is evaluated. Does not: plain functions, and lambdas that capture nothing.
+
+## Structs
+
+- Can contain: fields, constants, static members (also static events), constructors, properties, indexers, methods, operators and aliases. Types cannot be declared inside other types. The order of the fields is their order in memory.
+- Fields can be of any type but `Span` and the struct itself.
+- **Automatic constructor:** usable from another module if all the fields that appear in it are `public`. A private field without an initial value forces writing one.
+- **Written constructors** replace it. All fields must have a value at the end. `this` as a whole, and its methods, cannot be used before that. `this(…)`, if used, is the first statement.
+- Copying is shallow: a list inside is shared by both copies.
+- Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
+- `mut fn` can replace the whole value: `this = …`.
+- **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
+- `==`, `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. `==` and `hash()` are replaced together. If a field cannot be compared, using `==` is an error where it is used.
+
+## Classes
+
+- Can contain the same as a struct, plus events, virtual members, and `protected` ones.
+- Initial values of fields are computed for each object and cannot use `this` or other fields.
+- A constructor can be `public`, `protected` or `private`; not `co`, `virtual` or generic. `return` without a value is allowed once every field has one. If it throws, the object is discarded.
+- **Default constructor:** without parameters, if every field has an initial value and the parent has one without parameters. As visible as the class; `protected` if it is abstract. A class never gets an automatic one with its fields.
+- `this(…)` goes first. Constructors that call each other in a circle are an error.
+- `super(…)` is called exactly once on every path, outside loops, `try` and closures. If omitted, it is called as soon as all own fields have a value. Constructors are not inherited.
+- **Static** members have one value per instance of the script, and one per combination of type arguments in a generic class. They are reached through the type, not through an object. `static constructor { }` is single, without parameters, and runs after the initial values of the static fields.
+- **Inheritance:** the parent goes first after `:`. Public classes of other modules can be inherited; `extern` types cannot.
+- `override` needs the same parameters, result and visibility. Redeclaring a visible member of the parent without `override` is an error. `private` and `static` members cannot be `virtual`.
+- `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
+- `private` is per type, not per object.
+- `this` cannot be assigned in a class. `super` is not a value.
+- By default `==` is identity, `hash()` agrees with it and `toString()` gives the class name; the last two are `virtual`. `operator ==` never receives null: the compiler handles it before.
+
+## Properties and indexers
+
+- Always declared with `var` and a written type. Computed ones (`=>`) run on every read.
+- `{ get }` is assigned only while constructing. One accessor can be less visible than the property, never more. There are no write-only properties.
+- `value` is read-only. `x.hp -= 5` calls `get` and then `set`. If no accessor mentions `field`, there is no hidden storage.
+- The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed after `super(…)`.
+- An overridden property keeps the same accessors.
+- Indexers take one or more parameters of any type, can be overloaded, and cannot be `static` or automatic.
+
+## Interfaces
+
+- No fields, constructors, operators, constants or static members. Everything is public.
+- Implementing members must be as visible as the interface. A field can implement a property; `{ get set }` needs a `var`. The result can be more specific than the interface asks.
+- Default implementations only use the interface itself. A type replaces them by declaring the member, without `override`.
+- A struct can implement a `mut fn` with a `fn`, not the opposite. A struct cannot implement an interface with events.
+- One member can serve two interfaces. If both bring a default implementation, the type must write its own. If they differ only in the result, a type cannot implement both.
+
+| Interface of the language | Members |
+|---|---|
+| `Comparable<T>` | `compareTo(other: T) -> i32`: negative, 0 or positive |
+| `Equatable` | Every type with `==` and `hash()` has it automatically |
+| `Iterable<T>` | `iterator()` |
+| `Iterator<T>` | `moveNext()`, `current` |
+
+## Enums
+
+- Numbered from 0; a case without a number is the previous one plus 1. Repeated numbers and numbers that do not fit the base type are errors.
+- Without data: `name`, `toString()`, `i32(r)`, `Rarity.from(n)`, `Rarity.parse(s)`, `Rarity.tryParse(s)`, `Rarity.all`.
+- With data: by position or name, with default values allowed. Data cannot be changed in place. They have `name`, but no numbers or conversion to an integer.
+- After the cases: methods (also `mut`, which replace `this`), computed properties, operators, static members and constants. They can implement interfaces, named after the base type. No fields or constructors.
+- `[Flags]`: without numbers, cases are 1, 2, 4… `|`, `&`, `~` and `has` work; `.None` (0) always exists; `toString()` gives `"Up | Jump"`. Without `[Flags]`, `|` does not compile.
+- They can be generic. A case cannot contain the enum directly.
+
+## Operators of a type and extensions
+
+- Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators.
+- Extensions can have methods, `co fn`, computed properties, and static members without storage. They see only what is public, plus the module's own if it is the same.
+- They can extend structs (with `mut fn`) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<i32>`).
+- They exist where their module is imported. A member of the type wins over an extension, with a warning. If two imported extensions offer the same, using it is an error.
+
+## Generics
+
+- Type arguments are all deduced or all written.
+- A generic method cannot be `virtual` or belong to an interface: it would need versions that no one has compiled.
+- `T` without constraints: store, pass, return, `is`, `toString()`. `==` needs `T: Equatable`.
+- `T: class` allows `===` and `weak`. `T: struct` means a non-nullable value type. `T: enum` means one without data.
+- `T()` takes no arguments. For others, receive a function that creates it.
+- A type that expands without end through recursion is an error.
+
+## Collections
+
+`T[]`, `List`, `Map` and `Set` are references. The element type of a literal is the closest common type; if there is none, it must be written. A repeated constant key in a map literal is an error; among computed ones, the last wins.
+
+| Type | Members |
+|---|---|
+| `T[]` | `length`, `[i]`, `[a..b]`, `fill`, `copyTo(b, at:)`, `toList`, `clone` |
+| `List<T>` | `length`, `isEmpty`, `add`, `addAll`, `insert`, `pop` (`T?`), `removeAt`, `remove` (`bool`), `removeSwap`, `removeWhere` (count), `clear` (keeps the capacity), `reserve`, `toArray` |
+| `Map<K, V>` | `[k]` (throws `KeyNotFoundException`, L11), `[k] = v`, `get` (`V?`), `getOrAdd(k, fn)`, `add` (`false` if present), `containsKey`, `remove` (`V?`), `length`, `clear`, `keys`, `values` |
+| `Set<T>` | `add` (`false` if present), `contains`, `remove`, `length`, `clear`, `union`, `intersect`, `except`, `isSubsetOf` |
+| `Span<T>` | `length`, `[i]`, `[a..b]`, `toArray`, `toList` |
+| All but `Map` | `first`, `last`, `contains`, `indexOf`, `find`, `findIndex`, `filter`, `map`, `any`, `all`, `count`, `sum`, `min`, `max`, `minBy`, `maxBy`, `reduce`, `sort`, `sortBy`, `sorted`, `reversed`, `distinct`, `indexed`, `join`, `equals` |
+
+- What may not exist gives null: `first`, `find`, `indexOf`, `min` of an empty collection.
+- `sort` is stable. `filter` and `map` create a list at once.
+- Replacing a value in a map keeps its position.
+- `Array(n, fill: x)` shares the same object in every position; `Array(n, i => …)` creates one for each. A negative length throws `ArgumentException`.
+- The literal of a `T[N]` must have exactly `N` elements.
+- A slice outside the limits throws `IndexOutOfRangeException`.
+- There are no multidimensional arrays: `i32[][]`, or one array with an indexer.
+
+## Strings
+
+- No Unicode normalization. `<` compares code by code.
+- **Formats**, after `:` or in `x.format("…")`: `.2` decimals; `,` thousands; `04` leading zeros; `x`, `X`, `b` bases; `%`, `.1%` percentage; `>8`, `<8`, `^8` alignment, which can be followed by another (`>8.2`). They never depend on the system's language. A format that does not fit the type is a compile error.
+- `byteLength` is immediate; `charCount()` walks the text. There is no `length`.
+- Positions are in bytes. `slice` throws `IndexOutOfRangeException` outside the text and `ArgumentException` in the middle of a character.
+- Members: `contains`, `startsWith`, `endsWith`, `indexOf(s, from:)`, `lastIndexOf`, `slice`, `take`, `drop`, `split(s, limit:)`, `replace`, `trim`, `trimStart`, `trimEnd`, `toUpper`, `toLower`, `padStart`, `padEnd`, `repeat`, `equalsIgnoreCase`, `compareTo`, `hash`, `chars`, `bytes`, `lines`, `isEmpty`, `string.fromChars`, `string.fromBytes`.
+
+## Errors
+
+### Standard exceptions
+
+Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepared when asked for.
+
+| Class | Thrown by |
+|---|---|
+| `Exception` | Base of all |
+| `ArithmeticException` | Base of the next two |
+| `DivideByZeroException` | Integer `/` and `%` by zero |
+| `OverflowException` | `checked`, minimum by -1 |
+| `IndexOutOfRangeException` | Indexes and slices |
+| `NullReferenceException` | `x!` |
+| `InvalidCastException` | `as!` |
+| `InvalidCharException` | `char(n)` |
+| `InvalidHandleException` | A destroyed game object |
+| `InvalidCoroutineException` | Resuming a coroutine that cannot continue |
+| `HostException` | The game's code failed; `hostType` is the name of its error |
+| `ArgumentException` | Invalid argument |
+| `KeyNotFoundException` | `map[k]` |
+| `FormatException` | `parse`, `deserialize`, `string.fromBytes` |
+| `InvalidOperationException` | Something that cannot be done now |
+| `CancelledException` | Waiting for a coroutine that was cancelled |
+
+### Rules
+
+- Only `Exception` and its subclasses can be thrown.
+- `try` needs a `catch` or a `finally`. Variables of the `try` do not exist in the `catch`; one from outside assigned in the `try` counts as possibly unassigned in the `catch`.
+- Only one `catch` runs. An exception thrown in a `catch` is not caught by the others of the same `try`. If an `if` condition throws, the new exception replaces the original.
+- `throw` alone keeps the original trace; `throw e` starts a new one.
+- The value of `return` is computed before `finally`, which cannot change it. An exception thrown in `finally` replaces the one in progress.
+- `defer` belongs to the **block**: inside a loop, it runs at the end of each iteration. If execution does not reach it, it does not run. It sees the values that variables have when leaving. If one throws, the rest still run and the last exception goes on.
+- Neither `finally` nor `defer` can wait, or be left with `return`, `break` or `continue`.
+- `try?` covers the expression attached to it, with its calls and accesses.
+- The message of an `assert` is computed only if it fails.
+- An exception that no one catches reaches the game; changes already made are not undone, and the script stays loaded.
+
+## Events
+
+- Parameters without `ref`, `out`, default values or result. In a class, an interface or a module; static ones, also in structs.
+- Only the declaring type can raise one, not even its subclasses: offer a `protected` method. Arguments are evaluated even without subscribers.
+- A subscriber must accept exactly the parameters. Subscribing twice runs it twice; `-=` removes the last one, and does nothing if there is none.
+- An event can be raised while it is being raised.
+- A subscriber is kept alive, with its objects, by the event.
+- An `Event<…>` value only allows subscribing, unsubscribing and waiting.
+- Closing a script removes its subscriptions to the game's events.
+
+## Coroutines
+
+- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties and `mut fn` cannot be `co`.
+- `start f(x)` evaluates the arguments, creates the coroutine and runs it at once until its first wait; then the scheduler owns it.
+
+| Wait | Continues |
+|---|---|
+| `waitFrame()`, `waitFrames(n)` | On the next frame, or after `n` |
+| `wait(s)` | After that game time; stops during a pause. `wait(0)` is `waitFrame()` |
+| `waitReal(s)` | After that real time |
+| `waitUntil(f)`, `waitWhile(f)` | Checked once per frame; does not wait if already fulfilled |
+| `waitFor(event)` | When raised after starting to wait, in the same frame, once all subscribers have run. Gives its data |
+| `waitFor(coroutine)` | When it ends. Gives its result, throws its exception, or `CancelledException` |
+| `waitFor(x, timeout: s)` | The same, or null if the time passes |
+| `waitAll(…)` | When all end; then throws the first exception, if any |
+| `waitAny(…)` | When the first ends; gives its position, from 0. The rest go on |
+
+- Waiting for an event whose object is destroyed throws `InvalidHandleException`, since it would never end.
+- `Coroutine<R>`: `isRunning`, `isFinished`, `isCancelled`, `result` (`R?`), `exception` (`Exception?`), `cancel()`, and `bindTo(object)`, which cancels it when that game object disappears.
+- **Cancelling** (L19) runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
+- An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the game.
+- If a `[Handler] co fn` is called again before it ends, there are two at once.
+- **Generators:** `start` does not run them until the first value is requested. `next()` gives `T?`. Leaving a `for` with `break` cancels it. They end with `return` without a value, cannot have `->`, and have the common operations of collections that do not need the length.
+- The instruction limit applies to each stretch.
+
+## Memory
+
+- `weak` applies to classes, arrays and interfaces, always as a nullable `var`. Not to elements of collections: store a struct with a `weak` field. Game objects do not need it, as a script never keeps them alive.
+- Allocates: objects, arrays and collections (and their growth), joining text, closures with captures, boxing, `start`, `filter`, `map`, `toList`, throwing. Does not: structs, enums, tuples, spans, iteration, text literals, generics, waiting, `any`, `all`, `sum`, `find`, a `try` that does not fail.
+- `[NoAlloc]` on a function makes allocating directly in it a compile error.
+
+## Modules
+
+- Folder and file names must be valid identifiers. Two that differ only in case are an error.
+- `import a.b as c` and `import a.b.{X as Y}` rename. Imports go at the top, and cannot be conditional. Repeated imported names are an error, also against the module's own. Own names win over `std`. An unused import is a warning.
+- Modules can import each other; only global variables that need each other's first value are an error.
+- State belongs to the instance: two mods that import the same library have separate variables.
+- If any module fails to load or link, none is loaded. Independent modules are initialized in order of name.
+
+## Attributes, reflection and saving
+
+- Arguments: constants, types, enum cases and lists of them.
+- On types, fields, properties, functions, parameters, enum cases, events, globals and the module. Without `[Usage]`, an attribute can go anywhere.
+
+| Attribute | Effect |
+|---|---|
+| `[MustUse]` | Ignoring the result is a warning |
+| `[NoAlloc]` | Allocating is an error |
+| `[Test]` | Marks a test; `assert` decides whether it passes |
+| `[Suppress("name")]` | Silences a warning |
+| `[Group("…")]`, `[Tooltip("…")]`, `[Range(a, b)]`, `[Export]` | From the engines: how the field is shown |
+
+The others are in [language.md](language.md#attributes-and-reflection). The editor's value replaces the initial one before the first handler.
+
+- **`Type`:** `name`, `fullName`, `module`, `parent`, `interfaces`, `fields`, `properties`, `methods`, `cases`, `attributes`, `attribute<A>()`, `isSubtypeOf(t)`. `f.read(object)` gives a field's value as `any`. Reflection cannot write, call or create.
+- **Saving:** `serialize(x)` gives `u8[]` and `deserialize<T>(bytes)` the object. A type that cannot be saved is a compile error, or an exception if it is only known when running. Loading runs no constructor. Damaged data throws `FormatException`. See [serialization.md](serialization.md).
+
+## The game's side
+
+- Handlers: at most one of each per module, all optional. Parameter names can differ from the game's; types cannot. `co fn` only if the game expects no result.
+- Snippets cannot declare types or globals, or import.
+- Batches: the game gives a `Span` of structs with the same layout on both sides, and the script changes them in place.
+- A script cannot know whether it runs in the VM, as IL or as generated C#.
+
+## Basic library
+
+| Group | Members |
+|---|---|
+| Messages | `print`, `log`, `logWarning`, `logError`. The game decides whether they are shown, and limits their amount |
+| `math` | `Pi`, `Tau`, `E` (`f32`; `Pi64`… in `f64`), `lerp`, `inverseLerp`, `remap`, `moveTowards`, `smoothStep` |
+| Geometry | `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Color`, `Matrix`: structs with the engine's layout. `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
+| `random`, `Random(seed:)` | `next(range)`, `float()`, `float(a, b)`, `chance(p)`, `pick(list)` (`T?`), `shuffle(list)`. Not for cryptography |
+| `time` | `now`, `real`, `delta`, `frame`, given by the game. No access to the date |
+
+The last bit of trigonometric functions can differ between platforms.
+
+## Warnings
+
+Unused variable, parameter, label or import (a name starting with `_` is exempt); a `var` that never changes; unreachable code; boxing; joining text in a loop; likely reference cycle; `x!` on a non-nullable value; ignored `[MustUse]` result; name against the convention; unnecessary conversion to a parent. The game can treat warnings as errors.

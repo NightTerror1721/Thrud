@@ -2,6 +2,8 @@
 
 Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L25`; the text and the examples use the recommended option of each one.
 
+The detailed rules of each construct, member by member, are in [language-reference.md](language-reference.md). This document gives the design, its reasons, the open questions and the grammar.
+
 Nothing here is implemented. The VM that will run it is described in [vm.md](vm.md), modules in [modules.md](modules.md) and saved games in [serialization.md](serialization.md).
 
 ## Contents
@@ -46,7 +48,7 @@ Nothing here is implemented. The VM that will run it is described in [vm.md](vm.
 3. **Mistakes are found when compiling.** Null, missing cases, unassigned variables and wrong handler names are compile errors.
 4. **One obvious way to do each thing.** When two forms would do the same, one is left out.
 5. **Everything maps to the VM.** Each section says what a construct becomes. If it needs something that the VM lacks, it is listed in [What the VM still needs](#what-the-vm-still-needs).
-6. **Same result in the three backends.** Nothing in the language depends on undefined or platform-dependent behavior.
+6. **Same result in the three backends.** Nothing in the language depends on undefined or platform-dependent behavior, except the last bit of functions such as `sin`, which .NET takes from each platform.
 
 Decided beforehand (16 December 2026, Marc): Rust/Swift style with `fn`, `let`/`var` and braces; value types and reference types; single inheritance plus interfaces; nullable types `T?` with `x!`, `?.`, `??` and `if let`; enums with data; properties, constructors, `ref`/`in`/`out`; catchable exceptions; function values and closures; .NET-style generics; functions that can wait are marked; imports with cycles allowed; C#-style attributes.
 
@@ -629,7 +631,7 @@ struct Barrel : Damageable {
 }
 ```
 
-- They can contain methods, properties, indexers and events, with or without a default implementation, and extend other interfaces. They have no fields. A field of the class can implement a property of the interface.
+- They can contain methods, properties, indexers and events, with or without a default implementation (events never have one), and extend other interfaces. They have no fields. A struct cannot implement an interface that asks for an event. A field of the class can implement a property of the interface.
 - A method that a struct may need to change itself is declared as `mut fn`; a class implements it as a normal method.
 - Two ways to use one, with different costs:
 
@@ -699,7 +701,7 @@ extend Creature {
 }
 ```
 
-They cannot add fields, interfaces or virtual methods, and do not replace existing members. They are normal functions, with the cost of a direct call.
+They cannot add fields, events, operators, constructors, interfaces or virtual methods, and do not replace existing members. They are normal functions, with the cost of a direct call.
 
 ## Generics
 
@@ -1056,11 +1058,11 @@ Only what the language itself refers to. The complete library will have its own 
 |---|---|
 | Basics | `print`, `log`, `assert`, `panic`, `unreachable`, `typeOf`, `nameOf` |
 | Collections | `Array`, `List`, `Map`, `Set`, `Span`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
-| Interfaces | `Comparable<T>`, `Iterable<T>`, `Iterator<T>` |
+| Interfaces | `Comparable<T>`, `Equatable`, `Iterable<T>`, `Iterator<T>` |
 | Text | `string`, `char`, `StringBuilder` |
 | Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Random(seed)` |
 | Time and coroutines | `wait…`, `Coroutine<R>`, `Generator<T>` |
-| Errors | `Exception` and the standard subclasses |
+| Errors | `Exception` and the [standard subclasses](language-reference.md#standard-exceptions) |
 | Saving | `serialize`, `deserialize` |
 
 `filter` and `map` create a new list at once; they are not lazy. This is simpler to understand and needs no iterator objects.
@@ -1095,6 +1097,8 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Native `Map` and `Set` | Measured: the bytecode version runs at about half of Lua's speed | Intrinsics, already planned in vm.md |
 | String format and builder | Interpolation with a format | Intrinsics |
 | Metadata | Attributes, default values, constants, generics between modules | Section already planned in modules.md |
+| Library exceptions | `ArgumentException`, `KeyNotFoundException`, `FormatException`, `InvalidOperationException` and `CancelledException` are not in the VM's `std` types | Add them to the standard types, or write them in Thrud in `std` |
+| Scheduler | `waitFor` with a timeout, `bindTo`, and failing the wait when the event's object is destroyed | Part of the runtime's scheduler, which does not exist yet. No opcodes |
 | Handler signatures | `[Handler]` | List in the host's module, used only by the compiler |
 
 vm.md used to say that a constructor calls its parent's first. The language assigns the class's own fields before, for the reason given in [Order of construction](#order-of-construction). The VM is not affected.
@@ -1137,7 +1141,8 @@ Summary in EBNF. `{ x }` is repetition, `[ x ]` optional, `NL` the end of a stat
 
 ```ebnf
 file          = [ "module" path NL ] { import NL } { declaration NL } ;
-import        = [ "public" ] "import" path [ "as" name | "." "{" name { "," name } "}" ] ;
+import        = [ "public" ] "import" path [ "as" name | "." "{" importName { "," importName } "}" ] ;
+importName    = name [ "as" name ] ;
 path          = name { "." name } ;
 
 declaration   = { attributes } { modifier }
@@ -1219,7 +1224,8 @@ binary        = unary { binaryOp unary | ( "as" | "as!" ) type
                       | "with" "{" name ":" expression { "," name ":" expression } "}" } ;
 unary         = ( "-" | "!" | "~" | "start" | "try?" ) unary | postfix ;
 postfix       = primary { [ "?" ] "." ( name | integer ) [ typeArgs ]
-                        | [ "?" ] "[" expression { "," expression } "]" | arguments | "!" } ;
+                        | [ "?" ] "[" index { "," index } "]" | arguments | "!" } ;
+index         = expression | [ expression ] ( ".." | "..=" ) [ expression ] ;
 arguments     = "(" [ argument { "," argument } ] ")" ;
 argument      = [ name ":" ] ( expression | ( "ref" | "in" ) expression
                              | "out" ( "let" name | "_" | expression ) ) ;
@@ -1228,8 +1234,9 @@ primary       = literal | type | name | "this" | "super" | "." name
               | "(" [ name ":" ] expression { "," [ name ":" ] expression } ")"
               | "[" [ expression { "," expression } ] "]"
               | "[" ( ":" | expression ":" expression { "," expression ":" expression } ) "]" ;
-lambda        = [ "[" "weak" name { "," "weak" name } "]" ]
+lambda        = [ "[" "weak" captured { "," "weak" captured } "]" ] [ "co" ]
                 ( name | parameters | "(" [ name { "," name } ] ")" ) "=>" ( statement | block ) ;
+captured      = name | "this" ;
 ifExpression  = "if" condition block "else" ( ifExpression | block ) ;
 ```
 
