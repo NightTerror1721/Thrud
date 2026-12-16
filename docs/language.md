@@ -1,6 +1,6 @@
 # Thrud language
 
-Draft, last updated 16 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L23`; the text and the examples use the recommended option of each one.
+Draft, last updated 16 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L25`; the text and the examples use the recommended option of each one.
 
 Nothing here is implemented. The VM that will run it is described in [vm.md](vm.md), modules in [modules.md](modules.md) and saved games in [serialization.md](serialization.md).
 
@@ -170,6 +170,23 @@ Type syntax combines from left to right: `i32?[]` is an array of nullable intege
 type ItemId = u32                        // alias: the same type with another name
 type DamageFilter = fn(Creature, i32) -> i32
 ```
+
+### Long names of the numeric types
+
+Requested by Marc (16 December 2026). Each numeric type has a second name, the one that C# uses:
+
+| Short | Long | | Short | Long |
+|---|---|---|---|---|
+| `i8` | `sbyte` | | `u8` | `byte` |
+| `i16` | `short` | | `u16` | `ushort` |
+| `i32` | `int` | | `u32` | `uint` |
+| `i64` | `long` | | `u64` | `ulong` |
+| `f32` | `float` | | `f64` | `double` |
+
+- They are aliases: exactly the same type, so `i32[]` and `int[]` are interchangeable, two overloads cannot differ only in that, and `int(x)`, `int.parse(s)` work.
+- They are predefined type names, like `i32`, not reserved words.
+- The suffixes of literals only use the short names: `10u8`.
+- Error messages, the editor and generated declarations always use one of the two styles (L25). The formatter can unify a file.
 
 ### Everything has members
 
@@ -1110,6 +1127,8 @@ The first option is the recommended one and the one used in this document.
 | L21 | Unwrap or leave | **A** `let x = y else { return }` · **B** `guard let x = y else { return }` | No extra keyword |
 | L22 | Choosing between two values | **A** `if c { a } else { b }` · **B** also `c ? a : b` | One way, and `?` already has several meanings |
 | L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
+| L24 | Word that declares a value type (raised by Marc) | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. `struct` is also the name that C# and both engines use. In favor of B: a single concept, "everything is an object", and it explains itself |
+| L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: GDScript's `float` is 64-bit. B is more familiar to beginners |
 
 ## Grammar
 
