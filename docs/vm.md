@@ -1,6 +1,6 @@
 # Thrud VM and bytecode
 
-Draft, last updated 16 December 2026. Everything is a **proposal** unless marked **decided** or **measured**. Open questions that need Marc's decision are listed at the end; each one names the option this draft recommends.
+Draft, last updated 16 December 2026. Everything is a **proposal** unless marked **decided** or **measured**. The decisions taken on the open questions are listed at the end. The opcode-by-opcode reference is [opcodes.md](opcodes.md).
 
 This document designs the VM before any of it is implemented (roadmap step 1). It refines the "Bytecode and VM" section of [architecture.md](architecture.md); where the two differ, this document is newer and the difference is listed under [Changes to architecture.md](#changes-to-architecturemd).
 
@@ -54,7 +54,7 @@ A frame is an array of **8-byte registers** (architecture.md). Every scalar valu
 | Type | Registers | Notes |
 |---|---:|---|
 | `bool` | 1 | 0 or 1, nothing else |
-| `i8` `u8` `i16` `u16` `i32` `u32` | 1 | Stored extended to 64 bits (sign or zero) |
+| `i8` `u8` `i16` `u16` `i32` `u32` | 1 | Low 4 bytes; high 4 bytes zero |
 | `i64` `u64` | 1 | |
 | `f32` `f64` | 1 | An `f32` uses the low 4 bytes |
 | Reference (class, array, string) | 1 | 64-bit pointer to the object header, or null |
@@ -72,7 +72,7 @@ Why 8-byte registers with flattening, rather than smaller cells:
 - The IL backend maps each register to one local of its type, which is what let IL match C# in the dispatch measurement.
 - The space lost by `f32` and `i32` is a few bytes per frame, irrelevant for the scripts Thrud targets.
 
-Small integers are kept extended to 64 bits so that comparisons and conversions need no special cases. Arithmetic on `i8`/`i16`/`u8`/`u16` uses the 32-bit instruction followed by a `Wrap` instruction (`WrapI8`, `WrapU16`…) that the compiler inserts only where the result can leave the range. Operands are 16-bit, so a frame can address 65,536 registers (512 KiB), far above any real function.
+32-bit values (`i32`, `u32`, `f32`, `bool`) live in the low 4 bytes of a register; every instruction that writes one zeroes the high 4 bytes, and readers ignore them. Because of that, addition, subtraction, multiplication, bitwise operations and equality are shared by signed and unsigned types, and only division, remainder, right shift, ordering and conversions come in signed and unsigned versions. Small integers (`i8`/`i16`/`u8`/`u16`) are kept as valid 32-bit values; their arithmetic uses the 32-bit instruction followed by a `Wrap` instruction (`Wrap8S`, `Wrap16U`…) that the compiler inserts only where the result can leave the range. Operands are 16-bit, so a frame can address 65,536 registers (512 KiB), far above any real function.
 
 ## Instruction encoding
 
@@ -111,61 +111,27 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The full list will live in `src/Thrud.Runtime/Bytecode/OpCode.cs` once implemented; this section fixes the families and their naming. Names are `Operation` + `Type` (+ `Form`). Forms: `K` = immediate constant in C or Bx, `Imm16` = signed 16-bit in C.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 245 opcodes in 14 families. This section explains how the set is organized.
 
-### Moves and constants
+| Family | Count | Notes |
+|---|---:|---|
+| Control flow and calls | 15 | `Jmp`, `JmpIf`, `JmpIfNull`, `Switch`, `Call`, `CallHost`, `CallIntrinsic`, `Ret`, `Panic`… |
+| Moves and constants | 7 | `Mov`, `MovN`, `LoadK32`, `LoadK64` (+W)… |
+| 32-bit and 64-bit integers | 27 + 23 | Wrapping arithmetic, `S`/`U` variants only where signedness matters, `K` forms with a 16-bit constant, `Wrap` for small integers |
+| 32-bit and 64-bit floats | 15 + 15 | IEEE 754, no implicit FMA, `Min`/`Max` with defined NaN and −0 behavior |
+| Comparisons | 21 | Produce a `bool`; `Gt`/`Ge` are emitted with swapped operands |
+| Compare and jump | 30 | Fused, 16-bit offset; `K` forms against a constant; float `NotLt`/`NotLe` because of NaN |
+| Conversions | 21 | Float to integer saturates, NaN gives 0 |
+| Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
+| References and objects | 13 | `RefCopy`, `RefMove`, `RefRelease`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
 
-| Instruction | Effect |
-|---|---|
-| `Mov A, B` | Copy one register |
-| `MovN A, B, C` | Copy C registers (flattened structs without references) |
-| `LoadK32 A, Bx` | `r[A] = Bx` (any `i32`, `u32`, `f32`, `bool` bit pattern, extended) |
-| `LoadK64 A` +W | `r[A] = W` |
-| `LoadConst A, Bx` | Copy a constant from the module constant pool (structs, large values) |
-| `Zero A, C` | Set C registers to zero |
+Naming: operation, then `S`/`U` if signedness matters, then the width or type (`DivS32`, `AddF64`, `LdFld16U`). A `K` after the operation means a constant operand (`AddK32`, `JmpLtSK32`).
 
-### Integer arithmetic (`I32`, `I64`; unsigned where it differs)
-
-`Add` `Sub` `Mul` `Neg` `And` `Or` `Xor` `Not` `Shl` `Shr` (arithmetic) `ShrU` (logical), plus `K` forms (`AddKI32 A, B, imm16`).
-`Div` `Rem` exist in signed and unsigned versions (`DivI32`, `DivU32`…).
-
-- Overflow wraps (two's complement). Shift counts are masked to the width (`& 31`, `& 63`).
-- Division by zero and `MinValue / -1` raise a trap. The divisor check is one compare per division.
-
-### Floating point (`F32`, `F64`)
-
-`Add` `Sub` `Mul` `Div` `Neg` `Abs` `Sqrt` `Min` `Max` `Floor` `Ceil` `Round` `Trunc`, plus `FmaF32` / `FmaF64` only when the script asks for a fused multiply-add. `F32` is always computed in 32 bits.
-
-### Comparisons and conversions
-
-- `Eq` `Ne` `Lt` `Le` for each numeric type; `LtU` `LeU` for unsigned. Result is a `bool` register. (`Gt`/`Ge` are emitted with swapped operands.)
-- Float comparisons follow IEEE 754: any comparison with `NaN` is false except `Ne`.
-- `Conv` instructions between every pair of numeric types that need a change of bits: `ConvI32I64`, `ConvF32I32`… Float to integer **saturates** and `NaN` gives 0 (architecture.md).
-- `Wrap` instructions for small integers: `WrapI8` `WrapU8` `WrapI16` `WrapU16`.
-
-### Control flow
-
-| Instruction | Effect |
-|---|---|
-| `Jmp Ax` | Jump |
-| `JmpIf A, Bx` · `JmpIfNot A, Bx` | Jump if the `bool` in A is true / false |
-| `JmpLtI32 A, B, C` (and `Le`, `Eq`, `Ne`, for `I32`, `I64`, `F32`, `F64`) | Fused compare and jump; C is a signed 16-bit offset |
-| `JmpLtKI32 A, B, C` | Same against a small constant B |
-| `Switch A, Bx` | Jump table at constant `Bx`: index in A, default when out of range |
+IDs are dense so that the `switch` compiles to one jump table. They are not stable until the module format reaches version 1.
 
 **Measured 16 December 2026:** fusing compare and jump saved 19% in the dispatch benchmark, so fused jumps are part of the base set, not an optimization added later.
 
-### Calls
-
-`Call`, `CallHost`, `CallIntrinsic`, `Ret`, `RetVoid`. See [Calls and returns](#calls-and-returns).
-
-### Globals
-
-`LdGlob*` / `StGlob*` by type: `LdGlobI32 A, Bx`. Bx is a byte offset in the instance's global area for that module, where globals are packed like any other memory.
-
-### Objects, arrays and references
-
-See [Objects and reference counting](#objects-and-reference-counting). Families: `New`, `NewArray`, `LdFld*`/`StFld*` by type, `LdElem*`/`StElem*` by type, `ArrayLen`, `ElemPtr`, `LdInd*`/`StInd*`, `RefCopy`, `RefMove`, `RefRelease`, `WeakFromRef`, `WeakUpgrade`, `IsNull`.
+Elements are always bounds-checked in this first set. Unchecked variants, for indexes the compiler proves valid, are a candidate superinstruction to add once benchmarks show the check matters.
 
 ### Size of the set and the instruction cache
 
@@ -193,7 +159,7 @@ The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes o
 
 ### Superinstructions
 
-New fused instructions are added only when a benchmark shows they pay off, and only if IL translation stays one instruction at a time. Candidates to measure, chosen from what mod scripts do most: `AddKI32` + `JmpLtI32` (loop increment and test), `LdFld` + fused compare and jump (checking an object's field), `CallHost` followed by `RefMove` (an API call returning an object), and only if real scripts show heavy vector math, vector operations such as `a + b * s`.
+New fused instructions are added only when a benchmark shows they pay off, and only if IL translation stays one instruction at a time. Candidates to measure, chosen from what mod scripts do most: `AddK32` + `JmpLtS32` (loop increment and test), `LdFld` + fused compare and jump (checking an object's field), `CallHost` followed by `RefMove` (an API call returning an object), and only if real scripts show heavy vector math, vector operations such as `a + b * s`.
 
 ## Frames and stacks
 
@@ -225,7 +191,7 @@ Function descriptor (in the module, 32 bytes):
 | Frame size | 2 | Registers |
 | Parameter registers | 2 | |
 | Result registers | 2 | |
-| Owned reference area | 2 + 2 | First register and count |
+| Owned reference area | 2 + 2 + 2 | First register, strong count, weak count |
 | Flags | 2 | Leaf, has loops, uses host calls… |
 | Max call window | 2 | |
 | Name and debug info | 4 + 4 | Indexes into the debug section |
@@ -243,7 +209,7 @@ Calls use **overlapping windows**, as in Lua: the caller writes the arguments at
 5. Charge the call to the budget (see [Limits](#limits)).
 6. Jump to the callee's first instruction.
 
-`Ret A, C`: copy C registers from `r[A]` to the start of the frame (register 0), pop the record, continue in the caller. The caller finds the results at the start of its window. `Ret` of a single register has a specialized form.
+`Ret A, B`: copy B registers from `r[A]` to the start of the frame (register 0), release the owned reference area (strong, then weak), pop the record, continue in the caller. The caller finds the results at the start of its window. `Ret1` and `Ret0` are the one-result and no-result forms. Because `Ret` releases the owned area itself, the compiler emits no `RefRelease` before returning, and a reference being returned is first moved out of the owned area with `RefMove`.
 
 Rules for references across calls (from architecture.md: parameters borrowed, results counted):
 
@@ -275,7 +241,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - A struct in a frame is a group of registers, one per scalar field (flattened). Field access is register addressing, done by the compiler.
 - Copying a struct without references is `Mov` per field, or `MovN` when the fields are contiguous.
 - Reference fields of a struct are ordinary owned registers: copying them uses `RefCopy`, and they are released on a trap like any other owned reference. The VM has no per-type copy routine.
-- Loading a struct from memory, or storing it, is one field instruction per field. A large struct the compiler does not want to flatten (for example one with dozens of fields) stays in memory and is accessed through a borrowed pointer (`ElemPtr`). This is a compiler decision that does not change the VM.
+- Loading a struct from memory, or storing it, is one field instruction per field. A large struct the compiler does not want to flatten (for example one with dozens of fields) stays in memory and is accessed through a borrowed pointer (`GlobPtr`, `FldPtr`, `ElemPtr`). This is a compiler decision that does not change the VM.
 
 ## Objects and reference counting
 
@@ -284,8 +250,8 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - References are **raw 64-bit pointers** to the header. Bytecode cannot forge them: there is no instruction that turns an integer into a reference.
 - `New A, Bx`: allocate an object of type Bx, zeroed, strong count 1, into owned register A.
 - `NewArray A, B, Bx`: array of type Bx with length in B. Elements are stored inline after the header.
-- `LdFldF32 A, B, C`: `r[A] = *(float*)(r[B] + 16 + C)`, C = byte offset. One version per memory type (`I8` … `F64`, reference) that converts between the packed memory form and a register.
-- `LdElemF32 A, B, C`: element C of array B, **with a bounds check** (one unsigned compare against the header length). `LdElemUncheckedF32` when the compiler proves the index valid.
+- `LdFld32 A, B, C`: `r[A] = *(u32*)(r[B] + 16 + C)`, C = byte offset. One version per memory width (8, 16, 32, 64 bits, signed or unsigned where it matters) plus reference loads and stores; they convert between the packed memory form and a register.
+- `LdElem32 A, B, C`: element C of array B, **with a bounds check** (one unsigned compare against the header length).
 - `ElemPtr A, B, C`: address of an element or field, for passing large structs or for batch views. The pointer is **borrowed**: valid only while the compiler keeps the owner alive.
 - `RefCopy A, B` (increment and store, releasing the old value of A), `RefMove A, B` (take without touching counts, B becomes null), `RefRelease A`.
 - Releasing to zero puts the object on the instance's pending list. Freeing walks that list, not the recursion, as architecture.md requires.
@@ -333,9 +299,10 @@ Hot paths have the error check as a predictable branch to a shared exit label; t
 | Call depth | Counter | Calls |
 | Heap | Bytes allocated ≤ instance limit | Allocation |
 
-**Budget charging (proposal).** Code without backward jumps or calls runs at most as many instructions as it contains, so only those need charging:
+**Budget charging (decided 16 December 2026).** Code without backward jumps or calls runs at most as many instructions as it contains, so only those need charging:
 
-- A **backward jump** subtracts its own distance (the number of instructions in the loop body). The distance is in the instruction, so the charge costs one subtraction and one branch, and needs no extra operand.
+- A **jump with offset ≤ 0** subtracts `1 − offset`: the number of instructions in the loop body, the jump included, so even a jump to itself costs 1. The offset is in the instruction, so the charge costs one subtraction and one branch, and needs no extra operand.
+- `Switch` tables may only jump forward, so they never charge.
 - A **call** subtracts a fixed cost.
 - When the counter goes below zero, `BudgetExhausted`.
 
@@ -391,11 +358,11 @@ static Status Run(ExecState* s)
     {
         switch (ip->Op)
         {
-            case OpCode.AddI32: r[ip->A] = (ulong)(long)((int)r[ip->B] + (int)r[ip->C]); ip++; continue;
-            case OpCode.JmpLtI32:
+            case OpCode.Add32: r[ip->A] = (uint)r[ip->B] + (uint)r[ip->C]; ip++; continue;
+            case OpCode.JmpLtS32:
                 if ((int)r[ip->A] < (int)r[ip->B]) {
                     int off = (short)ip->C;
-                    if (off < 0 && (budget += off) < 0) goto budgetExhausted;
+                    if (off <= 0 && (budget -= 1 - off) < 0) goto budgetExhausted;
                     ip += off;
                 } else ip++;
                 continue;
@@ -455,13 +422,17 @@ Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCL
 
 - Structs are flattened in registers and packed in memory.
 - Engine math types are ordinary structs with no instructions of their own (decided).
-- The budget is charged by backward-jump distance and per call, rather than "per block" (open question 2).
+- The budget is charged by backward-jump distance and per call, rather than "per block" (decided).
 
-## Open questions
+## Decisions on the open questions
 
-1. **Structs in registers.** Flattened, one register per field (recommended: every value is one register, simple VM and IL) or packed into consecutive registers (fewer registers for small fields, but field access needs extra instructions).
-2. **Budget charging.** By backward-jump distance plus a fixed cost per call (recommended: no extra instruction or operand) or an explicit `Tick` instruction at each loop header (exact, but one more dispatch per iteration).
-3. **Running out of budget.** Abort the call (recommended for the first VM) or pause and resume later. The design keeps the second possible.
-4. **Null checks.** No null checks on non-nullable references (recommended: relies on the compiler) or a check on every field and element access (safer against compiler bugs, costs a compare per access).
-5. **Reference representation.** Raw 64-bit pointers (recommended: fastest) or 32-bit offsets into the instance's heap (half the size, a heap that can move, one addition per access).
-6. **Lua for comparison.** Real Lua 5.4 called in-process through KeraLua/NLua (recommended: measures the real C interpreter) or a separate `lua` process timed externally.
+**Decided 16 December 2026:** Marc chose the recommended option for all six.
+
+1. **Structs in registers:** flattened, one register per field.
+2. **Budget charging:** by backward-jump distance plus a fixed cost per call (`CallCost`), not an explicit `Tick` instruction.
+3. **Running out of budget:** the call is aborted with `BudgetExhausted`. Pausing and resuming stays possible for later, since budget checks happen at safe points.
+4. **Null checks:** none on non-nullable references; nullable and weak references are checked explicitly. This relies on the compiler, and on the verifier for external bytecode.
+5. **Reference representation:** raw 64-bit pointers.
+6. **Lua for comparison:** real Lua 5.4 in-process through KeraLua.
+
+Also decided the same day: instructions are 8 bytes (see *Instruction encoding*).
