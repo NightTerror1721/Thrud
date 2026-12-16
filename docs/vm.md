@@ -148,18 +148,18 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 264 opcodes in 16 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 267 opcodes in 16 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
-| Control flow and calls | 15 | `Jmp`, `JmpIf`, `JmpIfNull`, `Switch`, `Call`, `CallHost`, `CallIntrinsic`, `Ret`, `Panic`… |
+| Control flow and calls | 17 | `Jmp`, `JmpIf`, `JmpIfNull`, `Switch`, `Call`, `CallHost`, `CallIntrinsic`, `Ret`, `Throw`, `Rethrow`, `Panic`… |
 | Moves and constants | 7 | `Mov`, `MovN`, `LoadK32`, `LoadK64` (+W)… |
 | 32-bit and 64-bit integers | 29 + 23 | Wrapping arithmetic, `S`/`U` variants only where signedness matters, `K` forms with a 16-bit constant, `Wrap` and `DivS8`/`DivS16` for small integers |
 | 32-bit and 64-bit floats | 15 + 15 | IEEE 754, no implicit FMA, `Min`/`Max` with defined NaN and −0 behavior |
 | Comparisons | 21 | Produce a `bool`; `Gt`/`Ge` are emitted with swapped operands |
 | Compare and jump | 30 | Fused, 16-bit offset; `K` forms against a constant; float `NotLt`/`NotLe` because of NaN |
 | Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
-| Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
+| Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 15 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 14 | `RefCopy`, `RefMove`, `RefRelease`, `CheckNotNull`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
 | Inheritance and interfaces | 7 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
 | Function values | 4 | `LoadFunc`, `LoadHostFunc`, `CallFunc`, `LdEnv` |
@@ -218,10 +218,12 @@ Layout of a function's frame, decided by the compiler and stored in the function
         │ other locals & temps │  not zeroed (the compiler proves definite assignment)
         ├──────────────────────┤
         │ outgoing call window │  arguments for the next call
+        ├──────────────────────┤
+        │ memory area          │  address-taken locals, packed; zeroed on entry
         └──────────────────────┘◄─ base + frameSize
 ```
 
-Function descriptor (in the module, 32 bytes):
+Function descriptor (in the module, 40 bytes):
 
 | Field | Size | Use |
 |---|---:|---|
@@ -233,6 +235,8 @@ Function descriptor (in the module, 32 bytes):
 | Owned reference area | 2 + 2 + 2 | First register, strong count, weak count |
 | Flags | 2 | Leaf, has loops, uses host calls… |
 | Max call window | 2 | |
+| Memory area | 2 + 2 | Size in bytes; index of its reference-offset list in the types section |
+| Handler table | 4 + 2 | First entry and count in the handlers section |
 | Name and debug info | 4 + 4 | Indexes into the debug section |
 
 ## Calls and returns
@@ -309,6 +313,15 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - **Interfaces as fat values.** A value of interface type is two registers: the object and a pointer to the itable of that interface for the object's dynamic type, as in Rust and Go. `ToIface` finds the itable once, when an object starts being used as the interface; after that `CallIface` costs the same as `CallVirt`, with no search per call.
 - **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
 
+## Properties, constructors, enums and references
+
+How these language features map to the VM (**decided 16 December 2026**, Marc):
+
+- **Properties** are methods: a getter function and a setter function, called with `Call`, `CallVirt` or `CallIface` like any method, so they can be virtual and part of interfaces. An auto-property has a hidden backing field. The compiler inlines trivial getters and setters of non-virtual properties, which leaves a single `LdFld`/`StFld`. No opcodes.
+- **Constructors** are functions. For a class: `New` (zeroed object) followed by `Call` to the constructor with the object as `self`; a constructor calls its parent's first. For a struct: a function that returns the flattened fields. Static constructors run once per instance, when the module is loaded. No opcodes.
+- **Enums.** Simple enums (named constants over an integer type, including flags) are that integer: they use the integer opcodes and `Switch`. Enums whose cases carry data are pending Marc's choice; as value types they would be a tag plus the cases' fields, tested with `Switch` on the tag, with no new opcodes either.
+- **`ref`, `in` and `out`** are borrowed pointers, read and written with the `Ind` family. A pointer can point to a field (`FldPtr`), an element (`ElemPtr`), a global (`GlobPtr`) or a local (`FramePtr`). Locals whose address is taken live in the frame's **memory area**, packed like heap memory, so a pointer has the same layout whatever it points to. The compiler enforces C#'s safety rules: a reference never outlives what it points to, is never stored in the heap, and keeps the owner of a field or element alive while it exists. `in` is read-only and `out` must be assigned before returning, both checked by the compiler.
+
 ## Function values and closures
 
 **Decided 16 December 2026** (Marc: plain functions used as values should not be objects):
@@ -330,27 +343,34 @@ The VM side of the engine boundary (architecture.md, "Engine boundary"):
 - **Batched entry:** where a game does want per-object updates, it can call one script function per frame with a view over its data, instead of one call per object.
 - Engine objects are 8-byte handles (index + generation). Using a stale handle is detected by the host and becomes a trap, never a read of freed memory.
 
-## Errors
+## Errors and exceptions
 
-The interpreter never throws. Every failing path sets a **trap** and leaves the loop:
+**Decided 16 December 2026** (Marc): scripts can catch exceptions raised by Thrud itself, by the game and by the user's own code.
 
-| Trap | Raised by |
+**Exceptions are objects.** They are instances of the standard class `Exception` or of a subclass, so users define their own by inheriting from it. Each one carries a message, an optional inner exception and the stack trace (function and instruction offsets, turned into text and lines from the debug section only when asked for).
+
+**Three sources, one mechanism:**
+
+| Source | Becomes |
 |---|---|
-| `DivideByZero`, `Overflow` | Integer division |
-| `IndexOutOfRange` | Element instructions |
-| `NullReference` | `CheckNotNull` (force-unwrap `x!`) only |
-| `BudgetExhausted` | Backward jumps and calls |
-| `StackOverflow` | Calls (stack size or depth) |
-| `OutOfMemory` | `New`, `NewArray`, intrinsics |
-| `HostError` | Host function returned an error or threw |
-| `InvalidChar` | `CheckChar`: an integer that is not a Unicode scalar value |
-| `InvalidCast` | `CheckType`: a downcast to a class the object is not an instance of |
-| `Panic` | The script's own `panic` / `assert` |
-| `InvalidHandle` | Engine object no longer exists |
+| `throw e` in a script | `Throw` with the user's object |
+| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
+| The game: a host function returns an error or throws a .NET exception | A `HostException` with the .NET type name and message (the .NET object itself never enters the script) |
 
-After a trap, the instance **unwinds**: it walks the call stack from the top, releases each frame's owned reference area (using the descriptor), and returns `Status` plus a `TrapInfo` (trap kind, function, instruction offset). Text messages and line numbers are built from the debug section only when the host asks for them, so a trap allocates nothing.
+**Zero cost when nothing is thrown.** `try` emits no instruction. Each function has a table of handlers in the module: protected range of instructions, start of the handler, class caught (or any) and the owned register that receives the exception. Throwing:
 
-Hot paths have the error check as a predictable branch to a shared exit label; the trap code itself lives in non-inlined helpers so it does not bloat the loop.
+1. Search the current function's table for an entry whose range contains the throwing instruction and whose type matches (`IsType` logic, constant time).
+2. If found: store the exception in the handler's register and continue at the handler. The frame stays as it is; its owned references remain valid and are released normally.
+3. If not: release the frame's owned area and memory area, pop the frame, and repeat from the caller's call instruction.
+4. If the search reaches the host boundary: return `Status.Exception` and the object to the host, which can turn it into a .NET exception.
+
+`finally` is compiled as a copy of its block on each normal exit, plus a catch-any handler that runs it and ends with `Rethrow`. `catch (E e) when (cond)` is a handler that tests the condition and rethrows if false.
+
+**Not catchable: limits and panics.** `BudgetExhausted`, `StackOverflow`, `OutOfMemory` and `Panic` stop the whole call chain straight back to the host, without running handlers or `finally` blocks. A script must not be able to catch the limit that stops it, or a mod could keep running forever; and running code after the memory limit would need memory. `Panic` is for failed assertions and unreachable code. The host can still choose to resume the instance afterwards or discard it.
+
+**Cost of a throw:** an allocation (the exception object; the VM keeps one preallocated per instance for the rare case where creating it fails) plus a table search per frame left. That is fine for errors, and the documentation will advise against exceptions for ordinary control flow.
+
+**Inside the interpreter** nothing changes: every failure is still a predictable branch to a shared exit label that calls a non-inlined helper, and the loop has no `try`. The IL backend uses the same tables and the same unwinder, so the three backends agree on which handler runs.
 
 ## Limits
 
@@ -386,6 +406,7 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Imports | Host functions: name, signature hash |
 | Exports | Functions and globals the host may use: name, index, signature |
 | Globals | Size and initial values of the module's global area |
+| Handlers | Exception handler entries, per function: protected range, handler start, caught type, register for the exception |
 | Debug (optional) | Function names, line table (instruction offset → line), local names |
 
 Loading checks the header and sizes, resolves imports into the instance's table, allocates globals and, for bytecode not produced by our compiler on the same machine, runs the verifier.
