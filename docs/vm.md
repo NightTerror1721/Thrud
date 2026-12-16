@@ -47,6 +47,32 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
 - An **instance** is a sandbox: its own memory, limits and globals. A mod is usually one instance; a game may put all its own scripts in one instance.
 - The **interpreter** is stateless. Everything it needs is in unmanaged memory owned by the instance, so a trap or a budget stop leaves a state that can be inspected, unwound, or (later) resumed.
 
+## Type model: value types and reference types
+
+**Decided 16 December 2026** (Marc): to the script writer everything is an object, with methods, properties, constructors and interfaces. Internally, every type is either a **value type** or a **reference type**, as `struct` and `class` in C#.
+
+| | Value types | Reference types |
+|---|---|---|
+| Declared with | `struct`, and every primitive (`bool`, integers, floats, `char`, engine handles) | `class`, arrays, strings, closures' environments |
+| Storage | Inline: flattened in registers, packed in memory | On the instance's heap, behind a 64-bit pointer |
+| Header | None | 16 bytes: counts, type, length or flags |
+| Copy | Copies the value | Copies the reference (counted) |
+| Lifetime | The variable or field that holds it | Reference counting, weak references for cycles |
+| Equality | By value (fields), unless the type defines `==` | By identity, unless the type defines `==` |
+| Methods | Yes, dispatched statically | Yes, static or virtual |
+| Inheritance | No (proposal, pending Marc's choice) | Single inheritance |
+| Interfaces | Yes | Yes |
+| As an interface value | Boxed: `Box` copies it into a heap object | Directly: object plus itable |
+| Null | Never (`T?` is a value plus a flag) | Only `T?`, and weak references |
+
+How object-oriented features map to the VM for value types:
+
+- **Methods** are functions whose first parameters are the flattened fields of `self`, by value. Calls are always `Call`: no vtable, no header.
+- **Mutating methods** (that change `self`) receive `self`'s fields and return them updated, copy-in copy-out as Swift's `inout`. The compiler writes them back to the register, field or element they came from. No pointer into registers is ever needed.
+- **Primitives are objects too**: `x.abs()` on an `i32` is a `Call` to a function of the standard library, or a single opcode when one exists (`AbsF32`).
+- **Interfaces** are implemented by value types like by classes. Code that is generic over an interface (`fn f<T: Damageable>(x: T)`) is **monomorphized**: compiled once per concrete type, with static calls and no boxing. Only when a value type is stored as an interface value (`let d: Damageable = health`) is it boxed, which allocates. The compiler reports every boxing, so it never happens unnoticed in a frame.
+- A boxed value is an ordinary heap object of a compiler-generated reference type with the same fields and the itables of the value type's interfaces. Unboxing is `CheckType` followed by field loads, and produces a copy.
+
 ## Values and registers
 
 A frame is an array of **8-byte registers** (architecture.md). Every scalar value takes exactly one register, whatever its size:
@@ -112,7 +138,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 261 opcodes in 16 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 262 opcodes in 16 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -125,7 +151,7 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 13 | `RefCopy`, `RefMove`, `RefRelease`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
-| Inheritance and interfaces | 6 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `CheckType` |
+| Inheritance and interfaces | 7 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
 | Function values | 3 | `LoadFunc`, `CallFunc`, `LdEnv` |
 
 Naming: operation, then `S`/`U` if signedness matters, then the width or type (`DivS32`, `AddF64`, `LdFld16U`). A `K` after the operation means a constant operand (`AddK32`, `JmpLtSK32`).

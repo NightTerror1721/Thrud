@@ -1,6 +1,6 @@
 # Thrud opcodes
 
-Draft, last updated 16 December 2026. Generated from one table; 261 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 16 December 2026. Generated from one table; 262 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 IDs are dense (0, 1, 2…) so that the interpreter's `switch` compiles to a single jump table. They are **not stable** until the module format is frozen at version 1: bytecode is always produced by the compiler of the same version.
 
@@ -57,11 +57,11 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Array elements](#array-elements) | 211–224 | 14 |
 | [Through a pointer](#through-a-pointer) | 225–238 | 14 |
 | [References and objects](#references-and-objects) | 239–251 | 13 |
-| [Inheritance and interfaces](#inheritance-and-interfaces) | 252–257 | 6 |
-| [Function values](#function-values) | 258–260 | 3 |
-| **Total** | 0–260 | **261** |
+| [Inheritance and interfaces](#inheritance-and-interfaces) | 252–258 | 7 |
+| [Function values](#function-values) | 259–261 | 3 |
+| **Total** | 0–261 | **262** |
 
-IDs 261–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 262–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -424,7 +424,8 @@ Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces).
 | 254 `0x00FE` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
 | 255 `0x00FF` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
 | 256 `0x0100` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
-| 257 `0x0101` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
+| 257 `0x0101` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
+| 258 `0x0102` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
 
 ## Function values
 
@@ -432,6 +433,6 @@ A function value is two registers: a pointer to the function's descriptor and it
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 258 `0x0102` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
-| 259 `0x0103` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted | Calls a function value, plain or closure. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
-| 260 `0x0104` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
+| 259 `0x0103` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
+| 260 `0x0104` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted | Calls a function value, plain or closure. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
+| 261 `0x0105` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
