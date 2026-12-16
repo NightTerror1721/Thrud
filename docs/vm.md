@@ -60,7 +60,7 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
 | Lifetime | The variable or field that holds it | Reference counting, weak references for cycles |
 | Equality | By value (fields), unless the type defines `==` | By identity, unless the type defines `==` |
 | Methods | Yes, dispatched statically | Yes, static or virtual |
-| Inheritance | No (proposal, pending Marc's choice) | Single inheritance |
+| Inheritance | No (decided 16 December 2026): interfaces and composition only | Single inheritance |
 | Interfaces | Yes | Yes |
 | As an interface value | Boxed: `Box` copies it into a heap object | Directly: object plus itable |
 | Null | Never (`T?` is a value plus a flag) | Only `T?`, and weak references |
