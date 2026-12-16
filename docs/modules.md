@@ -20,7 +20,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 - `import game.items` makes the public names of `game.items` available, qualified (`items.Sword`) or individually (`import game.items.{Sword, Rarity}`). The exact syntax is part of the language design.
 - A module can only import modules the game allows for that instance: a mod cannot reach the game's internal modules or another mod's private code.
-- **Import cycles are not allowed** in the first version (proposal). This gives every module a well-defined initialization order: a module's static constructors run after those of every module it imports. Cycles between types can still be expressed within one module.
+- **Import cycles are not allowed** in the first version (decided 16 December 2026). This gives every module a well-defined initialization order: a module's static constructors run after those of every module it imports. Cycles between types can still be expressed within one module.
 
 ## What a module publishes
 
