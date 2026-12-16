@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Analisis, comprobacion de tipos, IR tipada y emisores de bytecode y C#. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Thrud.Runtime\Thrud.Runtime.csproj" />
+  </ItemGroup>
+
+</Project>

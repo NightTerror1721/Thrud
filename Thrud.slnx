@@ -1,0 +1,23 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Thrud.Runtime/Thrud.Runtime.csproj" />
+    <Project Path="src/Thrud.Compiler/Thrud.Compiler.csproj" />
+    <Project Path="src/Thrud.Jit/Thrud.Jit.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Thrud.Tests/Thrud.Tests.csproj" />
+    <Project Path="tests/Thrud.AotSmoke/Thrud.AotSmoke.csproj" />
+  </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Thrud.Benchmarks/Thrud.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="docs/arquitectura.md" />
+  </Folder>
+  <Folder Name="/build/">
+    <File Path=".editorconfig" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+  </Folder>
+</Solution>

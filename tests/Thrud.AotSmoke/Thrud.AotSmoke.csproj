@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Se publica con NativeAOT para comprobar que el nucleo no depende del JIT. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Thrud.Runtime\Thrud.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Thrud.Compiler\Thrud.Compiler.csproj" />
+    <TrimmerRootAssembly Include="Thrud.Runtime" />
+    <TrimmerRootAssembly Include="Thrud.Compiler" />
+  </ItemGroup>
+
+</Project>
