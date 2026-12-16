@@ -1,6 +1,6 @@
 # Thrud language
 
-Draft, last updated 16 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L25`; the text and the examples use the recommended option of each one.
+Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L25`; the text and the examples use the recommended option of each one.
 
 Nothing here is implemented. The VM that will run it is described in [vm.md](vm.md), modules in [modules.md](modules.md) and saved games in [serialization.md](serialization.md).
 
@@ -122,9 +122,9 @@ let names = party
 
 ### Keywords
 
-Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match mut null operator out override private protected public ref return sealed self static struct super throw true try var virtual weak while yield`.
+Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match mut null operator out override private protected public ref return sealed static struct super this throw true try var virtual weak while yield`.
 
-Only special in their position, and usable as names elsewhere: `checked extern field get handler init module params set start type value where with yields`.
+Only special in their position, and usable as names elsewhere: `checked constructor extern field get handler module params set start type value where with yields`.
 
 ### Literals
 
@@ -223,7 +223,7 @@ const MaxLevel = 40         // known when compiling
 - Reading a variable before it has a value is a compile error, on any path.
 - Parameters and `for` variables behave as `let`.
 - The type of a **local** is always deduced if omitted. A **field or global** can omit it only when its initial value shows it: a literal, a constructor or an enum case. This keeps module interfaces readable and import cycles solvable.
-- A local cannot have the same name as another local that is still visible, except to unwrap it: `if let target = target`. It can have the name of a field, which is then reached through `self.`.
+- A local cannot have the same name as another local that is still visible, except to unwrap it: `if let target = target`. It can have the name of a field, which is then reached through `this.`.
 - `const` accepts numbers, `bool`, `char`, `string`, enums and operations between them. It is copied into the code that uses it.
 - `_` discards a value: `let (x, _) = position()`.
 
@@ -487,10 +487,10 @@ let act = enemy.attack                   // a method with its object
 - Parameter types are deduced when the context gives them (L12).
 - In a block, the result is given with `return`.
 - A closure captures `let` variables by copy and shares `var` variables with the function that declares them, as in C#.
-- It captures objects **strongly**. An object that keeps a closure that uses the object is a cycle that is never freed, so the compiler warns when a closure that uses `self` is stored in `self`. A capture list avoids it:
+- It captures objects **strongly**. An object that keeps a closure that uses the object is a cycle that is never freed, so the compiler warns when a closure that uses `this` is stored in `this`. A capture list avoids it:
 
 ```thrud
-timer.elapsed += [weak self] () => self?.refresh()
+timer.elapsed += [weak this] () => this?.refresh()
 ```
 
 **In the VM:** `LoadFunc` plus an environment. A closure that captures nothing does not allocate; one that captures creates one object. Captured `var`s live in an object shared with the function.
@@ -521,8 +521,8 @@ let up = v with { x: 0 }        // a copy with some fields changed
 ```
 
 - A struct is a value: assigning or passing it copies it.
-- Members use fields directly; `self.` is only needed when a local has the same name.
-- **Constructor:** without an `init`, a struct has one with its non-private fields in order; those with an initial value are optional. Writing an `init` replaces it.
+- Members use fields directly; `this.` is only needed when a local has the same name.
+- **Constructor:** if none is written, a struct has one with its non-private fields in order; those with an initial value are optional. Writing a `constructor` replaces it.
 - **`mut fn`** marks a method that changes the struct (L3). It cannot be called on a `let`, a parameter or a temporary value. Classes do not need it. It cannot be a `co fn`, because the changes are stored when it returns. The `set` of a property counts as `mut`.
 - Structs do not inherit (**decided**) but implement interfaces. They cannot contain themselves.
 - `==`, `hash()` and `toString()` are created automatically from the fields.
@@ -536,9 +536,9 @@ abstract class Creature {
     public let name: string
     public var hp: i32
 
-    init(name: string, hp: i32) {
-        self.name = name
-        self.hp = hp
+    constructor(name: string, hp: i32) {
+        this.name = name
+        this.hp = hp
     }
 
     public virtual fn describe() -> string => $"{name} ({hp} HP)"
@@ -549,10 +549,10 @@ class Orc : Creature, Damageable {
     var rage: f32 = 0
     weak var leader: Creature? = null
 
-    init(name: string) {
+    constructor(name: string) {
         rage = 0.5                  // 1. own fields
-        super.init(name, 80)        // 2. parent
-        print(describe())           // 3. from here on, self is complete
+        super(name, 80)             // 2. parent
+        print(describe())           // 3. from here on, this is complete
     }
 
     public override fn describe() -> string => $"{super.describe()}, rage {rage}"
@@ -563,11 +563,12 @@ class Orc : Creature, Damageable {
 let orc = Orc("Grom")
 ```
 
+- **Decided 17 December 2026** (Marc), for classes and structs: constructors are written `constructor(…)` and the object refers to itself as `this`. `super(…)` calls the parent's constructor and `this(…)` another one of the same type.
 - An object is created by calling the type, like a struct (L2).
 - Methods are not virtual unless they say so: `virtual` to allow changing them, `override` to change them, `abstract` to require it, and `sealed` to stop it, on a method or a class.
-- `static` members belong to the type. A `static init { }` block runs once, when the module is loaded.
-- **Several constructors** are allowed. One can call another with `self.init(…)`.
-- A class without an `init` has a constructor without parameters, if every field has an initial value.
+- `static` members belong to the type. A `static constructor { }` block runs once, when the module is loaded.
+- **Several constructors** are allowed. One that calls another with `this(…)` does it first, and leaves the assignment of fields to it.
+- A class that does not write one has a constructor without parameters, if every field has an initial value.
 - There are no destructors (**decided**).
 
 ### Order of construction
@@ -575,10 +576,10 @@ let orc = Orc("Grom")
 The VM does not check non-nullable references when it uses them, so the language must guarantee that no one sees a field without a value. Hence the order, checked by the compiler:
 
 1. The fields' initial values, and the assignments to own fields.
-2. The call to `super.init(…)`. Automatic if the parent has a constructor without parameters.
-3. The rest, where `self` can be used freely.
+2. The call to `super(…)`. Automatic if the parent has a constructor without parameters.
+3. The rest, where `this` can be used freely.
 
-Before step 2 ends, `self` can only be used to assign its own fields. This way, a virtual method called by the parent's constructor finds the child's fields ready. A class without a parent is complete when its last field is assigned.
+Before step 2 ends, `this` can only be used to assign its own fields. This way, a virtual method called by the parent's constructor finds the child's fields ready. A class without a parent is complete when its last field is assigned.
 
 **In the VM:** `New`, then `Call` to the constructor. Non-virtual methods, and virtual ones that the compiler can resolve, use `Call`; others use `CallVirt`.
 
@@ -600,7 +601,7 @@ class Player {
         }
     } = 100
 
-    public var self[slot: i32]: Item? {                // indexer: player[3]
+    public var this[slot: i32]: Item? {                // indexer: player[3]
         get => items[slot]
         set { items[slot] = value }
     }
@@ -653,7 +654,7 @@ enum Effect {
     Damage(amount: i32, kind: DamageType)
     Teleport(to: Vector3)
 
-    fn isHarmful() -> bool => self is .Damage
+    fn isHarmful() -> bool => this is .Damage
 }
 
 let r: Rarity = .Epic                     // the type is known, so it can be omitted
@@ -707,7 +708,7 @@ They cannot add fields, interfaces or virtual methods, and do not replace existi
 ```thrud
 fn max<T: Comparable<T>>(a: T, b: T) -> T => if a > b { a } else { b }
 
-class Pool<T> where T: class, Resettable, init() {
+class Pool<T> where T: class, Resettable, constructor() {
     let free: List<T> = []
 
     public fn take() -> T => free.pop() ?? T()
@@ -722,7 +723,7 @@ let pool = Pool<Bullet>()
 |---|---|
 | `T: Interface`, `T: BaseClass` | Implementing or inheriting it. Several are joined with `,` in `where` |
 | `T: class`, `T: struct`, `T: enum` | That kind of type |
-| `T: init()` | A public constructor without parameters, so that `T()` can be used |
+| `T: constructor()` | A public constructor without parameters, so that `T()` can be used |
 
 - Without constraints, a `T` can only be stored, passed and tested with `is`.
 - `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read can take `<T: Creature>`.
@@ -813,9 +814,9 @@ if text.startsWith("Gr") && text.contains("om") { … }
 ```thrud
 class QuestException : Exception {
     public let quest: string
-    init(quest: string) {
-        self.quest = quest
-        super.init($"Quest '{quest}' failed")
+    constructor(quest: string) {
+        this.quest = quest
+        super($"Quest '{quest}' failed")
     }
 }
 
@@ -990,7 +991,7 @@ class SaveData {
 class Range : Attribute {
     public let min: f32
     public let max: f32
-    init(min: f32, max: f32) { self.min = min; self.max = max }
+    constructor(min: f32, max: f32) { this.min = min; this.max = max }
 }
 
 let t = typeOf(data)
@@ -1154,11 +1155,11 @@ parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type
 typeParams    = "<" typeParam { "," typeParam } ">" ;
 typeParam     = name [ ":" constraint ] ;
 where         = "where" name ":" constraint { "," constraint } ;
-constraint    = type | "class" | "struct" | "enum" | "init" "(" ")" ;
+constraint    = type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
 
 constant      = "const" name [ ":" type ] "=" expression ;
 alias         = "type" name [ typeParams ] "=" type ;
-variable      = ( "let" | "var" ) ( name | "self" "[" parameter { "," parameter } "]" )
+variable      = ( "let" | "var" ) ( name | "this" "[" parameter { "," parameter } "]" )
                 [ ":" type ] ( [ accessors ] [ "=" expression ] | "=>" expression ) ;
 accessors     = "{" accessor { accessor } "}" ;
 accessor      = [ modifier ] ( "get" | "set" ) [ block | "=>" expression ] ;
@@ -1169,7 +1170,7 @@ interface     = "interface" name [ typeParams ] [ bases ] { where } "{" { member
 extension     = "extend" type "{" { member } "}" ;
 bases         = ":" type { "," type } ;
 member        = declaration | constructor | operator ;
-constructor   = { attributes } { modifier } "init" [ parameters ] block ;
+constructor   = { attributes } { modifier } "constructor" [ parameters ] block ;
 operator      = { modifier } "operator" op parameters "->" type ( block | "=>" expression ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
@@ -1217,12 +1218,12 @@ binary        = unary { binaryOp unary | ( "as" | "as!" ) type
                       | "is" ( type [ name ] | single )
                       | "with" "{" name ":" expression { "," name ":" expression } "}" } ;
 unary         = ( "-" | "!" | "~" | "start" | "try?" ) unary | postfix ;
-postfix       = primary { [ "?" ] "." ( name | integer | "init" ) [ typeArgs ]
+postfix       = primary { [ "?" ] "." ( name | integer ) [ typeArgs ]
                         | [ "?" ] "[" expression { "," expression } "]" | arguments | "!" } ;
 arguments     = "(" [ argument { "," argument } ] ")" ;
 argument      = [ name ":" ] ( expression | ( "ref" | "in" ) expression
                              | "out" ( "let" name | "_" | expression ) ) ;
-primary       = literal | type | name | "self" | "super" | "." name
+primary       = literal | type | name | "this" | "super" | "." name
               | "checked" "(" expression ")"
               | "(" [ name ":" ] expression { "," [ name ":" ] expression } ")"
               | "[" [ expression { "," expression } ] "]"

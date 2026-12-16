@@ -69,8 +69,8 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
 
 How object-oriented features map to the VM for value types:
 
-- **Methods** are functions whose first parameters are the flattened fields of `self`, by value. Calls are always `Call`: no vtable, no header.
-- **Mutating methods** (that change `self`) receive `self`'s fields and return them updated, copy-in copy-out as Swift's `inout`. The compiler writes them back to the register, field or element they came from. No pointer into registers is ever needed.
+- **Methods** are functions whose first parameters are the flattened fields of `this`, by value. Calls are always `Call`: no vtable, no header.
+- **Mutating methods** (that change `this`) receive `this`'s fields and return them updated, copy-in copy-out as Swift's `inout`. The compiler writes them back to the register, field or element they came from. No pointer into registers is ever needed.
 - **Primitives are objects too**: `x.abs()` on an `i32` is a `Call` to a function of the standard library, or a single opcode when one exists (`AbsF32`).
 - **Interfaces** are implemented by value types like by classes. Code that is generic over an interface (`fn f<T: Damageable>(x: T)`) is **monomorphized**: compiled once per concrete type, with static calls and no boxing. Only when a value type is stored as an interface value (`let d: Damageable = health`) is it boxed, which allocates. The compiler reports every boxing, so it never happens unnoticed in a frame.
 - A boxed value is an ordinary heap object of a compiler-generated reference type with the same fields and the itables of the value type's interfaces. Unboxing is `CheckType` followed by field loads, and produces a copy.
@@ -303,7 +303,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 
 - **Type descriptors.** The header's type field is an index into the instance's type table. Each class descriptor holds its vtable, its depth in the hierarchy, its ancestors indexed by depth, and its list of implemented interfaces with one itable each. Descriptors are built at load time in unmanaged memory and never change.
 - **Field layout.** A subclass places its own fields after its parent's, so a parent's field offsets stay valid and `LdFld`/`StFld` need nothing new.
-- **Methods.** A method is a function whose first parameter is `self`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
+- **Methods.** A method is a function whose first parameter is `this`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
 - **Interfaces as fat values.** A value of interface type is two registers: the object and a pointer to the itable of that interface for the object's dynamic type, as in Rust and Go. `ToIface` finds the itable once, when an object starts being used as the interface; after that `CallIface` costs the same as `CallVirt`, with no search per call.
 - **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
 
@@ -312,7 +312,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 How these language features map to the VM (**decided 16 December 2026**, Marc):
 
 - **Properties** are methods: a getter function and a setter function, called with `Call`, `CallVirt` or `CallIface` like any method, so they can be virtual and part of interfaces. An auto-property has a hidden backing field. The compiler inlines trivial getters and setters of non-virtual properties, which leaves a single `LdFld`/`StFld`. No opcodes.
-- **Constructors** are functions. For a class: `New` (zeroed object) followed by `Call` to the constructor with the object as `self`; a constructor assigns its own fields, then calls its parent's, then runs the rest ([language.md](language.md#order-of-construction), proposal). For a struct: a function that returns the flattened fields. Static constructors run once per instance, when the module is loaded. No opcodes.
+- **Constructors** are functions. For a class: `New` (zeroed object) followed by `Call` to the constructor with the object as `this`; a constructor assigns its own fields, then calls its parent's, then runs the rest ([language.md](language.md#order-of-construction), proposal). For a struct: a function that returns the flattened fields. Static constructors run once per instance, when the module is loaded. No opcodes.
 - **Enums** (decided: cases can carry data, as in Swift and Rust). An enum is a value type.
   - Without data, it is its integer tag: integer opcodes and `Switch`, flags included.
   - With data, it is the tag plus the fields of its cases. In registers every case's fields are flattened one after another, with no overlap, so a reference field always has its own owned register (zero when its case is not active) and unwinding stays simple. In memory, scalar fields of different cases share the same bytes; reference fields never share bytes with anything else, for the same reason.
