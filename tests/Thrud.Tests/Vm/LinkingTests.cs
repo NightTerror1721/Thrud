@@ -115,6 +115,32 @@ public sealed class LinkingTests
     }
 
     [Fact]
+    public void AModuleLivesWhileAnInstanceUsesIt()
+    {
+        ThrudModule module = Assembler.Assemble("""
+            module m
+            public fn f() -> (i32) {
+              LoadK32 w0, 5
+              Ret1 w0
+            }
+            """);
+        using (Instance instance = new ThrudRuntime().CreateInstance())
+        {
+            instance.Load(module);
+            module.Dispose();
+            module.Dispose();
+            Assert.Equal(2, module.Code.Length);
+            var results = new ulong[1];
+            Assert.Equal(Status.Ok, instance.Invoke(instance.GetFunction("m", "f"), [], results));
+            Assert.Equal(5ul, results[0]);
+        }
+
+        Assert.Equal(0, module.Code.Length);
+        using Instance late = new ThrudRuntime().CreateInstance();
+        Assert.Throws<ObjectDisposedException>(() => late.Load(module));
+    }
+
+    [Fact]
     public void CyclesAreLoadedTogether()
     {
         using ThrudModule even = Assembler.Assemble("""

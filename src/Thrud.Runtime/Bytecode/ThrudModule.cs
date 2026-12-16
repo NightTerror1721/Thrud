@@ -24,6 +24,10 @@ public sealed unsafe class ThrudModule : IDisposable
     }
 
     private byte* _memory;
+
+    /// <summary>Instances that run this code, plus one until <see cref="Dispose"/>.</summary>
+    private int _users = 1;
+    private int _isDisposed;
     private int _constantsStart;
     private (int Offset, int Size)[] _constants = [];
 
@@ -127,10 +131,29 @@ public sealed unsafe class ThrudModule : IDisposable
         static ByteReader Reader(ReadOnlySpan<byte> file, (int Offset, int Size) section) => new(Slice(file, section));
     }
 
+    /// <summary>Stops using the module here. Instances that loaded it keep it until they are closed.</summary>
     public void Dispose()
     {
-        Free();
-        GC.SuppressFinalize(this);
+        if (Interlocked.Exchange(ref _isDisposed, 1) == 0)
+        {
+            RemoveUser();
+        }
+    }
+
+    internal void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_isDisposed != 0, this);
+
+    internal void AddUser()
+    {
+        Interlocked.Increment(ref _users);
+    }
+
+    internal void RemoveUser()
+    {
+        if (Interlocked.Decrement(ref _users) == 0)
+        {
+            Free();
+            GC.SuppressFinalize(this);
+        }
     }
 
     private void Free()

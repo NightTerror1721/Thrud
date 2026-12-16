@@ -355,7 +355,11 @@ public sealed unsafe partial class Instance : IDisposable
 
     internal LinkedModule? FindModule(string name) => _modules.GetValueOrDefault(name);
 
-    internal void AddModule(LinkedModule module) => _modules.Add(module.Module.Name, module);
+    internal void AddModule(LinkedModule module)
+    {
+        module.Module.AddUser();
+        _modules.Add(module.Module.Name, module);
+    }
 
     /// <summary>Gives a function its number for traces.</summary>
     internal int AddFunction(LinkedModule? module, FunctionDefinition function)
@@ -529,6 +533,11 @@ public sealed unsafe partial class Instance : IDisposable
         if (_state is null)
         {
             return;
+        }
+
+        foreach (LinkedModule module in _modules.Values)
+        {
+            module.Module.RemoveUser();
         }
 
         Heap.FreeAll(&_state->Heap);

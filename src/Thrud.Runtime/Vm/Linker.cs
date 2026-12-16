@@ -19,6 +19,7 @@ internal sealed unsafe class Linker(Instance instance)
         foreach (ThrudModule module in modules)
         {
             ArgumentNullException.ThrowIfNull(module);
+            module.ThrowIfDisposed();
             if (module.Name == StandardTypes.ModuleName || instance.FindModule(module.Name) is not null)
             {
                 throw new ModuleLoadException($"There is already a module called '{module.Name}'.");
