@@ -76,7 +76,11 @@ Small integers are kept extended to 64 bits so that comparisons and conversions 
 
 ## Instruction encoding
 
-Every instruction is **8 bytes**, little-endian, aligned to 8 bytes. **Decided 16 December 2026** (architecture.md): 16-bit opcode and register operands, register machine, compiler-chosen typed instructions.
+Every instruction is **8 bytes**, little-endian, aligned to 8 bytes. **Decided 16 December 2026:** 16-bit opcode and register operands, register machine, compiler-chosen typed instructions. Marc confirmed the 8-byte size after comparing it with Lua's 4-byte instructions, for these reasons:
+
+- Code size does not matter for the scripts Thrud targets: 20,000 instructions are 160 KB instead of 80 KB, and a hot loop of up to ~4,000 instructions still fits in a 32 KB L1 data cache.
+- What costs is the number of dispatches. Lua's 7-bit opcode, 8-bit registers (at most 255 per function) and small constants force extra instructions (`EXTRAARG`, constant loads) that a 16/32-bit operand never needs, and flattened structs need more registers than Lua does.
+- Aligned 16-bit fields are read with one load each, with no shifting or masking.
 
 | Format | Layout (bits) | Used for |
 |---|---|---|
@@ -163,9 +167,29 @@ The full list will live in `src/Thrud.Runtime/Bytecode/OpCode.cs` once implement
 
 See [Objects and reference counting](#objects-and-reference-counting). Families: `New`, `NewArray`, `LdFld*`/`StFld*` by type, `LdElem*`/`StElem*` by type, `ArrayLen`, `ElemPtr`, `LdInd*`/`StInd*`, `RefCopy`, `RefMove`, `RefRelease`, `WeakFromRef`, `WeakUpgrade`, `IsNull`.
 
-### Size of the set
+### Size of the set and the instruction cache
 
-Counting the typed variants, the base set is around 200 opcodes. A `switch` of that size compiles to one jump table, but the dispatch benchmark only had 8 cases: **the first task of implementation is to repeat that measurement with the real opcode count** on CoreCLR and NativeAOT.
+Counting the typed variants, the base set is around 200 opcodes. A large `switch` does not fill the L1 instruction cache by itself: the cache holds 64-byte lines, and only the handlers a script actually runs are loaded. The jump table is data, not code.
+
+**Measured 16 December 2026** (`benchmarks/Thrud.Benchmarks/Dispatch/LargeSwitchBenchmark.cs`, cloud Intel Xeon 2.3 GHz, .NET 10.0.16; to repeat on Marc's Ryzen): the same loop run by a `switch` of 8 cases and by one of 250 cases (242 synthetic), and a 122-instruction loop body that uses 8 or 120 different opcodes.
+
+| Variant | Result |
+|---|---:|
+| Loop, 8-case switch | 6.26 ns per iteration |
+| Loop, 250-case switch | 5.26 ns per iteration |
+| 250 cases, body with 8 different opcodes | 1.43 ns per instruction |
+| 250 cases, body with 120 different opcodes | 1.45 ns per instruction |
+
+- The 250-case `switch` is not slower; the difference in the first two rows is code layout, not size.
+- Spreading execution over 120 handlers costs nothing measurable: the handler working set fits in L1.
+- The JIT compiled the 250-case method with full optimizations (15.6 KB of IL, 12 KB of machine code, about 48 bytes per handler) and kept `ip` and the register pointer in CPU registers throughout.
+
+The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes of IL or a few thousand basic blocks, it falls back to minimal optimizations, and a very complex method can lose `ip` and `r` to the stack. Rules that follow:
+
+- A handler does one simple thing or calls a non-inlined helper. Allocation, release to zero, host calls and traps are always helpers.
+- The interpreter method's IL size and the JIT's output are checked in CI once it exists (a test that fails above a budget, and a disassembly check on release builds).
+- If it ever becomes necessary, the set splits in two levels: the hot opcodes in the main `switch`, the rare ones (unusual conversions, debugging, some intrinsics) behind an `Ext` opcode that dispatches to a second `switch` in another method. The common path pays nothing; rare opcodes pay one extra dispatch.
+- The measurement must still be repeated with the real handlers on NativeAOT and IL2CPP.
 
 ### Superinstructions
 
