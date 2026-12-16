@@ -1,0 +1,1216 @@
+# Thrud language
+
+Draft, last updated 16 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L23`; the text and the examples use the recommended option of each one.
+
+Nothing here is implemented. The VM that will run it is described in [vm.md](vm.md), modules in [modules.md](modules.md) and saved games in [serialization.md](serialization.md).
+
+## Contents
+
+1. [Principles](#principles)
+2. [A first look](#a-first-look)
+3. [Lexical structure](#lexical-structure)
+4. [Types](#types)
+5. [Variables and constants](#variables-and-constants)
+6. [Expressions and operators](#expressions-and-operators)
+7. [Null safety](#null-safety)
+8. [Control flow](#control-flow)
+9. [Pattern matching](#pattern-matching)
+10. [Functions](#functions)
+11. [Function values and closures](#function-values-and-closures)
+12. [Structs](#structs)
+13. [Classes](#classes)
+14. [Properties and indexers](#properties-and-indexers)
+15. [Interfaces](#interfaces)
+16. [Enums](#enums)
+17. [Operators and extensions](#operators-and-extensions)
+18. [Generics](#generics)
+19. [Collections, spans and fixed arrays](#collections-spans-and-fixed-arrays)
+20. [Strings](#strings)
+21. [Errors and cleanup](#errors-and-cleanup)
+22. [Events](#events)
+23. [Coroutines](#coroutines)
+24. [Memory](#memory)
+25. [Modules and visibility](#modules-and-visibility)
+26. [Attributes and reflection](#attributes-and-reflection)
+27. [The game's side](#the-games-side)
+28. [Standard library](#standard-library)
+29. [What is left out](#what-is-left-out)
+30. [What the VM still needs](#what-the-vm-still-needs)
+31. [Open questions](#open-questions)
+32. [Grammar](#grammar)
+
+## Principles
+
+1. **Readable by someone who has only written small scripts.** The audience is players and modders, as with NWScript, as well as the game's own programmers. A word that can be understood beats a symbol that must be learned.
+2. **Costs are visible or reported.** Allocation, boxing and copies of large structs are either visible in the code or reported by the compiler.
+3. **Mistakes are found when compiling.** Null, missing cases, unassigned variables and wrong handler names are compile errors.
+4. **One obvious way to do each thing.** When two forms would do the same, one is left out.
+5. **Everything maps to the VM.** Each section says what a construct becomes. If it needs something that the VM lacks, it is listed in [What the VM still needs](#what-the-vm-still-needs).
+6. **Same result in the three backends.** Nothing in the language depends on undefined or platform-dependent behavior.
+
+Decided beforehand (16 December 2026, Marc): Rust/Swift style with `fn`, `let`/`var` and braces; value types and reference types; single inheritance plus interfaces; nullable types `T?` with `x!`, `?.`, `??` and `if let`; enums with data; properties, constructors, `ref`/`in`/`out`; catchable exceptions; function values and closures; .NET-style generics; functions that can wait are marked; imports with cycles allowed; C#-style attributes.
+
+## A first look
+
+A level script. The game calls the handlers; the compiler checks that the names and parameters are those that the game declares.
+
+```thrud
+import game.api.{Creature, Door, spawn, showText}
+
+const RewardGold = 250
+
+[Export] var door: Door? = null
+[Export, Range(1, 10)] var waves = 3
+
+var alive = 0
+
+[Handler]
+co fn onEnter(who: Creature) {
+    if !who.isPlayer || alive > 0 { return }
+
+    showText(who, $"Survive {waves} waves, {who.name}!")
+    door?.close()
+
+    for wave in 1..=waves {
+        spawnWave(wave * 2)
+        waitUntil(() => alive == 0)
+        wait(2.0)
+    }
+
+    door?.open()
+    who.gold += RewardGold
+}
+
+fn spawnWave(size: i32) {
+    for _ in 0..size {
+        let goblin = spawn("goblin")
+        alive += 1
+        goblin.died += () => alive -= 1
+    }
+}
+```
+
+## Lexical structure
+
+- **Files** are UTF-8 with the extension `.thrud`.
+- **Comments:** `// line`, `/* block, can be nested */` and `/// documentation`, which editors show and which accepts Markdown.
+- **Identifiers** use letters (any alphabet), digits and `_`, and do not start with a digit. A keyword can be used as a name between backticks: `` `match` ``.
+- **Naming convention** (a formatter and a warning, not a rule of the language; see L16): types, enum cases and constants in `PascalCase`; everything else in `camelCase`.
+
+### End of statement
+
+A statement ends at the end of the line. `;` is only needed to put two on one line. A line continues on the next one when:
+
+- a `(` or `[` is still open;
+- it ends with something that cannot finish a statement: a binary operator, `,`, `=`, `=>`, `->`, `.`;
+- the next line starts with `.`, `?.`, `??`, `&&`, `||`, `else`, `catch` or `finally`;
+- the statement still needs its block, so `{` may go on its own line.
+
+A line that starts with `-`, `(` or `[` is therefore always a new statement. This avoids JavaScript's surprises.
+
+```thrud
+let wrong = base
+    + bonus            // error: "+ bonus" would be a statement of its own
+
+let total = base +
+    bonus              // correct
+
+let names = party
+    .filter(m => m.isAlive)
+    .map(m => m.name)  // correct: the line starts with "."
+```
+
+### Keywords
+
+Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match mut null operator out override private protected public ref return sealed self start static struct super throw true try var virtual weak while yield`.
+
+Only special in their position, and usable as names elsewhere: `checked extern field get handler init module params set type value where with yields`.
+
+### Literals
+
+| Literal | Type |
+|---|---|
+| `42`, `1_000_000`, `0xFF`, `0b1010` | `i32`, or the integer or floating-point type that the context expects. A value that does not fit is an error |
+| `10u8`, `5i64`, `0xFFu32` | The type of the suffix |
+| `1.5`, `2.0e3` | `f32`, or `f64` if the context expects it (L6). There must be digits on both sides of the point, so `1..5` and `1.max(2)` are not ambiguous |
+| `1.5f64` | The type of the suffix |
+| `true`, `false` | `bool` |
+| `'a'`, `'ñ'`, `'\n'`, `'\u{1F600}'` | `char` |
+| `"text\n"` | `string`. Escapes: `\n \r \t \0 \\ \" \' \u{…}` |
+| `$"HP: {hp}/{maxHp}"` | Interpolated `string` (L1). `{{` and `}}` are literal braces |
+| `"""…"""` | Text over several lines, no escapes; the indentation of the closing quotes is removed from every line |
+| `null` | Any `T?` |
+| `[1, 2, 3]`, `["a": 1]` | Collections ([below](#collections-spans-and-fixed-arrays)) |
+
+## Types
+
+| Type | Kind | Notes |
+|---|---|---|
+| `bool`, `char` | Value | `char` is a Unicode scalar value |
+| `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` | Value | |
+| `f32` `f64` | Value | |
+| `struct`, `enum` | Value | Copied |
+| `(A, B)` tuple | Value | Structural: two tuples with the same element types are the same type |
+| `T[N]` fixed array | Value | Stored inline |
+| `Span<T>` | Value | View of memory; only in locals and parameters |
+| `class` | Reference | |
+| `T[]` array | Reference | Same as `Array<T>`. Fixed length (L9) |
+| `string` | Reference | Immutable |
+| `interface` | Reference | A value type is boxed to become one |
+| `fn(A, B) -> R` | Two registers | Function plus environment; a plain function allocates nothing |
+| `T?` | As `T` | Nullable version of any type |
+| `any` | Reference | Holds a value of any type (L20) |
+| Game objects (`Creature`, `Node`…) | Value (handle) | Declared by the game |
+
+`void` is the result of a function that returns nothing, and need not be written. `never` is the type of an expression that does not finish (`throw`, `panic()`); it fits anywhere.
+
+Type syntax combines from left to right: `i32?[]` is an array of nullable integers, `i32[]?` a nullable array. A nullable function type needs parentheses: `(fn() -> i32)?`. `T??` does not exist: it collapses to `T?`, also when a generic type produces it.
+
+```thrud
+type ItemId = u32                        // alias: the same type with another name
+type DamageFilter = fn(Creature, i32) -> i32
+```
+
+### Everything has members
+
+To the writer, everything is an object: `(-5).abs()`, `'a'.isLetter`, `3.5.round()`, `"a,b".split(",")`. On value types these are direct calls, or a single opcode.
+
+### Conversions
+
+| Conversion | Syntax |
+|---|---|
+| Integer to a wider integer that holds all its values; `f32` to `f64`; integers of up to 32 bits to `f32` or `f64` | Implicit (L5) |
+| Any other between numbers | `i32(x)`, `u8(x)`, `f32(x)`: integers wrap; floating point to integer saturates and NaN gives 0 |
+| Same, throwing if the value does not fit | `checked(u8(x))` |
+| `char` and integers | `u32(c)`, `char(n)` (throws if it is not a valid character) |
+| Enum and integer | `i32(rarity)`, `Rarity.from(n)`, which gives `Rarity?` |
+| Text to number | `i32.parse(s)` throws, `i32.tryParse(s)` gives `i32?` |
+| Class to its parent or to an interface; `T` to `T?`; array or `List` to `Span` | Implicit |
+| Parent or interface to a concrete class | `x as Enemy` gives `Enemy?`; `x as! Enemy` throws `InvalidCastException` |
+
+Mixing `i32` and `u32` in an operation is an error: one of them must be converted. An integer is never a condition: `if count` does not compile.
+
+**In the VM:** each conversion is one opcode of the Conversions family. `as` is `IsType` and a jump, `as!` is `CheckType`.
+
+## Variables and constants
+
+```thrud
+let name = "Thrud"          // does not change
+var hp = 100                // changes; the type is deduced (i32)
+var speed: f32 = 4          // explicit type
+let target: Creature        // assigned later, exactly once on every path
+const MaxLevel = 40         // known when compiling
+```
+
+- `let` prevents assigning the variable. If it holds a struct, its fields cannot change either. If it holds an object of a class, the object can. A `let` field is assigned only while constructing the object.
+- Reading a variable before it has a value is a compile error, on any path.
+- Parameters and `for` variables behave as `let`.
+- The type of a **local** is always deduced if omitted. A **field or global** can omit it only when its initial value shows it: a literal, a constructor or an enum case. This keeps module interfaces readable and import cycles solvable.
+- A local cannot have the same name as another local that is still visible, except to unwrap it: `if let target = target`. It can have the name of a field, which is then reached through `self.`.
+- `const` accepts numbers, `bool`, `char`, `string`, enums and operations between them. It is copied into the code that uses it.
+- `_` discards a value: `let (x, _) = position()`.
+
+**In the VM:** locals are registers; reference locals take one owned register. `const` is an immediate or a constant load.
+
+### Tuples and destructuring
+
+```thrud
+fn minMax(values: i32[]) -> (min: i32, max: i32) { … }
+
+let range = minMax(scores)
+print(range.max)
+
+let (low, high) = minMax(scores)
+(a, b) = (b, a)                     // swap
+```
+
+Names of elements are optional; without them, `.0`, `.1`… are used. Tuples are the way to return several values.
+
+**In the VM:** a tuple is just consecutive registers. Returning two values is `Ret A, 2`, with no allocation.
+
+## Expressions and operators
+
+From highest to lowest precedence:
+
+| Level | Operators | Notes |
+|---:|---|---|
+| 1 | `a.b` `a?.b` `f(x)` `a[i]` `a?[i]` `a!` | |
+| 2 | `-a` `!a` `~a` `start f()` `try? f()` | |
+| 3 | `a as T` `a as! T` `a with { … }` | |
+| 4 | `*` `/` `%` | |
+| 5 | `+` `-` | |
+| 6 | `<<` `>>` | `>>` keeps the sign on signed types and not on unsigned ones |
+| 7, 8, 9 | `&`, then `^`, then `\|` | Above comparisons, so `flags & Mask == 0` does what it looks like |
+| 10 | `??` | Right to left |
+| 11 | `a..b` `a..=b` | |
+| 12 | `<` `<=` `>` `>=` `==` `!=` `===` `!==` `is` | Cannot be chained: `a < b < c` is an error |
+| 13 | `&&` | Stops early (L8) |
+| 14 | `\|\|` | Stops early |
+| 15 | `x => …`, `throw e`, `if` and `match` as expressions | |
+
+- **Assignment is a statement**, not an expression, so `if a = b` does not compile. Forms: `=`, `+= -= *= /= %= &= |= ^= <<= >>= ??=`.
+- `x++` and `x--` exist only as statements, so they have no value to be confused about.
+- `==` compares values: numbers, strings, structs field by field, enums. Classes compare identity unless they define `==`. `===` always compares identity and only accepts references.
+- Evaluation order is left to right, always.
+- There is no power operator: `x.pow(2.0)`.
+
+### Conditional expression
+
+`if` and `match` can produce a value. Each branch is a single expression, or a block whose last expression is the value (L22):
+
+```thrud
+let label = if hp < 20 { "critical" } else { "fine" }
+```
+
+### Overflow
+
+Integers wrap, as already fixed in architecture.md. Where overflow would be a bug (gold, experience), `checked` throws `OverflowException` (L13):
+
+```thrud
+gold = checked(gold + reward)
+
+checked {
+    total = price * count
+    total += tax
+}
+```
+
+`checked` affects the operators and conversions written inside it, not the functions called. Dividing an integer by zero always throws `DivideByZeroException`.
+
+**In the VM:** one typed opcode per operation. `checked` has no opcodes yet: see [What the VM still needs](#what-the-vm-still-needs).
+
+## Null safety
+
+**Decided:** `T` is never null; `T?` can be. The compiler does not let a `T?` be used as a `T` without looking.
+
+```thrud
+var target: Creature? = null
+
+target?.attack()                          // only if there is one
+let name = target?.name ?? "nobody"       // value if there is none
+target ??= findEnemy()                    // assign only if null
+target!.attack()                          // NullReferenceException if null
+
+if let enemy = target { enemy.attack() }  // unwrap with a name
+if let enemy = target && enemy.hp > 0 { … }
+
+let enemy = target else { return }        // unwrap or leave (L21)
+enemy.attack()
+
+while let next = queue.pop() { handle(next) }
+```
+
+- **Narrowing** (L7): after checking a **local or parameter**, the compiler treats it as non-null while nothing can have changed it. The same happens with types after `is`. It does not work on fields and properties, because any call could change them; use `if let`.
+
+```thrud
+fn heal(who: Creature?) {
+    if who == null { return }
+    who.hp += 10               // who is a Creature here
+}
+```
+
+- The block of `let … else` must leave: `return`, `break`, `continue`, `throw` or `panic()`.
+- `?.` gives the nullable version of the member's type: `target?.hp` is `i32?`.
+
+**In the VM:** `JmpIfNull` and `JmpIfNotNull` on references, `JmpIf` and `JmpIfNot` on the presence flag of value types. `!` is `CheckNotNull`. Narrowing costs nothing.
+
+## Control flow
+
+```thrud
+if hp <= 0 { die() } else if hp < 20 { flee() } else { attack() }
+
+while alive { … }
+
+do { roll() } while result < 10
+
+for enemy in enemies { … }
+for i in 0..10 { … }                // 0 to 9
+for i in 1..=10 { … }               // 1 to 10
+for i in (0..100).step(10) { … }
+for i in (0..10).reversed() { … }
+for (i, enemy) in enemies.indexed() { … }
+for (name, count) in inventory { … }
+for ref p in particles { p.age += dt }   // changes the elements in place
+
+outer: for row in rows {
+    for cell in row {
+        if cell.isExit { break outer }
+    }
+}
+```
+
+- Braces are mandatory and parentheses around the condition are not needed.
+- There is no C-style `for (;;)`: ranges cover it.
+- `for ref` requires an array, a `Span`, a fixed array or a `List`. It avoids copying large structs.
+- Changing the size of a `List` or `Map` while iterating over it throws `InvalidOperationException`.
+
+### Iteration
+
+Any type with these members can be used in `for`; the interface is `Iterable<T>`:
+
+```thrud
+interface Iterable<T> { fn iterator() -> Iterator<T> }
+interface Iterator<T> { mut fn moveNext() -> bool; var current: T { get } }
+```
+
+The standard collections return a struct as their iterator, and `for` uses that type directly, so nothing is boxed or allocated.
+
+**In the VM:** a `for` over a range, with or without `step` and `reversed`, is a counter and one fused compare and jump. Over an array it is the same plus `LdElem…`. `for c in s.chars()` is `Utf8Next`.
+
+## Pattern matching
+
+```thrud
+match effect {
+    case .None => {}
+    case .Damage(amount, kind) if kind == .Fire => burn(amount)
+    case .Damage(amount, _) => hurt(amount)
+    case .Teleport(to) => {
+        position = to
+        playSound("teleport")
+    }
+}
+
+let grade = match score {
+    case 100 => "perfect"
+    case 80..100 => "great"
+    case 50 | 60 | 70 => "round number"
+    case >= 50 => "pass"
+    case _ => "fail"
+}
+```
+
+| Pattern | Matches |
+|---|---|
+| `5`, `"key"`, `'a'`, `true`, `null` | That value |
+| `1..10`, `'a'..='z'` | A range |
+| `< 10`, `>= MaxLevel`, `== limit` | A comparison. `==` is how a constant or variable is compared |
+| `.Damage(amount, _)`, `.Damage(kind: .Fire)` | An enum case and its data, by position or by name. Data that is not mentioned is ignored |
+| `name` | Anything, and gives it a name |
+| `_` | Anything |
+| `is Enemy`, `is Enemy e` | An object of that type |
+| `(0, y)` | A tuple |
+| `{ hp: 0, name }` | Fields or properties: `hp` is 0; `name` is given a name |
+| `a \| b` | Either one; both must give the same names |
+
+- `if` after a pattern adds a condition.
+- A `match` must cover every value. On enums and `bool` the compiler lists the missing cases, so adding a case to an enum points to all the places to review. Other types need `case _`.
+- The first case that matches wins. A case that can never be reached is an error.
+- The compared value is evaluated once.
+- Patterns also work in conditions: `if x is Enemy e && e.hp > 0`, `if effect is .Damage(amount, _) { … }`.
+- A bare name always creates a new variable. It never compares with an existing one, which is a classic source of mistakes in other languages.
+
+**In the VM:** `Switch` for enums and dense integers, fused comparisons for the rest, `IsType` for types, the `string.equals` intrinsic for text.
+
+## Functions
+
+```thrud
+fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+fn double(x: i32) -> i32 => x * 2        // a single expression
+
+fn spawnWave(size: i32, kind: string = "goblin", boss: bool = false) { … }
+
+spawnWave(5)
+spawnWave(5, boss: true)                 // named arguments
+```
+
+- Parameters need a type. The result type is written after `->`; without it, the function returns nothing.
+- A block returns with `return` (L4). The short form is `=>`.
+- **Default values** must be constants, `null` or structs made of constants. The caller's code supplies them.
+- **Named arguments** go after the positional ones, in any order. They are evaluated in the order written.
+- **Overloads** (L18): several functions can share a name if their parameter types differ. The result type does not count. If two fit equally well, it is an error, never a silent choice.
+- **Variable number of arguments:** `params` receives a `Span`, so nothing is allocated.
+
+```thrud
+fn sum(params values: Span<i32>) -> i32 { … }
+sum(1, 2, 3)
+sum(scores)                              // an array also fits
+```
+
+- **Nested functions** are allowed, can be recursive and can use the surrounding variables.
+
+### `ref`, `in` and `out`
+
+**Decided** that they exist. They are written both in the declaration and in the call:
+
+```thrud
+fn takeDamage(ref hp: i32, amount: i32) { hp -= amount }
+fn determinant(in m: Matrix) -> f32 { … }     // read-only, avoids copying a large struct
+fn find(id: ItemId, out item: Item) -> bool { … }
+
+takeDamage(ref enemy.hp, 5)
+if find(7, out let item) { use(item) }
+```
+
+- `in` can be omitted in the call, since it does not change anything.
+- `out` must be assigned before returning normally. For new code, `T?` or a tuple is usually clearer.
+- They cannot be stored, captured by a closure, or be parameters of a `co fn`, where they could outlive what they point to.
+- A property is not a place in memory, so it cannot be passed by `ref`.
+
+**In the VM:** a borrowed pointer (`FldPtr`, `ElemPtr`, `GlobPtr`, `FramePtr`) and the `Ind` family. Normal parameters go in registers; references are borrowed and not counted. `params` puts the values in the caller's memory area.
+
+## Function values and closures
+
+```thrud
+let double = (x: i32) => x * 2
+let greet = () => print("hi")
+enemies.sort((a, b) => a.hp - b.hp)
+let living = enemies.filter(e => e.hp > 0)
+button.clicked += () => {
+    count += 1
+    refresh()
+}
+
+let op: fn(i32, i32) -> i32 = add        // a function by its name
+let act = enemy.attack                   // a method with its object
+```
+
+- Parameter types are deduced when the context gives them (L12).
+- In a block, the result is given with `return`.
+- A closure captures `let` variables by copy and shares `var` variables with the function that declares them, as in C#.
+- It captures objects **strongly**. An object that keeps a closure that uses the object is a cycle that is never freed, so the compiler warns when a closure that uses `self` is stored in `self`. A capture list avoids it:
+
+```thrud
+timer.elapsed += [weak self] () => self?.refresh()
+```
+
+**In the VM:** `LoadFunc` plus an environment. A closure that captures nothing does not allocate; one that captures creates one object. Captured `var`s live in an object shared with the function.
+
+## Structs
+
+```thrud
+struct Vector2 {
+    var x: f32 = 0
+    var y: f32 = 0
+
+    static let Zero = Vector2(0, 0)
+
+    var length: f32 => (x * x + y * y).sqrt()
+
+    fn dot(other: Vector2) -> f32 => x * other.x + y * other.y
+
+    mut fn normalize() {
+        let l = length
+        if l > 0 { x /= l; y /= l }
+    }
+}
+
+var v = Vector2(3, 4)
+let w = Vector2(y: 1)
+v.normalize()
+let up = v with { x: 0 }        // a copy with some fields changed
+```
+
+- A struct is a value: assigning or passing it copies it.
+- Members use fields directly; `self.` is only needed when a local has the same name.
+- **Constructor:** without an `init`, a struct has one with its non-private fields in order; those with an initial value are optional. Writing an `init` replaces it.
+- **`mut fn`** marks a method that changes the struct (L3). It cannot be called on a `let`, a parameter or a temporary value. Classes do not need it. The `set` of a property counts as `mut`.
+- Structs do not inherit (**decided**) but implement interfaces. They cannot contain themselves.
+- `==`, `hash()` and `toString()` are created automatically from the fields.
+
+**In the VM:** one register per field. A `mut fn` receives the fields and returns them; the caller stores them back. `with` changes only the registers of those fields.
+
+## Classes
+
+```thrud
+abstract class Creature {
+    public let name: string
+    public var hp: i32
+
+    init(name: string, hp: i32) {
+        self.name = name
+        self.hp = hp
+    }
+
+    public virtual fn describe() -> string => $"{name} ({hp} HP)"
+    public abstract fn act(dt: f32)
+}
+
+class Orc : Creature, Damageable {
+    var rage: f32 = 0
+    weak var leader: Creature? = null
+
+    init(name: string) {
+        rage = 0.5                  // 1. own fields
+        super.init(name, 80)        // 2. parent
+        print(describe())           // 3. from here on, self is complete
+    }
+
+    public override fn describe() -> string => $"{super.describe()}, rage {rage}"
+    public override fn act(dt: f32) { rage += dt }
+    public fn damage(amount: i32) { hp -= amount }
+}
+
+let orc = Orc("Grom")
+```
+
+- An object is created by calling the type, like a struct (L2).
+- Methods are not virtual unless they say so: `virtual` to allow changing them, `override` to change them, `abstract` to require it, and `sealed` to stop it, on a method or a class.
+- `static` members belong to the type. A `static init { }` block runs once, when the module is loaded.
+- **Several constructors** are allowed. One can call another with `self.init(…)`.
+- A class without an `init` has a constructor without parameters, if every field has an initial value.
+- There are no destructors (**decided**).
+
+### Order of construction
+
+The VM does not check non-nullable references when it uses them, so the language must guarantee that no one sees a field without a value. Hence the order, checked by the compiler:
+
+1. The fields' initial values, and the assignments to own fields.
+2. The call to `super.init(…)`. Automatic if the parent has a constructor without parameters.
+3. The rest, where `self` can be used freely.
+
+Before step 2 ends, `self` can only be used to assign its own fields. This way, a virtual method called by the parent's constructor finds the child's fields ready. A class without a parent is complete when its last field is assigned.
+
+**In the VM:** `New`, then `Call` to the constructor. Non-virtual methods, and virtual ones that the compiler can resolve, use `Call`; others use `CallVirt`.
+
+## Properties and indexers
+
+**Decided** that they exist and that they are not fields. The accessor block makes the difference visible:
+
+```thrud
+class Player {
+    var gold = 0                                       // field
+    public var level: i32 { get; private set } = 1     // automatic property
+    public var isRich: bool => gold > 1000             // computed, read-only
+
+    public var hp: i32 {
+        get => field
+        set {
+            field = value.clamp(0, maxHp)
+            hpChanged(field)
+        }
+    } = 100
+
+    public var self[slot: i32]: Item? {                // indexer: player[3]
+        get => items[slot]
+        set { items[slot] = value }
+    }
+}
+```
+
+- Inside an accessor, `field` is the hidden storage and `value` the assigned value, as in C# 14.
+- The initial value goes straight to the storage, without calling `set`.
+- Properties can be `virtual`, `abstract`, `override` and part of an interface.
+
+**In the VM:** functions. The compiler inlines simple ones, which then cost the same as a field.
+
+## Interfaces
+
+```thrud
+public interface Damageable {
+    var hp: i32 { get }
+    mut fn damage(amount: i32)
+    fn isDead() -> bool => hp <= 0        // default implementation
+}
+
+struct Barrel : Damageable {
+    public var hp: i32 = 10
+    public mut fn damage(amount: i32) { hp -= amount }
+}
+```
+
+- They can contain methods, properties, indexers and events, with or without a default implementation, and extend other interfaces. They have no fields. A field of the class can implement a property of the interface.
+- A method that a struct may need to change itself is declared as `mut fn`; a class implements it as a normal method.
+- Two ways to use one, with different costs:
+
+```thrud
+fn blast<T: Damageable>(ref target: T) { target.damage(5) }   // no boxing: compiled for each struct
+fn blastAny(target: Damageable) { target.damage(5) }          // a struct is boxed: warning
+```
+
+A boxed struct is a copy: changing it does not change the original. A value of interface type is a reference, so its `mut fn` can be called even from a `let` or a parameter.
+
+**In the VM:** object plus itable; `ToIface` once and `CallIface` per call. `Box` for value types.
+
+## Enums
+
+```thrud
+enum Rarity { Common, Rare, Epic }
+
+enum Layer: u8 { Ground = 1, Water = 2, Air = 4 }
+
+enum Effect {
+    None
+    Damage(amount: i32, kind: DamageType)
+    Teleport(to: Vector3)
+
+    fn isHarmful() -> bool => self is .Damage
+}
+
+let r: Rarity = .Epic                     // the type is known, so it can be omitted
+let e = Effect.Damage(10, kind: .Fire)
+
+[Flags]
+enum Keys: u32 { Up = 1, Down = 2, Jump = 4 }
+let keys = Keys.Up | .Jump
+if keys.has(.Jump) { jump() }
+```
+
+- Cases are separated by commas or new lines.
+- Without data, an enum is an integer (`i32` by default). With data, it is a value with the case and its data (**decided**).
+- `r.name` gives the case's name and `Rarity.all` the list of cases, for enums without data.
+- A recursive enum needs a class, an array or a `List` in the recursive position.
+
+**In the VM:** the tag plus the flattened fields of the cases. An enum with several large cases uses many registers; the compiler keeps large ones in memory.
+
+## Operators and extensions
+
+```thrud
+struct Money {
+    let amount: i64
+
+    operator +(a: Money, b: Money) -> Money => Money(a.amount + b.amount)
+    operator *(a: Money, n: i64) -> Money => Money(a.amount * n)
+    operator -(a: Money) -> Money => Money(-a.amount)
+}
+```
+
+- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-` and `==`. At least one operand must be of the type itself.
+- `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
+- Defining `==` requires defining `hash()`.
+- `&&`, `||`, `??`, `=`, `===` and the conversions cannot be defined. A conversion is written as a constructor.
+
+**Extensions** add methods and computed properties to types from other modules. They are used where they are imported:
+
+```thrud
+extend Creature {
+    public var isWounded: bool => hp < maxHp / 2
+    public fn healFully() { hp = maxHp }
+}
+```
+
+They cannot add fields, interfaces or virtual methods, and do not replace existing members. They are normal functions, with the cost of a direct call.
+
+## Generics
+
+**Decided:** as in .NET, specialized for value types and shared for references.
+
+```thrud
+fn max<T: Comparable<T>>(a: T, b: T) -> T => if a > b { a } else { b }
+
+class Pool<T> where T: class, Resettable, init() {
+    let free: List<T> = []
+
+    public fn take() -> T => free.pop() ?? T()
+    public fn give(item: T) { item.reset(); free.add(item) }
+}
+
+let biggest = max(3, 7)                 // T is deduced
+let pool = Pool<Bullet>()
+```
+
+| Constraint | Requires |
+|---|---|
+| `T: Interface`, `T: BaseClass` | Implementing or inheriting it. Several are joined with `,` in `where` |
+| `T: class`, `T: struct`, `T: enum` | That kind of type |
+| `T: init()` | A public constructor without parameters, so that `T()` can be used |
+
+- Without constraints, a `T` can only be stored, passed and tested with `is`.
+- `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read can take `<T: Creature>`.
+- `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#.
+
+**In the VM:** specialized code for value types. Interfaces and function values take two registers, so as type arguments they are also specialized. Classes, arrays and strings share code, with the type as a hidden argument.
+
+## Collections, spans and fixed arrays
+
+```thrud
+let scores = [10, 20, 30]                // List<i32> (L10)
+let ages = ["Ana": 30, "Leo": 25]        // Map<string, i32>
+let tags: Set<string> = ["fire", "boss"]
+let fixed: i32[] = [1, 2, 3]             // array, because the type says so
+let empty: List<Item> = []
+
+scores.add(40)
+scores[0] = 11
+let first = scores.first ?? 0
+
+ages["Eva"] = 41
+let a = ages["Ana"]                      // KeyNotFoundException if missing (L11)
+let b = ages.get("Bob") ?? 0             // i32?
+```
+
+| Type | Use |
+|---|---|
+| `T[]` | Fixed length, the fastest |
+| `List<T>` | Grows |
+| `Map<K, V>` | By key. `K` needs `==` and `hash()`. Iterates in insertion order, so results do not depend on hashes |
+| `Set<T>` | Without duplicates, also in insertion order |
+| `T[N]` | Inside a struct or local, without allocation |
+| `Span<T>` | View of part of an array, list, fixed array or game memory |
+
+### Creating arrays
+
+```thrud
+let grid = Array<i32>(100)               // zeros
+let names = Array(10, fill: "")          // every element the same
+let squares = Array(10, i => i * i)      // computed from the index
+```
+
+`Array<T>(n)` requires a `T` for which zero is a valid value: numbers, `bool`, `char`, any `T?`, enums with a case 0 that has no data, and structs or tuples made of those whose fields are not private. An array of `Creature` or `string` needs one of the other two forms. This is necessary because the VM creates arrays full of zeros, and a zero in a non-nullable reference would be a null that no one checks. The elements of a `T[N]` follow the same rule.
+
+### Fixed arrays and spans
+
+```thrud
+struct Inventory {
+    var slots: ItemId[8]                 // 32 bytes inside the struct
+}
+
+let middle = scores[1..3]                // Span<i32>, without copying
+for ref s in middle { s *= 2 }           // changes the original list
+let copy = middle.toArray()
+```
+
+A `Span` cannot be stored in fields, globals or closures, nor be kept across a wait in a `co fn`. The list or array it comes from stays alive while the span does. If a list grows, earlier spans keep pointing to the old contents.
+
+**In the VM:** elements use `LdElem…` with a bounds check. `T[N]` indexed with a variable lives in the frame's memory area and uses `ViewPtr`, as does `Span`. `Map` and `Set` must be native: measured, the one written in bytecode is slower than Lua's.
+
+## Strings
+
+```thrud
+let text = $"{name} deals {damage:.1} damage"   // format after ":"
+let path = folder + "/" + file
+let help = """
+    Use the lever.
+    Then "run".
+    """
+
+for c in text.chars() { … }
+if text.startsWith("Gr") && text.contains("om") { … }
+```
+
+- Immutable, UTF-8 (**decided**). `==` compares the contents.
+- There is no `text[i]`: reaching the character at a position would require walking the text. Instead: `chars()`, `byteLength`, `charCount()`, `indexOf()`, `slice(from..to)` with byte positions, `split()`.
+- `slice` throws if it would cut a character in half.
+- `+` only joins strings with strings. For other values, interpolation.
+- Any value can be interpolated: it uses `toString()`, or the format for numbers.
+- To build a long text in a loop, `StringBuilder`.
+
+**In the VM:** `LoadStr` and intrinsics. An interpolation, or a chain of `+`, makes a single concatenation.
+
+## Errors and cleanup
+
+**Decided:** exceptions from the script, the VM and the game can be caught; limits and panics cannot.
+
+```thrud
+class QuestException : Exception {
+    public let quest: string
+    init(quest: string) {
+        self.quest = quest
+        super.init($"Quest '{quest}' failed")
+    }
+}
+
+try {
+    startQuest("dragon")
+} catch e: QuestException if e.quest == "dragon" {
+    log(e.message)
+} catch e: HostException {
+    log($"The game failed: {e.message}")
+} catch {
+    throw                       // throws the same one again
+} finally {
+    closeJournal()
+}
+
+let level = try? i32.parse(text) ?? 1     // 1 if it throws
+let item = find(id) ?? throw QuestException("item")
+```
+
+- `catch e` catches any `Exception`. The order matters; an unreachable `catch` is an error.
+- `try? expr` gives `null` if `expr` throws. It covers only the call that follows it, so the example reads `(try? i32.parse(text)) ?? 1`.
+- A function does not declare what it throws.
+- `assert(condition, "message")`, `panic("message")` and `unreachable()` stop the script and cannot be caught. `assert` is always active.
+
+**`defer`** runs its block when leaving the surrounding block, for any reason, in reverse order (L15):
+
+```thrud
+fn cutscene() {
+    camera.lock()
+    defer { camera.unlock() }
+    …                           // even if there is a return or an exception here
+}
+```
+
+A `defer` or `finally` block cannot leave itself with `return`, `break` or `continue`. If a limit or a panic stops the script, neither of them runs (**decided**); the game must clean up.
+
+**In the VM:** `try` and `defer` emit nothing on the normal path except the cleanup itself. They are entries in the function's handler table.
+
+## Events
+
+```thrud
+class Creature {
+    public event damaged(amount: i32, source: Creature?)
+    public event died()
+
+    public fn hit(amount: i32, source: Creature?) {
+        hp -= amount
+        damaged(amount, source)           // raise it; only from inside the class
+        if hp <= 0 { died() }
+    }
+}
+
+orc.damaged += onOrcDamaged               // subscribe a function
+orc.damaged += (amount, _) => print(amount)
+orc.damaged -= onOrcDamaged
+```
+
+- An event is a list of functions that anyone can join and only its owner can raise (L14). They run in the order they joined. Joining or leaving while it is being raised takes effect the next time.
+- If one throws, the rest do not run and the exception reaches whoever raised the event.
+- To leave, use the same function value: a lambda must be kept in a variable.
+- The type of an event is `Event<(amount: i32, source: Creature?)>`, or `Event<void>` without parameters, so it can be passed to `waitFor(orc.died)`.
+- The game's own events (Godot signals, Unity events) look the same.
+
+**In the VM:** a list of function values and a loop with `CallFunc`. Without subscribers there is no list. A tuple and separate parameters use the same registers, so no adapter is needed.
+
+## Coroutines
+
+**Decided:** functions that can wait are marked. Here, with `co fn`.
+
+```thrud
+co fn patrol(guard: Creature, points: List<Vector3>) {
+    while guard.isValid {
+        for p in points {
+            moveTo(guard, p)              // another co fn: called normally, waits for it to finish
+            wait(1.5)
+        }
+    }
+}
+
+co fn moveTo(who: Creature, target: Vector3) {
+    while who.position.distance(target) > 0.1 {
+        who.step(target)
+        waitFrame()
+    }
+}
+
+let task = start patrol(guard, points)    // runs on its own
+…
+task.cancel()
+```
+
+- Inside a `co fn`, calling another `co fn` is a normal call: no `await`. From any function, **`start`** launches one in parallel and returns a `Coroutine<R>`. Calling a `co fn` from a normal function without `start` is an error that suggests it.
+- A started coroutine runs until its first wait and then depends on the game's scheduler, which keeps it alive. Its arguments are kept too.
+- Waits: `wait(seconds)`, `waitFrame()`, `waitUntil(condition)`, `waitFor(event)`, which gives the event's data, `waitFor(coroutine)`, which gives its result, `waitAll(…)` and `waitAny(…)`.
+- `task.isRunning`, `task.isFinished`, `task.cancel()`. An exception that it does not catch is reported to the game, or to whoever waits for it.
+- `cancel()` runs the pending `finally` and `defer` blocks (L19). These blocks cannot wait.
+- Event handlers can be `co fn`: the game starts them.
+- `ref`, `in`, `out` and `Span` cannot be alive across a wait.
+
+### Generators
+
+A `co fn` that says what it `yields` produces values one at a time:
+
+```thrud
+co fn countdown(from: i32) yields i32 {
+    for i in (1..=from).reversed() { yield i }
+}
+
+for n in start countdown(3) { print(n) }     // 3, 2, 1
+```
+
+The scheduler does not touch them: they advance when whoever iterates asks for the next one, so they cannot call `wait`. A generator can call another one normally if both yield the same type. `start` creates one object, a `Generator<i32>`.
+
+**In the VM:** `CoCreate`, `CoResume` and `Yield`. `wait(2.0)` yields a request to the scheduler. A wait costs about the same as a call.
+
+## Memory
+
+- Objects are freed when the last reference to them disappears. There are no GC pauses.
+- Two objects that refer to each other are never freed while the script is loaded. The reference that goes "back" (to the parent, to the owner) is declared `weak`:
+
+```thrud
+class Node {
+    var children: List<Node> = []
+    weak var parent: Node? = null        // always nullable: becomes null when the parent is destroyed
+}
+```
+
+- Reading a `weak` gives a normal `Node?`, which keeps the object alive while it is used.
+- `weak` can be used on fields, globals, locals and capture lists.
+- The compiler reports the likely cycles it can see. In development, closing a script lists the objects that were still alive.
+- The editor can mark the lines that allocate: creating objects, closures with captures, boxing, strings and collections.
+
+## Modules and visibility
+
+**Decided:** access through imports to everything public, with cycles allowed.
+
+```thrud
+import game.items                        // items.Sword
+import game.items as it                  // it.Sword
+import game.items.{Sword, Rarity}        // Sword
+public import mymod.core.{Config}        // also offers it to whoever imports this module
+```
+
+- A file is a module, named after its path from the mod's root: `ai/boss.thrud` in the mod `mymod` is `mymod.ai.boss` (L17).
+- A file contains declarations only: there is no loose code. Globals are initialized when loading, in order of dependency.
+- The `std` module is always imported.
+- There is no `import game.items.*`: it hides where each name comes from, and a game update could cause conflicts.
+
+| Visibility | Visible from |
+|---|---|
+| (nothing) | The module |
+| `public` | Any module that imports it |
+| `protected` | The class, its subclasses and the module |
+| `private` | The type |
+
+A public declaration cannot mention a type that is not public.
+
+## Attributes and reflection
+
+**Decided:** as in C#.
+
+```thrud
+[Serializable]
+class SaveData {
+    [Export, Range(0, 100), Tooltip("Initial health")]
+    public var hp = 100
+
+    [NonSerialized] var cache: Map<string, i32> = [:]
+}
+
+[Usage(.Field | .Property)]
+class Range : Attribute {
+    public let min: f32
+    public let max: f32
+    init(min: f32, max: f32) { self.min = min; self.max = max }
+}
+
+let t = typeOf(data)
+print(t.name)
+for f in t.fields {
+    if let r = f.attribute<Range>() { print($"{f.name}: {r.min} to {r.max}") }
+}
+```
+
+- They go before what they describe. `[module: …]` at the start of the file describes the module.
+- Predefined ones: `Export` and similar (from each engine), `Serializable`, `NonSerialized`, `FormerlyNamed`, `Flags`, `Usage`, `Handler`, `Obsolete("use X")`, `Test`.
+- Reflection only reads: names, types and attributes. A script cannot use it to reach something private or that the game has not exposed.
+- `nameOf(hp)` is the text `"hp"`, checked when compiling.
+
+## The game's side
+
+What a script can see is decided by the game, through modules written in C#. The bindings generator also produces their declaration in Thrud, which the compiler, the editor and the documentation use:
+
+```thrud
+// Generated. Scripts cannot contain "extern".
+module game.api
+
+public extern type Creature {
+    var name: string { get }
+    var hp: i32 { get set }
+    var isValid: bool { get }
+    fn step(target: Vector3)
+    event died()
+}
+
+public extern type Boss : Creature { var phase: i32 { get } }
+
+public extern fn spawn(kind: string) -> Creature
+
+extern handler onEnter(who: Creature)
+extern handler onDamaged(who: Creature, amount: i32)
+```
+
+- A game object is a handle. Using one whose object has been destroyed throws `InvalidHandleException`, never reads freed memory. `isValid` checks it.
+- **Handlers:** `[Handler]` makes the compiler check the function's name and parameters against the list that the game declares. A typing error is a compile error, instead of a handler that is never called.
+- A script never gains access to something by naming it: if the game has not granted a module to that script, `import` does not compile.
+
+### Snippets
+
+Many places in a game need one line, not a file: the condition of a dialogue, the price of an object. The game can compile a fragment with a given signature:
+
+```thrud
+player.gold >= 100 && !player.hasItem("key")
+```
+
+```csharp
+var condition = compiler.CompileSnippet("fn(player: Creature) -> bool", source);
+```
+
+It is the body of a function: one expression, or several statements with `return`.
+
+## Standard library
+
+Only what the language itself refers to. The complete library will have its own document.
+
+| Group | Contents |
+|---|---|
+| Basics | `print`, `log`, `assert`, `panic`, `unreachable`, `typeOf`, `nameOf` |
+| Collections | `Array`, `List`, `Map`, `Set`, `Span`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
+| Interfaces | `Comparable<T>`, `Iterable<T>`, `Iterator<T>` |
+| Text | `string`, `char`, `StringBuilder` |
+| Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Random(seed)` |
+| Time and coroutines | `wait…`, `Coroutine<R>`, `Generator<T>` |
+| Errors | `Exception` and the standard subclasses |
+| Saving | `serialize`, `deserialize` |
+
+`filter` and `map` create a new list at once; they are not lazy. This is simpler to understand and needs no iterator objects.
+
+## What is left out
+
+| Not included | Reason |
+|---|---|
+| Pointers, unsafe code, access to .NET, files or the network | Security |
+| Destructors | **Decided.** The moment of freeing must not change results; `defer` covers cleanup |
+| Inheritance of several classes, or of structs | **Decided.** Interfaces and composition |
+| Threads, locks | One instance, one thread. For later |
+| `async`/`await` | `co fn` covers waiting, without marking each call |
+| Macros, textual preprocessor | They make code and errors hard to understand. Conditions on constants (`if Debug { … }`) are removed when compiling |
+| Dynamic types | Static typing is what gives the speed. `any` covers the rare cases |
+| Implicit conversions written by the user | They hide costs and make overloads unpredictable |
+| `goto`, C-style `for`, `switch` with fall-through | Labels on loops, ranges and `match` |
+| A `Result` type in the language | Exceptions and `T?` cover it; an enum can define one |
+| Covariance and contravariance of generics | Complexity for the reader. It can be added later without breaking anything |
+| Static members in interfaces | Same |
+| Queries (LINQ syntax) | Methods with lambdas |
+
+## What the VM still needs
+
+Found while designing the language. Nothing invalidates the bytecode.
+
+| Need | Reason | Proposal |
+|---|---|---|
+| Checked arithmetic | `checked` (L13) | In 32 bits it can be done in 64 and compared, a few instructions more. For 64 bits, and for speed, opcodes `AddChkS32`, `AddChkU32`… Add them when `checked` is implemented, and measure |
+| Cancelling a coroutine | Running its `finally` blocks (L19) | Intrinsic that resumes it by throwing a special exception where it waits. `catch` does not catch it, only `finally` handlers do |
+| Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
+| Native `Map` and `Set` | Measured: the bytecode version runs at about half of Lua's speed | Intrinsics, already planned in vm.md |
+| String format and builder | Interpolation with a format | Intrinsics |
+| Metadata | Attributes, default values, constants, generics between modules | Section already planned in modules.md |
+| Handler signatures | `[Handler]` | List in the host's module, used only by the compiler |
+
+vm.md used to say that a constructor calls its parent's first. The language assigns the class's own fields before, for the reason given in [Order of construction](#order-of-construction). The VM is not affected.
+
+## Open questions
+
+The first option is the recommended one and the one used in this document.
+
+| ID | Question | Options | Reason for the recommendation |
+|---|---|---|---|
+| L1 | How is text with values written? | **A** `$"HP: {hp}"` · **B** `"HP: {hp}"` always · **C** `"HP: \(hp)"` | Known from C#, and a normal text can contain braces |
+| L2 | How is an object created? | **A** `Orc()` · **B** `new Orc()` for classes, `Vector2()` for structs | Less text, and one form for everything. B makes each allocation visible |
+| L3 | Is a struct method that changes the struct marked? | **A** `mut fn` · **B** the compiler deduces it | The reader and the interface know it, and a change inside the method does not break other modules. B is what the first example of the syntax did |
+| L4 | How does a function return its value? | **A** `return`, or `=>` for one expression · **B** the last expression, as in Rust | Clearer to beginners; no value returned by accident |
+| L5 | Which number conversions are automatic? | **A** as in C#, also from integers of up to 32 bits to `f32` · **B** only those without any loss · **C** none, as in Rust | `hp * 0.5` should work. Above 16.7 million an `f32` loses units |
+| L6 | What type is `1.5`? | **A** `f32` · **B** `f64` | Engines use `f32` |
+| L7 | Does `if x != null` make `x` non-null? | **A** yes, for locals and parameters · **B** no, only `if let` | It is what people expect, at no cost |
+| L8 | Logical operators | **A** `&&` `\|\|` `!` · **B** `and` `or` `not` | Known from C#, Rust and Swift. B is easier to read for beginners and known from Lua and GDScript |
+| L9 | Array type | **A** `i32[]` · **B** `[i32]` | Known from C#, already used in the VM documents |
+| L10 | What does `[1, 2, 3]` create? | **A** a `List`, unless the type says otherwise · **B** an array | It is what most scripts need: something that can grow |
+| L11 | `map[key]` without that key | **A** throws; `get(key)` gives `V?` · **B** gives `V?` | `counts[k] += 1` works, and the type read is the type written |
+| L12 | Lambdas | **A** `x => x * 2` · **B** `\|x\| x * 2` | Known from C# and JavaScript |
+| L13 | Integer overflow | **A** wraps; `checked` throws · **B** throws; `wrapping` wraps | The fastest. B finds more errors, at the cost of extra work in each operation |
+| L14 | Events | **A** part of the language: `event died()` · **B** library class: `let died = Event<void>()` | Parameters with names, and only the owner can raise it |
+| L15 | Cleanup | **A** only `defer` · **B** `defer` and `using` | One way. Scripts hardly handle resources that need closing |
+| L16 | Names of functions and variables | **A** `camelCase` · **B** `snake_case` | The common style in Swift and C# variables. B is that of GDScript and Rust |
+| L17 | What is a module? | **A** each file · **B** each folder | No hidden dependencies between files. Cycles are allowed, so splitting costs nothing |
+| L18 | Overloads | **A** allowed · **B** a single function per name | Engine APIs use them, above all Unity's |
+| L19 | Does `cancel()` run `finally` and `defer`? | **A** yes · **B** no, it only frees memory | Otherwise a cancelled scene would leave the camera locked. It needs a small addition to the VM |
+| L20 | Type `any` | **A** yes, with a boxing warning · **B** no | For generic data, such as debugging or messages between mods |
+| L21 | Unwrap or leave | **A** `let x = y else { return }` · **B** `guard let x = y else { return }` | No extra keyword |
+| L22 | Choosing between two values | **A** `if c { a } else { b }` · **B** also `c ? a : b` | One way, and `?` already has several meanings |
+| L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
+
+## Grammar
+
+Summary in EBNF. `{ x }` is repetition, `[ x ]` optional, `NL` the end of a statement: a line end, according to the rules above, or `;`. The newlines between members are not shown everywhere.
+
+```ebnf
+file          = [ "module" path NL ] { import NL } { declaration NL } ;
+import        = [ "public" ] "import" path [ "as" name | "." "{" name { "," name } "}" ] ;
+path          = name { "." name } ;
+
+declaration   = { attributes } { modifier }
+                ( function | variable | constant | alias | struct | class
+                | interface | enum | extension | event ) ;
+attributes    = "[" [ "module" ":" ] attribute { "," attribute } "]" ;
+attribute     = path [ arguments ] ;
+modifier      = "public" | "protected" | "private" | "static" | "abstract"
+              | "virtual" | "override" | "sealed" | "weak" | "mut" | "co" ;
+
+function      = "fn" name [ typeParams ] parameters [ "yields" type ] [ "->" type ]
+                { where } [ block | "=>" expression ] ;
+parameters    = "(" [ parameter { "," parameter } ] ")" ;
+parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;
+typeParams    = "<" typeParam { "," typeParam } ">" ;
+typeParam     = name [ ":" constraint ] ;
+where         = "where" name ":" constraint { "," constraint } ;
+constraint    = type | "class" | "struct" | "enum" | "init" "(" ")" ;
+
+constant      = "const" name [ ":" type ] "=" expression ;
+alias         = "type" name [ typeParams ] "=" type ;
+variable      = ( "let" | "var" ) ( name | "self" "[" parameter { "," parameter } "]" )
+                [ ":" type ] ( [ accessors ] [ "=" expression ] | "=>" expression ) ;
+accessors     = "{" accessor { accessor } "}" ;
+accessor      = [ modifier ] ( "get" | "set" ) [ block | "=>" expression ] ;
+
+struct        = "struct" name [ typeParams ] [ bases ] { where } "{" { member } "}" ;
+class         = "class" name [ typeParams ] [ bases ] { where } "{" { member } "}" ;
+interface     = "interface" name [ typeParams ] [ bases ] { where } "{" { member } "}" ;
+extension     = "extend" type "{" { member } "}" ;
+bases         = ":" type { "," type } ;
+member        = declaration | constructor | operator ;
+constructor   = { attributes } { modifier } "init" [ parameters ] block ;
+operator      = { modifier } "operator" op parameters "->" type ( block | "=>" expression ) ;
+event         = "event" name parameters ;
+enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
+enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
+
+type          = ( path [ typeArgs ] | tupleType | functionType | "(" type ")" )
+                { "?" | "[" [ expression ] "]" } ;
+typeArgs      = "<" type { "," type } ">" ;
+tupleType     = "(" [ name ":" ] type "," [ name ":" ] type { "," [ name ":" ] type } ")" ;
+functionType  = [ "co" ] "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
+
+block         = "{" { statement NL } "}" ;
+statement     = local | constant | function | assignment | expression | block
+              | if | while | doWhile | for | match | try | defer
+              | "checked" block
+              | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
+              | "throw" [ expression ] | "yield" expression ;
+local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expression [ "else" block ] ] ;
+binding       = name | "_" | "(" binding { "," binding } ")" ;
+assignment    = expression ( assignOp expression | "++" | "--" ) ;
+
+if            = "if" condition block [ "else" ( if | block ) ] ;
+condition     = conditionPart { "&&" conditionPart } ;
+conditionPart = "let" binding "=" expression | expression ;
+while         = [ name ":" ] "while" condition block ;
+doWhile       = [ name ":" ] "do" block "while" expression ;
+for           = [ name ":" ] "for" [ "ref" ] binding "in" expression block ;
+match         = "match" expression "{" { matchCase NL } "}" ;
+matchCase     = "case" pattern [ "if" expression ] "=>" ( statement | block ) ;
+try           = "try" block { "catch" [ name [ ":" type ] ] [ "if" expression ] block }
+                [ "finally" block ] ;
+defer         = "defer" block ;
+
+pattern       = single { "|" single } ;
+single        = "_" | name | literal | literal ( ".." | "..=" ) literal
+              | ( "<" | "<=" | ">" | ">=" | "==" | "!=" ) expression
+              | "is" type [ name ]
+              | [ path ] "." name [ "(" [ subPattern { "," subPattern } ] ")" ]
+              | "(" pattern "," pattern { "," pattern } ")"
+              | "{" subPattern { "," subPattern } "}" ;
+subPattern    = [ name ":" ] pattern ;
+
+expression    = lambda | ifExpression | match | "throw" expression | binary ;
+binary        = unary { binaryOp unary | ( "as" | "as!" ) type
+                      | "is" ( type [ name ] | single )
+                      | "with" "{" name ":" expression { "," name ":" expression } "}" } ;
+unary         = ( "-" | "!" | "~" | "start" | "try?" ) unary | postfix ;
+postfix       = primary { [ "?" ] "." ( name | integer | "init" ) [ typeArgs ]
+                        | [ "?" ] "[" expression { "," expression } "]" | arguments | "!" } ;
+arguments     = "(" [ argument { "," argument } ] ")" ;
+argument      = [ name ":" ] ( expression | ( "ref" | "in" ) expression
+                             | "out" ( "let" name | "_" | expression ) ) ;
+primary       = literal | type | name | "self" | "super" | "." name
+              | "checked" "(" expression ")"
+              | "(" [ name ":" ] expression { "," [ name ":" ] expression } ")"
+              | "[" [ expression { "," expression } ] "]"
+              | "[" ( ":" | expression ":" expression { "," expression ":" expression } ) "]" ;
+lambda        = [ "[" "weak" name { "," "weak" name } "]" ]
+                ( name | parameters | "(" [ name { "," name } ] ")" ) "=>" ( statement | block ) ;
+ifExpression  = "if" condition block "else" ( ifExpression | block ) ;
+```
+
+Precedence of `binary` is that of the [operators table](#expressions-and-operators). `extern` declarations are only valid in modules generated by the game.

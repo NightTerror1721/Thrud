@@ -155,7 +155,7 @@ Isolation is in-process: a bug in the VM or in a binding can break it. The verif
 
 ## Syntax
 
-**Decided 16 December 2026:** a style close to Rust and Swift. It will be developed in depth later, after the VM design. This example shows the direction, not a final grammar:
+**Decided 16 December 2026:** a style close to Rust and Swift. The complete proposal, with its open questions, is in [language.md](language.md). This was the first example, which set the direction:
 
 ```rust
 struct Mover {
@@ -179,7 +179,7 @@ struct Mover {
 
 1. Design the VM: bytecode, instruction set, internal structure.
 2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#. **Done 16 December 2026**; results in [vm.md](vm.md#measured-results).
-3. Specify the minimal language (integers, floats, booleans, structs, functions and control flow) and compile it down to the VM.
+3. Design the language ([language.md](language.md), **in progress**), then compile a first part of it (integers, floats, booleans, structs, functions and control flow) down to the VM.
 4. **Prototype in both engines:** the same script moves thousands of objects in Godot and in Unity, including IL2CPP. Measure the cost of crossing the boundary and correct the design before growing the language.
 5. Add IL and the tests that compare backends.
 6. Bindings generator.

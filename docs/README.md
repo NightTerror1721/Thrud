@@ -5,6 +5,7 @@ This folder is the source of truth for the project. Read it before changing the 
 | Document | Contents |
 |---|---|
 | [architecture.md](architecture.md) | Components, engine requirements, memory, VM, security, decisions and roadmap |
+| [language.md](language.md) | Language design: syntax, every construct, open questions and grammar |
 | [vm.md](vm.md) | VM and bytecode design: cells, instruction set, frames, calls, objects, errors, limits, module format, IL translation |
 | [opcodes.md](opcodes.md) | Every opcode: ID, name, format, operands, semantics and traps |
 | [assembly.md](assembly.md) | Text syntax used to write bytecode in tests and benchmarks |
