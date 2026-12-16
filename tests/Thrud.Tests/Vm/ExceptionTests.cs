@@ -232,4 +232,22 @@ public sealed class ExceptionTests
         Assert.Equal(0ul, script.Call("read"));
         script.AssertNoLeaks();
     }
+
+    [Fact]
+    public void AHandlerBeforeTheFailingCodeCannotLoopForever()
+    {
+        // No instruction here is a backward jump or a call, so only the exceptions can spend the budget.
+        using var script = new Script("""
+            public fn f() {
+              strong nothing, e
+            start:
+              CheckNotNull nothing
+            end:
+              Ret0
+              try start..end catch any -> start, e
+            }
+            """, new InstanceOptions { InstructionBudget = 100_000 });
+        Assert.Equal(Status.BudgetExhausted, script.TryCall("f", out _));
+        script.AssertNoLeaks();
+    }
 }

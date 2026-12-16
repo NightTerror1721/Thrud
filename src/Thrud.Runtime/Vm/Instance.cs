@@ -240,7 +240,8 @@ public sealed unsafe partial class Instance : IDisposable
             text.Append(": ").Append(GetString(data->Message));
         }
 
-        if (data->Trace != 0)
+        // A script can put any object in the field.
+        if (data->Trace != 0 && ((ObjectHeader*)data->Trace)->Type == (int)StandardType.TraceArray)
         {
             AppendTrace(text, (ObjectHeader*)data->Trace);
         }
@@ -289,6 +290,11 @@ public sealed unsafe partial class Instance : IDisposable
         if (!Options.IsDebuggable)
         {
             throw new InvalidOperationException($"Create the instance with {nameof(InstanceOptions.IsDebuggable)}.");
+        }
+
+        if (function.Owner != this)
+        {
+            throw new ArgumentException("The function is null or belongs to another instance.", nameof(function));
         }
 
         ReadOnlySpan<Instruction> original = OriginalCode(function.Function->Id);

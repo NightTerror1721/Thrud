@@ -403,4 +403,45 @@ public sealed unsafe class CallTests
         Assert.Throws<InvalidOperationException>(() => other.Instance.SetBreakpoint(other.Instance.GetFunction("test", "fib"), 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => script.Instance.SetBreakpoint(fib, 100));
     }
+
+    [Fact]
+    public void ADebuggerCanCallScriptsAtABreakpoint()
+    {
+        using var script = new Script(Fib + """
+            co fn body() -> (i32) {
+              LoadK32 w0, 10
+              Call w0, fib
+              Ret1 w0
+            }
+            public fn f() -> (i32) {
+              strong c
+              window 2
+              LoadFunc w0, body
+              ZeroN w1, 1
+              CoCreate c, w0, 0
+              CoResume w0, c, 0
+              Ret1 w1
+            }
+            """, new InstanceOptions { IsDebuggable = true, InstructionBudget = 1_000_000 });
+        Instance instance = script.Instance;
+        FunctionHandle fib = instance.GetFunction("test", "fib");
+        Assert.Equal(55ul, script.Call("f"));
+        long spent = 1_000_000 - instance.RemainingBudget;
+
+        // The call makes the coroutine's call stack grow, and it shares the budget.
+        bool isInside = false;
+        instance.BreakpointReached = (_, _) =>
+        {
+            if (!isInside)
+            {
+                isInside = true;
+                Assert.Equal(Status.Ok, instance.Invoke(fib, [12], new ulong[1]));
+            }
+        };
+        instance.SetBreakpoint(fib, 0);
+        Assert.Equal(55ul, script.Call("f"));
+        Assert.True(1_000_000 - instance.RemainingBudget > spent * 2);
+        Assert.Throws<ArgumentException>(() => instance.SetBreakpoint(default, 0));
+        script.AssertNoLeaks();
+    }
 }

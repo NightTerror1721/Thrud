@@ -16,6 +16,9 @@ internal static unsafe class Interpreter
     /// <summary>What a call takes from the instruction budget.</summary>
     public const int CallCost = 4;
 
+    /// <summary>Preparing a frame takes one more for every 8 registers to zero, so that huge frames are not free.</summary>
+    public const int FrameCostShift = 3;
+
     /// <summary>
     /// Runs from <c>s-&gt;Ip</c> until the frame that the host pushed returns or is unwound. Results are left
     /// at <c>s-&gt;Base</c>.
@@ -119,6 +122,10 @@ internal static unsafe class Interpreter
                     s->CallTop = record;
                     s->Budget = budget;
                     op = s->Host.Instance.HandleBreakpoint();
+
+                    // As in a host call, the debugger may have called a script.
+                    record = s->CallTop;
+                    budget = s->Budget;
                     goto dispatch;
 
                 // Moves and constants
@@ -867,7 +874,9 @@ internal static unsafe class Interpreter
                 {
                     ObjectHeader* coroutine;
                     ulong* source = r + ip->B;
+                    s->Budget = budget;
                     status = Coroutines.Create(s, (RuntimeFunction*)source[0], source[1], source + 2, ip->C, &coroutine);
+                    budget = s->Budget;
                     if (status != Status.Ok)
                     {
                         goto fail;
@@ -979,6 +988,7 @@ internal static unsafe class Interpreter
             module = function->Module;
             if (function->Cleanup != 0)
             {
+                budget -= function->Cleanup >> FrameCostShift;
                 Frames.Prepare(r, function);
             }
 
@@ -1109,6 +1119,7 @@ internal static unsafe class Interpreter
             module = function->Module;
             if (function->Cleanup != 0)
             {
+                budget -= function->Cleanup >> FrameCostShift;
                 Frames.Prepare(r, function);
             }
 
@@ -1168,6 +1179,8 @@ internal static unsafe class Interpreter
             {
                 return status;
             }
+
+            budget = s->Budget;
 
         reload:
             ip = s->Ip;

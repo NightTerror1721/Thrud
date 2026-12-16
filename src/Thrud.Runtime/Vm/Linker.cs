@@ -340,6 +340,12 @@ internal sealed unsafe class Linker(Instance instance)
                 {
                     throw Invalid(global.Name, "type");
                 }
+
+                // The module could not check it without knowing the size: it may contain references.
+                if (module.GlobalData.Span.Slice(global.Offset, type->Size).IndexOfAnyExcept((byte)0) >= 0)
+                {
+                    throw Invalid(global.Name, "initial value");
+                }
             }
         }
 

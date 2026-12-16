@@ -423,7 +423,7 @@ The VM side of the engine boundary (architecture.md, "Engine boundary"):
 
 | Resource | Check | Where |
 |---|---|---|
-| Instructions | Budget counter | Backward jumps and calls |
+| Instructions | Budget counter | Backward jumps, calls and exceptions |
 | Stack size | `newBase + frameSize ≤ stackEnd` | Calls |
 | Call depth | Counter | Calls |
 | Heap | Bytes allocated ≤ instance limit | Allocation |
@@ -432,8 +432,9 @@ The VM side of the engine boundary (architecture.md, "Engine boundary"):
 
 - A **jump with offset ≤ 0** subtracts `1 − offset`: the number of instructions in the loop body, the jump included, so even a jump to itself costs 1. The offset is in the instruction, so the charge costs one subtraction and one branch, and needs no extra operand.
 - `Switch` tables may only jump forward, so they never charge.
-- A **call** subtracts a fixed cost, `CallCost` = 4.
-- Instructions and intrinsics whose work depends on a size (`NewArray`, `string.concat`, `array.copy`…) subtract 1 per 16 bytes. Otherwise a short loop creating large arrays would run for minutes within its budget.
+- A **call** subtracts a fixed cost, `CallCost` = 4, plus 1 for every 8 registers that the frame must zero (owned references and memory area). Most functions own fewer than 8, so they pay only the fixed part; without it, calling a function with a huge frame would be almost free. Creating a coroutine costs the same, over its whole frame.
+- An **exception** subtracts 100, caught or not. A handler can be placed before the code that fails, which makes a loop without any backward jump.
+- Instructions and intrinsics whose work depends on a size (`NewArray`, `string.concat`, `array.copy`…) subtract 1 per 16 bytes. Otherwise a short loop creating large arrays would run for minutes within its budget. `string.index_of` charges what it really compares, because with repetitive strings that is far more than the length of the text.
 - When the counter goes below zero, `BudgetExhausted`.
 
 The IL backend can charge exactly the same amounts, since they are constants of the bytecode, which keeps both backends equivalent on when they stop. The budget is not a precise instruction count, but it is deterministic and bounds the work.
@@ -553,7 +554,7 @@ Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCL
 
 - **Frame layout:** the memory area moved before the locals, so that calls do not overwrite it.
 - **Four new opcodes**, 282 in total: `RefTake` (take a reference out of the owned area to return or yield it), `WeakMove` (receive a weak reference from a call), `LdIndWeak` and `StIndWeak` (weak references in globals and arrays).
-- **Budget:** creating arrays and the intrinsics that work on many bytes also charge it.
+- **Budget:** creating arrays, large frames, exceptions and the intrinsics that work on many bytes also charge it.
 - **Call records** take 32 bytes instead of 24, with pointers instead of indexes.
 - **Register kinds** are inferred by the verifier instead of stored in the module.
 - **ASCII strings** are marked by type instead of by a flag.

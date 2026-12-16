@@ -8,6 +8,9 @@ internal static unsafe class Unwinder
 {
     private const int MaxTraceFrames = 64;
 
+    /// <summary>What an exception takes from the budget. A handler can be before the code that fails, as a loop.</summary>
+    private const int ExceptionCost = 100;
+
     /// <summary>
     /// Unwinds from the instruction at <c>s-&gt;Ip</c>, which failed with <paramref name="status"/>.
     /// </summary>
@@ -19,6 +22,12 @@ internal static unsafe class Unwinder
     public static Status Unwind(ExecState* s, Status status)
     {
         ObjectHeader* exception = null;
+        if (status < Status.BudgetExhausted && (s->Budget -= ExceptionCost) < 0)
+        {
+            SetException(s, null);
+            status = Status.BudgetExhausted;
+        }
+
         if (status < Status.BudgetExhausted)
         {
             exception = TakeException(s);

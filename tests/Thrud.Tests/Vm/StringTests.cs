@@ -199,4 +199,44 @@ public sealed class StringTests
 
         return text.ToString();
     }
+
+    private const string IndexOf = """
+        public fn index_of(text: ref, pattern: ref, start: i32) -> (i32) {
+          window 3
+          Mov w0, text
+          Mov w1, pattern
+          Mov w2, start
+          CallIntrinsic w0, string.index_of
+          Ret1 w0
+        }
+        """;
+
+    [Theory]
+    [InlineData("abc", "", 3)]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaab", "aaaaaaaaaaaaaaaaaab", 0)]
+    [InlineData("0123456789abcdeX0123456789abcdefghi", "0123456789abcdefgh", 0)]
+    [InlineData("0123456789abcdefgX0123456789abcdefgh", "0123456789abcdefgh", 1)]
+    [InlineData("0123456789abcdefgh", "0123456789abcdefgh", 0)]
+    [InlineData("0123456789abcdefg", "0123456789abcdefgh", 0)]
+    public void IndexOfMatchesDotNet(string text, string pattern, int start)
+    {
+        using var script = new Script(IndexOf);
+        ulong a = script.Instance.CreateString(text), b = script.Instance.CreateString(pattern);
+        Assert.Equal(text.IndexOf(pattern, start, StringComparison.Ordinal), (int)script.Call("index_of", a, b, (uint)start));
+        script.Instance.Release(a);
+        script.Instance.Release(b);
+        script.AssertNoLeaks();
+    }
+
+    [Fact]
+    public void SearchingRepetitiveTextIsCharged()
+    {
+        using var script = new Script(IndexOf, new InstanceOptions { InstructionBudget = 10_000_000 });
+        ulong text = script.Instance.CreateString(new string('a', 2_000_000));
+        ulong pattern = script.Instance.CreateString(new string('a', 500_000) + "b" + new string('a', 500_000));
+        Assert.Equal(Status.BudgetExhausted, script.TryCall("index_of", out _, text, pattern, 0));
+        script.Instance.Release(text);
+        script.Instance.Release(pattern);
+        script.AssertNoLeaks();
+    }
 }

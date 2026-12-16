@@ -332,4 +332,40 @@ public sealed unsafe class CoroutineTests
         Assert.Equal(3ul + 2 + 1 + 100, script.Call("f", 3));
         script.AssertNoLeaks();
     }
+
+    [Fact]
+    public void WeakParametersStayValid()
+    {
+        using var script = new Script("""
+            class Guard {
+              x: i32
+            }
+            co fn is_gone(target: weak) -> (bool) {
+              strong t
+              Yield w0, 0
+              WeakUpgrade t, target
+              IsNull w0, t
+              Ret1 w0
+            }
+            public fn f() -> (bool) {
+              strong c, guard, other
+              weak target
+              window 3
+              New guard, Guard
+              WeakFromRef target, guard
+              LoadFunc w0, is_gone
+              ZeroN w1, 1
+              Mov w2, target
+              CoCreate c, w0, 1
+              CoResume w0, c, 0
+              WeakRelease target
+              RefRelease guard
+              New other, Guard              ; would take the memory of the first one if it were free
+              CoResume w0, c, 0
+              Ret1 w1
+            }
+            """);
+        Assert.Equal(1ul, script.Call("f"));
+        script.AssertNoLeaks();
+    }
 }

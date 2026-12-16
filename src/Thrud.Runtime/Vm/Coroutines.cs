@@ -18,6 +18,7 @@ internal static unsafe class Coroutines
             return Status.InvalidCoroutine;
         }
 
+        s->Budget -= Interpreter.CallCost + (f->FrameSize >> Interpreter.FrameCostShift);
         ObjectHeader* o = Heap.New(s, s->Types[(int)StandardType.Coroutine]);
         if (o == null)
         {
@@ -43,9 +44,15 @@ internal static unsafe class Coroutines
         for (int i = 0; i < count; i++)
         {
             frame[i] = arguments[i];
-            bool isReference = f->Parameters[i] == RegisterKind.Ref;
-            registers[i + 1] = isReference ? arguments[i] : 0;
-            Heap.Retain(registers[i + 1]);
+            registers[i + 1] = f->Parameters[i] is RegisterKind.Ref or RegisterKind.Weak ? arguments[i] : 0;
+            if (f->Parameters[i] == RegisterKind.Weak)
+            {
+                Heap.WeakRetain(registers[i + 1]);
+            }
+            else
+            {
+                Heap.Retain(registers[i + 1]);
+            }
         }
 
         Frames.Prepare(frame, f);
@@ -178,9 +185,19 @@ internal static unsafe class Coroutines
     private static void End(ExecState* s, StackContext* context)
     {
         context->State = CoroutineState.Finished;
+
+        // The environment and the parameters. The first record still says which function it was.
+        RegisterKind* parameters = context->CallStart[1].Function->Parameters;
         for (int i = 0; i < context->RetainedCount; i++)
         {
-            Heap.Release(s, context->Retained[i]);
+            if (i > 0 && parameters[i - 1] == RegisterKind.Weak)
+            {
+                Heap.WeakRelease(s, context->Retained[i]);
+            }
+            else
+            {
+                Heap.Release(s, context->Retained[i]);
+            }
         }
 
         context->RetainedCount = 0;

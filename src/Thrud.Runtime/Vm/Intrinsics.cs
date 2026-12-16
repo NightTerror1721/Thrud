@@ -239,9 +239,39 @@ public static unsafe class Intrinsics
             return Status.IndexOutOfRange;
         }
 
-        Charge(s, bytes.Length - start);
-        int index = bytes[start..].IndexOf(Strings.Bytes(w[1]));
-        return Return(w, index < 0 ? -1 : index + start);
+        // Repetitive strings can match most of a long pattern at every position. So only the start of the
+        // pattern is searched directly, and what is compared after it is charged each time.
+        const int MaxDirect = 16;
+        ReadOnlySpan<byte> pattern = Strings.Bytes(w[1]);
+        if (pattern.Length <= MaxDirect)
+        {
+            Charge(s, bytes.Length - start);
+            int index = bytes[start..].IndexOf(pattern);
+            return Return(w, index < 0 ? -1 : index + start);
+        }
+
+        ReadOnlySpan<byte> head = pattern[..MaxDirect], tail = pattern[MaxDirect..];
+        while (s->Budget >= 0)
+        {
+            int skipped = bytes[start..].IndexOf(head);
+            if (skipped < 0 || bytes.Length - start - skipped < pattern.Length)
+            {
+                Charge(s, bytes.Length - start);
+                return Return(w, -1);
+            }
+
+            start += skipped;
+            int equal = bytes[(start + MaxDirect)..].CommonPrefixLength(tail);
+            Charge(s, (long)skipped + MaxDirect + equal);
+            if (equal == tail.Length)
+            {
+                return Return(w, start);
+            }
+
+            start++;
+        }
+
+        return Status.BudgetExhausted;
     }
 
     private static Status StringIsAscii(ExecState* s, ulong* w) => Return(w, Strings.IsAscii(w[0]));
