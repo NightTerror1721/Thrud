@@ -7,6 +7,8 @@ This folder is the source of truth for the project. Read it before changing the 
 | [architecture.md](architecture.md) | Components, engine requirements, memory, VM, security, decisions and roadmap |
 | [vm.md](vm.md) | VM and bytecode design: cells, instruction set, frames, calls, objects, errors, limits, module format, IL translation |
 | [opcodes.md](opcodes.md) | Every opcode: ID, name, format, operands, semantics and traps |
+| [modules.md](modules.md) | Modules, imports, linking, attributes and metadata |
+| [serialization.md](serialization.md) | Saving and loading script state |
 
 ## Rules
 

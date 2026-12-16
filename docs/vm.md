@@ -148,7 +148,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 267 opcodes in 16 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 278 opcodes in 18 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -160,9 +160,11 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Compare and jump | 30 | Fused, 16-bit offset; `K` forms against a constant; float `NotLt`/`NotLe` because of NaN |
 | Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 15 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
-| References and objects | 14 | `RefCopy`, `RefMove`, `RefRelease`, `CheckNotNull`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
+| References and objects | 15 | `RefCopy`, `RefMove`, `RefRelease`, `CheckNotNull`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr`, `Utf8Next` |
 | Inheritance and interfaces | 7 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
 | Function values | 4 | `LoadFunc`, `LoadHostFunc`, `CallFunc`, `LdEnv` |
+| Coroutines | 3 | `CoCreate`, `CoResume`, `Yield` |
+| Modules and generics | 7 | `ExtGlobPtr`, `LoadType`, `LdTypeArg`, `NewDyn`, `NewArrayDyn`, `IsTypeDyn`, `CheckTypeDyn` |
 
 Naming: operation, then `S`/`U` if signedness matters, then the width or type (`DivS32`, `AddF64`, `LdFld16U`). A `K` after the operation means a constant operand (`AddK32`, `JmpLtSK32`).
 
@@ -337,6 +339,57 @@ How these language features map to the VM (**decided 16 December 2026**, Marc):
 - A bound method (`enemy.attack` used as a callback) is a small compiler-generated closure whose environment is the object.
 - **Game functions as values.** `LoadHostFunc` loads the descriptor of an import, marked as a host function. `CallFunc` checks that mark with one predictable branch and, for a host function, calls its adapter as `CallHost` does. The host can also return such function values from its API (a registered handler, for example). Scripts can only obtain descriptors of imports the game granted.
 
+## Coroutines
+
+**Decided 16 December 2026** (Marc): stackful coroutines, so that a script can wait (`wait(2.0)`, wait for an event) in the middle of any nested call and resume in a later frame.
+
+### Representation
+
+- A coroutine is a reference-type object that owns a **value stack and a call stack of its own**. The interpreter already reads every register through `base` and keeps the stacks in `ExecState`, so switching coroutine is swapping those pointers: no copying, no OS thread, no .NET `async`.
+- `CoCreate` makes one from a function value and its arguments; `CoResume` runs it until it yields or finishes; `Yield` suspends it, passing values both ways. Waiting is a library function that yields a request (time, event, frame) to the game's scheduler, which resumes the coroutine when it is due.
+- Stacks are made of **chunks** (start at 1 KiB, double up to 64 KiB, then 64 KiB each) taken from a per-instance pool. A frame never spans two chunks, so registers stay contiguous and `FramePtr` pointers stay valid: nothing is ever moved.
+- A finished or released coroutine unwinds its frames (releasing their references) and returns its chunks to the pool. Coroutines count towards the instance's memory limit and have their own depth limit.
+
+### Performance analysis
+
+| Where | Cost | Why |
+|---|---|---|
+| Code that never suspends | **None** | The call path keeps its single check `newBase + frameSize ≤ chunkEnd`; running out of a chunk takes the slow path that today raises `StackOverflow` and will link a new chunk instead |
+| Calls on a chunk boundary | Small, rare | The emptied chunk is kept as the next one (one cached chunk per stack), so a loop that calls across the boundary does not allocate and free each time (Go's "hot split" problem) |
+| `Yield` / `CoResume` | About a call each | Save three pointers, load three |
+| `CoCreate` | One object plus a chunk from the pool | Pool reuse means no allocation in steady state |
+| Memory | 1 KiB minimum per live coroutine | 1,000 waiting NPC scripts ≈ 1 MiB |
+
+Three real limitations, and how the design deals with them:
+
+1. **The IL and C# backends cannot suspend.** Code they generate runs on the .NET stack, which cannot be saved and restored without .NET's own state machines. So functions that can suspend are **marked** in the language (`co fn`, syntax to be settled): only a `co fn` may yield or call another `co fn`, and the compiler knows statically which code may suspend. Every other function is compiled to IL or C# as usual. `co fn` functions run on the VM (later the IL and C# backends could turn them into state machines, which the marking also makes possible). Calls between `co fn` functions are ordinary calls on the coroutine's stack: no `await` at each call, and the stack is still a real stack.
+2. **No suspending across a host call.** If a script calls the game and the game calls back into a script, the callback cannot yield: the game's C# frames are in between. The VM raises `InvalidCoroutine`, as Lua does with "attempt to yield across a C-call boundary". With `co fn` marking the compiler rejects most of these cases before they run.
+3. **Budget.** The instruction budget is charged per resume, so a coroutine cannot dodge it by yielding.
+
+Because the whole state of a suspended coroutine lives in its stacks, and each function descriptor says what kind of value each register holds, suspended coroutines can be **serialized** (see [serialization.md](serialization.md)). This is the main advantage over coroutines implemented with .NET state machines.
+
+## Strings
+
+**Decided 16 December 2026** (Marc): strings are UTF-8 internally.
+
+- A string is an immutable reference-type object: the 16-byte header, whose length field is the size **in bytes**, followed by the bytes. Strings are always valid UTF-8: every way of creating one from bytes validates them.
+- A flag in the header marks strings that are pure ASCII, so for them byte index equals character index and indexing is constant time.
+- Characters (`char`, 32-bit) are reached by iterating: `Utf8Next` decodes one character and advances a byte index. Indexing by character position on a non-ASCII string is linear, so the library offers iteration and byte-index slices instead of `s[i]`.
+- Ordinal comparison is a byte comparison, because UTF-8 preserves the order of code points. Equality first compares pointers. Hashing runs on the bytes.
+- Literals are stored in UTF-8 in the module and interned once per instance (`LoadStr`).
+- Concatenation, slicing, search and formatting are intrinsics; a string builder avoids quadratic concatenation in loops.
+- **Cost at the engine boundary:** Godot strings are UTF-32 and .NET and Unity strings are UTF-16, so passing a string to the engine transcodes it. The bindings will cache conversions of the same string object, and prefer engine APIs that accept UTF-8 or interned names (Godot's `StringName`) where they exist. To be measured in the engine prototype.
+
+## Generics
+
+**Decided 16 December 2026** (Marc): as in .NET.
+
+- **Value-type arguments are specialized:** `List<i32>` and `List<Vector3>` each get their own code, with no boxing.
+- **Reference-type arguments share one copy of the code:** `List<Enemy>` and `List<Item>` run the same functions, because every reference is a pointer.
+- Shared code that needs the actual type (`new T()`, `x is T`, `T[]`) receives it as a **type handle**: shared generic functions take their type arguments as hidden leading parameters, loaded with `LoadType`; methods of generic classes read them from the object with `LdTypeArg`. `NewDyn`, `NewArrayDyn`, `IsTypeDyn` and `CheckTypeDyn` take the type from a register.
+- Interface constraints on value types are still monomorphized, so calls are static and nothing is boxed.
+- Instantiations are created by the compiler of the module that uses them, from the generic definition published in the defining module's metadata (see [modules.md](modules.md)).
+
 ## Engine calls and batches
 
 The VM side of the engine boundary (architecture.md, "Engine boundary"):
@@ -358,7 +411,7 @@ The VM side of the engine boundary (architecture.md, "Engine boundary"):
 | Source | Becomes |
 |---|---|
 | `throw e` in a script | `Throw` with the user's object |
-| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
+| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
 | The game: a host function returns an error or throws a .NET exception | A `HostException` with the .NET type name and message (the .NET object itself never enters the script) |
 
 **Zero cost when nothing is thrown.** `try` emits no instruction. Each function has a table of handlers in the module: protected range of instructions, start of the handler, class caught (or any) and the owned register that receives the exception. Throwing:
@@ -407,8 +460,9 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Constants | 64-bit constants, struct constants, jump tables, string literals (UTF-8) |
 | Functions | Descriptors (above) |
 | Code | All instructions, 8-byte aligned |
-| Imports | Host functions: name, signature hash |
-| Exports | Functions and globals the host may use: name, index, signature |
+| Imports | Symbols from other modules and host functions: module, name, kind, signature or layout hash (see [modules.md](modules.md)) |
+| Exports | Every public symbol: functions, globals, constants, types, generic definitions |
+| Metadata | Attributes and reflection data (field names and types) for the editor and the serializer |
 | Globals | Size and initial values of the module's global area |
 | Handlers | Exception handler entries, per function: protected range, handler start, caught type, register for the exception |
 | Debug (optional) | Function names, line table (instruction offset → line), local names |
