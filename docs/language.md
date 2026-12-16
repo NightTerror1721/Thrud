@@ -106,7 +106,7 @@ A statement ends at the end of the line. `;` is only needed to put two on one li
 - the next line starts with `.`, `?.`, `??`, `&&`, `||`, `else`, `catch` or `finally`;
 - the statement still needs its block, so `{` may go on its own line.
 
-A line that starts with `-`, `(` or `[` is therefore always a new statement. This avoids JavaScript's surprises.
+A line that starts with `-`, `(` or `[` is therefore always a new statement. An expression that does nothing is an error, so a `- penalty` left alone on its line does not go unnoticed.
 
 ```thrud
 let wrong = base
@@ -122,9 +122,9 @@ let names = party
 
 ### Keywords
 
-Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match mut null operator out override private protected public ref return sealed self start static struct super throw true try var virtual weak while yield`.
+Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match mut null operator out override private protected public ref return sealed self static struct super throw true try var virtual weak while yield`.
 
-Only special in their position, and usable as names elsewhere: `checked extern field get handler init module params set type value where with yields`.
+Only special in their position, and usable as names elsewhere: `checked extern field get handler init module params set start type value where with yields`.
 
 ### Literals
 
@@ -506,7 +506,7 @@ let up = v with { x: 0 }        // a copy with some fields changed
 - A struct is a value: assigning or passing it copies it.
 - Members use fields directly; `self.` is only needed when a local has the same name.
 - **Constructor:** without an `init`, a struct has one with its non-private fields in order; those with an initial value are optional. Writing an `init` replaces it.
-- **`mut fn`** marks a method that changes the struct (L3). It cannot be called on a `let`, a parameter or a temporary value. Classes do not need it. The `set` of a property counts as `mut`.
+- **`mut fn`** marks a method that changes the struct (L3). It cannot be called on a `let`, a parameter or a temporary value. Classes do not need it. It cannot be a `co fn`, because the changes are stored when it returns. The `set` of a property counts as `mut`.
 - Structs do not inherit (**decided**) but implement interfaces. They cannot contain themselves.
 - `==`, `hash()` and `toString()` are created automatically from the fields.
 
@@ -709,7 +709,7 @@ let pool = Pool<Bullet>()
 
 - Without constraints, a `T` can only be stored, passed and tested with `is`.
 - `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read can take `<T: Creature>`.
-- `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#.
+- `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#. The `>>` of `List<List<i32>>` closes two lists.
 
 **In the VM:** specialized code for value types. Interfaces and function values take two registers, so as type arguments they are also specialized. Classes, arrays and strings share code, with the type as a hidden argument.
 
