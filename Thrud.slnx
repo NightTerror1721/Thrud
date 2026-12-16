@@ -14,6 +14,11 @@
   <Folder Name="/docs/">
     <File Path="docs/README.md" />
     <File Path="docs/architecture.md" />
+    <File Path="docs/assembly.md" />
+    <File Path="docs/modules.md" />
+    <File Path="docs/opcodes.md" />
+    <File Path="docs/serialization.md" />
+    <File Path="docs/vm.md" />
   </Folder>
   <Folder Name="/build/">
     <File Path=".editorconfig" />

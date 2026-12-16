@@ -18,11 +18,11 @@ public class VmBenchmark
     public void Close() => Program.Close();
 
     [Benchmark(Baseline = true)]
-    public long CSharp() => Program.RunCSharp();
+    public long InCSharp() => Program.RunCSharp();
 
     [Benchmark]
-    public long Lua() => Program.RunLua();
+    public long InLua() => Program.RunLua();
 
     [Benchmark]
-    public long Thrud() => Program.RunThrud();
+    public long InThrud() => Program.RunThrud();
 }

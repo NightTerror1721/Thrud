@@ -32,7 +32,9 @@ Modules that import each other, directly or through others, form a **cycle group
 
 ## What a module publishes
 
-The module file (see vm.md, *Module format*) gets an **exports** section listing, for every public symbol:
+**State on 16 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section. Constants, generic definitions and attributes are not written yet; they need the compiler.
+
+The module file (see vm.md, *Module format*) publishes, for every public symbol:
 
 | Symbol | Published data |
 |---|---|
@@ -42,7 +44,7 @@ The module file (see vm.md, *Module format*) gets an **exports** section listing
 | Type | Name, kind (class, struct, enum, interface), fields with offsets, methods, vtable layout, interfaces, attributes |
 | Generic definition | Its typed intermediate representation, so other modules can instantiate it |
 
-And an **imports** section listing, for every symbol it uses from another module: module name, symbol name, kind and a hash of its signature or layout.
+And an **imports** section listing, for every symbol it uses from another module: module name, symbol name, kind and its signature (compared as text) or a hash of its layout.
 
 ## Linking
 
