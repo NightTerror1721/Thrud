@@ -62,6 +62,33 @@ El generador de bindings se compilará para `netstandard2.0`, que es lo que pide
 - Los objetos del motor (nodos, GameObjects) no son punteros en el script. Son identificadores de 8 bytes, con índice y generación, que el anfitrión resuelve. Un objeto destruido se detecta en lugar de leer memoria liberada.
 - La memoria temporal del frame sale de `NativeArena`, que se vacía de golpe.
 
+## Gestión de memoria
+
+**Decidido el 16 de diciembre de 2026:** structs por valor y conteo de referencias. Los detalles siguientes son propuesta.
+
+**Structs.** Se copian por valor y viven en registros, dentro de otros structs o en arrays contiguos. Si no contienen referencias, copiarlos es copiar bytes, y solo esos se pueden pasar por lotes al motor. Si contienen alguna, copiarlos incrementa sus contadores.
+
+**Clases, arrays y strings.** Viven en el espacio no administrado de su instancia. Cada objeto lleva una cabecera de 16 bytes:
+
+| Campo | Tamaño | Uso |
+|---|---:|---|
+| Referencias fuertes | 4 bytes | A cero, el objeto se destruye |
+| Referencias débiles | 4 bytes | A cero, y ya destruido, se libera su memoria |
+| Tipo | 4 bytes | Indica qué campos son referencias |
+| Longitud o marcas | 4 bytes | Número de elementos en arrays y strings |
+
+Los contadores no son atómicos, porque cada instancia pertenece a un solo hilo. El límite de memoria de la instancia debe impedir que un contador desborde.
+
+**Menos trabajo de conteo.** Los parámetros se prestan: quien llama mantiene vivo el objeto y la función llamada no toca el contador. Los resultados se entregan ya contados. El compilador elimina las parejas de incremento y decremento que se anulan.
+
+**Ciclos.** Se rompen con referencias débiles (`weak`), que pasan a nulo en cuanto el objeto se destruye. Un ciclo sin romper ocupa memoria hasta que se cierra la instancia. En desarrollo, al cerrarla se listarán los objetos que seguían vivos.
+
+**Liberación.** Usa una lista de pendientes y no llamadas recursivas, para que una lista enlazada muy larga de un mod no agote la pila. El trabajo se puede repartir entre frames. Si falta memoria, se termina antes de dar error. No habrá destructores escritos por el usuario, así que ese reparto no cambia el resultado del script.
+
+**Errores.** Los registros con referencias ocupan una zona fija del marco, puesta a cero al entrar. Si un script falla, se recorre esa zona para liberar lo que tenía. El backend de IL también guarda ahí sus referencias.
+
+**Referencias desde el motor.** El anfitrión las retiene y libera de forma explícita. Si la liberación llega desde otro hilo, como el del GC de .NET, se encola hasta que actúe el hilo de la instancia.
+
 ## Bytecode y VM
 
 Instrucciones de 8 bytes, con un código de 16 bits y tres operandos de 16 bits, sobre registros. El compilador elige la instrucción según el tipo (`AddI32`, `AddF32`, `AddVec3`…), así que la VM no comprueba tipos.
@@ -127,23 +154,11 @@ El aislamiento es dentro del proceso: un fallo de la VM o de un binding puede co
 3. **Prototipo en los dos motores:** el mismo script mueve miles de objetos en Godot y en Unity, también con IL2CPP. Se mide el coste de cruzar la frontera y se corrige el diseño antes de ampliar el lenguaje.
 4. Añadir la IL y los tests de comparación entre backends.
 5. Generador de bindings.
-6. Arrays, strings y clases, con el modelo de memoria que se decida.
+6. Arrays, strings y clases, con conteo de referencias.
 7. Generación de C#, carga de mods y herramientas de editor en cada motor.
 
 ## Decisiones pendientes
 
-### 1. Gestión de memoria
-
-Es la que más condiciona el lenguaje, el bytecode y los tres backends.
-
-| Opción | A favor | En contra |
-|---|---|---|
-| **Conteo de referencias** (recomendada) | Sin pausas de recolección, liberación predecible, igual en los tres backends | Coste al copiar referencias; los ciclos necesitan referencias débiles |
-| GC propio incremental | Cómodo para quien escribe scripts, admite ciclos | Reparte las pausas pero no las elimina; complica mucho el IL y el C# generado |
-| Solo valores y arenas | Lo más rápido y simple de implementar | Quien escribe mods debe pensar en la vida de cada objeto |
-
-La recomendación es usar structs por valor siempre que se pueda y conteo no atómico solo para clases, arrays y strings. El compilador elimina los incrementos que sobran. Un ciclo sin romper ocupa memoria hasta que se cierra la instancia, sin superar su límite. Liberar una estructura muy grande puede notarse, y se puede repartir entre frames.
-
-### 2. Sintaxis
+### Sintaxis
 
 Queda por elegir el estilo: cercano a C#, a Rust o Swift, o por indentación como GDScript. No afecta a la arquitectura, pero sí al primer paso del orden de trabajo.
