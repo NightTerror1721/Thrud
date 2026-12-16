@@ -11,3 +11,8 @@ This folder is the source of truth for the project. Read it before changing the 
 - Official documentation lives in this folder and is written in English.
 - Artifacts in Spanish are made only when Marc asks for one, as a way to view the content. If an artifact and these documents disagree, these documents win.
 - Mark what is **decided** (with its date) and what is **measured**. Everything else is a proposal.
+
+## Branches
+
+- `develop` is the main development branch. Every new branch starts from it.
+- `main` received the initial setup on 16 December 2026.

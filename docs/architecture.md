@@ -1,6 +1,6 @@
 # Thrud architecture
 
-Draft, last updated 16 December 2026. Everything is a proposal unless marked **decided** or **measured**. Open decisions are at the end.
+Draft, last updated 16 December 2026. Everything is a proposal unless marked **decided** or **measured**.
 
 ## Overview
 
@@ -151,18 +151,35 @@ A VM that does not check types can be corrupted by tampered bytecode. Hence thes
 
 Isolation is in-process: a bug in the VM or in a binding can break it. The verifier and the bindings will need fuzz testing.
 
+## Syntax
+
+**Decided 16 December 2026:** a style close to Rust and Swift. It will be developed in depth later, after the VM design. This example shows the direction, not a final grammar:
+
+```rust
+struct Mover {
+    var position: Vector3
+    var velocity: Vector3
+
+    fn update(dt: f32) {
+        let step = velocity * dt
+        if position.y < 0.0 { velocity.y = -velocity.y }
+        position += step
+    }
+}
+```
+
+- `let` declares something that does not change and `var` something that does.
+- Blocks use braces, types go after the name and statements need no semicolon.
+
 ## Roadmap
 
-1. Specify the minimal language: integers, floats, booleans, structs, functions and control flow.
-2. Compile it down to the VM and measure it against Lua and C#.
-3. **Prototype in both engines:** the same script moves thousands of objects in Godot and in Unity, including IL2CPP. Measure the cost of crossing the boundary and correct the design before growing the language.
-4. Add IL and the tests that compare backends.
-5. Bindings generator.
-6. Arrays, strings and classes, with reference counting.
-7. C# generation, mod loading and editor tools in each engine.
+**Decided 16 December 2026:** the VM, its bytecode and its internal structure come first. Their design is agreed before any implementation starts.
 
-## Open decisions
-
-### Syntax
-
-The style is still to be chosen: close to C#, close to Rust or Swift (recommended), or indentation-based like GDScript. It does not affect the architecture, but it blocks the first step of the roadmap.
+1. Design the VM: bytecode, instruction set, internal structure.
+2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#.
+3. Specify the minimal language (integers, floats, booleans, structs, functions and control flow) and compile it down to the VM.
+4. **Prototype in both engines:** the same script moves thousands of objects in Godot and in Unity, including IL2CPP. Measure the cost of crossing the boundary and correct the design before growing the language.
+5. Add IL and the tests that compare backends.
+6. Bindings generator.
+7. Arrays, strings and classes, with reference counting.
+8. C# generation, mod loading and editor tools in each engine.
