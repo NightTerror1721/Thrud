@@ -5,6 +5,7 @@ This folder is the source of truth for the project. Read it before changing the 
 | Document | Contents |
 |---|---|
 | [architecture.md](architecture.md) | Components, engine requirements, memory, VM, security, decisions and roadmap |
+| [vm.md](vm.md) | VM and bytecode design: cells, instruction set, frames, calls, objects, errors, limits, module format, IL translation |
 
 ## Rules
 

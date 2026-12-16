@@ -61,7 +61,7 @@ The bindings generator will target `netstandard2.0`, as Roslyn source generators
 ## Data layout
 
 - Every Thrud value is an unmanaged type whose layout is known at compile time. There is no tagged dynamic value and no boxing.
-- Each function has a frame of 8-byte registers on an unmanaged stack. Larger structs, such as `Vector3`, take contiguous registers.
+- Each function has a frame of registers on an unmanaged stack. Larger structs, such as `Vector3`, take contiguous registers. [vm.md](vm.md) proposes 4-byte cells instead of 8-byte registers.
 - Math types will have the same layout as the engine's, so they can be passed by pointer without copying field by field. Each integration will check this at startup with `sizeof` and field offsets.
 - Engine objects (nodes, GameObjects) are not pointers in scripts. They are 8-byte identifiers, made of an index and a generation, that the host resolves. A destroyed object is detected instead of reading freed memory.
 - Temporary per-frame memory comes from `NativeArena`, which is emptied all at once.
@@ -94,6 +94,8 @@ Counts are not atomic, because each instance belongs to a single thread. The ins
 **References held by the engine.** The host retains and releases them explicitly. A release from another thread, such as the .NET GC's finalizer thread, is queued until the instance's thread runs.
 
 ## Bytecode and VM
+
+The detailed design is in [vm.md](vm.md). This section keeps the summary and the dispatch measurement.
 
 Instructions are 8 bytes, with a 16-bit opcode and three 16-bit operands, and work on registers. The compiler picks the instruction for the type (`AddI32`, `AddF32`, `AddVec3`…), so the VM does not check types.
 
