@@ -1,0 +1,645 @@
+using System.Runtime.InteropServices;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Runtime;
+
+/// <summary>
+/// Puts a group of modules into an instance: lays out their types, resolves their imports and builds the
+/// tables that instructions index. See docs/modules.md, "Linking".
+/// </summary>
+internal sealed unsafe class Linker(Instance instance)
+{
+    private readonly NativeBlocks _blocks = instance.Blocks;
+    private readonly Dictionary<string, Draft> _drafts = [];
+
+    public LinkedModule[] Link(ReadOnlySpan<ThrudModule> modules)
+    {
+        // Every symbol of every module first, so that they can refer to each other in any order.
+        var order = new List<Draft>();
+        foreach (ThrudModule module in modules)
+        {
+            ArgumentNullException.ThrowIfNull(module);
+            if (module.Name == StandardTypes.ModuleName || instance.FindModule(module.Name) is not null)
+            {
+                throw new ModuleLoadException($"There is already a module called '{module.Name}'.");
+            }
+
+            var draft = new Draft(module, _blocks.Allocate<ModuleContext>(1));
+            if (!_drafts.TryAdd(module.Name, draft))
+            {
+                throw new ModuleLoadException($"The module '{module.Name}' appears twice.");
+            }
+
+            order.Add(draft);
+        }
+
+        foreach (Draft draft in order)
+        {
+            CreateSymbols(draft);
+        }
+
+        foreach (Draft draft in order)
+        {
+            for (int i = 0; i < draft.Types.Length; i++)
+            {
+                ResolveType(draft, i);
+            }
+
+            foreach (TypeDefinition type in draft.Module.Types)
+            {
+                SetTypeArguments(draft, type);
+            }
+        }
+
+        foreach (Draft draft in order)
+        {
+            CreateGlobals(draft);
+        }
+
+        foreach (Draft draft in order)
+        {
+            ResolveFunctions(draft);
+            ResolveGlobals(draft);
+            CompleteFunctions(draft);
+            CreateLiterals(draft);
+        }
+
+        foreach (Draft draft in order)
+        {
+            foreach (TypeDefinition type in draft.Module.Types)
+            {
+                BuildMethods(draft, type);
+            }
+        }
+
+        if (instance.Options.Verify)
+        {
+            foreach (Draft draft in order)
+            {
+                Verifier.Verify(draft.Module);
+            }
+        }
+
+        foreach (Draft draft in order)
+        {
+            instance.AddModule(draft.Linked);
+        }
+
+        return [.. order.Select(d => d.Linked)];
+    }
+
+    private void CreateSymbols(Draft draft)
+    {
+        ThrudModule module = draft.Module;
+        ModuleContext* context = draft.Context;
+        context->Types = _blocks.AllocatePointers<TypeDescriptor>(draft.Types.Length);
+        context->Functions = _blocks.AllocatePointers<RuntimeFunction>(draft.FunctionCount);
+        Instruction* code = module.CodePointer;
+        if (instance.Options.IsDebuggable)
+        {
+            code = _blocks.Allocate<Instruction>(module.CodeLength);
+            module.Code.CopyTo(new Span<Instruction>(code, module.CodeLength));
+        }
+
+        RuntimeFunction* functions = _blocks.Allocate<RuntimeFunction>(module.Functions.Count);
+        for (int i = 0; i < module.Functions.Count; i++)
+        {
+            FunctionDefinition definition = module.Functions[i];
+            FrameLayout frame = definition.Frame;
+            RuntimeFunction* f = functions + i;
+            context->Functions[i] = f;
+            f->Code = code + definition.CodeOffset;
+            f->Module = context;
+            f->FrameSize = frame.Size;
+            f->FirstOwned = frame.FirstOwned;
+            f->StrongCount = frame.Strong;
+            f->WeakCount = frame.Weak;
+            f->FirstMemory = frame.FirstMemory;
+            f->Cleanup = frame.Strong + frame.Weak + frame.MemoryWords;
+            f->MemoryRefCount = definition.MemoryRefs.Length;
+            f->MemoryWeakCount = definition.MemoryWeakRefs.Length;
+            f->MemoryRefs = instance.CopyToBlocks(definition.MemoryRefs);
+            f->MemoryWeakRefs = instance.CopyToBlocks(definition.MemoryWeakRefs);
+            f->ParameterCount = definition.Signature.Parameters.Length;
+            f->ResultCount = definition.Signature.Results.Length;
+            f->Parameters = _blocks.Allocate<RegisterKind>(f->ParameterCount);
+            definition.Signature.Parameters.CopyTo(new Span<RegisterKind>(f->Parameters, f->ParameterCount));
+            f->Id = instance.AddFunction(draft.Linked, definition);
+        }
+
+        context->Constants = (byte**)_blocks.AllocatePointers<byte>(module.ConstantCount);
+        for (int i = 0; i < module.ConstantCount; i++)
+        {
+            context->Constants[i] = module.ConstantPointer(i);
+        }
+    }
+
+    // ---- Types ----
+
+    /// <summary>Returns the descriptor of a type of a module, building it and those it needs if necessary.</summary>
+    private TypeDescriptor* ResolveType(Draft draft, int index)
+    {
+        ref TypeState state = ref draft.Types[index];
+        TypeDescriptor** slot = &draft.Context->Types[index];
+        if (state == TypeState.Done)
+        {
+            return *slot;
+        }
+
+        string name = draft.TypeName(index);
+        if (state == TypeState.InProgress)
+        {
+            throw new ModuleLoadException($"The type '{name}' contains or inherits from itself.");
+        }
+
+        state = TypeState.InProgress;
+        int own = draft.Module.Types.Count;
+        if (index >= own)
+        {
+            *slot = ImportType(draft, draft.TypeImports[index - own]);
+        }
+        else
+        {
+            TypeDefinition definition = draft.Module.Types[index];
+            *slot = definition.Kind == TypeKind.Array
+                ? instance.ArrayTypeOf(ElementType(draft, definition))
+                : BuildType(draft, definition);
+        }
+
+        draft.Types[index] = TypeState.Done;
+        return *slot;
+    }
+
+    private TypeDescriptor* ElementType(Draft draft, TypeDefinition array)
+    {
+        if (array.ElementKind == FieldKind.Struct || (array.ElementKind == FieldKind.Ref && array.ElementType >= 0))
+        {
+            TypeDescriptor* element = ResolveType(draft, array.ElementType);
+            bool isStruct = element->Kind == TypeKind.Struct;
+            return isStruct == (array.ElementKind == FieldKind.Struct) && element->Kind != TypeKind.Primitive
+                ? element
+                : throw Invalid(array.Name, "element type");
+        }
+
+        return instance.State->Types[(int)StandardType.FirstPrimitive + (int)array.ElementKind];
+    }
+
+    private TypeDescriptor* ImportType(Draft draft, ImportDefinition import)
+    {
+        if (import.Module == StandardTypes.ModuleName)
+        {
+            TypeDescriptor* standard = instance.FindStandardType(import.Name);
+            return standard != null ? standard : throw Missing(draft, import);
+        }
+
+        TypeDescriptor* type;
+        TypeDefinition definition;
+        if (_drafts.TryGetValue(import.Module, out Draft? other))
+        {
+            int index = other.Linked.FindType(import.Name);
+            if (index < 0)
+            {
+                throw Missing(draft, import);
+            }
+
+            type = ResolveType(other, index);
+            definition = other.Module.Types[index];
+        }
+        else
+        {
+            LinkedModule? linked = instance.FindModule(import.Module);
+            int index = linked?.FindType(import.Name) ?? -1;
+            if (index < 0)
+            {
+                throw Missing(draft, import);
+            }
+
+            type = linked!.Context->Types[index];
+            definition = linked.Module.Types[index];
+        }
+
+        return import.Hash == 0 || import.Hash == definition.LayoutHash
+            ? type
+            : throw new ModuleLoadException(
+                $"'{draft.Module.Name}' was compiled with another version of '{import.Module}.{import.Name}'.");
+    }
+
+    private TypeDescriptor* BuildType(Draft draft, TypeDefinition definition)
+    {
+        TypeDescriptor* parent = null;
+        if (definition.Parent >= 0)
+        {
+            parent = ResolveType(draft, definition.Parent);
+            if (definition.Kind != TypeKind.Class || parent->Kind != TypeKind.Class
+                || parent->Size > definition.Size || parent->VTableLength > definition.VTableLength)
+            {
+                throw Invalid(definition.Name, "parent");
+            }
+        }
+
+        var fields = new List<FieldSlot>();
+        if (parent != null)
+        {
+            fields.AddRange(new ReadOnlySpan<FieldSlot>(parent->Fields, parent->FieldCount));
+        }
+
+        foreach (FieldDefinition field in definition.Fields)
+        {
+            if (parent != null && field.Offset < parent->Size)
+            {
+                throw Invalid(definition.Name, $"field '{field.Name}'");
+            }
+
+            AddFields(draft, definition, field, fields);
+        }
+
+        CheckOverlaps(definition, fields);
+        TypeDescriptor* type = instance.AddType($"{draft.Module.Name}.{definition.Name}");
+        type->Kind = definition.Kind;
+        type->IsAbstract = definition.Flags.HasFlag(TypeFlags.Abstract) || definition.Kind == TypeKind.Interface;
+        type->Size = definition.Size;
+        type->Alignment = definition.Alignment;
+        type->VTableLength = definition.VTableLength;
+        instance.SetAncestors(type, parent);
+        instance.SetFields(type, fields);
+        return type;
+    }
+
+    private void AddFields(Draft draft, TypeDefinition owner, FieldDefinition field, List<FieldSlot> fields)
+    {
+        if (field.Kind != FieldKind.Struct)
+        {
+            fields.Add(new FieldSlot { Offset = field.Offset, Kind = field.Kind });
+            return;
+        }
+
+        TypeDescriptor* type = ResolveType(draft, field.TypeIndex);
+        if (type->Kind != TypeKind.Struct || field.Offset + type->Size > owner.Size || field.Offset % type->Alignment != 0)
+        {
+            throw Invalid(owner.Name, $"field '{field.Name}'");
+        }
+
+        for (int i = 0; i < type->FieldCount; i++)
+        {
+            FieldSlot inner = type->Fields[i];
+            inner.Offset += field.Offset;
+            fields.Add(inner);
+        }
+    }
+
+    private void SetTypeArguments(Draft draft, TypeDefinition definition)
+    {
+        TypeDescriptor* type = draft.Context->Types[draft.IndexOf(definition)];
+        int[] arguments = definition.TypeArguments;
+        type->TypeArguments = _blocks.AllocatePointers<TypeDescriptor>(arguments.Length);
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            type->TypeArguments[i] = ResolveType(draft, arguments[i]);
+        }
+    }
+
+    /// <summary>
+    /// Scalars of different enum cases share bytes, but a reference or any other pointer never shares them
+    /// with anything.
+    /// </summary>
+    private static void CheckOverlaps(TypeDefinition definition, List<FieldSlot> fields)
+    {
+        // 0 free, 1 scalar, 2 pointer.
+        var bytes = new byte[definition.Size];
+        foreach (FieldSlot field in fields)
+        {
+            byte mark = field.Kind >= FieldKind.Function ? (byte)2 : (byte)1;
+            foreach (ref byte b in bytes.AsSpan(field.Offset, FieldKinds.SizeOf(field.Kind)))
+            {
+                if (b + mark > 2)
+                {
+                    throw Invalid(definition.Name, "layout: a reference shares its bytes with another field");
+                }
+
+                b = mark;
+            }
+        }
+    }
+
+    // ---- Functions and globals ----
+
+    private void CreateGlobals(Draft draft)
+    {
+        ThrudModule module = draft.Module;
+        foreach (GlobalDefinition global in module.Globals)
+        {
+            if (global.Kind == FieldKind.Struct)
+            {
+                TypeDescriptor* type = draft.Context->Types[global.TypeIndex];
+                if (type->Kind != TypeKind.Struct || global.Offset + type->Size > module.GlobalData.Length
+                    || global.Offset % type->Alignment != 0)
+                {
+                    throw Invalid(global.Name, "type");
+                }
+            }
+        }
+
+        if (!Heap.TryCharge(&instance.State->Heap, module.GlobalData.Length))
+        {
+            throw new ModuleLoadException($"The globals of '{module.Name}' do not fit in the instance's memory.");
+        }
+
+        draft.Context->Globals = (byte*)_blocks.AllocateBytes(module.GlobalData.Length);
+        module.GlobalData.Span.CopyTo(new Span<byte>(draft.Context->Globals, module.GlobalData.Length));
+    }
+
+    private void ResolveFunctions(Draft draft)
+    {
+        ModuleContext* context = draft.Context;
+        int next = draft.Module.Functions.Count;
+        foreach (ImportDefinition import in draft.Module.ImportsOf(ImportKind.Function))
+        {
+            LinkedModule module = FindModule(draft, import);
+            int index = module.FindFunction(import.Name);
+            if (index < 0)
+            {
+                throw Missing(draft, import);
+            }
+
+            CheckSignature(draft, import, module.Module.Functions[index].Signature);
+            context->Functions[next++] = module.Context->Functions[index];
+        }
+
+        ImportDefinition[] hostImports = [.. draft.Module.ImportsOf(ImportKind.HostFunction)];
+        context->HostFunctions = _blocks.AllocatePointers<RuntimeFunction>(hostImports.Length);
+        for (int i = 0; i < hostImports.Length; i++)
+        {
+            ImportDefinition import = hostImports[i];
+            bool isAllowed = instance.Options.AllowedHostModules?.Contains(import.Module) ?? true;
+            HostFunction host = (isAllowed ? instance.Runtime.Find(import.Module, import.Name) : null)
+                ?? throw Missing(draft, import);
+            CheckSignature(draft, import, host.Signature);
+            RuntimeFunction* f = _blocks.Allocate<RuntimeFunction>(1);
+            f->Host = host.Pointer;
+            f->Module = context;
+            f->ParameterCount = host.Signature.Parameters.Length;
+            f->ResultCount = host.Signature.Results.Length;
+            context->HostFunctions[i] = f;
+        }
+    }
+
+    private void ResolveGlobals(Draft draft)
+    {
+        ImportDefinition[] imports = [.. draft.Module.ImportsOf(ImportKind.Global)];
+        draft.Context->ImportedGlobals = (byte**)_blocks.AllocatePointers<byte>(imports.Length);
+        for (int i = 0; i < imports.Length; i++)
+        {
+            LinkedModule module = FindModule(draft, imports[i]);
+            GlobalDefinition global = module.FindGlobal(imports[i].Name) ?? throw Missing(draft, imports[i]);
+            if (global.Kind != imports[i].FieldKind)
+            {
+                throw new ModuleLoadException(
+                    $"'{draft.Module.Name}' imports '{imports[i].Module}.{global.Name}' as {imports[i].FieldKind}, but it is {global.Kind}.");
+            }
+
+            draft.Context->ImportedGlobals[i] = module.Context->Globals + global.Offset;
+        }
+    }
+
+    /// <summary>Adds the exception handlers, which need the types.</summary>
+    private void CompleteFunctions(Draft draft)
+    {
+        for (int i = 0; i < draft.Module.Functions.Count; i++)
+        {
+            HandlerDefinition[] handlers = draft.Module.Functions[i].Handlers;
+            RuntimeFunction* f = draft.Context->Functions[i];
+            f->HandlerCount = handlers.Length;
+            f->Handlers = _blocks.Allocate<HandlerEntry>(handlers.Length);
+            for (int h = 0; h < handlers.Length; h++)
+            {
+                f->Handlers[h] = new HandlerEntry
+                {
+                    Start = handlers[h].Start,
+                    End = handlers[h].End,
+                    Target = handlers[h].Target,
+                    Register = handlers[h].Register,
+                    Type = handlers[h].Type < 0 ? null : draft.Context->Types[handlers[h].Type],
+                };
+            }
+        }
+    }
+
+    private void CreateLiterals(Draft draft)
+    {
+        IReadOnlyList<byte[]> literals = draft.Module.Literals;
+        draft.Context->Literals = _blocks.AllocatePointers<ObjectHeader>(literals.Count);
+        for (int i = 0; i < literals.Count; i++)
+        {
+            ObjectHeader* literal = Strings.Create(instance.State, literals[i]);
+            if (literal == null)
+            {
+                throw new ModuleLoadException($"The strings of '{draft.Module.Name}' do not fit in the instance's memory.");
+            }
+
+            draft.Context->Literals[i] = literal;
+        }
+    }
+
+    // ---- Virtual and interface methods ----
+
+    /// <summary>Builds the vtable and the itables of a class, after those of its parent.</summary>
+    private void BuildMethods(Draft draft, TypeDefinition definition)
+    {
+        int index = draft.IndexOf(definition);
+        TypeDescriptor* type = draft.Context->Types[index];
+        if (definition.Kind is TypeKind.Array or TypeKind.Interface or TypeKind.Struct || type->VTable != null)
+        {
+            return;
+        }
+
+        TypeDescriptor* parent = definition.Parent >= 0 ? draft.Context->Types[definition.Parent] : null;
+        if (parent != null && parent->VTable == null && FindDefinition(parent) is { } found)
+        {
+            BuildMethods(found.Draft, found.Definition);
+        }
+
+        // Never null, even when empty: that is how to know that it is built.
+        type->VTable = _blocks.AllocatePointers<RuntimeFunction>(Math.Max(type->VTableLength, 1));
+        int inherited = parent == null ? 0 : parent->VTableLength;
+        for (int i = 0; i < inherited; i++)
+        {
+            type->VTable[i] = parent->VTable[i];
+        }
+
+        foreach (VirtualMethod method in definition.VirtualMethods)
+        {
+            RuntimeFunction* function = draft.Context->Functions[method.Function];
+            RuntimeFunction* replaced = type->VTable[method.Slot];
+            if (replaced != null && !HasSameShape(function, replaced))
+            {
+                throw Invalid(definition.Name, $"override of the virtual method {method.Slot}");
+            }
+
+            type->VTable[method.Slot] = function;
+        }
+
+        for (int i = 0; i < type->VTableLength; i++)
+        {
+            if (type->VTable[i] == null && !type->IsAbstract)
+            {
+                throw Invalid(definition.Name, $"vtable: the virtual method {i} has no implementation");
+            }
+        }
+
+        BuildInterfaces(draft, definition, type, parent);
+    }
+
+    private void BuildInterfaces(Draft draft, TypeDefinition definition, TypeDescriptor* type, TypeDescriptor* parent)
+    {
+        // The parent's interfaces are built again, because this class may override the methods behind them.
+        var implementations = new List<Implementation>();
+        if (parent != null && instance.Implementations.TryGetValue((nint)parent, out Implementation[]? inherited))
+        {
+            implementations.AddRange(inherited);
+        }
+
+        foreach (InterfaceImplementation own in definition.Interfaces)
+        {
+            TypeDescriptor* target = draft.Context->Types[own.InterfaceType];
+            if (target->Kind != TypeKind.Interface)
+            {
+                throw Invalid(definition.Name, "interface");
+            }
+
+            implementations.RemoveAll(i => i.Interface == (nint)target);
+            implementations.Add(new Implementation((nint)target, own.Methods, draft));
+        }
+
+        instance.Implementations[(nint)type] = [.. implementations];
+        type->InterfaceCount = implementations.Count;
+        type->Interfaces = _blocks.Allocate<InterfaceEntry>(implementations.Count);
+        for (int i = 0; i < implementations.Count; i++)
+        {
+            Implementation implementation = implementations[i];
+            InterfaceMethodDefinition[] methods = MethodsOf((TypeDescriptor*)implementation.Interface);
+            if (methods.Length != implementation.Methods.Length)
+            {
+                throw Invalid(definition.Name, "implementation of an interface");
+            }
+
+            RuntimeFunction** itable = _blocks.AllocatePointers<RuntimeFunction>(Math.Max(methods.Length, 1));
+            for (int m = 0; m < methods.Length; m++)
+            {
+                int method = implementation.Methods[m];
+                itable[m] = method < 0 ? type->VTable[~method] : implementation.Draft.Context->Functions[method];
+                if (itable[m] != null && !HasShape(itable[m], methods[m].Signature))
+                {
+                    throw Invalid(definition.Name, $"implementation of '{methods[m].Name}'");
+                }
+            }
+
+            type->Interfaces[i] = new InterfaceEntry { Interface = (TypeDescriptor*)implementation.Interface, Itable = itable };
+        }
+    }
+
+    private InterfaceMethodDefinition[] MethodsOf(TypeDescriptor* type) => FindDefinition(type)?.Definition.Methods ?? [];
+
+    /// <summary>The definition of a descriptor, in the modules being linked or in those already there.</summary>
+    private (Draft Draft, TypeDefinition Definition)? FindDefinition(TypeDescriptor* type)
+    {
+        foreach (Draft draft in _drafts.Values.Concat(instance.LoadedModules.Select(m => new Draft(m))))
+        {
+            for (int i = 0; i < draft.Module.Types.Count; i++)
+            {
+                if (draft.Context->Types[i] == type)
+                {
+                    return (draft, draft.Module.Types[i]);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasSameShape(RuntimeFunction* a, RuntimeFunction* b) =>
+        a->ResultCount == b->ResultCount
+        && new ReadOnlySpan<RegisterKind>(a->Parameters, a->ParameterCount)
+            .SequenceEqual(new ReadOnlySpan<RegisterKind>(b->Parameters, b->ParameterCount));
+
+    /// <summary>Whether a method matches an interface's signature, which does not list the receiver.</summary>
+    private static bool HasShape(RuntimeFunction* f, Signature signature) =>
+        f->ResultCount == signature.Results.Length
+        && f->ParameterCount == signature.Parameters.Length + 1
+        && f->Parameters[0] == RegisterKind.Ref
+        && new ReadOnlySpan<RegisterKind>(f->Parameters + 1, f->ParameterCount - 1).SequenceEqual(signature.Parameters);
+
+    // ---- Errors ----
+
+    private LinkedModule FindModule(Draft draft, ImportDefinition import) =>
+        _drafts.GetValueOrDefault(import.Module)?.Linked
+        ?? instance.FindModule(import.Module)
+        ?? throw Missing(draft, import);
+
+    private static void CheckSignature(Draft draft, ImportDefinition import, Signature actual)
+    {
+        if (!actual.Equals(import.Signature))
+        {
+            throw new ModuleLoadException(
+                $"'{draft.Module.Name}' imports '{import.Module}.{import.Name}' as {import.Signature}, but it is {actual}.");
+        }
+    }
+
+    private static ModuleLoadException Missing(Draft draft, ImportDefinition import) =>
+        new($"'{draft.Module.Name}' imports '{import.Module}.{import.Name}', which does not exist or is not available.");
+
+    private static ModuleLoadException Invalid(string symbol, string what) => new($"'{symbol}' has an invalid {what}.");
+
+    internal enum TypeState : byte
+    {
+        Pending,
+        InProgress,
+        Done,
+    }
+
+    internal sealed record Implementation(nint Interface, int[] Methods, Draft Draft);
+
+    /// <summary>A module while it is being linked.</summary>
+    internal sealed class Draft
+    {
+        public Draft(ThrudModule module, ModuleContext* context)
+            : this(new LinkedModule(module, context))
+        {
+        }
+
+        public Draft(LinkedModule linked)
+        {
+            Linked = linked;
+            TypeImports = [.. Module.ImportsOf(ImportKind.Type)];
+            Types = new TypeState[Module.Types.Count + TypeImports.Length];
+            FunctionCount = Module.Functions.Count + Module.ImportsOf(ImportKind.Function).Count();
+        }
+
+        public LinkedModule Linked { get; }
+
+        public ThrudModule Module => Linked.Module;
+
+        public ModuleContext* Context => Linked.Context;
+
+        public ImportDefinition[] TypeImports { get; }
+
+        public int FunctionCount { get; }
+
+        public TypeState[] Types { get; }
+
+        public string TypeName(int index) =>
+            index < Module.Types.Count ? Module.Types[index].Name : TypeImports[index - Module.Types.Count].Name;
+
+        public int IndexOf(TypeDefinition definition)
+        {
+            for (int i = 0; i < Module.Types.Count; i++)
+            {
+                if (ReferenceEquals(Module.Types[i], definition))
+                {
+                    return i;
+                }
+            }
+
+            throw new ArgumentException("The type is not of this module.", nameof(definition));
+        }
+    }
+}

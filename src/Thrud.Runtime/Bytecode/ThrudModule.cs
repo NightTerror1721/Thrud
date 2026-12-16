@@ -1,0 +1,410 @@
+using System.Runtime.InteropServices;
+
+namespace Thrud.Runtime.Bytecode;
+
+/// <summary>
+/// A loaded module file: immutable and shared by every instance that uses it. The code and the constants
+/// live in unmanaged memory owned by this object. The format is described in docs/vm.md, "Module format".
+/// </summary>
+public sealed unsafe class ThrudModule : IDisposable
+{
+    internal const uint Magic = 0x44524854; // "THRD"
+    internal const ushort FormatVersion = 0;
+
+    internal enum Section
+    {
+        Types,
+        Constants,
+        Functions,
+        Code,
+        Imports,
+        Globals,
+        Debug,
+        Count,
+    }
+
+    private byte* _memory;
+    private int _constantsStart;
+    private (int Offset, int Size)[] _constants = [];
+
+    private ThrudModule()
+    {
+    }
+
+    ~ThrudModule() => Free();
+
+    public string Name { get; private set; } = "";
+
+    public IReadOnlyList<TypeDefinition> Types { get; private set; } = [];
+
+    public IReadOnlyList<FunctionDefinition> Functions { get; private set; } = [];
+
+    public IReadOnlyList<ImportDefinition> Imports { get; private set; } = [];
+
+    public IReadOnlyList<GlobalDefinition> Globals { get; private set; } = [];
+
+    /// <summary>String literals, in UTF-8.</summary>
+    public IReadOnlyList<byte[]> Literals { get; private set; } = [];
+
+    /// <summary>Initial contents of the global area; its length is the size of the area.</summary>
+    public ReadOnlyMemory<byte> GlobalData { get; private set; }
+
+    /// <summary>Function without parameters or results that runs when the module is loaded, or -1.</summary>
+    public int Initializer { get; private set; } = -1;
+
+    /// <summary>Name of the source file, or empty.</summary>
+    public string SourceName { get; private set; } = "";
+
+    public int ConstantCount => _constants.Length;
+
+    /// <summary>All the instructions of the module.</summary>
+    public ReadOnlySpan<Instruction> Code => new(CodePointer, CodeLength);
+
+    internal Instruction* CodePointer => (Instruction*)_memory;
+
+    internal int CodeLength { get; private set; }
+
+    /// <summary>Contents of a constant, aligned to 8 bytes.</summary>
+    public ReadOnlySpan<byte> Constant(int index) => new(ConstantPointer(index), _constants[index].Size);
+
+    internal byte* ConstantPointer(int index) => _memory + _constantsStart + _constants[index].Offset;
+
+    public ReadOnlySpan<Instruction> CodeOf(FunctionDefinition function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        return Code.Slice(function.CodeOffset, function.CodeLength);
+    }
+
+    /// <summary>Imports of one kind, in the order that instructions number them.</summary>
+    public IEnumerable<ImportDefinition> ImportsOf(ImportKind kind) => Imports.Where(i => i.Kind == kind);
+
+    /// <summary>
+    /// Reads a module file. Checks that the file is well formed, but not what the code does: that is
+    /// <see cref="Verifier"/>'s job.
+    /// </summary>
+    /// <exception cref="InvalidModuleException">The file is not valid.</exception>
+    public static ThrudModule Load(ReadOnlySpan<byte> file)
+    {
+        var header = new ByteReader(file);
+        if ((uint)header.Int32() != Magic)
+        {
+            throw new InvalidModuleException("This is not a Thrud module.");
+        }
+
+        ushort version = header.UInt16();
+        if (version != FormatVersion)
+        {
+            throw new InvalidModuleException($"The module uses format {version}; this version reads format {FormatVersion}.");
+        }
+
+        header.UInt16();
+        var module = new ThrudModule();
+        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count];
+        foreach (ref (int Offset, int Size) section in sections)
+        {
+            section = (header.Int32(), header.Int32());
+            if (section.Offset < 0 || section.Size < 0 || (long)section.Offset + section.Size > file.Length)
+            {
+                throw new InvalidModuleException("A section lies outside the module.");
+            }
+        }
+
+        module.Name = header.String();
+        module.Initializer = header.Int32();
+        module.ReadTypes(Reader(file, sections[(int)Section.Types]));
+        module.ReadImports(Reader(file, sections[(int)Section.Imports]));
+        module.ReadCodeAndConstants(
+            Slice(file, sections[(int)Section.Code]), Reader(file, sections[(int)Section.Constants]));
+        module.ReadFunctions(Reader(file, sections[(int)Section.Functions]));
+        module.ReadGlobals(Reader(file, sections[(int)Section.Globals]));
+        module.ReadDebug(Reader(file, sections[(int)Section.Debug]));
+        module.CheckIndexes();
+        return module;
+
+        static ReadOnlySpan<byte> Slice(ReadOnlySpan<byte> file, (int Offset, int Size) section) =>
+            file.Slice(section.Offset, section.Size);
+
+        static ByteReader Reader(ReadOnlySpan<byte> file, (int Offset, int Size) section) => new(Slice(file, section));
+    }
+
+    public void Dispose()
+    {
+        Free();
+        GC.SuppressFinalize(this);
+    }
+
+    private void Free()
+    {
+        NativeMemory.AlignedFree(_memory);
+        _memory = null;
+        CodeLength = 0;
+    }
+
+    private void ReadTypes(ByteReader r)
+    {
+        var types = new TypeDefinition[r.Count(16)];
+        for (int i = 0; i < types.Length; i++)
+        {
+            string name = r.String();
+            TypeKind kind = r.Enum(TypeKind.Coroutine);
+            var flags = (TypeFlags)r.Byte();
+            int parent = r.Int32(), size = r.Int32(), alignment = r.Int32();
+            var fields = new FieldDefinition[r.Count(13)];
+            for (int f = 0; f < fields.Length; f++)
+            {
+                fields[f] = new FieldDefinition(r.String(), r.Enum(FieldKind.Struct), r.Int32(), r.Int32());
+            }
+
+            int slots = r.Int32();
+            var virtuals = new VirtualMethod[r.Count(8)];
+            for (int v = 0; v < virtuals.Length; v++)
+            {
+                virtuals[v] = new VirtualMethod(r.Int32(), r.Int32());
+            }
+
+            var interfaces = new InterfaceImplementation[r.Count(8)];
+            for (int n = 0; n < interfaces.Length; n++)
+            {
+                interfaces[n] = new InterfaceImplementation(r.Int32(), r.Int32Array());
+            }
+
+            var methods = new InterfaceMethodDefinition[r.Count(8)];
+            for (int m = 0; m < methods.Length; m++)
+            {
+                methods[m] = new InterfaceMethodDefinition(r.String(), r.Signature());
+            }
+
+            types[i] = new TypeDefinition
+            {
+                Name = name, Kind = kind, Flags = flags, Parent = parent, Size = size, Alignment = alignment,
+                Fields = fields, VTableLength = slots, VirtualMethods = virtuals, Interfaces = interfaces,
+                Methods = methods, ElementKind = r.Enum(FieldKind.Struct), ElementType = r.Int32(),
+                TypeArguments = r.Int32Array(), LayoutHash = r.UInt64(),
+            };
+        }
+
+        Types = types;
+    }
+
+    private void ReadImports(ByteReader r)
+    {
+        var imports = new ImportDefinition[r.Count(8)];
+        for (int i = 0; i < imports.Length; i++)
+        {
+            ImportKind kind = r.Enum(ImportKind.Global);
+            string module = r.String(), name = r.String();
+            Signature? signature = kind is ImportKind.Function or ImportKind.HostFunction ? r.Signature() : null;
+            imports[i] = new ImportDefinition(kind, module, name, signature, r.UInt64(), r.Enum(FieldKind.Struct));
+        }
+
+        Imports = imports;
+    }
+
+    private void ReadCodeAndConstants(ReadOnlySpan<byte> code, ByteReader r)
+    {
+        if (code.Length % sizeof(Instruction) != 0)
+        {
+            throw new InvalidModuleException("The code section has an invalid size.");
+        }
+
+        var literals = new byte[r.Count(4)][];
+        for (int i = 0; i < literals.Length; i++)
+        {
+            literals[i] = r.ByteArray();
+            if (!System.Text.Unicode.Utf8.IsValid(literals[i]))
+            {
+                throw new InvalidModuleException("A string literal is not valid UTF-8.");
+            }
+        }
+
+        var constants = new (int Offset, int Size)[r.Count(4)];
+        long offset = 0;
+        for (int i = 0; i < constants.Length; i++)
+        {
+            int size = r.Int32();
+            if (size < 0 || offset + size > int.MaxValue - 8)
+            {
+                throw new InvalidModuleException("A constant has an invalid size.");
+            }
+
+            constants[i] = ((int)offset, size);
+            offset = (offset + size + 7) & ~7;
+        }
+
+        ReadOnlySpan<byte> data = r.Bytes((int)offset);
+        _memory = (byte*)NativeMemory.AlignedAlloc((nuint)Math.Max((long)code.Length + data.Length, 1), 64);
+        code.CopyTo(new Span<byte>(_memory, code.Length));
+        data.CopyTo(new Span<byte>(_memory + code.Length, data.Length));
+        CodeLength = code.Length / sizeof(Instruction);
+        _constantsStart = code.Length;
+        _constants = constants;
+        Literals = literals;
+    }
+
+    private void ReadFunctions(ByteReader r)
+    {
+        var functions = new FunctionDefinition[r.Count(40)];
+        for (int i = 0; i < functions.Length; i++)
+        {
+            string name = r.String();
+            Signature signature = r.Signature();
+            var flags = (FunctionFlags)r.UInt16();
+            int codeOffset = r.Int32(), codeLength = r.Int32();
+            var frame = new FrameLayout(r.UInt16(), r.UInt16(), r.UInt16(), r.Int32(), r.UInt16(), r.UInt16());
+            int[] refs = r.Int32Array(), weak = r.Int32Array();
+            var handlers = new HandlerDefinition[r.Count(20)];
+            for (int h = 0; h < handlers.Length; h++)
+            {
+                handlers[h] = new HandlerDefinition(r.Int32(), r.Int32(), r.Int32(), r.Int32(), r.Int32());
+            }
+
+            Check(codeOffset >= 0 && codeLength > 0 && (long)codeOffset + codeLength <= CodeLength, name, "code range");
+            Check(frame.MemoryBytes is >= 0 and <= ushort.MaxValue * 8 && frame.Size <= ushort.MaxValue, name, "frame");
+            Check(frame.Shared >= Math.Max(signature.Parameters.Length, signature.Results.Length), name, "frame");
+            foreach (int offset in refs.Concat(weak))
+            {
+                Check(offset >= 0 && offset % 8 == 0 && offset + 8 <= frame.MemoryBytes, name, "memory area");
+            }
+
+            functions[i] = new FunctionDefinition
+            {
+                Name = name, Signature = signature, Flags = flags, CodeOffset = codeOffset, CodeLength = codeLength,
+                Frame = frame, MemoryRefs = refs, MemoryWeakRefs = weak, Handlers = handlers,
+            };
+        }
+
+        Functions = functions;
+    }
+
+    private void ReadGlobals(ByteReader r)
+    {
+        var globals = new GlobalDefinition[r.Count(14)];
+        for (int i = 0; i < globals.Length; i++)
+        {
+            globals[i] = new GlobalDefinition(r.String(), r.Enum(FieldKind.Struct), r.Int32(), r.Int32(), r.Byte() != 0);
+        }
+
+        Globals = globals;
+        GlobalData = r.ByteArray();
+    }
+
+    private void ReadDebug(ByteReader r)
+    {
+        if (r.IsAtEnd)
+        {
+            return;
+        }
+
+        SourceName = r.String();
+        var functions = (FunctionDefinition[])Functions;
+        for (int i = 0; i < functions.Length; i++)
+        {
+            var lines = new LineEntry[r.Count(8)];
+            for (int l = 0; l < lines.Length; l++)
+            {
+                lines[l] = new LineEntry(r.Int32(), r.Int32());
+            }
+
+            FunctionDefinition f = functions[i];
+            functions[i] = new FunctionDefinition
+            {
+                Name = f.Name, Signature = f.Signature, Flags = f.Flags, CodeOffset = f.CodeOffset,
+                CodeLength = f.CodeLength, Frame = f.Frame, MemoryRefs = f.MemoryRefs,
+                MemoryWeakRefs = f.MemoryWeakRefs, Handlers = f.Handlers, Lines = lines,
+            };
+        }
+    }
+
+    private void CheckIndexes()
+    {
+        int types = Types.Count + ImportsOf(ImportKind.Type).Count();
+        int functions = Functions.Count + ImportsOf(ImportKind.Function).Count();
+        foreach (TypeDefinition type in Types)
+        {
+            CheckType(type, types, functions);
+        }
+
+        foreach (FunctionDefinition f in Functions)
+        {
+            foreach (HandlerDefinition h in f.Handlers)
+            {
+                Check(
+                    h.Start >= 0 && h.Start < h.End && h.End <= f.CodeLength && h.Target >= 0 && h.Target < f.CodeLength
+                        && h.Type >= -1 && h.Type < types
+                        && h.Register >= f.Frame.FirstOwned && h.Register < f.Frame.FirstWeak,
+                    f.Name,
+                    "exception handler");
+            }
+        }
+
+        foreach (GlobalDefinition g in Globals)
+        {
+            Check(IsOptional(g.TypeIndex, types) && IsField(g.Kind, g.TypeIndex, g.Offset, GlobalData.Length), g.Name, "global");
+            Check(
+                g.Kind < FieldKind.Function || GlobalData.Span[g.Offset..(g.Offset + Math.Max(SizeOf(g.Kind, g.TypeIndex), 0))].IndexOfAnyExcept((byte)0) < 0,
+                g.Name,
+                "initial value");
+        }
+
+        Check(
+            Initializer == -1 || ((uint)Initializer < (uint)Functions.Count
+                && Functions[Initializer].Signature.Parameters.Length == 0
+                && Functions[Initializer].Signature.Results.Length == 0),
+            Name,
+            "initializer");
+    }
+
+    private void CheckType(TypeDefinition type, int types, int functions)
+    {
+        Check(type.Kind < TypeKind.Primitive && IsOptional(type.Parent, types), type.Name, "kind or parent");
+        Check(type.Size is >= 0 and <= ushort.MaxValue && type.Alignment is 1 or 2 or 4 or 8, type.Name, "size");
+        Check(type.VTableLength is >= 0 and <= ushort.MaxValue && type.LayoutHash != 0, type.Name, "vtable");
+        Check(type.Kind != TypeKind.Array || type.ElementKind != FieldKind.Struct || (uint)type.ElementType < (uint)types, type.Name, "element type");
+        Check(IsOptional(type.ElementType, types), type.Name, "element type");
+        foreach (FieldDefinition field in type.Fields)
+        {
+            Check(IsOptional(field.TypeIndex, types) && IsField(field.Kind, field.TypeIndex, field.Offset, type.Size), type.Name, $"field '{field.Name}'");
+        }
+
+        foreach (VirtualMethod method in type.VirtualMethods)
+        {
+            Check((uint)method.Slot < (uint)type.VTableLength && (uint)method.Function < (uint)functions, type.Name, "virtual method");
+        }
+
+        foreach (InterfaceImplementation implementation in type.Interfaces)
+        {
+            Check((uint)implementation.InterfaceType < (uint)types, type.Name, "interface");
+            foreach (int method in implementation.Methods)
+            {
+                Check(method < 0 ? ~method < type.VTableLength : method < functions, type.Name, "interface method");
+            }
+        }
+
+        foreach (int argument in type.TypeArguments)
+        {
+            Check((uint)argument < (uint)types, type.Name, "type argument");
+        }
+    }
+
+    /// <summary>Size of a field, or -1 for a struct of another module, which the linker checks.</summary>
+    private int SizeOf(FieldKind kind, int type) =>
+        kind != FieldKind.Struct ? FieldKinds.SizeOf(kind) : (uint)type < (uint)Types.Count ? Types[type].Size : -1;
+
+    private bool IsField(FieldKind kind, int type, int offset, int area)
+    {
+        int size = SizeOf(kind, type);
+        int alignment = kind != FieldKind.Struct ? size : (uint)type < (uint)Types.Count ? Types[type].Alignment : 1;
+        return offset >= 0 && (kind != FieldKind.Struct || type >= 0) && alignment is 1 or 2 or 4 or 8
+            && offset % alignment == 0 && (long)offset + Math.Max(size, 0) <= area;
+    }
+
+    private static bool IsOptional(int index, int count) => index >= -1 && index < count;
+
+    private static void Check(bool condition, string symbol, string what)
+    {
+        if (!condition)
+        {
+            throw new InvalidModuleException($"'{symbol}' has an invalid {what}.");
+        }
+    }
+}

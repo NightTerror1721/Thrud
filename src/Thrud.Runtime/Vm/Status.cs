@@ -1,0 +1,30 @@
+namespace Thrud.Runtime;
+
+/// <summary>Outcome of running a script, and what host functions return.</summary>
+public enum Status
+{
+    Ok,
+
+    /// <summary>A script exception. Inside the VM it unwinds to a handler; the host gets it if none matches.</summary>
+    Exception,
+
+    // Errors that become a script exception, so scripts can catch them.
+    DivideByZero,
+    Overflow,
+    IndexOutOfRange,
+    NullReference,
+    InvalidCast,
+    InvalidChar,
+    InvalidHandle,
+    InvalidCoroutine,
+    HostError,
+
+    // Not catchable: they stop the whole call chain.
+    BudgetExhausted,
+    StackOverflow,
+    OutOfMemory,
+    Panic,
+}
+
+/// <summary>Where and why a script stopped with a status that scripts cannot catch.</summary>
+public readonly record struct TrapInfo(Status Status, string Function, int Instruction, int Line, string Message);

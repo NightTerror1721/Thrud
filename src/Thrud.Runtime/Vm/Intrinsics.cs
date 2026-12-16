@@ -1,0 +1,425 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Unicode;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Runtime;
+
+/// <summary>
+/// Functions that the runtime itself offers to every script through <see cref="OpCode.CallIntrinsic"/>.
+/// Arguments are borrowed and results counted, as in any call. Those whose cost depends on their input
+/// take it from the instruction budget.
+/// </summary>
+public static unsafe class Intrinsics
+{
+    private static readonly Entry[] s_table =
+    [
+        new("math.sin_f32", "(f32) -> (f32)", &SinF32),
+        new("math.cos_f32", "(f32) -> (f32)", &CosF32),
+        new("math.tan_f32", "(f32) -> (f32)", &TanF32),
+        new("math.asin_f32", "(f32) -> (f32)", &AsinF32),
+        new("math.acos_f32", "(f32) -> (f32)", &AcosF32),
+        new("math.atan_f32", "(f32) -> (f32)", &AtanF32),
+        new("math.atan2_f32", "(f32, f32) -> (f32)", &Atan2F32),
+        new("math.exp_f32", "(f32) -> (f32)", &ExpF32),
+        new("math.log_f32", "(f32) -> (f32)", &LogF32),
+        new("math.pow_f32", "(f32, f32) -> (f32)", &PowF32),
+        new("math.sin_f64", "(f64) -> (f64)", &SinF64),
+        new("math.cos_f64", "(f64) -> (f64)", &CosF64),
+        new("math.tan_f64", "(f64) -> (f64)", &TanF64),
+        new("math.asin_f64", "(f64) -> (f64)", &AsinF64),
+        new("math.acos_f64", "(f64) -> (f64)", &AcosF64),
+        new("math.atan_f64", "(f64) -> (f64)", &AtanF64),
+        new("math.atan2_f64", "(f64, f64) -> (f64)", &Atan2F64),
+        new("math.exp_f64", "(f64) -> (f64)", &ExpF64),
+        new("math.log_f64", "(f64) -> (f64)", &LogF64),
+        new("math.pow_f64", "(f64, f64) -> (f64)", &PowF64),
+        new("string.concat", "(ref, ref) -> (ref)", &StringConcat),
+        new("string.equals", "(ref, ref) -> (bool)", &StringEquals),
+        new("string.compare", "(ref, ref) -> (i32)", &StringCompare),
+        new("string.hash", "(ref) -> (u32)", &StringHash),
+        new("string.slice", "(ref, i32, i32) -> (ref)", &StringSlice),
+        new("string.index_of", "(ref, ref, i32) -> (i32)", &StringIndexOf),
+        new("string.is_ascii", "(ref) -> (bool)", &StringIsAscii),
+        new("string.from_bool", "(bool) -> (ref)", &StringFromBool),
+        new("string.from_char", "(char) -> (ref)", &StringFromChar),
+        new("string.from_i32", "(i32) -> (ref)", &StringFromI32),
+        new("string.from_u32", "(u32) -> (ref)", &StringFromU32),
+        new("string.from_i64", "(i64) -> (ref)", &StringFromI64),
+        new("string.from_u64", "(u64) -> (ref)", &StringFromU64),
+        new("string.from_f32", "(f32) -> (ref)", &StringFromF32),
+        new("string.from_f64", "(f64) -> (ref)", &StringFromF64),
+        new("string.to_i64", "(ref) -> (bool, i64)", &StringToI64),
+        new("string.to_f64", "(ref) -> (bool, f64)", &StringToF64),
+        new("string.from_utf8", "(ref, i32) -> (ref)", &StringFromUtf8),
+        new("string.copy_to", "(ref, ref, i32) -> ()", &StringCopyTo),
+        new("array.copy", "(ref, i32, ref, i32, i32) -> ()", &ArrayCopy),
+        new("coroutine.state", "(ref) -> (i32)", &CoroutineStateOf),
+    ];
+
+    private static readonly Dictionary<string, int> s_ids =
+        Enumerable.Range(0, s_table.Length).ToDictionary(i => s_table[i].Name);
+
+    public static int Count => s_table.Length;
+
+    /// <returns>The name, or null if there is no such intrinsic.</returns>
+    public static string? NameOf(int id) => (uint)id < (uint)s_table.Length ? s_table[id].Name : null;
+
+    public static Signature SignatureOf(int id) => s_table[id].Signature;
+
+    /// <returns>The ID, or -1 if there is no such intrinsic.</returns>
+    public static int Find(string name) => s_ids.GetValueOrDefault(name, -1);
+
+    internal static void CopyTable(delegate*<ExecState*, ulong*, Status>* target)
+    {
+        for (int i = 0; i < s_table.Length; i++)
+        {
+            target[i] = s_table[i].Function;
+        }
+    }
+
+    private static float F32(ulong value) => BitConverter.UInt32BitsToSingle((uint)value);
+
+    private static double F64(ulong value) => BitConverter.UInt64BitsToDouble(value);
+
+    private static Status Return(ulong* w, float value)
+    {
+        *w = BitConverter.SingleToUInt32Bits(value);
+        return Status.Ok;
+    }
+
+    private static Status Return(ulong* w, double value)
+    {
+        *w = BitConverter.DoubleToUInt64Bits(value);
+        return Status.Ok;
+    }
+
+    private static Status Return(ulong* w, int value)
+    {
+        *w = (uint)value;
+        return Status.Ok;
+    }
+
+    private static Status Return(ulong* w, bool value) => Return(w, value ? 1 : 0);
+
+    private static Status Return(ulong* w, ObjectHeader* value)
+    {
+        *w = (ulong)value;
+        return value == null ? Status.OutOfMemory : Status.Ok;
+    }
+
+    private static Status SinF32(ExecState* s, ulong* w) => Return(w, MathF.Sin(F32(w[0])));
+
+    private static Status CosF32(ExecState* s, ulong* w) => Return(w, MathF.Cos(F32(w[0])));
+
+    private static Status TanF32(ExecState* s, ulong* w) => Return(w, MathF.Tan(F32(w[0])));
+
+    private static Status AsinF32(ExecState* s, ulong* w) => Return(w, MathF.Asin(F32(w[0])));
+
+    private static Status AcosF32(ExecState* s, ulong* w) => Return(w, MathF.Acos(F32(w[0])));
+
+    private static Status AtanF32(ExecState* s, ulong* w) => Return(w, MathF.Atan(F32(w[0])));
+
+    private static Status Atan2F32(ExecState* s, ulong* w) => Return(w, MathF.Atan2(F32(w[0]), F32(w[1])));
+
+    private static Status ExpF32(ExecState* s, ulong* w) => Return(w, MathF.Exp(F32(w[0])));
+
+    private static Status LogF32(ExecState* s, ulong* w) => Return(w, MathF.Log(F32(w[0])));
+
+    private static Status PowF32(ExecState* s, ulong* w) => Return(w, MathF.Pow(F32(w[0]), F32(w[1])));
+
+    private static Status SinF64(ExecState* s, ulong* w) => Return(w, Math.Sin(F64(w[0])));
+
+    private static Status CosF64(ExecState* s, ulong* w) => Return(w, Math.Cos(F64(w[0])));
+
+    private static Status TanF64(ExecState* s, ulong* w) => Return(w, Math.Tan(F64(w[0])));
+
+    private static Status AsinF64(ExecState* s, ulong* w) => Return(w, Math.Asin(F64(w[0])));
+
+    private static Status AcosF64(ExecState* s, ulong* w) => Return(w, Math.Acos(F64(w[0])));
+
+    private static Status AtanF64(ExecState* s, ulong* w) => Return(w, Math.Atan(F64(w[0])));
+
+    private static Status Atan2F64(ExecState* s, ulong* w) => Return(w, Math.Atan2(F64(w[0]), F64(w[1])));
+
+    private static Status ExpF64(ExecState* s, ulong* w) => Return(w, Math.Exp(F64(w[0])));
+
+    private static Status LogF64(ExecState* s, ulong* w) => Return(w, Math.Log(F64(w[0])));
+
+    private static Status PowF64(ExecState* s, ulong* w) => Return(w, Math.Pow(F64(w[0]), F64(w[1])));
+
+    /// <summary>Charges work that is proportional to a number of bytes.</summary>
+    private static void Charge(ExecState* s, long bytes) => s->Budget -= bytes >> 4;
+
+    private static Status StringConcat(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> left = Strings.Bytes(w[0]), right = Strings.Bytes(w[1]);
+        long length = (long)left.Length + right.Length;
+        if (length > int.MaxValue)
+        {
+            return Status.OutOfMemory;
+        }
+
+        Charge(s, length);
+        ObjectHeader* result = Strings.CreateUninitialized(s, (int)length, Strings.IsAscii(w[0]) && Strings.IsAscii(w[1]));
+        if (result != null)
+        {
+            var target = new Span<byte>(result + 1, (int)length);
+            left.CopyTo(target);
+            right.CopyTo(target[left.Length..]);
+        }
+
+        return Return(w, result);
+    }
+
+    private static Status StringEquals(ExecState* s, ulong* w)
+    {
+        if (w[0] == w[1])
+        {
+            return Return(w, true);
+        }
+
+        ReadOnlySpan<byte> left = Strings.Bytes(w[0]);
+        Charge(s, left.Length);
+        return Return(w, left.SequenceEqual(Strings.Bytes(w[1])));
+    }
+
+    private static Status StringCompare(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> left = Strings.Bytes(w[0]), right = Strings.Bytes(w[1]);
+        Charge(s, Math.Min(left.Length, right.Length));
+        return Return(w, Math.Sign(left.SequenceCompareTo(right)));
+    }
+
+    /// <summary>FNV-1a over 4-byte blocks. The same on every platform, because saved data may depend on it.</summary>
+    private static Status StringHash(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
+        Charge(s, bytes.Length);
+        uint hash = 2166136261u ^ (uint)bytes.Length;
+        while (bytes.Length >= 4)
+        {
+            hash = (hash ^ System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes)) * 16777619u;
+            hash ^= hash >> 15;
+            bytes = bytes[4..];
+        }
+
+        foreach (byte b in bytes)
+        {
+            hash = (hash ^ b) * 16777619u;
+        }
+
+        return Return(w, (int)(hash ^ (hash >> 16)));
+    }
+
+    /// <summary>Positions are in bytes and must not split a character.</summary>
+    private static Status StringSlice(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
+        int start = (int)w[1], length = (int)w[2];
+        if (start < 0 || length < 0 || (long)start + length > bytes.Length
+            || IsContinuation(bytes, start) || IsContinuation(bytes, start + length))
+        {
+            return Status.IndexOutOfRange;
+        }
+
+        Charge(s, length);
+        return Return(w, Strings.Create(s, bytes.Slice(start, length)));
+
+        static bool IsContinuation(ReadOnlySpan<byte> bytes, int index) =>
+            index < bytes.Length && (bytes[index] & 0xC0) == 0x80;
+    }
+
+    private static Status StringIndexOf(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
+        int start = (int)w[2];
+        if ((uint)start > (uint)bytes.Length)
+        {
+            return Status.IndexOutOfRange;
+        }
+
+        Charge(s, bytes.Length - start);
+        int index = bytes[start..].IndexOf(Strings.Bytes(w[1]));
+        return Return(w, index < 0 ? -1 : index + start);
+    }
+
+    private static Status StringIsAscii(ExecState* s, ulong* w) => Return(w, Strings.IsAscii(w[0]));
+
+    private static Status StringFromBool(ExecState* s, ulong* w) =>
+        Return(w, Strings.Create(s, (uint)w[0] != 0 ? "true"u8 : "false"u8));
+
+    private static Status StringFromChar(ExecState* s, ulong* w)
+    {
+        if (!Rune.TryCreate((uint)w[0], out Rune rune))
+        {
+            return Status.InvalidChar;
+        }
+
+        Span<byte> buffer = stackalloc byte[4];
+        return Return(w, Strings.Create(s, buffer[..rune.EncodeToUtf8(buffer)]));
+    }
+
+    private static Status StringFromI32(ExecState* s, ulong* w) => Format(s, w, (int)w[0]);
+
+    private static Status StringFromU32(ExecState* s, ulong* w) => Format(s, w, (uint)w[0]);
+
+    private static Status StringFromI64(ExecState* s, ulong* w) => Format(s, w, (long)w[0]);
+
+    private static Status StringFromU64(ExecState* s, ulong* w) => Format(s, w, w[0]);
+
+    private static Status StringFromF32(ExecState* s, ulong* w) => Format(s, w, F32(w[0]));
+
+    private static Status StringFromF64(ExecState* s, ulong* w) => Format(s, w, F64(w[0]));
+
+    private static Status Format<T>(ExecState* s, ulong* w, T value) where T : unmanaged, IUtf8SpanFormattable
+    {
+        Span<byte> buffer = stackalloc byte[64];
+        value.TryFormat(buffer, out int length, default, CultureInfo.InvariantCulture);
+        return Return(w, Strings.Create(s, buffer[..length]));
+    }
+
+    private static Status StringToI64(ExecState* s, ulong* w)
+    {
+        bool isValid = long.TryParse(Strings.Bytes(w[0]), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long value);
+        w[1] = isValid ? (ulong)value : 0;
+        return Return(w, isValid);
+    }
+
+    private static Status StringToF64(ExecState* s, ulong* w)
+    {
+        bool isValid = double.TryParse(Strings.Bytes(w[0]), NumberStyles.Float, CultureInfo.InvariantCulture, out double value);
+        w[1] = isValid ? BitConverter.DoubleToUInt64Bits(value) : 0;
+        return Return(w, isValid);
+    }
+
+    /// <summary>Makes a string from the first bytes of a u8 array.</summary>
+    private static Status StringFromUtf8(ExecState* s, ulong* w)
+    {
+        var array = (ObjectHeader*)w[0];
+        int length = (int)w[1];
+        if (s->Types[array->Type]->Size != 1)
+        {
+            return Status.InvalidCast;
+        }
+
+        if ((uint)length > (uint)array->Length)
+        {
+            return Status.IndexOutOfRange;
+        }
+
+        var bytes = new ReadOnlySpan<byte>(array + 1, length);
+        Charge(s, length);
+        return Utf8.IsValid(bytes) ? Return(w, Strings.Create(s, bytes)) : Status.InvalidChar;
+    }
+
+    /// <summary>Copies a string's bytes into a u8 array, from a position. Base of the string builder.</summary>
+    private static Status StringCopyTo(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
+        var array = (ObjectHeader*)w[1];
+        int start = (int)w[2];
+        TypeDescriptor* type = s->Types[array->Type];
+        if (type->Kind != TypeKind.Array || type->Size != 1)
+        {
+            return Status.InvalidCast;
+        }
+
+        if (start < 0 || (long)start + bytes.Length > array->Length)
+        {
+            return Status.IndexOutOfRange;
+        }
+
+        Charge(s, bytes.Length);
+        bytes.CopyTo(new Span<byte>((byte*)(array + 1) + start, bytes.Length));
+        return Status.Ok;
+    }
+
+    /// <summary>Source, start, target, start, count. Both arrays must have the same type; they can be the same.</summary>
+    private static Status ArrayCopy(ExecState* s, ulong* w)
+    {
+        var source = (ObjectHeader*)w[0];
+        var target = (ObjectHeader*)w[2];
+        int from = (int)w[1], to = (int)w[3], count = (int)w[4];
+        TypeDescriptor* type = s->Types[source->Type];
+        if (type->Kind != TypeKind.Array || source->Type != target->Type)
+        {
+            return Status.InvalidCast;
+        }
+
+        if (from < 0 || to < 0 || count < 0 || (long)from + count > source->Length || (long)to + count > target->Length)
+        {
+            return Status.IndexOutOfRange;
+        }
+
+        long bytes = (long)count * type->Size;
+        byte* input = (byte*)(source + 1) + ((long)from * type->Size);
+        byte* output = (byte*)(target + 1) + ((long)to * type->Size);
+        Charge(s, bytes);
+        if (type->RefCount + type->WeakCount == 0)
+        {
+            Buffer.MemoryCopy(input, output, bytes, bytes);
+            return Status.Ok;
+        }
+
+        // Count the new references before releasing the old ones: they may be the same objects. An object
+        // destroyed here cannot be one of the two arrays, which the caller keeps alive.
+        for (int e = 0; e < count; e++)
+        {
+            Count(input + ((long)e * type->Size), retain: true);
+        }
+
+        for (int e = 0; e < count; e++)
+        {
+            Count(output + ((long)e * type->Size), retain: false);
+        }
+
+        Buffer.MemoryCopy(input, output, bytes, bytes);
+        return Status.Ok;
+
+        void Count(byte* element, bool retain)
+        {
+            for (int i = 0; i < type->RefCount; i++)
+            {
+                ulong reference = *(ulong*)(element + type->Refs[i]);
+                if (retain)
+                {
+                    Heap.Retain(reference);
+                }
+                else
+                {
+                    Heap.Release(s, reference);
+                }
+            }
+
+            for (int i = 0; i < type->WeakCount; i++)
+            {
+                ulong reference = *(ulong*)(element + type->WeakRefs[i]);
+                if (retain)
+                {
+                    Heap.WeakRetain(reference);
+                }
+                else
+                {
+                    Heap.WeakRelease(s, reference);
+                }
+            }
+        }
+    }
+
+    /// <summary>0 suspended, 1 active, 2 finished.</summary>
+    private static Status CoroutineStateOf(ExecState* s, ulong* w)
+    {
+        var o = (ObjectHeader*)w[0];
+        return s->Types[o->Type]->Kind == TypeKind.Coroutine
+            ? Return(w, (int)Coroutines.ContextOf(o)->State)
+            : Status.InvalidCast;
+    }
+
+    private readonly struct Entry(string name, string signature, delegate*<ExecState*, ulong*, Status> function)
+    {
+        public readonly string Name = name;
+        public readonly Signature Signature = Signature.Parse(signature);
+        public readonly delegate*<ExecState*, ulong*, Status> Function = function;
+    }
+}
