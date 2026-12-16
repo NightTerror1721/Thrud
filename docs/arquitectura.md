@@ -25,7 +25,7 @@ bytecode tipado ────► VM (todas las plataformas)
 | `Thrud.AotSmoke` | Comprueba que el núcleo se publica y funciona con NativeAOT | Sí |
 | `Thrud.Benchmarks` | Medidas de rendimiento | – |
 
-`Thrud.Runtime` no depende de nadie. Un juego puede distribuir solo el runtime si no necesita compilar scripts en el equipo del jugador. Las integraciones con Godot y Unity serán proyectos aparte.
+`Thrud.Runtime` no depende de nadie. Un juego puede distribuir solo el runtime si no necesita compilar scripts en el equipo del jugador. Las integraciones serán proyectos aparte, `Thrud.Godot` y `Thrud.Unity`, sobre la misma interfaz de anfitrión.
 
 ## Plataformas
 
@@ -35,6 +35,24 @@ Todo apunta solo a `net10.0`.
 - **Unity 7** compila con .NET 10 y C# 14 en las plataformas que lo admiten, según las [notas de la beta 7000.0.0b1](https://unity.com/releases/editor/beta/7000.0.0b1). Las demás siguen en .NET Standard 2.1 y C# 9, y ahí Thrud no funcionará hasta que Unity las migre. Es una beta: hay que revisarlo con la versión final.
 
 El backend de IL se activa solo si `RuntimeFeature.IsDynamicCodeCompiled` es verdadero. Donde no lo sea, los mods van por la VM. Por eso la VM tiene que ser rápida por sí misma.
+
+## Requisitos de los motores
+
+Thrud se diseña para Godot 4.8 y Unity 7.0 en adelante. Ninguna decisión del núcleo se da por buena si no sirve en los dos.
+
+| Aspecto | Godot | Unity | Consecuencia en Thrud |
+|---|---|---|---|
+| Ejecución | .NET con JIT en escritorio | CoreCLR o IL2CPP según plataforma | La VM es la base común; la IL es un acelerador opcional |
+| Vectores | `float`, o `double` si el motor se compila en doble precisión | `float` | `Vector2/3/4` en `f32`; la doble precisión de Godot queda fuera al principio |
+| Matrices y transformaciones | Base 3×3 más origen | Matriz 4×4 | Las define cada integración, no el núcleo |
+| Ejes | Y arriba, mano derecha | Y arriba, mano izquierda | El lenguaje no define qué es «adelante»; lo aporta cada motor |
+| Objetos | `GodotObject` | `UnityEngine.Object` | Identificadores opacos que resuelve la integración |
+| Hilos | API del motor sobre todo en el hilo principal | Igual | Una instancia de Thrud pertenece a un solo hilo |
+| Recarga en el editor | Descarga y recarga los ensamblados | Igual | Toda la memoria no administrada tiene dueño y se libera al descargar, sin estado estático |
+
+Los scripts pueden ser portables o específicos. Los módulos comunes (`math`, colecciones, strings) son iguales en los dos motores. Los módulos `godot` y `unity` exponen la API de cada uno. No se intentará una API única que oculte las diferencias entre motores.
+
+El generador de bindings se compilará para `netstandard2.0`, que es lo que piden los generadores de Roslyn. El código que genere sí usará .NET 10.
 
 ## Datos en memoria
 
@@ -106,10 +124,11 @@ El aislamiento es dentro del proceso: un fallo de la VM o de un binding puede co
 
 1. Especificar el lenguaje mínimo: enteros, flotantes, booleanos, structs, funciones y control de flujo.
 2. Compilarlo hasta la VM y medirlo contra Lua y C#.
-3. Añadir la IL y los tests de comparación entre backends.
-4. Generador de bindings y prototipo en Godot, que ya tiene .NET 10 estable.
-5. Arrays, strings y clases, con el modelo de memoria que se decida.
-6. Generación de C# y Unity.
+3. **Prototipo en los dos motores:** el mismo script mueve miles de objetos en Godot y en Unity, también con IL2CPP. Se mide el coste de cruzar la frontera y se corrige el diseño antes de ampliar el lenguaje.
+4. Añadir la IL y los tests de comparación entre backends.
+5. Generador de bindings.
+6. Arrays, strings y clases, con el modelo de memoria que se decida.
+7. Generación de C#, carga de mods y herramientas de editor en cada motor.
 
 ## Decisiones pendientes
 
