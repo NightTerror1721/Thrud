@@ -61,8 +61,8 @@ The bindings generator will target `netstandard2.0`, as Roslyn source generators
 ## Data layout
 
 - Every Thrud value is an unmanaged type whose layout is known at compile time. There is no tagged dynamic value and no boxing.
-- Each function has a frame of 8-byte registers on an unmanaged stack. Larger structs, such as `Vector3`, take contiguous registers.
-- Math types will have the same layout as the engine's, so they can be passed by pointer without copying field by field. Each integration will check this at startup with `sizeof` and field offsets.
+- Each function has a frame of 8-byte registers on an unmanaged stack. Structs are flattened into one register per field; in memory they are packed ([vm.md](vm.md)).
+- **Decided 16 December 2026:** the VM is designed for user and mod scripts (event handlers, game rules, API calls), not around engine math types. `Vector3` and similar are ordinary library structs with no instructions of their own. In memory they keep the engine's layout, so arrays of them can still be passed by pointer; each integration checks this at startup with `sizeof` and field offsets.
 - Engine objects (nodes, GameObjects) are not pointers in scripts. They are 8-byte identifiers, made of an index and a generation, that the host resolves. A destroyed object is detected instead of reading freed memory.
 - Temporary per-frame memory comes from `NativeArena`, which is emptied all at once.
 
@@ -94,6 +94,8 @@ Counts are not atomic, because each instance belongs to a single thread. The ins
 **References held by the engine.** The host retains and releases them explicitly. A release from another thread, such as the .NET GC's finalizer thread, is queued until the instance's thread runs.
 
 ## Bytecode and VM
+
+The detailed design is in [vm.md](vm.md). This section keeps the summary and the dispatch measurement.
 
 Instructions are 8 bytes, with a 16-bit opcode and three 16-bit operands, and work on registers. The compiler picks the instruction for the type (`AddI32`, `AddF32`, `AddVec3`…), so the VM does not check types.
 
