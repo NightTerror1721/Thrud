@@ -31,7 +31,7 @@ if off <= 0:
 ip += off
 ```
 
-A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forward jumps are free. Calls charge the runtime constant `CallCost`.
+A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forward jumps are free. Calls charge the runtime constant `CallCost` = 4, plus 1 for every 8 registers the frame zeroes, and every exception charges 100 (see vm.md, *Limits*).
 
 **References.** Registers that hold references are of three kinds, fixed per register in the function descriptor: *owned strong* and *owned weak* (in the owned area, zeroed on entry, released by `Ret` and by unwinding) and *borrowed* (parameters, call windows, `…RefB` loads and pointers; never released).
 

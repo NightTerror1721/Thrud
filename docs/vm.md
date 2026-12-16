@@ -121,6 +121,8 @@ Every instruction is **8 bytes**, little-endian, aligned to 8 bytes. **Decided 1
 - What costs is the number of dispatches. Lua's 7-bit opcode, 8-bit registers (at most 255 per function) and small constants force extra instructions (`EXTRAARG`, constant loads) that a 16/32-bit operand never needs, and flattened structs need more registers than Lua does.
 - Aligned 16-bit fields are read with one load each, with no shifting or masking.
 
+**Struct, not `ulong` with shifts (measured 16 December 2026, Ryzen 7 9800X3D).** Marc asked whether reading the instruction once as a `ulong` and extracting the operands with shifts would be faster. The struct is only a name for parts of the 8 bytes: in the JIT's output each operand is a single `movzx reg, word ptr [ip+n]`. The whole VM was built both ways and the nine programs run alternately, four times each: with `ulong` eight programs were 6–11% slower and the integer loop tied. The struct stays.
+
 | Format | Layout (bits) | Used for |
 |---|---|---|
 | `ABC` | op 16 · A 16 · B 16 · C 16 | Three registers, or two registers and a 16-bit immediate |
@@ -180,16 +182,16 @@ Elements are always bounds-checked in this first set. Unchecked variants, for in
 
 Counting the typed variants, the base set is around 200 opcodes. A large `switch` does not fill the L1 instruction cache by itself: the cache holds 64-byte lines, and only the handlers a script actually runs are loaded. The jump table is data, not code.
 
-**Measured 16 December 2026** (`benchmarks/Thrud.Benchmarks/Dispatch/LargeSwitchBenchmark.cs`, cloud Intel Xeon 2.3 GHz, .NET 10.0.16; to repeat on Marc's Ryzen): the same loop run by a `switch` of 8 cases and by one of 250 cases (242 synthetic), and a 122-instruction loop body that uses 8 or 120 different opcodes.
+**Measured 16 December 2026** (`benchmarks/Thrud.Benchmarks/Dispatch/LargeSwitchBenchmark.cs`, cloud Intel Xeon 2.3 GHz and Ryzen 7 9800X3D, .NET 10.0.16): the same loop run by a `switch` of 8 cases and by one of 250 cases (242 synthetic), and a 122-instruction loop body that uses 8 or 120 different opcodes.
 
-| Variant | Result |
-|---|---:|
-| Loop, 8-case switch | 6.26 ns per iteration |
-| Loop, 250-case switch | 5.26 ns per iteration |
-| 250 cases, body with 8 different opcodes | 1.43 ns per instruction |
-| 250 cases, body with 120 different opcodes | 1.45 ns per instruction |
+| Variant | Xeon | Ryzen |
+|---|---:|---:|
+| Loop, 8-case switch, per iteration | 6.26 ns | 3.53 ns |
+| Loop, 250-case switch, per iteration | 5.26 ns | 4.03 ns |
+| 250 cases, body with 8 different opcodes, per instruction | 1.43 ns | 0.89 ns |
+| 250 cases, body with 120 different opcodes, per instruction | 1.45 ns | 0.90 ns |
 
-- The 250-case `switch` is not slower; the difference in the first two rows is code layout, not size.
+- The 250-case `switch` is faster on one machine and 14% slower on the other, so its size is not what decides; code layout is the likely cause, but this was not proved.
 - Spreading execution over 120 handlers costs nothing measurable: the handler working set fits in L1.
 - The JIT compiled the 250-case method with full optimizations (15.6 KB of IL, 12 KB of machine code, about 48 bytes per handler) and kept `ip` and the register pointer in CPU registers throughout.
 
@@ -198,7 +200,7 @@ The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes o
 - A handler does one simple thing or calls a non-inlined helper. Allocation, release to zero, host calls and traps are always helpers.
 - The interpreter method's IL size and the JIT's output are checked in CI once it exists (a test that fails above a budget, and a disassembly check on release builds).
 - If it ever becomes necessary, the set splits in two levels: the hot opcodes in the main `switch`, the rare ones (unusual conversions, debugging, some intrinsics) behind an `Ext` opcode that dispatches to a second `switch` in another method. The common path pays nothing; rare opcodes pay one extra dispatch.
-- The measurement must still be repeated with the real handlers on NativeAOT and IL2CPP.
+- With the real 282 handlers, RyuJIT compiles `Interpreter.Run` with full optimizations to 11,567 bytes, and `ip`, the register pointer, the call record, the module and the budget stay in CPU registers. All handlers share one indirect jump. NativeAOT is measured below; IL2CPP is still to be measured.
 
 ### Superinstructions
 
@@ -547,6 +549,41 @@ Roadmap step 2 implements this design with programs written directly in bytecode
 | Host call loop | Cost of `CallHost` |
 
 Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCLR and NativeAOT. GDScript and IL2CPP are measured in the engine prototype (roadmap step 4).
+
+### Measured results
+
+**Measured 16 December 2026** on a Ryzen 7 9800X3D, Windows 11, .NET 10.0.16, with BenchmarkDotNet (`benchmarks/Thrud.Benchmarks/Vm`). Mean time in µs; Lua is 5.4 through KeraLua, without JIT. The programs are written by hand in bytecode, so they show the VM, not the future compiler.
+
+| Program | C# | Lua | Thrud | Thrud ÷ C# | Lua ÷ Thrud |
+|---|---:|---:|---:|---:|---:|
+| Integer loop | 789 | 6732 | 5410 | 6.9 | 1.2 |
+| Fibonacci | 739 | 7349 | 3328 | 4.5 | 2.2 |
+| N-body | 40.7 | 1268 | 664 | 16 | 1.9 |
+| Event handlers | 30.7 | 800 | 244 | 7.9 | 3.3 |
+| Host call loop | 108 | 2399 | 603 | 5.6 | 4.0 |
+| Strings | 104 | 2104 | 867 | 8.4 | 2.4 |
+| Dictionary | 505 | 2047 | 4304 | 8.5 | **0.48** |
+| Sieve | 141 | 2829 | 1219 | 8.7 | 2.3 |
+| Binary trees | 125 | 4037 | 958 | 7.7 | 4.2 |
+
+With NativeAOT (one of three similar runs of `--quick`, medians in µs):
+
+| Program | C# | Lua | Thrud | Lua ÷ Thrud |
+|---|---:|---:|---:|---:|
+| Integer loop | 768 | 6744 | 5127 | 1.3 |
+| Fibonacci | 680 | 7140 | 4083 | 1.7 |
+| N-body | 37.0 | 1231 | 648 | 1.9 |
+| Event handlers | 28.7 | 1198 | 271 | 4.4 |
+| Host call loop | 76.4 | 3404 | 658 | 5.2 |
+| Strings | 195 | 2363 | 1124 | 2.1 |
+| Dictionary | 868 | 2022 | 4997 | **0.40** |
+| Sieve | 131 | 2789 | 1217 | 2.3 |
+| Binary trees | 166 | 5057 | 1204 | 4.2 |
+
+- Thrud is faster than Lua in eight of nine programs, and most where games spend their time: events, host calls and short-lived objects. It allocates no managed memory.
+- **The dictionary is about twice as slow as Lua.** The hash table itself is written in bytecode, while Lua's is C. The standard library's dictionary should therefore be native, through intrinsics.
+- **The integer loop is unstable between processes:** earlier runs with the same loop code gave 3.3 ms instead of 5.1–5.4. The cause is unknown. The shared indirect jump is the first suspect, and finding out is the most promising next optimization of dispatch.
+- The distance to C# is what the IL and C# backends are for.
 
 ## What the implementation changed
 
