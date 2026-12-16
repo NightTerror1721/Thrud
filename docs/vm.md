@@ -13,6 +13,17 @@ This document designs the VM before any of it is implemented (roadmap step 1). I
 5. **Same result as IL and C#.** Every instruction has exact semantics that the other two backends can reproduce.
 6. **Translatable to IL** one instruction at a time, without analysis the VM does not need.
 
+## Target workload
+
+**Decided 16 December 2026:** the VM is designed for the scripts that users and modders write, not around engine math types. Thrud plays the role of a game's own modding language, like the C-like script language of Neverwinter Nights: event handlers, game rules, quests, dialogue, AI decisions, level triggers. That code is dominated by:
+
+- calls into the game's API, mostly with engine objects as arguments;
+- control flow, integer and boolean logic;
+- strings, collections and short-lived objects;
+- some floating point, rarely tight vector math over thousands of elements.
+
+So the base instruction set has no vector or matrix instructions. `Vector3` and similar types are ordinary structs from the standard library, compiled to scalar instructions. Specialized instructions for them, or for any other pattern, are added only if benchmarks of real scripts justify them. What the design optimizes first is the cost of a host call, of control flow and of object and string handling.
+
 ## Overview
 
 ```text
@@ -36,33 +47,32 @@ This document designs the VM before any of it is implemented (roadmap step 1). I
 - An **instance** is a sandbox: its own memory, limits and globals. A mod is usually one instance; a game may put all its own scripts in one instance.
 - The **interpreter** is stateless. Everything it needs is in unmanaged memory owned by the instance, so a trap or a budget stop leaves a state that can be inspected, unwound, or (later) resumed.
 
-## Values and cells
+## Values and registers
 
-**Proposal (changes architecture.md):** registers are **4-byte cells** instead of 8-byte registers.
+A frame is an array of **8-byte registers** (architecture.md). Every scalar value takes exactly one register, whatever its size:
 
-A frame is an array of 4-byte cells. Each value occupies a fixed number of consecutive cells, known at compile time:
+| Type | Registers | Notes |
+|---|---:|---|
+| `bool` | 1 | 0 or 1, nothing else |
+| `i8` `u8` `i16` `u16` `i32` `u32` | 1 | Stored extended to 64 bits (sign or zero) |
+| `i64` `u64` | 1 | |
+| `f32` `f64` | 1 | An `f32` uses the low 4 bytes |
+| Reference (class, array, string) | 1 | 64-bit pointer to the object header, or null |
+| Weak reference | 1 | Pointer to the header; the weak count keeps it valid |
+| Engine object | 1 | 32-bit index + 32-bit generation, resolved by the host |
+| Struct | one per scalar field | Flattened in registers; packed in memory (below) |
 
-| Type | Cells | Alignment | Notes |
-|---|---:|---:|---|
-| `bool` | 1 | 1 | 0 or 1, nothing else |
-| `i8` `u8` `i16` `u16` | 1 | 1 | Stored extended to 32 bits (sign or zero) |
-| `i32` `u32` `f32` | 1 | 1 | |
-| `i64` `u64` `f64` | 2 | 2 | |
-| Reference (class, array, string) | 2 | 2 | 64-bit pointer to the object header, or null |
-| Weak reference | 2 | 2 | Pointer to the header; the weak count keeps it valid |
-| Engine object | 2 | 2 | 32-bit index + 32-bit generation, resolved by the host |
-| `Vector2` `Vector3` `Vector4` | 2, 3, 4 | 1 | Same layout as Godot and Unity |
-| User struct | sum of fields | max of fields | Fields in declaration order, no reordering |
+**Structs are flattened in registers.** A local `Vector3` takes three registers, one per field, and `mover.velocity.y` is simply one of them. A struct that mixes references and scalars has its reference fields in the owned reference area and its scalar fields with the other locals, because each field is an independent register.
 
-Why 4-byte cells:
+**In memory, structs are packed.** Inside objects, arrays, globals and memory views, a struct has its natural packed layout (fields in declaration order, each aligned to its size), so an array of `Vector3` is 12 bytes per element and matches the engine's layout. Field and element instructions convert between the two forms one field at a time.
 
-- A `Vector3` is 12 bytes in both engines. With cells it takes 3 cells with exactly the engine layout, so it can be passed to the host by pointer. With 8-byte registers it would take 16 bytes with a hole, or need packing and unpacking.
-- A struct field is just another register: `mover.velocity.y` is cell `base + 4`. No "extract field" instruction is needed.
-- `f32` and `i32`, the most common types in game code, use half the stack.
+Why 8-byte registers with flattening, rather than smaller cells:
 
-The cost is that 64-bit values must be aligned to an even cell, which the compiler does. Operands stay 16-bit, so a frame can address 65,536 cells (256 KiB), far above any real function.
+- Every instruction reads and writes whole registers: no alignment rules and no partially used registers.
+- The IL backend maps each register to one local of its type, which is what let IL match C# in the dispatch measurement.
+- The space lost by `f32` and `i32` is a few bytes per frame, irrelevant for the scripts Thrud targets.
 
-Small integers are kept extended to 32 bits so that comparisons and conversions need no special cases. Arithmetic on `i8`/`i16`/`u8`/`u16` uses the 32-bit instruction followed by a `Wrap` instruction (`WrapI8`, `WrapU16`…) that the compiler inserts only where the result can leave the range.
+Small integers are kept extended to 64 bits so that comparisons and conversions need no special cases. Arithmetic on `i8`/`i16`/`u8`/`u16` uses the 32-bit instruction followed by a `Wrap` instruction (`WrapI8`, `WrapU16`…) that the compiler inserts only where the result can leave the range. Operands are 16-bit, so a frame can address 65,536 registers (512 KiB), far above any real function.
 
 ## Instruction encoding
 
@@ -103,12 +113,12 @@ The full list will live in `src/Thrud.Runtime/Bytecode/OpCode.cs` once implement
 
 | Instruction | Effect |
 |---|---|
-| `Mov1 A, B` · `Mov2 A, B` | Copy 1 or 2 cells |
-| `MovN A, B, C` | Copy C cells (structs without references) |
-| `LoadK32 A, Bx` | `cell[A] = Bx` (any `i32`, `u32`, `f32`, `bool` bit pattern) |
-| `LoadK64 A` +W | `cell[A..A+1] = W` |
+| `Mov A, B` | Copy one register |
+| `MovN A, B, C` | Copy C registers (flattened structs without references) |
+| `LoadK32 A, Bx` | `r[A] = Bx` (any `i32`, `u32`, `f32`, `bool` bit pattern, extended) |
+| `LoadK64 A` +W | `r[A] = W` |
 | `LoadConst A, Bx` | Copy a constant from the module constant pool (structs, large values) |
-| `Zero A, C` | Set C cells to zero |
+| `Zero A, C` | Set C registers to zero |
 
 ### Integer arithmetic (`I32`, `I64`; unsigned where it differs)
 
@@ -122,13 +132,9 @@ The full list will live in `src/Thrud.Runtime/Bytecode/OpCode.cs` once implement
 
 `Add` `Sub` `Mul` `Div` `Neg` `Abs` `Sqrt` `Min` `Max` `Floor` `Ceil` `Round` `Trunc`, plus `FmaF32` / `FmaF64` only when the script asks for a fused multiply-add. `F32` is always computed in 32 bits.
 
-### Vectors (`V2`, `V3`, `V4`, of `f32`)
-
-`Add` `Sub` `Mul` (component-wise) `Scale` (by scalar) `Dot` `Neg`, `Length`, `Normalize`, `Cross` (V3 only), `Lerp`. Each reads and writes consecutive cells. These are worth their own opcodes because a single dispatch replaces 3–12.
-
 ### Comparisons and conversions
 
-- `Eq` `Ne` `Lt` `Le` for each numeric type; `LtU` `LeU` for unsigned. Result is a `bool` cell. (`Gt`/`Ge` are emitted with swapped operands.)
+- `Eq` `Ne` `Lt` `Le` for each numeric type; `LtU` `LeU` for unsigned. Result is a `bool` register. (`Gt`/`Ge` are emitted with swapped operands.)
 - Float comparisons follow IEEE 754: any comparison with `NaN` is false except `Ne`.
 - `Conv` instructions between every pair of numeric types that need a change of bits: `ConvI32I64`, `ConvF32I32`… Float to integer **saturates** and `NaN` gives 0 (architecture.md).
 - `Wrap` instructions for small integers: `WrapI8` `WrapU8` `WrapI16` `WrapU16`.
@@ -151,7 +157,7 @@ The full list will live in `src/Thrud.Runtime/Bytecode/OpCode.cs` once implement
 
 ### Globals
 
-`LoadG1 A, Bx` · `StoreG1 A, Bx` (and `2`, `N` forms). Bx is a cell offset in the instance's global area for that module.
+`LdGlob*` / `StGlob*` by type: `LdGlobI32 A, Bx`. Bx is a byte offset in the instance's global area for that module, where globals are packed like any other memory.
 
 ### Objects, arrays and references
 
@@ -159,17 +165,17 @@ See [Objects and reference counting](#objects-and-reference-counting). Families:
 
 ### Size of the set
 
-Counting the typed variants, the base set is around 220 opcodes. A `switch` of that size compiles to one jump table, but the dispatch benchmark only had 8 cases: **the first task of implementation is to repeat that measurement with the real opcode count** on CoreCLR and NativeAOT.
+Counting the typed variants, the base set is around 200 opcodes. A `switch` of that size compiles to one jump table, but the dispatch benchmark only had 8 cases: **the first task of implementation is to repeat that measurement with the real opcode count** on CoreCLR and NativeAOT.
 
 ### Superinstructions
 
-New fused instructions are added only when a benchmark shows they pay off, and only if IL translation stays one instruction at a time. Candidates to measure: `AddKI32` + `JmpLtI32` (loop increment and test), `LdFldF32` + `AddF32`, `MulAddV3` (`a + b * s`, the typical movement step; not an FMA, two roundings).
+New fused instructions are added only when a benchmark shows they pay off, and only if IL translation stays one instruction at a time. Candidates to measure, chosen from what mod scripts do most: `AddKI32` + `JmpLtI32` (loop increment and test), `LdFld` + fused compare and jump (checking an object's field), `CallHost` followed by `RefMove` (an API call returning an object), and only if real scripts show heavy vector math, vector operations such as `a + b * s`.
 
 ## Frames and stacks
 
 Each instance owns two unmanaged stacks, allocated once with its limits:
 
-- **Value stack:** the cells of every active frame, contiguous. The frame base is the only pointer the interpreter needs to address registers.
+- **Value stack:** the registers of every active frame, contiguous. The frame base is the only pointer the interpreter needs to address registers.
 - **Call stack:** one 16-byte record per active call: return instruction pointer, caller frame base offset, function index, flags. Kept apart so frames stay dense and the unwinder can walk calls without decoding frames.
 
 Layout of a function's frame, decided by the compiler and stored in the function descriptor:
@@ -192,10 +198,10 @@ Function descriptor (in the module, 32 bytes):
 |---|---:|---|
 | Code offset | 4 | First instruction |
 | Code length | 4 | In instructions |
-| Frame size | 2 | Cells |
-| Parameter cells | 2 | |
-| Result cells | 2 | |
-| Owned reference area | 2 + 2 | First cell and count |
+| Frame size | 2 | Registers |
+| Parameter registers | 2 | |
+| Result registers | 2 | |
+| Owned reference area | 2 + 2 | First register and count |
 | Flags | 2 | Leaf, has loops, uses host calls… |
 | Max call window | 2 | |
 | Name and debug info | 4 + 4 | Indexes into the debug section |
@@ -204,57 +210,57 @@ Function descriptor (in the module, 32 bytes):
 
 Calls use **overlapping windows**, as in Lua: the caller writes the arguments at the start of its outgoing window, and that window becomes the start of the callee's frame. No arguments are copied.
 
-`Call A, Bx`: A = first cell of the window, Bx = function index.
+`Call A, Bx`: A = first register of the window, Bx = function index.
 
 1. Push a call record (return IP, caller base).
 2. `newBase = base + A`.
 3. Check, with one comparison each: `newBase + frameSize ≤ stackEnd` and `depth < maxDepth`. Failure is a `StackOverflow` trap.
-4. Zero the owned reference area (usually 0–4 cells).
+4. Zero the owned reference area (usually 0–4 registers).
 5. Charge the call to the budget (see [Limits](#limits)).
 6. Jump to the callee's first instruction.
 
-`Ret A, C`: copy C cells from `cell[A]` to the start of the frame (cell 0), pop the record, continue in the caller. The caller finds the results at the start of its window. `Ret` of a single cell or pair has specialized forms.
+`Ret A, C`: copy C registers from `r[A]` to the start of the frame (register 0), pop the record, continue in the caller. The caller finds the results at the start of its window. `Ret` of a single register has a specialized form.
 
 Rules for references across calls (from architecture.md: parameters borrowed, results counted):
 
 - Reference arguments are **borrowed**: the caller keeps its own owned copy elsewhere in its frame and writes only the pointer into the window. The window never owns anything, so it never needs releasing.
-- A returned reference arrives **already counted** in the window. The next instruction after the call must be a `RefMove` into an owned cell or a `RefRelease`; the compiler always emits one, and the verifier checks it.
+- A returned reference arrives **already counted** in the window. The next instruction after the call must be a `RefMove` into an owned register or a `RefRelease`; the compiler always emits one, and the verifier checks it.
 
 **Direct calls only.** Every `Call` names a fixed function, so the IL backend can call the function directly. Function values and closures will use a separate `CallIndirect` when the language needs them.
 
 **Host calls.** `CallHost A, Bx`: Bx indexes the instance's import table, already resolved at load time to a managed C# function pointer (supported by NativeAOT and IL2CPP):
 
 ```csharp
-delegate*<HostContext*, uint* /* window */, Status>
+delegate*<HostContext*, ulong* /* window */, Status>
 ```
 
-The generated adapter reads its arguments straight from the window cells and writes results back to them. The interpreter calls it through a small non-inlined helper that holds the `try/catch`, so no exception handling sits inside the interpreter loop. A managed exception becomes a `HostError` trap.
+The generated adapter reads its arguments straight from the window registers and writes results back to them. The interpreter calls it through a small non-inlined helper that holds the `try/catch`, so no exception handling sits inside the interpreter loop. A managed exception becomes a `HostError` trap.
 
 **Intrinsics.** `CallIntrinsic A, Bx`: same convention, for functions supplied by the runtime itself (math, strings, collections). They are trusted and need no sandbox check.
 
 **Entry from the host.** The host calls a script function through a zero-allocation API:
 
 ```csharp
-Status Instance.Invoke(FunctionHandle f, ReadOnlySpan<uint> args, Span<uint> results);
+Status Instance.Invoke(FunctionHandle f, ReadOnlySpan<ulong> args, Span<ulong> results);
 ```
 
-Generated typed wrappers (`instance.Call(handle, position, dt)`) will hide the cells. Re-entrancy is allowed: a host function may call back into the same instance; depth and budget keep counting.
+Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide the registers. Re-entrancy is allowed: a host function may call back into the same instance; depth and budget keep counting.
 
 ## Structs in registers
 
-- A struct is a run of cells. Field access is register addressing, done by the compiler.
-- Copying a struct without references is `Mov1`/`Mov2`/`MovN`.
-- A struct that contains references lives in the owned reference area as a whole, and copying it uses `MovN` followed by one `RefCopy`-style increment per reference field. The compiler emits these; the VM has no per-type copy routine.
-- Structs larger than 16 cells are passed to functions by pointer (`ElemPtr`-style borrowed address) instead of by value. This is a compiler decision that does not change the VM.
+- A struct in a frame is a group of registers, one per scalar field (flattened). Field access is register addressing, done by the compiler.
+- Copying a struct without references is `Mov` per field, or `MovN` when the fields are contiguous.
+- Reference fields of a struct are ordinary owned registers: copying them uses `RefCopy`, and they are released on a trap like any other owned reference. The VM has no per-type copy routine.
+- Loading a struct from memory, or storing it, is one field instruction per field. A large struct the compiler does not want to flatten (for example one with dozens of fields) stays in memory and is accessed through a borrowed pointer (`ElemPtr`). This is a compiler decision that does not change the VM.
 
 ## Objects and reference counting
 
 **Decided 16 December 2026:** structs by value, reference counting for classes, arrays and strings, weak references for cycles. Object header (16 bytes): strong count, weak count, type, length or flags.
 
 - References are **raw 64-bit pointers** to the header. Bytecode cannot forge them: there is no instruction that turns an integer into a reference.
-- `New A, Bx`: allocate an object of type Bx, zeroed, strong count 1, into owned cell A.
+- `New A, Bx`: allocate an object of type Bx, zeroed, strong count 1, into owned register A.
 - `NewArray A, B, Bx`: array of type Bx with length in B. Elements are stored inline after the header.
-- `LdFldF32 A, B, C`: `cell[A] = *(float*)(ref[B] + 16 + C)`, C = byte offset. One version per value width (1, 2, N cells) plus reference fields.
+- `LdFldF32 A, B, C`: `r[A] = *(float*)(r[B] + 16 + C)`, C = byte offset. One version per memory type (`I8` … `F64`, reference) that converts between the packed memory form and a register.
 - `LdElemF32 A, B, C`: element C of array B, **with a bounds check** (one unsigned compare against the header length). `LdElemUncheckedF32` when the compiler proves the index valid.
 - `ElemPtr A, B, C`: address of an element or field, for passing large structs or for batch views. The pointer is **borrowed**: valid only while the compiler keeps the owner alive.
 - `RefCopy A, B` (increment and store, releasing the old value of A), `RefMove A, B` (take without touching counts, B becomes null), `RefRelease A`.
@@ -262,15 +268,16 @@ Generated typed wrappers (`instance.Call(handle, position, dt)`) will hide the c
 
 **Null.** Reference types in the language are non-nullable by default; nullable references (`T?`) and weak upgrades are checked explicitly with `IsNull` or a fused `JmpIfNull`. Field and element instructions do **not** check for null. This relies on the compiler, and on the verifier if bytecode ever comes from outside (see open question 4).
 
-**Memory views.** A view is a 4-cell struct `{pointer, length}` over memory that belongs to an array or to the engine. It uses the same element instructions as arrays, with a bounds check. This is how batch operations on engine data work: the host hands a view over its own `Vector3` buffer, and the script reads and writes it with no copy.
+**Memory views.** A view is a 2-register struct `{pointer, length}` over memory that belongs to an array or to the engine. It uses the same element instructions as arrays, with a bounds check. It is the general mechanism for batches: a game that wants a script to process many objects at once can hand it a view over its own buffer, with no copy. It is not the common case for mod scripts.
 
 ## Engine calls and batches
 
 The VM side of the engine boundary (architecture.md, "Engine boundary"):
 
 - Imports are resolved **once per instance at load time**, by name and signature, into the import table. A missing import fails the load, not the call.
-- `CallHost` is one indirect call; the adapter reads cells directly, so there is no marshalling.
-- **Batched entry:** the host calls one script function per frame with views over its object data, instead of calling a function per object.
+- `CallHost` is one indirect call; the adapter reads registers directly, so there is no marshalling. For mod scripts this is the hottest path of all, so its cost is measured from the first benchmark.
+- **Events:** most mod code runs because the game calls a handler (`on_damaged`, `on_enter`…). Entering the VM must be cheap: no allocation, a call record and a jump.
+- **Batched entry:** where a game does want per-object updates, it can call one script function per frame with a view over its data, instead of one call per object.
 - Engine objects are 8-byte handles (index + generation). Using a stale handle is detected by the host and becomes a trap, never a read of freed memory.
 
 ## Errors
@@ -319,7 +326,7 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Section | Contents |
 |---|---|
 | Header | Magic `THRD`, format version, flags, section offsets |
-| Types | Struct and class layouts: size, alignment, which cells hold references |
+| Types | Struct and class layouts: size, alignment, field offsets, which fields hold references |
 | Constants | 64-bit constants, struct constants, jump tables, string literals (UTF-8) |
 | Functions | Descriptors (above) |
 | Code | All instructions, 8-byte aligned |
@@ -334,8 +341,8 @@ Loading checks the header and sizes, resolves imports into the instance's table,
 
 Mods are distributed as source and compiled at load time (architecture.md), so the verifier is not on the normal path, but the format is designed so that one is possible and linear:
 
-- Every register operand is within the frame, and multi-cell operands fit.
-- Every function declares the **kind of each cell range** (scalar, owned reference, borrowed reference, handle) in its descriptor's debug-independent part; each instruction's operands must match.
+- Every register operand is within the frame, and `MovN`-style ranges fit.
+- Every function declares the **kind of each register** (scalar, owned reference, borrowed reference, handle) in its descriptor's debug-independent part; each instruction's operands must match.
 - Jumps land on instruction starts within the same function, never on an extension word.
 - Calls and imports match their signatures; each call returning a reference is followed by `RefMove` or `RefRelease`.
 - Every path ends in `Ret`.
@@ -344,7 +351,7 @@ The verifier and the bytecode loader will be fuzzed.
 
 ## Debugging
 
-- The debug section maps instructions to source lines and cells to local names.
+- The debug section maps instructions to source lines and registers to local names.
 - **Breakpoints** patch the opcode to `Break` in a per-instance copy of the code that exists only while a debugger is attached. Without a debugger, there is no cost at all: no check in the loop.
 - Stepping uses the same mechanism (temporary breakpoints), and the debugger reads the frame through the descriptors.
 
@@ -354,13 +361,13 @@ The verifier and the bytecode loader will be fuzzed.
 static Status Run(ExecState* s)
 {
     Instruction* ip = s->Ip;
-    uint* r = s->Base;          // cells of the current frame
+    ulong* r = s->Base;         // registers of the current frame
     long budget = s->Budget;
     while (true)
     {
         switch (ip->Op)
         {
-            case OpCode.AddI32: r[ip->A] = r[ip->B] + r[ip->C]; ip++; continue;
+            case OpCode.AddI32: r[ip->A] = (ulong)(long)((int)r[ip->B] + (int)r[ip->C]); ip++; continue;
             case OpCode.JmpLtI32:
                 if ((int)r[ip->A] < (int)r[ip->B]) {
                     int off = (short)ip->C;
@@ -384,13 +391,13 @@ static Status Run(ExecState* s)
 
 The IL backend (`Thrud.Jit`) translates each bytecode function to one `DynamicMethod`, only where `RuntimeFeature.IsDynamicCodeCompiled` is true:
 
-- Each scalar cell range becomes an IL local of its type, which lets the JIT keep it in a CPU register. **Measured 16 December 2026:** in the dispatch loop this matched plain C#.
+- Each register becomes an IL local of its type, which lets the JIT keep it in a CPU register. **Measured 16 December 2026:** in the dispatch loop this matched plain C#.
 - The owned reference area stays in the instance's value stack, so unwinding after a trap works the same way for both backends (architecture.md).
 - Calls between translated functions are direct IL calls; calls to functions that were not translated go through the interpreter.
 - Budget and limit checks are emitted with the same constants as the VM.
 - Traps return the same `Status` and `TrapInfo`.
 
-Since every instruction has a fixed meaning and no instruction depends on runtime type information, the translation is a single pass with a cell-to-local mapping and no global analysis.
+Since every instruction has a fixed meaning and no instruction depends on runtime type information, the translation is a single pass with a register-to-local mapping and no global analysis.
 
 ## Benchmarks for the implementation
 
@@ -400,8 +407,10 @@ Roadmap step 2 implements this design with programs written directly in bytecode
 |---|---|
 | Integer loop (existing dispatch benchmark) | Dispatch, fused jumps |
 | Recursive Fibonacci | Calls and returns |
-| N-body | `f64` arithmetic, structs in registers |
-| Mover update over a view of 10,000 `Vector3` | Vector instructions, views, batches |
+| N-body | Floating point, flattened structs |
+| Event handlers: thousands of short calls from the host, each calling the game API with object handles | VM entry and exit, `CallHost`, handles |
+| String building and comparison | Strings, intrinsics, allocation |
+| Dictionary of objects (inventory, quest state) | Collections, reference counting |
 | Sieve of Eratosthenes | Arrays and bounds checks |
 | Binary trees | Allocation and reference counting |
 | Host call loop | Cost of `CallHost` |
@@ -412,20 +421,21 @@ Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCL
 
 1. `Instruction`, `OpCode`, module format, a builder API and a disassembler.
 2. A text assembler for tests and benchmarks.
-3. Interpreter: scalars, vectors, control flow, calls, budget, traps.
+3. Interpreter: scalars, control flow, calls, budget, traps.
 4. Instance: stacks, limits, globals, host imports, `Invoke`.
 5. Benchmarks against C# and Lua; repeat the dispatch measurement with the full opcode count.
-6. Heap, objects, arrays and reference counting (needed for the sieve and binary trees).
+6. Heap, objects, arrays, strings and reference counting (needed for the sieve, binary trees, strings and dictionaries). Given the target workload, this step must not slip.
 7. Verifier (can wait until external bytecode is needed).
 
 ## Changes to architecture.md
 
-- Registers are 4-byte cells, not 8-byte registers (open question 1).
+- Structs are flattened in registers and packed in memory.
+- Engine math types are ordinary structs with no instructions of their own (decided).
 - The budget is charged by backward-jump distance and per call, rather than "per block" (open question 2).
 
 ## Open questions
 
-1. **Cell size.** 4-byte cells (recommended: engine layout for vectors, half the stack for `f32`/`i32`) or 8-byte registers as in the first draft (simpler 64-bit code, wasted space for `f32`).
+1. **Structs in registers.** Flattened, one register per field (recommended: every value is one register, simple VM and IL) or packed into consecutive registers (fewer registers for small fields, but field access needs extra instructions).
 2. **Budget charging.** By backward-jump distance plus a fixed cost per call (recommended: no extra instruction or operand) or an explicit `Tick` instruction at each loop header (exact, but one more dispatch per iteration).
 3. **Running out of budget.** Abort the call (recommended for the first VM) or pause and resume later. The design keeps the second possible.
 4. **Null checks.** No null checks on non-nullable references (recommended: relies on the compiler) or a check on every field and element access (safer against compiler bugs, costs a compare per access).
