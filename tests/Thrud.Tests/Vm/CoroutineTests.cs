@@ -167,7 +167,8 @@ public sealed unsafe class CoroutineTests
         using var script = new Script("""
             co fn fail(n: i32) {
               var zero
-              Yield n, 1
+              Mov w0, n
+              Yield w0, 1
               LoadK32 zero, 0
               DivS32 n, n, zero
               Ret0
@@ -221,7 +222,7 @@ public sealed unsafe class CoroutineTests
             co fn speak(a: ref) -> (ref) {
               strong s, t
               var env
-              Yield a, 0
+              Yield w0, 0
               LdEnv env
               LdFldRef t, env, Env.text
               Mov w0, a

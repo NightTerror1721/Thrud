@@ -497,16 +497,8 @@ internal static unsafe class Interpreter
                     value = *(ulong*)((byte*)r[ip->B] + 16 + ip->C);
                     goto retainAndOwnWeak;
                 case OpCode.StFldWeak:
-                {
                     slot = (ulong*)((byte*)r[ip->B] + 16 + ip->C);
-                    value = r[ip->A];
-                    Heap.WeakRetain(value);
-                    ulong old = *slot;
-                    *slot = value;
-                    Heap.WeakRelease(s, old);
-                    ip++;
-                    continue;
-                }
+                    goto storeWeak;
 
                 // Array elements
                 case OpCode.LdElem8S:
@@ -721,6 +713,12 @@ internal static unsafe class Interpreter
                     ip += 2;
                     continue;
                 }
+                case OpCode.LdIndWeak:
+                    value = *(ulong*)((byte*)r[ip->B] + ip->C);
+                    goto retainAndOwnWeak;
+                case OpCode.StIndWeak:
+                    slot = (ulong*)((byte*)r[ip->B] + ip->C);
+                    goto storeWeak;
 
                 // References and objects
                 case OpCode.RefCopy:
@@ -767,6 +765,10 @@ internal static unsafe class Interpreter
                 case OpCode.WeakCopy:
                     value = r[ip->B];
                     goto retainAndOwnWeak;
+                case OpCode.WeakMove:
+                    value = r[ip->B];
+                    r[ip->B] = 0;
+                    goto ownWeak;
                 case OpCode.WeakRelease:
                     value = r[ip->A];
                     r[ip->A] = 0;
@@ -1034,6 +1036,8 @@ internal static unsafe class Interpreter
 
         retainAndOwnWeak:
             Heap.WeakRetain(value);
+
+        ownWeak:
             environment = r[ip->A];
             r[ip->A] = value;
             Heap.WeakRelease(s, environment);
@@ -1046,6 +1050,15 @@ internal static unsafe class Interpreter
             environment = *slot;
             *slot = value;
             Heap.Release(s, environment);
+            ip++;
+            continue;
+
+        storeWeak:
+            value = r[ip->A];
+            Heap.WeakRetain(value);
+            environment = *slot;
+            *slot = value;
+            Heap.WeakRelease(s, environment);
             ip++;
             continue;
 

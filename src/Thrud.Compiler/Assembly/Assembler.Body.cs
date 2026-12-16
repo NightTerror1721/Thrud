@@ -105,6 +105,7 @@ public sealed partial class Assembler
     {
         private readonly Dictionary<string, int> _registers = [];
         private readonly Dictionary<string, Label> _labels = [];
+        private readonly HashSet<string> _placedLabels = [];
         private readonly Dictionary<string, int> _memory = [];
         private FunctionBuilder _code = null!;
         private int _firstWindow;
@@ -164,6 +165,11 @@ public sealed partial class Assembler
             foreach (Line line in instructions)
             {
                 AssembleLine(line);
+            }
+
+            if (_labels.Keys.FirstOrDefault(l => !_placedLabels.Contains(l)) is { } missing)
+            {
+                throw function.Header!.Error($"The label '{missing}' of '{function.Name}' does not exist.");
             }
         }
 
@@ -246,6 +252,11 @@ public sealed partial class Assembler
         {
             if (line.Tokens.Count == 2 && line.Tokens[1] == ":")
             {
+                if (!_placedLabels.Add(line.Tokens[0]))
+                {
+                    throw line.Error($"The label '{line.Tokens[0]}' appears twice.");
+                }
+
                 _code.Mark(Label(line.Tokens[0]));
                 return;
             }

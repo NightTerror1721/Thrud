@@ -76,7 +76,7 @@ internal sealed unsafe class Linker(Instance instance)
         {
             foreach (Draft draft in order)
             {
-                Verifier.Verify(draft.Module);
+                Verifier.Verify(draft.Module, index => ShapeOf(draft.Context->Types[index]));
             }
         }
 
@@ -133,6 +133,9 @@ internal sealed unsafe class Linker(Instance instance)
             context->Constants[i] = module.ConstantPointer(i);
         }
     }
+
+    private static TypeShape ShapeOf(TypeDescriptor* type) =>
+        new(type->Kind, type->IsAbstract, new ReadOnlySpan<FieldSlot>(type->Fields, type->FieldCount).ToArray());
 
     // ---- Types ----
 

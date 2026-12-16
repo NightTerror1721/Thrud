@@ -355,7 +355,7 @@ public sealed partial class Assembler
             }
             else if (name is "virtual" or "override" && !line.IsNext(":"))
             {
-                string method = line.TakeName();
+                string method = line.Take();
                 if (name == "virtual")
                 {
                     symbol.Slots.Add(method, slots++);
@@ -595,7 +595,8 @@ public sealed partial class Assembler
             }
         }
 
-        public int Slot(string method, Line line) => Slots.TryGetValue(method, out int slot)
+        /// <summary>Finds a slot by name or number. Modules do not store the names of virtual methods.</summary>
+        public int Slot(string method, Line line) => Slots.TryGetValue(method, out int slot) || int.TryParse(method, NumberStyles.None, CultureInfo.InvariantCulture, out slot)
             ? slot
             : throw line.Error($"'{Name}' has no virtual method '{method}'.");
     }
