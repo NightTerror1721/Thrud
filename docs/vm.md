@@ -56,6 +56,7 @@ A frame is an array of **8-byte registers** (architecture.md). Every scalar valu
 | `bool` | 1 | 0 or 1, nothing else |
 | `i8` `u8` `i16` `u16` `i32` `u32` | 1 | Low 4 bytes; high 4 bytes zero |
 | `i64` `u64` | 1 | |
+| `char` | 1 | 32-bit Unicode scalar value (0–0x10FFFF, no surrogates); low 4 bytes |
 | `f32` `f64` | 1 | An `f32` uses the low 4 bytes |
 | Reference (class, array, string) | 1 | 64-bit pointer to the object header, or null |
 | Weak reference | 1 | Pointer to the header; the weak count keeps it valid |
@@ -111,17 +112,17 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 245 opcodes in 14 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 252 opcodes in 14 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
 | Control flow and calls | 15 | `Jmp`, `JmpIf`, `JmpIfNull`, `Switch`, `Call`, `CallHost`, `CallIntrinsic`, `Ret`, `Panic`… |
 | Moves and constants | 7 | `Mov`, `MovN`, `LoadK32`, `LoadK64` (+W)… |
-| 32-bit and 64-bit integers | 27 + 23 | Wrapping arithmetic, `S`/`U` variants only where signedness matters, `K` forms with a 16-bit constant, `Wrap` for small integers |
+| 32-bit and 64-bit integers | 29 + 23 | Wrapping arithmetic, `S`/`U` variants only where signedness matters, `K` forms with a 16-bit constant, `Wrap` and `DivS8`/`DivS16` for small integers |
 | 32-bit and 64-bit floats | 15 + 15 | IEEE 754, no implicit FMA, `Min`/`Max` with defined NaN and −0 behavior |
 | Comparisons | 21 | Produce a `bool`; `Gt`/`Ge` are emitted with swapped operands |
 | Compare and jump | 30 | Fused, 16-bit offset; `K` forms against a constant; float `NotLt`/`NotLe` because of NaN |
-| Conversions | 21 | Float to integer saturates, NaN gives 0 |
+| Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 13 | `RefCopy`, `RefMove`, `RefRelease`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
 
@@ -283,6 +284,7 @@ The interpreter never throws. Every failing path sets a **trap** and leaves the 
 | `StackOverflow` | Calls (stack size or depth) |
 | `OutOfMemory` | `New`, `NewArray`, intrinsics |
 | `HostError` | Host function returned an error or threw |
+| `InvalidChar` | `CheckChar`: an integer that is not a Unicode scalar value |
 | `Panic` | The script's own `panic` / `assert` |
 | `InvalidHandle` | Engine object no longer exists |
 
@@ -436,3 +438,5 @@ Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCL
 6. **Lua for comparison:** real Lua 5.4 in-process through KeraLua.
 
 Also decided the same day: instructions are 8 bytes (see *Instruction encoding*).
+
+**Proposed 16 December 2026, pending Marc's choice:** the full integer range `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (Marc's request) and a 32-bit `char` holding any Unicode scalar value, like Rust and Swift, rather than a 16-bit UTF-16 unit as in C#. Small integers reuse the 32-bit opcodes; they add `DivS8`, `DivS16` (the `MIN / -1` check) and `Sat8S`, `Sat8U`, `Sat16S`, `Sat16U` (saturating float conversion). `char` adds only `CheckChar`.
