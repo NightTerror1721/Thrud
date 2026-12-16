@@ -112,7 +112,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 258 opcodes in 15 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 261 opcodes in 16 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -126,6 +126,7 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 13 | `RefCopy`, `RefMove`, `RefRelease`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
 | Inheritance and interfaces | 6 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `CheckType` |
+| Function values | 3 | `LoadFunc`, `CallFunc`, `LdEnv` |
 
 Naming: operation, then `S`/`U` if signedness matters, then the width or type (`DivS32`, `AddF64`, `LdFld16U`). A `K` after the operation means a constant operand (`AddK32`, `JmpLtSK32`).
 
@@ -168,7 +169,7 @@ New fused instructions are added only when a benchmark shows they pay off, and o
 Each instance owns two unmanaged stacks, allocated once with its limits:
 
 - **Value stack:** the registers of every active frame, contiguous. The frame base is the only pointer the interpreter needs to address registers.
-- **Call stack:** one 16-byte record per active call: return instruction pointer, caller frame base offset, function index, flags. Kept apart so frames stay dense and the unwinder can walk calls without decoding frames.
+- **Call stack:** one 24-byte record per active call: return instruction pointer, caller frame base offset, function index, flags, and the environment of a function value (null for `Call`). Kept apart so frames stay dense and the unwinder can walk calls without decoding frames.
 
 Layout of a function's frame, decided by the compiler and stored in the function descriptor:
 
@@ -204,7 +205,7 @@ Calls use **overlapping windows**, as in Lua: the caller writes the arguments at
 
 `Call A, Bx`: A = first register of the window, Bx = function index.
 
-1. Push a call record (return IP, caller base).
+1. Push a call record (return IP, caller base, environment).
 2. `newBase = base + A`.
 3. Check, with one comparison each: `newBase + frameSize ≤ stackEnd` and `depth < maxDepth`. Failure is a `StackOverflow` trap.
 4. Zero the owned reference area (usually 0–4 registers).
@@ -218,7 +219,7 @@ Rules for references across calls (from architecture.md: parameters borrowed, re
 - Reference arguments are **borrowed**: the caller keeps its own owned copy elsewhere in its frame and writes only the pointer into the window. The window never owns anything, so it never needs releasing.
 - A returned reference arrives **already counted** in the window. The next instruction after the call must be a `RefMove` into an owned register or a `RefRelease`; the compiler always emits one, and the verifier checks it.
 
-**Direct calls first.** `Call` names a fixed function, so the IL backend can call it directly; the compiler uses it for every non-virtual method and for virtual methods it can resolve statically (sealed classes, final methods, known dynamic type). Dynamic dispatch uses `CallVirt` and `CallIface`, below.
+**Direct calls first.** `Call` names a fixed function, so the IL backend can call it directly; the compiler uses it for every non-virtual method and for virtual methods it can resolve statically (sealed classes, final methods, known dynamic type). Dynamic dispatch uses `CallVirt` and `CallIface`, and function values use `CallFunc`, below.
 
 **Host calls.** `CallHost A, Bx`: Bx indexes the instance's import table, already resolved at load time to a managed C# function pointer (supported by NativeAOT and IL2CPP):
 
@@ -271,7 +272,16 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - **Methods.** A method is a function whose first parameter is `self`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
 - **Interfaces as fat values.** A value of interface type is two registers: the object and a pointer to the itable of that interface for the object's dynamic type, as in Rust and Go. `ToIface` finds the itable once, when an object starts being used as the interface; after that `CallIface` costs the same as `CallVirt`, with no search per call.
 - **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
-- **Closures and function values** are objects of a compiler-generated class with an `invoke` method in vtable slot 0, plus their captured variables as fields. Calling one is a `CallVirt`, so no separate `CallIndirect` is needed.
+
+## Function values and closures
+
+**Decided 16 December 2026** (Marc: plain functions used as values should not be objects):
+
+- A function value is two registers: a pointer to the function descriptor and an **environment**, a strong reference to the captured data, or null for a plain function. A plain function used as a value allocates nothing.
+- `LoadFunc` loads the function pointer; the environment is set with `ZeroN` (plain function) or `RefCopy`/`RefMove` (closure).
+- `CallFunc A, B` calls the value in `r[B]`/`r[B+1]`. The environment goes into the call record, not into the arguments, so a plain function and a closure with the same parameters have the same signature and are interchangeable. `Call` sets the environment to null.
+- Inside a closure, `LdEnv` gives the environment as a borrowed reference; captured variables are its fields (`LdFld`/`StFld`).
+- A bound method (`enemy.attack` used as a callback) is a small compiler-generated closure whose environment is the object.
 
 ## Engine calls and batches
 

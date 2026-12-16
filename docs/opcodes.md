@@ -1,6 +1,6 @@
 # Thrud opcodes
 
-Draft, last updated 16 December 2026. Generated from one table; 258 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 16 December 2026. Generated from one table; 261 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 IDs are dense (0, 1, 2…) so that the interpreter's `switch` compiles to a single jump table. They are **not stable** until the module format is frozen at version 1: bytecode is always produced by the compiler of the same version.
 
@@ -58,9 +58,10 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Through a pointer](#through-a-pointer) | 225–238 | 14 |
 | [References and objects](#references-and-objects) | 239–251 | 13 |
 | [Inheritance and interfaces](#inheritance-and-interfaces) | 252–257 | 6 |
-| **Total** | 0–257 | **258** |
+| [Function values](#function-values) | 258–260 | 3 |
+| **Total** | 0–260 | **261** |
 
-IDs 258–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 261–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -418,9 +419,19 @@ Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces).
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 252 `0x00FC` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. Closures and function values are objects with an invoke method in slot 0, so they use CallVirt too. |
+| 252 `0x00FC` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. |
 | 253 `0x00FD` | `CallIface` | ABC | A: window start (r[A] = object) · B: itable register · C: method slot | `f = ((Function**)r[B])[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method through the itable carried by the interface value. No search at call time: same cost as CallVirt. |
 | 254 `0x00FE` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
 | 255 `0x00FF` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
 | 256 `0x0100` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
 | 257 `0x0101` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
+
+## Function values
+
+A function value is two registers: a pointer to the function's descriptor and its environment, a strong reference to the captured data, or null for a plain function. The environment travels in the call record, not in the arguments, so plain functions and closures have the same signature.
+
+| ID | Name | Format | Operands | Semantics | Traps | Description |
+|---:|---|---|---|---|---|---|
+| 258 `0x0102` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
+| 259 `0x0103` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted | Calls a function value, plain or closure. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
+| 260 `0x0104` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
