@@ -20,7 +20,15 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 - `import game.items` makes the public names of `game.items` available, qualified (`items.Sword`) or individually (`import game.items.{Sword, Rarity}`). The exact syntax is part of the language design.
 - A module can only import modules the game allows for that instance: a mod cannot reach the game's internal modules or another mod's private code.
-- **Import cycles are not allowed** in the first version (decided 16 December 2026). This gives every module a well-defined initialization order: a module's static constructors run after those of every module it imports. Cycles between types can still be expressed within one module.
+- **Import cycles are allowed** (decided 16 December 2026; Marc reversed an earlier "no cycles" the same day). See *Cycles* below.
+
+## Cycles
+
+Modules that import each other, directly or through others, form a **cycle group** (a strongly connected component of the import graph). A group is handled as a unit:
+
+- **Compiled together.** The compiler sees the source of every module in the group at once, so types can refer to each other freely. Each module still produces its own module file.
+- **Linked together.** The loader first registers every export of every module in the group, then lays out types, then resolves imports and builds vtables. Class inheritance across modules must still be acyclic (`A : B` and `B : A` is an error), and layouts are computed parents first.
+- **Initialized in dependency order.** Groups are initialized after the groups they import. Inside a group, the compiler orders the initializers of globals and the static constructors by what each one reads, following the functions it calls; virtual calls count every override and function values count every function of a matching signature whose address is taken. If initializers depend on each other in a cycle, compilation fails with the chain of dependencies. So reading a global before its initializer runs is impossible, and the VM needs no run-time check on global access.
 
 ## What a module publishes
 
@@ -44,7 +52,7 @@ Linking happens once per instance, when a module is loaded, after the modules it
 2. **Functions:** each module has its own function table; entries for imported functions point to the other module's descriptors. `Call` indexes that table, so a call to another module costs exactly the same as a local call and needs no special opcode.
 3. **Globals:** the module's imported-globals table receives the address of each imported global; `ExtGlobPtr` loads it, and the `Ind` family reads and writes through it.
 4. **Types:** each module's type indexes map to entries of the instance's type table. A class can inherit from a class of another module: its fields go after the parent's (known from the parent's published layout) and its vtable is built at link time from the parent's.
-5. Static constructors run in import order.
+5. Static constructors run in the order described under *Cycles*.
 
 Field offsets and vtable slots of imported types are compiled into the importing module's code. If the defining module changes its public layout, the hash changes and dependent modules are recompiled.
 
