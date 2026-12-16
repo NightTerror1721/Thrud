@@ -112,7 +112,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 252 opcodes in 14 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 258 opcodes in 15 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -125,6 +125,7 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 13 | `RefCopy`, `RefMove`, `RefRelease`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
+| Inheritance and interfaces | 6 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `CheckType` |
 
 Naming: operation, then `S`/`U` if signedness matters, then the width or type (`DivS32`, `AddF64`, `LdFld16U`). A `K` after the operation means a constant operand (`AddK32`, `JmpLtSK32`).
 
@@ -217,7 +218,7 @@ Rules for references across calls (from architecture.md: parameters borrowed, re
 - Reference arguments are **borrowed**: the caller keeps its own owned copy elsewhere in its frame and writes only the pointer into the window. The window never owns anything, so it never needs releasing.
 - A returned reference arrives **already counted** in the window. The next instruction after the call must be a `RefMove` into an owned register or a `RefRelease`; the compiler always emits one, and the verifier checks it.
 
-**Direct calls only.** Every `Call` names a fixed function, so the IL backend can call the function directly. Function values and closures will use a separate `CallIndirect` when the language needs them.
+**Direct calls first.** `Call` names a fixed function, so the IL backend can call it directly; the compiler uses it for every non-virtual method and for virtual methods it can resolve statically (sealed classes, final methods, known dynamic type). Dynamic dispatch uses `CallVirt` and `CallIface`, below.
 
 **Host calls.** `CallHost A, Bx`: Bx indexes the instance's import table, already resolved at load time to a managed C# function pointer (supported by NativeAOT and IL2CPP):
 
@@ -261,6 +262,17 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 
 **Memory views.** A view is a 2-register struct `{pointer, length}` over memory that belongs to an array or to the engine. It uses the same element instructions as arrays, with a bounds check. It is the general mechanism for batches: a game that wants a script to process many objects at once can hand it a view over its own buffer, with no copy. It is not the common case for mod scripts.
 
+## Classes, inheritance and interfaces
+
+**Decided 16 December 2026:** single inheritance for classes, plus interfaces (Marc's choice).
+
+- **Type descriptors.** The header's type field is an index into the instance's type table. Each class descriptor holds its vtable, its depth in the hierarchy, its ancestors indexed by depth, and its list of implemented interfaces with one itable each. Descriptors are built at load time in unmanaged memory and never change.
+- **Field layout.** A subclass places its own fields after its parent's, so a parent's field offsets stay valid and `LdFld`/`StFld` need nothing new.
+- **Methods.** A method is a function whose first parameter is `self`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
+- **Interfaces as fat values.** A value of interface type is two registers: the object and a pointer to the itable of that interface for the object's dynamic type, as in Rust and Go. `ToIface` finds the itable once, when an object starts being used as the interface; after that `CallIface` costs the same as `CallVirt`, with no search per call.
+- **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
+- **Closures and function values** are objects of a compiler-generated class with an `invoke` method in vtable slot 0, plus their captured variables as fields. Calling one is a `CallVirt`, so no separate `CallIndirect` is needed.
+
 ## Engine calls and batches
 
 The VM side of the engine boundary (architecture.md, "Engine boundary"):
@@ -285,6 +297,7 @@ The interpreter never throws. Every failing path sets a **trap** and leaves the 
 | `OutOfMemory` | `New`, `NewArray`, intrinsics |
 | `HostError` | Host function returned an error or threw |
 | `InvalidChar` | `CheckChar`: an integer that is not a Unicode scalar value |
+| `InvalidCast` | `CheckType`: a downcast to a class the object is not an instance of |
 | `Panic` | The script's own `panic` / `assert` |
 | `InvalidHandle` | Engine object no longer exists |
 
