@@ -148,7 +148,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 263 opcodes in 16 families. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 264 opcodes in 16 families. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -162,7 +162,7 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 14 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 14 | `RefCopy`, `RefMove`, `RefRelease`, `CheckNotNull`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr` |
 | Inheritance and interfaces | 7 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
-| Function values | 3 | `LoadFunc`, `CallFunc`, `LdEnv` |
+| Function values | 4 | `LoadFunc`, `LoadHostFunc`, `CallFunc`, `LdEnv` |
 
 Naming: operation, then `S`/`U` if signedness matters, then the width or type (`DivS32`, `AddF64`, `LdFld16U`). A `K` after the operation means a constant operand (`AddK32`, `JmpLtSK32`).
 
@@ -318,6 +318,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - `CallFunc A, B` calls the value in `r[B]`/`r[B+1]`. The environment goes into the call record, not into the arguments, so a plain function and a closure with the same parameters have the same signature and are interchangeable. `Call` sets the environment to null.
 - Inside a closure, `LdEnv` gives the environment as a borrowed reference; captured variables are its fields (`LdFld`/`StFld`).
 - A bound method (`enemy.attack` used as a callback) is a small compiler-generated closure whose environment is the object.
+- **Game functions as values.** `LoadHostFunc` loads the descriptor of an import, marked as a host function. `CallFunc` checks that mark with one predictable branch and, for a host function, calls its adapter as `CallHost` does. The host can also return such function values from its API (a registered handler, for example). Scripts can only obtain descriptors of imports the game granted.
 
 ## Engine calls and batches
 

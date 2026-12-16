@@ -1,6 +1,6 @@
 # Thrud opcodes
 
-Draft, last updated 16 December 2026. Generated from one table; 263 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 16 December 2026. Generated from one table; 264 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 IDs are dense (0, 1, 2…) so that the interpreter's `switch` compiles to a single jump table. They are **not stable** until the module format is frozen at version 1: bytecode is always produced by the compiler of the same version.
 
@@ -58,10 +58,10 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Through a pointer](#through-a-pointer) | 225–238 | 14 |
 | [References and objects](#references-and-objects) | 239–252 | 14 |
 | [Inheritance and interfaces](#inheritance-and-interfaces) | 253–259 | 7 |
-| [Function values](#function-values) | 260–262 | 3 |
-| **Total** | 0–262 | **263** |
+| [Function values](#function-values) | 260–263 | 4 |
+| **Total** | 0–263 | **264** |
 
-IDs 263–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 264–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -435,5 +435,6 @@ A function value is two registers: a pointer to the function's descriptor and it
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
 | 260 `0x0104` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
-| 261 `0x0105` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted | Calls a function value, plain or closure. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
-| 262 `0x0106` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
+| 261 `0x0105` | `LoadHostFunc` | ABx | A: function register · Bx: import index | `r[A] = &imports[Bx].descriptor` | — | Loads a game function as a function value, so it can be stored or passed as a callback. The descriptor is marked as a host function. Scripts only reach descriptors of imports the game granted; the host can also return such values from its API. |
+| 262 `0x0106` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; if f.isHost: call f as CallHost does (env passed to the adapter) else call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted, HostError | Calls a function value: a Thrud function, a closure or a game function. One predictable branch on the descriptor's kind. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
+| 263 `0x0107` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
