@@ -1,6 +1,6 @@
 # Thrud language
 
-Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L27`; the text and the examples use the recommended option of each one.
+Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L29`; the text and the examples use the recommended option of each one.
 
 The detailed rules of each construct, member by member, are in [language-reference.md](language-reference.md). This document gives the design, its reasons, the open questions and the grammar.
 
@@ -786,6 +786,40 @@ let b = ages.get("Bob") ?? 0             // i32?
 | `T[N]` | Inside a struct or local, without allocation |
 | `Span<T>` | View of part of an array, list, fixed array or game memory |
 
+### Collection literals
+
+**Requested by Marc** (17 December 2026): literals work for every collection, including arrays and the user's own types, and there is an indexed literal, like JavaScript objects or Lua tables.
+
+```thrud
+let all = [..party, boss, ..reinforcements]     // sequence, with spread
+let costs: i32[] = [0: 10, 3: 40]               // indexed by position: [10, 0, 0, 40]
+let byId: Map<ItemId, Item> = [sword.id: sword] // indexed by key
+let cfg = { volume: 0.8, music: 0.5 }           // with names: Map<string, f32> (L29)
+let pos: Vector2 = { x: 1, y: 2 }               // Vector2(x: 1, y: 2)
+let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
+```
+
+| Literal | Built by |
+|---|---|
+| `[a, b, ..xs]` | The type's `constructor[]` |
+| `[k: v, ..m]` | The type's `constructor[:]`. For arrays and lists, keys are positions |
+| `{ name: v }` | A `Map` or `constructor[:]` whose key is `string`; for any other type, its constructor with named arguments |
+
+- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10), `[k: v]` a `Map` and `{…}` a `Map<string, V>`. For `ReadList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadMap<K, V>`, a `Map`.
+- `..xs` spreads anything that `for` can iterate, ranges included: `[0, ..(1..=5)]`. In an indexed literal, `..m` copies another map's entries; a repeated key keeps the last value.
+- **Indexed arrays and lists:** the length is the highest key plus one (`N` for a `T[N]`, where a key out of range is an error). Missing positions take the zero value, so a type without one needs every position. Constant keys that are negative or repeated are compile errors; a computed negative key throws `IndexOutOfRangeException`.
+- **Names:** a name that is not an identifier goes between backticks. A `{` that would open a block does not start a literal: at the start of a statement, or right after `if`, `while`, `for`, `match`, `else`, `return` or `=>`; parentheses make it a literal there. Inside a sequence literal, a leading `..` always spreads; an open range goes in parentheses.
+- **Literal constructors** (L28): a type accepts `[a, b]` with `constructor[](params items: Span<T>)` and `[k: v]` with `constructor[:](params entries: Span<(K, V)>)`. One of each per type, in classes and structs, with any visibility. They can also be called as normal constructors. Entries arrive in written order, repeated keys included; what to do with them is the type's decision.
+
+```thrud
+public class RingBuffer<T> {
+    let items: T[]
+    public constructor[](params items: Span<T>) { this.items = items.toArray() }
+}
+```
+
+**In the VM:** for library types, one allocation with the exact size, then stores. For user types, the elements go to the frame's memory area and the constructor is called once, as with `params`. A spread whose length is unknown goes through a temporary list. No new opcodes.
+
 ### Creating arrays
 
 ```thrud
@@ -1163,6 +1197,8 @@ The first option is the recommended one and the one used in this document.
 | L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: GDScript's `float` is 64-bit. B is more familiar to beginners |
 | L26 | Which types can declare variance? (Variance itself was decided by Marc) | **A** interfaces, plus function types implicitly · **B** also classes, structs and enums whose `T` only appear in `let` fields and results, as in Kotlin | Covers read-only collections and callbacks, as in C#, with a small VM addition. B would allow `Option<Orc>` as `Option<Creature>`, at the cost of more rules and a slower type test for classes |
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
+| L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
+| L29 | Literal with names `{ name: value }`, as in JavaScript | **A** yes · **B** no: `["name": value]` or the constructor with names | Convenient for settings and mod data, and it doubles as a constructor call with names. B is one form less
 
 ## Grammar
 
@@ -1204,7 +1240,7 @@ interface     = "interface" name [ typeParams ] [ bases ] { where } "{" { member
 extension     = "extend" type "{" { member } "}" ;
 bases         = ":" type { "," type } ;
 member        = declaration | constructor | operator ;
-constructor   = { attributes } { modifier } "constructor" [ parameters ] block ;
+constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ] block ;
 operator      = { modifier } "operator" op parameters "->" type ( block | "=>" expression ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
@@ -1261,8 +1297,12 @@ argument      = [ name ":" ] ( expression | ( "ref" | "in" ) expression
 primary       = literal | type | name | "this" | "super" | "." name
               | "checked" "(" expression ")"
               | "(" [ name ":" ] expression { "," [ name ":" ] expression } ")"
-              | "[" [ expression { "," expression } ] "]"
-              | "[" ( ":" | expression ":" expression { "," expression ":" expression } ) "]" ;
+              | "[" [ element { "," element } [ "," ] ] "]"
+              | "[" ( ":" | entry { "," entry } [ "," ] ) "]"
+              | "{" field { "," field } [ "," ] "}" ;
+element       = expression | ".." expression ;
+entry         = expression ":" expression | ".." expression ;
+field         = name ":" expression ;
 lambda        = [ "[" "weak" captured { "," "weak" captured } "]" ] [ "co" ]
                 ( name | parameters | "(" [ name { "," name } ] ")" ) "=>" ( statement | block ) ;
 captured      = name | "this" ;

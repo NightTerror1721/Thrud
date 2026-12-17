@@ -1,6 +1,6 @@
 # Thrud language reference
 
-Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L27` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
+Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L29` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
 
 A version in Spanish, with examples for every entry, is in the interactive artifact. If they disagree, this document wins.
 
@@ -60,7 +60,7 @@ When things run:
 - In an interpolation, an expression with a `:` outside parentheses must be parenthesized, because `:` starts the format. `$"""` interpolates over several lines.
 - In `"""`, the first and last line breaks do not count; a line with less indentation than the closing quotes is an error.
 - `null` does not determine a type: `let x = null` is an error.
-- Lists and maps accept a trailing comma. Empty ones are `[]` and `[:]` and need a known type.
+- Collection literals accept a trailing comma. Empty ones are `[]` and `[:]` and need a known type. `{ … }` in an expression is a literal with names (L29).
 - A block `{ … }` on its own is a statement and creates a scope.
 
 ## Keywords
@@ -318,7 +318,16 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 ## Collections
 
-`T[]`, `List`, `Map` and `Set` are references. The element type of a literal is the closest common type; if there is none, it must be written. A repeated constant key in a map literal is an error; among computed ones, the last wins.
+`T[]`, `List`, `Map` and `Set` are references. The element type of a literal is the closest common type; if there is none, it must be written. A repeated constant key in a map literal is an error; among computed ones, the last wins. The three literals, spreading with `..`, indexed arrays and the literal constructors are in [language.md](language.md#collection-literals).
+
+| Type | `[a, b]` | `[k: v]` | `{ n: v }` |
+|---|---|---|---|
+| `T[]`, `T[N]`, `List<T>`, `Span<T>` | Yes | By position | No |
+| `Set<T>` | Yes | No | No |
+| `Map<K, V>` | No | Yes | If `K` is `string` |
+| `ReadList<T>`, `Iterable<T>` | Builds a `List` | Builds a `List` | No |
+| `ReadMap<K, V>` | No | Builds a `Map` | If `K` is `string` |
+| User struct or class | With `constructor[]` | With `constructor[:]` | `constructor[:]` with `string` keys, or else its constructor with named arguments |
 
 | Type | Members |
 |---|---|
