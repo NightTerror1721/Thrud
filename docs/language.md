@@ -842,7 +842,13 @@ for ref s in middle { s *= 2 }           // changes the original list
 let copy = middle.toArray()
 ```
 
-A `Span` cannot be stored in fields, globals or closures, nor be kept across a wait in a `co fn`. The list or array it comes from stays alive while the span does. If a list grows, earlier spans keep pointing to the old contents.
+A `Span` lives only on the stack, as `Span<T>` does in C#:
+
+- **Representation:** two registers, a borrowed pointer to the first element and the length. It owns nothing and costs no refcounting. It is what `ViewPtr` takes.
+- **Where it can be:** locals, parameters, `params`, and results. It cannot be stored in fields (not even of structs), globals, arrays, collections or closures, be a generic argument, be converted to `any` or an interface, or be alive across a wait in a `co fn`.
+- **Keeping the memory alive:** where a span is made from a heap array or a list, the compiler keeps a strong reference to the backing array in a hidden register of that frame until the last use of the span. A span passed as an argument needs nothing more, because the caller holds it for the whole call. A list's span points to its buffer: if the list grows, the span keeps the old buffer alive and keeps seeing it.
+- **Results:** a function can return a span only if it comes from one of its span or `ref` parameters, so it never outlives what it points to: `fn firstHalf(xs: Span<i32>) -> Span<i32> => xs[..xs.length / 2]` is valid; returning a span of a local `T[N]` or of a list made inside is an error. The compiler checks it as C# does with `scoped`.
+- **Sources:** `T[]`, `List<T>`, a `T[N]` (in a struct or in the frame's memory area), `params`, a collection literal (in the frame's memory area), and engine memory in batches, valid only during the call that gives it.
 
 **In the VM:** elements use `LdElem…` with a bounds check. `T[N]` indexed with a variable lives in the frame's memory area and uses `ViewPtr`, as does `Span`. `Map` and `Set` must be native: measured, the one written in bytecode is slower than Lua's.
 
