@@ -990,7 +990,7 @@ let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
 | `[k: v, ..m]` | The type's `constructor[:]`. For arrays and lists, keys are positions |
 | `{ name: v }` | Without an expected type, a tuple with names. A `Map` or `constructor[:]` whose key is `string`; for any other type, its constructor with named arguments |
 
-- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10), `[k: v]` a `Map` and `{…}` a tuple with names.
+- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10, decided 17 December 2026, Marc), `[k: v]` a `Map` and `{…}` a tuple with names.
 - **`{ name: v }` without an expected type** (**decided 17 December 2026**, Marc; L29): a tuple with those names and the types of the values, in written order, as C#'s anonymous types but a value: no allocation, no refcounting, fields in registers. `{ name: "Grom", hp: 80 }` is a `(name: string, hp: i32)`; it can be read by name, destructured, changed with `with`, passed and returned, and compares, hashes and prints as any tuple. A single field makes a tuple of one element, `{ hp: 80 }` is `(hp: i32)`, the only way to get one. A `Map` must be asked for: `let m: Map<string, i32> = { a: 1 }` or `["a": 1]`. For `ReadOnlyList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadOnlyMap<K, V>`, a `Map`.
 - `..xs` spreads anything that `for` can iterate, ranges included: `[0, ..(1..=5)]`. In an indexed literal, `..m` copies another map's entries; a repeated key keeps the last value.
 - **Indexed arrays and lists:** the length is the highest key plus one (`N` for a `T[N]`, where a key out of range is an error). Missing positions take the zero value, so a type without one needs every position. Constant keys that are negative or repeated are compile errors; a computed negative key throws `IndexOutOfRangeException`.
@@ -1422,7 +1422,7 @@ The first option is the recommended one and the one used in this document.
 | L7 | Does `if x != null` make `x` non-null? | **A** yes, for locals and parameters · **B** no, only `if let` | It is what people expect, at no cost |
 | L8 | Logical operators | **A** `&&` `\|\|` `!` · **B** `and` `or` `not` | Known from C#, Rust and Swift. B is easier to read for beginners and known from Lua and GDScript |
 | L9 | Array type | **A** `i32[]` · **B** `[i32]` | Known from C#, already used in the VM documents |
-| L10 | What does `[1, 2, 3]` create? | **A** a `List`, unless the type says otherwise · **B** an array | It is what most scripts need: something that can grow |
+| L10 | ~~What does `[1, 2, 3]` create?~~ | **Decided 17 December 2026** (Marc): a `List`, unless the expected type says otherwise | |
 | L11 | `map[key]` without that key | **A** throws; `get(key)` gives `V?` · **B** gives `V?` | `counts[k] += 1` works, and the type read is the type written |
 | L12 | Lambdas | **A** `x => x * 2` · **B** `\|x\| x * 2` | Known from C# and JavaScript |
 | L13 | Integer overflow | **A** wraps; `checked` throws · **B** throws; `wrapping` wraps | The fastest. B finds more errors, at the cost of extra work in each operation |
