@@ -1,6 +1,6 @@
 # Thrud language reference
 
-Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L30` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
+Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L33` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
 
 A version in Spanish, with examples for every entry, is in the interactive artifact. If they disagree, this document wins.
 
@@ -81,6 +81,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `try` | Statement; `try?` expression |
 | `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
 | `checked` | Expression `checked(…)`; block `checked { … }` |
+| `readonly` | Type modifier; `readonly fn`; `readonly struct`, `readonly class`, `readonly enum` |
 
 Names of types such as `i32`, `string` or `List` are predefined names, not keywords.
 
@@ -135,7 +136,7 @@ There are no implicit conversions defined by users.
 ## Variables and scope
 
 - A `let` local without initial value needs a type, and is assigned exactly once on each path, never inside a loop that started after its declaration.
-- `let` with a struct forbids changing its fields and calling its `mut` methods; with an object, the object can change.
+- `let` with a struct forbids changing its fields and calling its methods that are not `readonly`; with an object, the object can change. `readonly` in a type forbids changing anything reached through the value: rules in [language.md](language.md#read-only-readonly).
 - `const`: numbers, `bool`, `char`, `string`, and enums without data. Its value uses only literals, other constants and operators. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
@@ -210,7 +211,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Default values: constants, `null`, enum cases without data, or structs made of them. They go last, before `params`. An `override` cannot change them. The name of a parameter of a public function is part of its interface.
 - `params`: one, the last, of type `Span<T>`.
 - `ref` accepts `var` variables and fields, elements of arrays and lists, and other `ref`s; not properties, map elements, `let` or results. Two `ref` can point to the same place.
-- `in` does not allow calling `mut` methods. Worth it from about 8 fields.
+- `in` is read-only: it does not allow calling methods that are not `readonly`. Worth it from about 8 fields.
 - `out` accepts `out let x`, an existing variable or `out _`.
 - **Overload resolution:** discard those that do not accept the arguments; prefer no conversion, then the closest ones; then non-generic, and those that use neither default values nor `params`; otherwise, an error. Functions cannot differ only in the result, in parameter names, or in `ref` against `out`.
 - A nested function can be called before its declaration if the variables it uses already have a value.
@@ -222,16 +223,16 @@ Besides the table in [language.md](language.md#pattern-matching):
 | `private` | No | Yes | Yes | No | Yes |
 | `protected` | No | No | Yes | No | No |
 | `static` | No | Yes | Yes | No | Yes |
-| `mut` | No | Yes, and enums | No | Yes | On structs |
+| `readonly` | No | Yes | Yes | Yes | Yes |
 | `virtual` `abstract` `override` `sealed` | No | No | Yes | No | No |
-| `co` | Yes | Yes, without `mut` | Yes | Yes | Yes |
+| `co` | Yes | Yes, if `readonly` | Yes | Yes | Yes |
 
 ## Function values
 
 - A function name is a value. With overloads, the expected type chooses; without one, it is an error.
-- `enemy.attack` keeps `enemy` alive; on a struct it keeps a copy. A `mut` method cannot be taken as a value.
+- `enemy.attack` keeps `enemy` alive; on a struct it keeps a copy. A struct method that is not `readonly` cannot be taken as a value.
 - Lambda parameter types come from the context or are written; the result type is always deduced. `return` leaves the lambda only.
-- A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a `mut fn`.
+- A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a method that is not `readonly`.
 - A name captured with `[weak x]` is nullable inside.
 - `co () => { … }` is a coroutine lambda, launched with `start`.
 - Allocates: a lambda that captures, and a method with its object, each time it is evaluated. Does not: plain functions, and lambdas that capture nothing.
@@ -244,7 +245,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - **Written constructors** replace it. All fields must have a value at the end. `this` as a whole, and its methods, cannot be used before that. `this(…)`, if used, is the first statement.
 - Copying is shallow: a list inside is shared by both copies.
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
-- `mut fn` can replace the whole value: `this = …`.
+- A method that is not `readonly` can replace the whole value: `this = …`.
 - **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
 - `==`, `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. `==` and `hash()` are replaced together. If a field cannot be compared, using `==` is an error where it is used.
 
@@ -278,7 +279,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - No fields, constructors, operators, constants or static members. Everything is public.
 - Implementing members must be as visible as the interface. A field can implement a property; `{ get set }` needs a `var`. The result can be more specific than the interface asks.
 - Default implementations only use the interface itself. A type replaces them by declaring the member, without `override`.
-- A struct can implement a `mut fn` with a `fn`, not the opposite. A struct cannot implement an interface with events.
+- A `readonly fn` can implement an ordinary method, not the opposite. A struct cannot implement an interface with events.
 - One member can serve two interfaces. If both bring a default implementation, the type must write its own. If they differ only in the result, a type cannot implement both.
 
 | Interface of the language | Members |
@@ -295,7 +296,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Numbered from 0; a case without a number is the previous one plus 1. Repeated numbers and numbers that do not fit the base type are errors.
 - Without data: `name`, `toString()`, `i32(r)`, `Rarity.from(n)`, `Rarity.parse(s)`, `Rarity.tryParse(s)`, `Rarity.all`.
 - With data: by position or name, with default values allowed. Data cannot be changed in place. They have `name`, but no numbers or conversion to an integer.
-- After the cases: methods (also `mut`, which replace `this`), computed properties, operators, static members and constants. They can implement interfaces, named after the base type. No fields or constructors.
+- After the cases: methods (those that are not `readonly` can replace `this`), computed properties, operators, static members and constants. They can implement interfaces, named after the base type. No fields or constructors.
 - `[Flags]`: without numbers, cases are 1, 2, 4… `|`, `&`, `~` and `has` work; `.None` (0) always exists; `toString()` gives `"Up | Jump"`. Without `[Flags]`, `|` does not compile.
 - They can be generic. A case cannot contain the enum directly.
 
@@ -303,7 +304,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators.
 - Extensions can have methods, `co fn`, computed properties, and static members without storage. They see only what is public, plus the module's own if it is the same.
-- They can extend structs (with `mut fn`) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<i32>`).
+- They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<i32>`).
 - They exist where their module is imported. A member of the type wins over an extension, with a warning. If two imported extensions offer the same, using it is an error.
 
 ## Generics
@@ -404,7 +405,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 
 ## Coroutines
 
-- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties and `mut fn` cannot be `co`.
+- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties and struct methods that are not `readonly` cannot be `co`.
 - `start f(x)` evaluates the arguments, creates the coroutine and runs it at once until its first wait; then the scheduler owns it.
 
 | Wait | Continues |

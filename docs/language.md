@@ -1,6 +1,6 @@
 # Thrud language
 
-Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L30`; the text and the examples use the recommended option of each one.
+Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L33`; the text and the examples use the recommended option of each one.
 
 The detailed rules of each construct, member by member, are in [language-reference.md](language-reference.md). This document gives the design, its reasons, the open questions and the grammar.
 
@@ -124,7 +124,7 @@ let names = party
 
 ### Keywords
 
-Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match mut null operator out override private protected public ref return sealed static struct super this throw true try var virtual weak while yield`.
+Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match null operator out override private protected public readonly ref return sealed static struct super this throw true try var virtual weak while yield`.
 
 Only special in their position, and usable as names elsewhere: `checked constructor extern field get handler module params set start type value where with yields`.
 
@@ -230,6 +230,48 @@ const MaxLevel = 40         // known when compiling
 - `_` discards a value: `let (x, _) = position()`.
 
 **In the VM:** locals are registers; reference locals take one owned register. `const` is an immediate or a constant load.
+
+### Read-only: readonly
+
+**Decided 17 December 2026** (Marc): immutability is expressed with `readonly`, a type modifier: the idea of C++'s `const` with another name. It replaces `mut fn` (L3). `readonly X` is the same value as `X`, seen without permission to change it. It is checked only by the compiler and costs nothing at run time.
+
+```thrud
+fn show(e: readonly Enemy) {
+    print(e.name)                         // reading: yes
+    e.hp = 0                              // error: e is read-only
+}
+
+class Enemy {
+    var hp = 100
+    readonly fn isDead() -> bool => hp <= 0
+    fn damage(amount: i32) { hp -= amount }
+}
+
+let Costs: readonly i32[] = [10, 20, 40]  // an array whose contents cannot change
+let bag: List<readonly Item> = []         // items can be added, not changed
+type Frozen<T> = readonly List<T>         // aliases work as usual
+readonly struct Color { let r: u8; let g: u8; let b: u8 }
+```
+
+| Form | What it fixes |
+|---|---|
+| `let` | The name. On a struct, also its own fields, so only its `readonly fn` can be called |
+| `readonly T` | Everything reached through that value |
+| `readonly struct`, `readonly class`, `readonly enum` | Every value of the type: all fields `let`, all methods `readonly` without writing it, reference fields seen as `readonly`; `readonly X` is the same as `X` |
+
+- **What a read-only value forbids:** assigning its fields, calling methods that are not `readonly fn`, the `set` of its properties and indexers, adding, removing or changing elements, passing it as `ref`, `out` or to a non-`readonly` parameter. Subscribing to its events is allowed: it does not change its data.
+- **Deep** (L31): what is read through a read-only value is read-only too: fields, elements, getter results. A copy of a value type with no references inside (numbers, `Vector3`, enums without data) comes out as an ordinary value, since it is a copy; one with references stays read-only.
+- **Scope of the modifier:** it applies to the whole type on its right. `readonly Item[]` cannot change at all; `(readonly Item)[]` and `List<readonly Item>` make only the elements read-only. `readonly Span<T>` is a read-only view. `string` is always read-only.
+- **`readonly fn`:** `this` is read-only inside. In classes, structs, enums, interfaces and extensions. Getters and computed properties are always read-only, setters never. Two methods cannot differ only in `readonly`.
+- **Struct methods** without `readonly` can change fields and replace `this`, and can only be called on modifiable places: a `var`, a `var` field, an element, a `ref`. Value parameters and temporaries count as `let`. The compiler warns about struct methods that change nothing and are not marked.
+- **Conversions:** `T` to `readonly T`, implicit and free; never the reverse (copy with `toList()`, `toArray()` or `with`). `List<Item>` converts to `readonly List<Item>` but not to `List<readonly Item>`, which could receive read-only items others see as modifiable.
+- **Interfaces and inheritance:** a `readonly fn` of an interface or a base class is implemented or overridden only by a `readonly fn`; an ordinary one can be implemented or overridden by a `readonly fn`.
+- **Generics:** an unconstrained `T` accepts `readonly X`. With `T: Damageable`, a `readonly Orc` does not fit; with `T: readonly Damageable` both fit and only read-only members can be used. `readonly T` can be written inside generic code.
+- **Parameters** are of the type written (L32): `fn heal(e: Enemy)` can change the enemy, `fn show(e: readonly Enemy)` cannot. `in` passes a large struct without copying, as read-only.
+- **Read-only is not immutable:** whoever holds the same object without `readonly` can change it, and the read-only holder sees it. What is created read-only from the start, or belongs to a `readonly` type, never changes.
+- `ReadList` and `ReadMap` are kept (L33), because they are covariant and accept arrays and lists alike; `readonly List<Orc>` is not a `readonly List<Creature>`.
+
+**In the VM:** nothing: no instruction and no check. Signatures in module metadata record `readonly`, so the compiler checks calls across modules. A struct method that is not `readonly` receives the fields in registers and returns them changed; a `readonly fn` does not return them. The VM does not check `readonly` again, so for mods the security boundary is still what the game's bindings expose: a view a mod must not change has no setters in its bindings.
 
 ### Tuples and destructuring
 
@@ -369,7 +411,7 @@ Any type with these members can be used in `for`; the interface is `Iterable<T>`
 
 ```thrud
 interface Iterable<out T> { fn iterator() -> Iterator<T> }
-interface Iterator<out T> { mut fn moveNext() -> bool; var current: T { get } }
+interface Iterator<out T> { fn moveNext() -> bool; var current: T { get } }
 ```
 
 The standard collections return a struct as their iterator, and `for` uses that type directly, so nothing is boxed or allocated.
@@ -508,9 +550,9 @@ struct Vector2 {
 
     var length: f32 => (x * x + y * y).sqrt()
 
-    fn dot(other: Vector2) -> f32 => x * other.x + y * other.y
+    readonly fn dot(other: Vector2) -> f32 => x * other.x + y * other.y
 
-    mut fn normalize() {
+    fn normalize() {
         let l = length
         if l > 0 { x /= l; y /= l }
     }
@@ -525,11 +567,11 @@ let up = v with { x: 0 }        // a copy with some fields changed
 - A struct is a value: assigning or passing it copies it.
 - Members use fields directly; `this.` is only needed when a local has the same name.
 - **Constructor:** if none is written, a struct has one with its non-private fields in order; those with an initial value are optional. Writing a `constructor` replaces it.
-- **`mut fn`** marks a method that changes the struct (L3). It cannot be called on a `let`, a parameter or a temporary value. Classes do not need it. It cannot be a `co fn`, because the changes are stored when it returns. The `set` of a property counts as `mut`.
+- **Methods** can change the struct unless marked `readonly fn` ([readonly](#read-only-readonly)). Those that change it cannot be called on a `let`, a parameter or a temporary value, and cannot be `co fn`, because the changes are stored when they return. The `set` of a property counts as changing.
 - Structs do not inherit (**decided**) but implement interfaces. They cannot contain themselves.
 - `==`, `hash()` and `toString()` are created automatically from the fields.
 
-**In the VM:** one register per field. A `mut fn` receives the fields and returns them; the caller stores them back. `with` changes only the registers of those fields.
+**In the VM:** one register per field. A method that is not `readonly` receives the fields and returns them; the caller stores them back. `with` changes only the registers of those fields.
 
 ## Classes
 
@@ -621,18 +663,18 @@ class Player {
 ```thrud
 public interface Damageable {
     var hp: i32 { get }
-    mut fn damage(amount: i32)
-    fn isDead() -> bool => hp <= 0        // default implementation
+    fn damage(amount: i32)
+    readonly fn isDead() -> bool => hp <= 0        // default implementation
 }
 
 struct Barrel : Damageable {
     public var hp: i32 = 10
-    public mut fn damage(amount: i32) { hp -= amount }
+    public fn damage(amount: i32) { hp -= amount }
 }
 ```
 
 - They can contain methods, properties, indexers and events, with or without a default implementation (events never have one), and extend other interfaces. They have no fields. A struct cannot implement an interface that asks for an event. A field of the class can implement a property of the interface.
-- A method that a struct may need to change itself is declared as `mut fn`; a class implements it as a normal method.
+- A `readonly fn` of an interface can be called on a read-only value, and only a `readonly fn` implements it.
 - Two ways to use one, with different costs:
 
 ```thrud
@@ -640,7 +682,7 @@ fn blast<T: Damageable>(ref target: T) { target.damage(5) }   // no boxing: comp
 fn blastAny(target: Damageable) { target.damage(5) }          // a struct is boxed: warning
 ```
 
-A boxed struct is a copy: changing it does not change the original. A value of interface type is a reference, so its `mut fn` can be called even from a `let` or a parameter.
+A boxed struct is a copy: changing it does not change the original. A value of interface type is a reference, so its methods that are not `readonly` can be called even from a `let` or a parameter, unless its type is `readonly`.
 
 **In the VM:** object plus itable; `ToIface` once and `CallIface` per call. `Box` for value types.
 
@@ -850,7 +892,7 @@ A `Span` lives only on the stack, as `Span<T>` does in C#.
 stack struct Window<T> {
     let items: Span<T>
     var pos: i32
-    mut fn next() -> T? { … }
+    fn next() -> T? { … }
 }
 ```
 
@@ -1194,7 +1236,7 @@ The first option is the recommended one and the one used in this document.
 |---|---|---|---|
 | L1 | How is text with values written? | **A** `$"HP: {hp}"` · **B** `"HP: {hp}"` always · **C** `"HP: \(hp)"` | Known from C#, and a normal text can contain braces |
 | L2 | How is an object created? | **A** `Orc()` · **B** `new Orc()` for classes, `Vector2()` for structs | Less text, and one form for everything. B makes each allocation visible |
-| L3 | Is a struct method that changes the struct marked? | **A** `mut fn` · **B** the compiler deduces it | The reader and the interface know it, and a change inside the method does not break other modules. B is what the first example of the syntax did |
+| L3 | ~~Is a struct method that changes the struct marked?~~ | **Decided 17 December 2026** (Marc): no `mut fn`; read-only methods are marked `readonly fn`, see [readonly](#read-only-readonly) | |
 | L4 | How does a function return its value? | **A** `return`, or `=>` for one expression · **B** the last expression, as in Rust | Clearer to beginners; no value returned by accident |
 | L5 | Which number conversions are automatic? | **A** as in C#, also from integers of up to 32 bits to `f32` · **B** only those without any loss · **C** none, as in Rust | `hp * 0.5` should work. Above 16.7 million an `f32` loses units |
 | L6 | What type is `1.5`? | **A** `f32` · **B** `f64` | Engines use `f32` |
@@ -1222,6 +1264,9 @@ The first option is the recommended one and the one used in this document.
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
 | L29 | Literal with names `{ name: value }`, as in JavaScript | **A** yes · **B** no: `["name": value]` or the constructor with names | Convenient for settings and mod data, and it doubles as a constructor call with names. B is one form less
 | L30 | Name of the stack-only value types (C#'s `ref struct`), which Marc does not want to call `ref struct` | **A** `stack struct` · **B** `scoped struct` · **C** `local struct` · **D** `frame struct` · **E** `view struct` | A says where it lives, so the rule explains itself. B matches the word for values that cannot leave their scope. C says it only goes in locals, though it can also be a parameter. D uses the VM's word. E fits `Span` but not other uses |
+| L31 | Is `readonly` deep? | **A** yes: what is read through a read-only value is read-only, as in D · **B** only the first level, as C++'s `const` | A leaves no way to change what arrived as read-only. With B, `party.leader.hp = 0` would change an object received as `readonly Party` |
+| L32 | Are parameters of reference types read-only by default? | **A** no, they are of the type written · **B** yes, with `mut` to change them, as Rust's references | A is what C# and C++ programmers expect. B is safer for mods but forces marking most parameters that are game objects |
+| L33 | Keep `ReadList` and `ReadMap` now that `readonly` exists? | **A** yes · **B** no: always `readonly` | They are covariant and accept arrays and lists alike: `ReadList<Creature>` accepts an `Orc[]`, which `readonly List<Creature>` cannot. B is one form less |
 
 ## Grammar
 
@@ -1239,7 +1284,7 @@ declaration   = { attributes } { modifier }
 attributes    = "[" [ "module" ":" ] attribute { "," attribute } "]" ;
 attribute     = path [ arguments ] ;
 modifier      = "public" | "protected" | "private" | "static" | "abstract"
-              | "virtual" | "override" | "sealed" | "weak" | "mut" | "co" ;
+              | "virtual" | "override" | "sealed" | "weak" | "readonly" | "co" ;
 
 function      = "fn" name [ typeParams ] parameters [ "yields" type ] [ "->" type ]
                 { where } [ block | "=>" expression ] ;
@@ -1269,7 +1314,7 @@ event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
 enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
 
-type          = ( path [ typeArgs ] | tupleType | functionType | "(" type ")" )
+type          = [ "readonly" ] ( path [ typeArgs ] | tupleType | functionType | "(" type ")" )
                 { "?" | "[" [ expression ] "]" } ;
 typeArgs      = "<" type { "," type } ">" ;
 tupleType     = "(" [ name ":" ] type "," [ name ":" ] type { "," [ name ":" ] type } ")" ;
