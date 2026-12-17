@@ -1428,7 +1428,7 @@ for f in t.fields {
 
 ## Compile-time evaluation
 
-**Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const(…)` expressions, `if const`, `const for` and compile-time reflection.
+**Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const(…)` expressions, `const if`, `const for` and compile-time reflection.
 
 ```thrud
 const fn powersOfTwo(n: i32) -> const i32[] {
@@ -1441,7 +1441,7 @@ const Powers = powersOfTwo(16)                  // computed once, stored in the 
 const assert(Powers[15] == 32768, "wrong table")
 
 fn damage(base: i32) -> i32 {
-    if const Build.debug => log($"base {base}")  // only in debug builds
+    const if Build.debug => log($"base {base}")  // only in debug builds
     return base * const(powersOfTwo(4)[3])      // 8, folded when compiling
 }
 ```
@@ -1482,7 +1482,7 @@ A constant context is a place whose value must be known when compiling. Inside o
 | A `const`, global, local or member | `const Limit = MaxLevel * 2` |
 | `const assert(condition, message)`, at any level | `const assert(Slots <= 64, "too many slots")` |
 | A `const(…)` expression | `let mask = const(buildMask(Layers))` |
-| The condition of `if const` and the collection of `const for` | `if const T is Numeric { … }` |
+| The condition of `const if` and the collection of `const for` | `const if T is Numeric { … }` |
 | An argument for a `const` parameter or a constant generic parameter | `Matrix<4, 4>`, `shuffle(v, const [3, 2, 1, 0])` |
 | Size of a fixed array | `var slots: ItemId[Slots]` |
 | Explicit values of enum cases | `case Rare = 1 << 2` |
@@ -1548,7 +1548,7 @@ What can be the value of a constant:
 
 ### Constant parameters
 
-A parameter marked `const` must receive a constant. The function is compiled once for each distinct value, like a generic, so inside it the parameter is a constant: it can size a `T[N]`, drive `if const` and `const for`, and fold.
+A parameter marked `const` must receive a constant. The function is compiled once for each distinct value, like a generic, so inside it the parameter is a constant: it can size a `T[N]`, drive `const if` and `const for`, and fold.
 
 ```thrud
 fn blur(const radius: i32, pixels: Span<f32>) {
@@ -1585,28 +1585,30 @@ sum([1, 2, 3])                           // N = 3, deduced from the array
 ```
 
 - Types allowed: integers, `bool`, `char` and enums without data. Not floats (two equal-looking values could differ in their bits), strings or structs, for now.
-- They can be used anywhere a constant can: array sizes, `if const`, `const for`, expressions.
+- They can be used anywhere a constant can: array sizes, `const if`, `const for`, expressions.
 - **Conditions:** `where` takes boolean constant expressions on them, `where R > 0 && C > 0`. An instantiation that does not meet them is a compile error at the place that names it.
 - **Deduction:** from fixed arrays (`i32[N]`) and from other generic types (`Matrix<R, C>`). Not from arithmetic: `xs: i32[N + 1]` does not deduce `N`.
 - Two instantiations are the same type when their values are equal; `Matrix<2 + 1, 3>` is `Matrix<3, 3>`.
 - **In the VM:** every distinct value gets its own code, as value types do. There is no runtime cost and no hidden parameter.
 
-### `if const`
+### `const if`
+
+**Decided 17 December 2026** (Marc): every compile-time form puts `const` first: `const if`, `const match`, `const for`, `const assert` and `const(…)`. A `const` at the start reads as "this is decided when compiling".
 
 A branch chosen when compiling. The branch that is not taken is parsed but **not type-checked or compiled**, so it can use names that do not exist in this build or members that this `T` does not have.
 
 ```thrud
 fn describe<T>(x: T) -> string {
-    if const T is Numeric => return $"number {x}"
-    else if const T is Named => return x.name     // only checked when T is Named
+    const if T is Numeric => return $"number {x}"
+    else const if T is Named => return x.name     // only checked when T is Named
     else => return "something"
 }
 
-if const Build.debug {
+const if Build.debug {
     validateEverything()
 }
 
-match const Build.target {
+const match Build.target {
     case .Desktop => useHighDetail()
     case .Mobile => useLowDetail()
 }
@@ -1614,43 +1616,43 @@ match const Build.target {
 
 - The condition is any boolean constant expression, including type tests: `T is I` (implements, inherits or is), `T is class`, `T is struct`, `T == U`, `sizeOf<T>() <= 16`.
 - **Inside a branch taken because of `T is I`**, `T` is treated as satisfying `I`, so its members can be called.
-- `match const` works the same with a constant subject; only the matching case is compiled.
+- `const match` works the same with a constant subject; only the matching case is compiled.
 - The compiler still warns about a discarded branch that does not parse, and the formatter formats it.
 - Combined with constant parameters and generics it replaces specialization: one function with a fast path for each case, decided before running.
 
-### Conditional compilation: `if const` and `match const` outside functions
+### Conditional compilation: `const if` and `const match` outside functions
 
-**Decided 17 December 2026** (Marc): `if const` and `match const` also go at the level of the module and inside the body of a type, around declarations. A declaration in a discarded branch does not exist in that build.
+**Decided 17 December 2026** (Marc): `const if` and `const match` also go at the level of the module and inside the body of a type, around declarations. A declaration in a discarded branch does not exist in that build.
 
 ```thrud
-if const Build.debug {
+const if Build.debug {
     fn checkInvariants(w: World) { … }        // only exists in debug builds
 }
 
-if const Build.has("physics") {
+const if Build.has("physics") {
     import host.physics.{Body}
     extend Creature { fn push(force: Vector3) { … } }
 } else {
     extend Creature { fn push(force: Vector3) { } }
 }
 
-match const Build.target {
+const match Build.target {
     case .Desktop => const DrawDistance = 500.0
     case .Mobile => const DrawDistance = 150.0
 }
 
 class Enemy {
-    if const Edition == .Full {
+    const if Edition == .Full {
         var lootTable: const LootTable
     }
 }
 ```
 
-- **What a branch can hold:** at module level, declarations of any kind, `import` and `extend`; inside a type, members. Branches can nest. A single declaration can use `=>`: `if const Build.debug => fn trace(msg: string) { … }`.
+- **What a branch can hold:** at module level, declarations of any kind, `import` and `extend`; inside a type, members. Branches can nest. A single declaration can use `=>`: `const if Build.debug => fn trace(msg: string) { … }`.
 - **What the condition can use:** only constants that do not depend on anything declared inside a conditional branch: `Build`, the host's `extern const`, constants of imported modules imported outside conditional branches, and constants of the module declared outside them. The compiler decides every branch before resolving anything else, so there are no cycles. A condition that breaks this rule is an error that names the constant.
 - **The discarded branch** is parsed but not type-checked, as inside functions, so it can name things that do not exist in this build.
 - **Alternative implementations:** both branches can declare the same name, with the same or different bodies. A `public` declaration that exists in some branches and not in others gives a warning, because what other mods see would depend on the build; giving every branch the same public declarations avoids it.
-- **`match const`** works the same way: only the matching case exists. Its cases must be exhaustive, or end with `case _`, so that every build has a defined set of declarations.
+- **`const match`** works the same way: only the matching case exists. Its cases must be exhaustive, or end with `case _`, so that every build has a defined set of declarations.
 - **Serialization and the module's metadata** describe what was compiled. A saved game records the build constants that changed its types, and loading it in a build where they differ uses the usual rules for added and removed fields ([serialization.md](serialization.md)).
 
 ### Unrolled loops: `const for`
@@ -1685,7 +1687,7 @@ fn toDebugString<T: struct>(x: T) -> string {
 
 fn validate<T>(x: T) {
     const for f in fieldsOf<T>() {
-        if const f.has<Range>() {
+        const if f.has<Range>() {
             const r = f.attribute<Range>()
             if x.(f) < r.min || x.(f) > r.max => throw ArgumentException(f.name)
         }
@@ -1712,7 +1714,7 @@ fn validate<T>(x: T) {
 Some constants come from outside the code:
 
 - **`Build`**, in `std`: `Build.debug` (`bool`), `Build.trusted` (whether the module is compiled as trusted), `Build.backend` (`.Vm`, `.Il`, `.CSharp`; only for diagnostics: results never depend on it), `Build.version` of the compiler.
-- **Constants of the host:** a host declares `extern const` in its modules, and gives their values when it compiles: `extern const MaxPlayers: i32`, `extern const Edition: GameEdition`. They are constants like any other and can drive `if const`.
+- **Constants of the host:** a host declares `extern const` in its modules, and gives their values when it compiles: `extern const MaxPlayers: i32`, `extern const Edition: GameEdition`. They are constants like any other and can drive `const if`.
 - **Feature checks:** `Build.has("name")` is true if the host enabled that name when compiling, for optional parts.
 
 ```thrud
@@ -1724,7 +1726,7 @@ public extern const Edition: GameEdition
 var slots: PlayerId[MaxPlayers]
 
 fn startMatch() {
-    if const Edition == .Demo => return
+    const if Edition == .Demo => return
     …
 }
 ```
@@ -1745,7 +1747,7 @@ Besides the changes to `constant`, `modifier`, `parameter`, `typeParam`, `typeAr
 ```ebnf
 constModifier = "const" | "constonly" ;                 (* before fn, constructor, operator, prop, get *)
 constExpr     = "const" "(" expression ")" ;                  (* an expression; at the start of a statement, "const (" is a declaration *)
-matchConst    = "match" "const" expression "{" { matchCase NL } "}" ;
+constMatch    = "const" "match" expression "{" { matchCase NL } "}" ;
 memberByValue = postfix "." "(" expression ")" [ arguments ] ;  (* compile-time reflection *)
 externConst   = "extern" "const" name ":" type ;              (* only in modules of the host *)
 ```
@@ -1892,9 +1894,9 @@ Summary in EBNF. `{ x }` is repetition, `[ x ]` optional, `NL` the end of a stat
 
 ```ebnf
 file          = [ "module" path NL ] { import NL } { ( declaration | conditional ) NL } ;   (* a conditional can also hold imports *)
-conditional   = "if" "const" expression ( "{" { ( import | declaration | conditional ) NL } "}" | "=>" declaration )
+conditional   = "const" "if" expression ( "{" { ( import | declaration | conditional ) NL } "}" | "=>" declaration )
                 [ "else" ( conditional | "{" { ( import | declaration | conditional ) NL } "}" ) ]
-              | "match" "const" expression "{" { "case" pattern "=>" ( declaration | "{" { declaration NL } "}" ) NL } "}" ;
+              | "const" "match" expression "{" { "case" pattern "=>" ( declaration | "{" { declaration NL } "}" ) NL } "}" ;
 import        = [ "public" ] "import" path [ "as" name | "." "{" importName { "," importName } "}" ] ;
 importName    = name [ "as" name ] ;
 path          = name { "." name } ;
@@ -1958,7 +1960,7 @@ local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expressi
 binding       = name | "_" | "(" binding { "," binding } ")" ;
 assignment    = postfix assignOp expression ;
 
-if            = "if" [ "const" ] condition body [ "else" ( if | body ) ] ;
+if            = [ "const" ] "if" condition body [ "else" ( if | body ) ] ;
 body          = block | "=>" simpleStatement ;      (* starts on the same line *)
 simpleStatement = expression | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
               | "throw" [ expression ] | "yield" expression | "checked" block ;
