@@ -62,7 +62,7 @@ public sealed class LinkingTests
         }
         public fn f() -> (i32) {
           strong dog
-          var it, total, p
+          var total, p
           window 2
           New dog, Dog
           LoadK32 total, 4
@@ -72,10 +72,9 @@ public sealed class LinkingTests
           Mov w0, dog
           Call w0, noise_of
           Mov total, w0               ; 9
-          ToIface it, dog, Pet
           Mov w0, dog
           LoadK32 w1, 10
-          CallIface w0, it, Pet.cuddle
+          CallIface w0, Pet, Pet.cuddle
           Add32 total, total, w0      ; 40
           LoadK32 w0, 100
           Call w0, add                ; score 105

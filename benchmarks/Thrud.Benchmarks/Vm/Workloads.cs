@@ -451,6 +451,7 @@ internal static class Workloads
               Ret1 w0
             }
             """),
+        .. Dispatch.All,
     ];
 
     private static readonly string[] s_keys = [.. Enumerable.Range(0, 100).Select(i => "item " + i)];

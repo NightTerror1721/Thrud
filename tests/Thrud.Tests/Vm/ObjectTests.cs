@@ -320,19 +320,18 @@ public sealed class ObjectTests
               Ret1 r
             }
             fn describe(o: ref) -> (i32) {
-              var it, total, t
+              var total, t
               window 2
               Mov w0, o
               CallVirt w0, Base.area
               MulK32 total, w0, 1000
-              ToIface it, o, Shape
               Mov w0, o
-              CallIface w0, it, Shape.sides
+              CallIface w0, Shape, Shape.sides
               MulK32 t, w0, 100
               Add32 total, total, t
               Mov w0, o
               LoadK32 w1, 2
-              CallIface w0, it, Shape.scaled
+              CallIface w0, Shape, Shape.scaled
               Add32 total, total, w0
               Ret1 total
             }
@@ -384,12 +383,22 @@ public sealed class ObjectTests
               CheckType o, Base
               Ret0
             }
+            public fn badcall() -> (i32) {
+              strong o
+              window 1
+              New o, Other
+              Mov w0, o
+              CallIface w0, Shape, Shape.sides
+              Ret1 w0
+            }
             """);
         Assert.Equal(25_410ul, script.Call("f", 0));
         Assert.Equal(310ul, script.Call("f", 1));
         Assert.Equal(710ul, script.Call("f", 2));
+        Assert.Equal(25_410ul, script.Call("f", 0));
         Assert.Equal(0b00101ul, script.Call("tests"));
         script.Fails("InvalidCastException", "cast");
+        script.Fails("InvalidCastException", "badcall");
         script.AssertNoLeaks();
     }
 
@@ -417,16 +426,15 @@ public sealed class ObjectTests
             }
             public fn f() -> (i32) {
               strong name, box
-              var level, copy, it
+              var level, copy
               window 1
               LoadStr name, "abc"
               LoadK32 level, 10
               Mov copy, name
               Box box, level, TagBox
               RefRelease name
-              ToIface it, box, Named
               Mov w0, box
-              CallIface w0, it, Named.length
+              CallIface w0, Named, Named.length
               Ret1 w0
             }
             """);

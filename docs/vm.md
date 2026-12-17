@@ -64,7 +64,7 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
 | Methods | Yes, dispatched statically | Yes, static or virtual |
 | Inheritance | No (decided 16 December 2026): interfaces and composition only | Single inheritance |
 | Interfaces | Yes | Yes |
-| As an interface value | Boxed: `Box` copies it into a heap object | Directly: object plus itable |
+| As an interface value | Boxed: `Box` copies it into a heap object | Directly: the reference |
 | Null | Never (`T?` is a value plus a flag) | Only `T?`, and weak references |
 
 How object-oriented features map to the VM for value types:
@@ -165,7 +165,7 @@ The exact reference, opcode by opcode (ID, name, format, operands, semantics, tr
 | Conversions | 26 | Float to integer saturates, NaN gives 0; `Sat8S`… clamp to small integer ranges; `CheckChar` validates a `char` |
 | Memory: globals, fields, elements, pointers | 14 + 16 + 14 + 15 | Same shape in every mode: six loads by width, owned and borrowed reference loads, four stores by width, reference store, and an address instruction |
 | References and objects | 15 | `RefCopy`, `RefMove`, `RefRelease`, `CheckNotNull`, weak references, `New`, `NewArray`, `ArrayLen`, `LoadStr`, `Utf8Next` |
-| Inheritance and interfaces | 7 | `CallVirt`, `CallIface`, `ToIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
+| Inheritance and interfaces | 6 | `CallVirt`, `CallIface`, `IsType`, `IsIface`, `Box`, `CheckType` |
 | Function values | 4 | `LoadFunc`, `LoadHostFunc`, `CallFunc`, `LdEnv` |
 | Coroutines | 3 | `CoCreate`, `CoResume`, `Yield` |
 | Modules and generics | 7 | `ExtGlobPtr`, `LoadType`, `LdTypeArg`, `NewDyn`, `NewArrayDyn`, `IsTypeDyn`, `CheckTypeDyn` |
@@ -304,7 +304,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - **Type descriptors.** The header's type field is an index into the instance's type table. Each class descriptor holds its vtable, its depth in the hierarchy, its ancestors indexed by depth, and its list of implemented interfaces with one itable each. Descriptors are built at load time in unmanaged memory and never change.
 - **Field layout.** A subclass places its own fields after its parent's, so a parent's field offsets stay valid and `LdFld`/`StFld` need nothing new.
 - **Methods.** A method is a function whose first parameter is `self`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
-- **Interfaces as fat values.** A value of interface type is two registers: the object and a pointer to the itable of that interface for the object's dynamic type, as in Rust and Go. `ToIface` finds the itable once, when an object starts being used as the interface; after that `CallIface` costs the same as `CallVirt`, with no search per call.
+- **Interfaces as single references** (decided 17 December 2026, Marc). A value of interface type is only the reference to the object, one register, so converting to an interface emits nothing, an interface fits wherever a reference does, and variance can turn `Source<Orc>` into `Source<Damageable>` for free. `CallIface A, B, C` calls method slot C of interface B. Each module keeps one cache per interface with the last type seen and its itable: when the type repeats, the call costs one comparison more than `CallVirt`; otherwise it searches the type's short interface list and replaces the cache. This replaces the first design, fat values of two registers (object and itable) built with a `ToIface` instruction; see the measurements below.
 - **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
 
 ## Properties, constructors, enums and references
@@ -480,7 +480,7 @@ Mods are distributed as source and compiled at load time (architecture.md), so t
 - Field offsets, virtual slots and interface slots, because instructions do not say the class of the object.
 - Arguments and results of `CallVirt`, `CallIface`, `CallFunc`, `CoResume` and `Yield`.
 - Null references, and whether the owner of a borrowed reference or pointer is still alive.
-- That a 64-bit number read from memory is really a function, an itable or a type: those kinds share their load instructions with integers.
+- That a 64-bit number read from memory is really a function or a type: those kinds share their load instructions with integers.
 
 ## Debugging
 
@@ -584,6 +584,20 @@ With NativeAOT (one of three similar runs of `--quick`, medians in µs):
 - **The dictionary is about twice as slow as Lua.** The hash table itself is written in bytecode, while Lua's is C. The standard library's dictionary should therefore be native, through intrinsics.
 - **The integer loop is unstable between processes:** earlier runs with the same loop code gave 3.3 ms instead of 5.1–5.4. The cause is unknown. The shared indirect jump is the first suspect, and finding out is the most promising next optimization of dispatch.
 - The distance to C# is what the IL and C# backends are for.
+
+### Interface calls
+
+**Measured 17 December 2026**, same machine, CoreCLR, `--quick` (median of three runs, µs). A million calls to a one-line method over an array of 300 objects: with one class everywhere (1), or cycling through three (3). The previous design had no instruction for a reference loaded from an array other than `ToIface` before each call, which is what its column shows; an array of fat values would have made it cost about as much as `CallVirt`.
+
+| Program | C# | Lua | Thrud | Before: fat values |
+|---|---:|---:|---:|---:|
+| `CallVirt`, 1 type | 345 | 23 500 | 7800 | 7730 |
+| `CallVirt`, 3 types | 1100 | 23 300 | 9440 | 9480 |
+| `CallIface`, 1 type | 343 | 23 500 | 7770 | 8970 |
+| `CallIface`, 3 types | 1240 | 24 500 | 10 640 | 10 580 |
+
+- When a call site keeps seeing the same type, which is the usual case, an interface call costs the same as a virtual one.
+- When the type changes on every call, the cache always misses and the search costs about 1 ns more per call than `CallVirt` (11 %). Inlining the search into the interpreter did not reduce it. A cache per call site would not help here either, because it is one site. Where the dynamic type is known, the IL and C# backends call the method directly.
 
 ## What the implementation changed
 
