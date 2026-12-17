@@ -138,7 +138,7 @@ Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator 
 
 - A `let` local without initial value needs a type, and is assigned exactly once on each path, never inside a loop that started after its declaration.
 - `let` with a struct forbids changing its fields and calling its methods that are not `readonly`; with an object, the object can change. `readonly` in a type forbids changing anything reached through the value: rules in [language.md](language.md#read-only-readonly).
-- `const`: numbers, `bool`, `char`, `string`, and enums without data. Its value uses only literals, other constants and operators. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
+- `const`: numbers, `bool`, `char`, `string`, enums, structs and tuples of those, `T[N]` and `readonly` collections. Its value uses literals, other constants, operators and `[ConstEval]` functions ([compile-time evaluation](language.md#compile-time-evaluation)). `const assert(cond, "message")` checks a condition when compiling. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
 - Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: i32 { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole mod write.
@@ -460,6 +460,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 |---|---|
 | `[MustUse]` | Ignoring the result is a warning |
 | `[NoAlloc]` | Allocating is an error |
+| `[Pure]`, `[ConstEval]`, `[Flatten]`, `[Specialize]`, `[NoEscape]`, `[Hot]`, `[Cold]` | Optimizations checked by the compiler; `[NoBoundsCheck]` and `[NoBudget]` only in trusted code. Rules in [language.md](language.md#attributes-and-reflection) |
 | `[Inline]`, `[ForceInline]`, `[NoInline]` | Inlining: a hint, forced (error if impossible), or never. Rules in [language.md](language.md#attributes-and-reflection) |
 | `[Test]` | Marks a test; `assert` decides whether it passes |
 | `[Suppress("name")]` | Silences a warning |
