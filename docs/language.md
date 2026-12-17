@@ -219,22 +219,47 @@ Open ranges (`..b`, `a..`, `..`) are not values. They are only written in slices
 
 ### Members of every type
 
-**Decided 17 December 2026** (Marc). There is no root class like C#'s `object`, but every type has three members, `equals`, `hash()` and `toString()`, built in by the compiler: numbers, `string`, structs, tuples, enums, classes, interfaces, function values and `extern` types.
+**Decided 17 December 2026** (Marc). There is no root class like C#'s `object`, but every type has these members, built in by the compiler: numbers, `string`, structs, tuples, enums, classes, interfaces, function values and `extern` types.
 
-| Member | Classes | Structs, tuples and enums | Numbers, `bool`, `char`, `string` |
-|---|---|---|---|
-| `equals`, used by `==` and `!=` | The same object | Field by field, in order | By value; `string` by its contents |
-| `hash()` | From the object's identity | Combines the fields | From the value |
-| `toString()` | The type's name | `Vector2(x: 3, y: 4)`; an enum, its case | The value as text |
+| Member | Reference types | Value types |
+|---|---|---|
+| `equals(other: T) -> bool` | The same object | Field by field, in order, with `equals`; `string` by its contents |
+| `equals(other: any) -> bool` | `other is T t && equals(t)` | The same |
+| `hash() -> int` | From the object's identity | Combines the fields; numbers, from the value |
+| `toString() -> string` | The type's name | `Vector2(x: 3, y: 4)`; an enum, its case; a number, its value |
 
-- **Generic code** can use them on any `T` without a constraint. They compile to a direct call or an opcode for each type argument, never to boxing.
+- **Generic code** can use them on any `T` without a constraint.
+- **Holding any value** is the job of `any`, not of a root class: a root class would box every struct to treat it as an object and would make every `hash()` a virtual call. The `Equatable` interface does not exist: every type would have it. `Map` and `Set` accept any key type.
+
+#### Equality: `equals` and `==`
+
+**Decided 17 December 2026** (Marc).
+
+- **`==` and `!=` always come from `equals`.** They cannot be defined as operators: operators are static, and equality has to follow inheritance. `===` is still identity, only for reference types.
+- **Two versions.** `equals(other: T)` is the fast one, with the type checked. `equals(other: any)` covers comparisons where the type is not known: interfaces, `any`, map keys of an interface type. By default it is `other is T t && equals(t)`, so replacing only the typed version, the usual case, is enough. It is replaced only for equality between different types, such as `Meters` and `Feet`, and should then be symmetric.
+- **Replacing them:** in a class both are `virtual`, as if an invisible root declared them, and are replaced with `override`; a subclass can replace them again. In a struct or enum they are replaced without `override`. Replacing either `equals` requires replacing `hash()`.
+- **`T` in a class** is the class that first declares the typed version. Its subclasses override it with that same parameter type (`override fn equals(other: Account)` inside `Savings`) and check `other is Savings s` to compare their own data. A subclass that adds `equals(other: Savings)` makes another overload, which `==` between two `Account` values would not see: the compiler warns about it.
+- **Which one `==` uses:** `a == b` is resolved like the call `a.equals(b)`. If `b` is of `a`'s type or converts to it without boxing, the typed version; otherwise the one with `any`. Null is handled first: two nulls are equal, null and a value are not, so neither `equals` ever receives null. Comparing unrelated types whose left side does not replace `equals(any)` is a warning: it is always false.
+- **Floating point:** `==` on `float` and `f64` is IEEE's: `NaN == NaN` is false and `0.0 == -0.0` is true. `equals` is reflexive, so maps and sets work: `NaN` equals `NaN`, `0.0` equals `-0.0`, and both give the same `hash()`. Structs compare their fields with `equals`, so `hash()` always agrees.
+- **Numbers of different types:** `1 == 1i64` converts first, by the usual rules, and compares. Through `any`, an `int` and an `i64` are never equal: they are different types.
 - **Function values** compare by identity: the same function with the same environment.
-- **`==` calls `equals`.** `==` and `!=` cannot be defined as operators: operators are static, and equality has to follow inheritance. `a == b` handles null first (two nulls are equal; null and a value are not) and then calls `a.equals(b)`, so `equals` never receives null. `a.equals(b)` can also be called directly.
-- **Replacing them:** a type declares `fn equals(other: T) -> bool`, always together with `fn hash() -> int`, and `fn toString() -> string`. In a struct or enum they are direct calls. In a class they behave as if an invisible root declared them `virtual`: a class writes `override fn equals(other: Account)`, `override fn hash()` and `override fn toString()`, and a subclass can replace them again. The parameter of `equals` has the type of the class that first replaces it, and its subclasses keep it; to compare their own data they check `other is Savings s`. The real type of the left operand chooses the version.
-- **Collections** keep identity: `==` on two arrays, lists or maps tells whether they are the same object, and `a.contentEquals(b)` compares their elements.
-- **Holding any value** is the job of `any`, not of a root class: a root class would box every struct to treat it as an object and would make every `hash()` a virtual call.
-- The `Equatable` interface no longer exists: every type would have it. `Map` and `Set` accept any key type.
-- `extern` classes get theirs from [`HostObject`](#hostobject-the-root-of-extern-classes).
+- **Collections** keep identity: `==` on two arrays, lists or maps tells whether they are the same object; `a.contentEquals(b)` compares their elements.
+- **`extern` classes** get both versions from [`HostObject`](#hostobject-the-root-of-extern-classes): they compare handles, and scripts cannot replace them.
+
+**How `==` compiles** (**decided 17 December 2026**, Marc: speed first). No method is called where the compiler can avoid it:
+
+| Case | Code |
+|---|---|
+| Numbers, `bool`, `char`, enums without data | One comparison opcode, fused with the jump that follows |
+| `string` | The `string.equals` intrinsic: the same pointer, then the length, then the bytes |
+| Struct, tuple or enum with data whose `equals` is not replaced | The fields compared in place, one opcode each, stopping at the first difference; floating-point fields with the reflexive comparison |
+| Class or reference whose `equals` is not replaced anywhere in its hierarchy | A comparison of references, one opcode |
+| `extern class` | A comparison of handles, one opcode |
+| Replaced `equals` on a struct, or on a sealed class or one without subclasses that replace it | A direct call, which can be inlined |
+| Replaced `equals` on a class with subclasses that replace it | A virtual call |
+| Interfaces, `any`, unrelated types | The virtual `equals(any)` |
+
+Generic code is specialized per type argument, so it gets the same code as the concrete type. `hash()` follows the same rules.
 
 ### Conversions
 
@@ -935,7 +960,7 @@ struct Version {
   - `operator prefix ++(ref x: T) -> R` and `operator postfix ++(ref x: T) -> R` replace one form each, so a type can change itself in place without copying, or a class can avoid creating an object. `R` can be any type. A form that is not written comes from the step if there is one; otherwise it does not exist and using it is an error. One form is never built from the other, because for a class the old value would be the same object.
   - `prefix` and `postfix` are words only here. Defining `++` does not define `+=` or the other way round.
 - `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
-- `==` and `!=` are not defined as operators: they call `equals` ([members of every type](#members-of-every-type)).
+- `==` and `!=` are not defined as operators: they call `equals` ([equality](#equality-equals-and-)).
 - `&&`, `||`, `??`, `=` and `===` cannot be defined.
 - **Explicit conversions** (**decided 17 December 2026**, Marc): explicit ones are written `T(x)`, like `int(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
 

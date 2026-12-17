@@ -162,7 +162,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 | `-a` | Not on unsigned types. There is no unary `+` |
 | `++a`, `--a` | Add or subtract 1 and give the new value |
 | `a++`, `a--` | Add or subtract 1 and give the value before. Rules for both forms, and how to define them, in [language.md](language.md#expressions-and-operators) |
-| `a == b` | Operands of comparable types. `NaN` equals nothing. Arrays, lists and maps compare identity; `contentEquals` compares contents. A type changes `==` by replacing `equals`; `==` and `!=` cannot be defined as operators. Function values: same function and environment. `T?`: null equals only null |
+| `a == b` | Operands of comparable types. `NaN` equals nothing with `==`, though `equals` makes it equal to itself. Arrays, lists and maps compare identity; `contentEquals` compares contents. A type changes `==` by replacing `equals(other: T)` and, for other types, `equals(other: any)`; `==` and `!=` cannot be defined as operators. Built-in types and unreplaced `equals` compile to opcodes, not calls. Function values: same function and environment. `T?`: null equals only null |
 | `a === b` | Identity; references only |
 | `< <= > >=` | Numbers, `char`, `string` (by code), `Comparable<T>`. False with NaN. Not on nullable values |
 | `&&`, `\|\|`, `!` | `bool` only; the second operand only if needed |
@@ -256,7 +256,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
 - A method that is not `readonly` can replace the whole value: `this = …`.
 - **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
-- `equals` (used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. `equals` and `hash()` are replaced together.
+- `equals(other: T)`, `equals(other: any)` (both used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. Replacing an `equals` requires replacing `hash()`.
 
 ## Classes
 
@@ -272,7 +272,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
 - `this` cannot be assigned in a class. `super` is not a value.
-- By default `equals`, and so `==`, is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. The parameter of `equals` has the type of the class that first replaces it. `equals` never receives null: `==` handles it before.
+- By default `equals`, and so `==`, is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. The parameter of the typed `equals` has the type of the class that first declares it; `equals(other: any)` is also virtual. `equals` never receives null: `==` handles it before.
 
 ## Properties and indexers
 
