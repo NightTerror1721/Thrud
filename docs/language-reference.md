@@ -154,7 +154,8 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 | `a / b` | Integers truncate toward zero; by zero `DivideByZeroException`; minimum by -1 `OverflowException`. A constant zero divisor is a compile error |
 | `a % b` | Sign of the first operand. Integers: by zero, `DivideByZeroException` |
 | `-a` | Not on unsigned types. There is no unary `+` |
-| `a++`, `a--` | Statements only; no prefix form |
+| `++a`, `--a` | Add or subtract 1 and give the new value |
+| `a++`, `a--` | Add or subtract 1 and give the value before. Rules for both forms, and how to define them, in [language.md](language.md#expressions-and-operators) |
 | `a == b` | Operands of comparable types. `NaN` equals nothing. Arrays, lists and maps compare identity; `equals` compares contents. Function values: same function and environment. `T?`: null equals only null |
 | `a === b` | Identity; references only |
 | `< <= > >=` | Numbers, `char`, `string` (by code), `Comparable<T>`. False with NaN. Not on nullable values |
@@ -303,6 +304,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 ## Operators of a type and extensions
 
 - Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators.
+- `++` and `--`: the step `operator ++(a: T) -> T`, and the forms `operator prefix ++(ref x: T)` and `operator postfix ++(ref x: T)`, each optional. A `readonly` type cannot have them, except the step.
 - Extensions can have methods, `co fn`, computed properties, and static members without storage. They see only what is public, plus the module's own if it is the same.
 - They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<i32>`).
 - They exist where their module is imported. A member of the type wins over an extension, with a warning. If two imported extensions offer the same, using it is an error.

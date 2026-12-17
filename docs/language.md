@@ -296,8 +296,8 @@ From highest to lowest precedence:
 
 | Level | Operators | Notes |
 |---:|---|---|
-| 1 | `a.b` `a?.b` `f(x)` `a[i]` `a?[i]` `a!` | |
-| 2 | `-a` `!a` `~a` `start f()` `try? f()` | |
+| 1 | `a.b` `a?.b` `f(x)` `a[i]` `a?[i]` `a!` `x++` `x--` | |
+| 2 | `-a` `!a` `~a` `++x` `--x` `start f()` `try? f()` | |
 | 3 | `a as T` `a as! T` `a with { … }` | |
 | 4 | `*` `/` `%` | |
 | 5 | `+` `-` | |
@@ -311,7 +311,7 @@ From highest to lowest precedence:
 | 15 | `x => …`, `throw e`, `if` and `match` as expressions | |
 
 - **Assignment is a statement**, not an expression, so `if a = b` does not compile. Forms: `=`, `+= -= *= /= %= &= |= ^= <<= >>= ??=`.
-- `x++` and `x--` exist only as statements, so they have no value to be confused about.
+- **Increment and decrement** (**decided 17 December 2026**, Marc): prefix and postfix are different and both are expressions. `++x` adds 1 and gives the new value; `x++` adds 1 and gives the value before. The same with `--`. The operand is a modifiable place (a `var`, a `var` field, an element, a property or indexer with `get` and `set`, a `ref`), evaluated once; never a `let` or a `readonly` value. For integers, floating point, `char` and types that define them. Integers wrap, or throw inside `checked`. Evaluation stays left to right, so `items[i++] = next()` uses the old `i` and then calls `next()`; using the same variable twice in an expression that increments it is a warning.
 - `==` compares values: numbers, strings, structs field by field, enums. Classes compare identity unless they define `==`. `===` always compares identity and only accepts references.
 - Evaluation order is left to right, always.
 - There is no power operator: `x.pow(2.0)`.
@@ -730,7 +730,26 @@ struct Money {
 }
 ```
 
-- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-` and `==`. At least one operand must be of the type itself.
+- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-`, `==`, `++` and `--`. At least one operand must be of the type itself.
+- **`++` and `--`** can be defined together or each form apart:
+
+```thrud
+struct Version {
+    var major: i32
+    var minor: i32
+
+    // The step: gives both forms, ++v and v++
+    operator ++(v: Version) -> Version => Version(v.major, v.minor + 1)
+
+    // Or each form with its own body, receiving the place by ref
+    operator prefix --(ref v: Version) -> Version { v.minor -= 1; return v }
+    operator postfix --(ref v: Version) -> Version { let old = v; v.minor -= 1; return old }
+}
+```
+
+  - `operator ++(a: T) -> T` is the step. With it the compiler builds `++x` as `x = step(x)`, giving `x`, and `x++` as keeping the old value, `x = step(x)`, giving the old one.
+  - `operator prefix ++(ref x: T) -> R` and `operator postfix ++(ref x: T) -> R` replace one form each, so a type can change itself in place without copying, or a class can avoid creating an object. `R` can be any type. A form that is not written comes from the step if there is one; otherwise it does not exist and using it is an error. One form is never built from the other, because for a class the old value would be the same object.
+  - `prefix` and `postfix` are words only here. Defining `++` does not define `+=` or the other way round.
 - `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
 - Defining `==` requires defining `hash()`.
 - `&&`, `||`, `??`, `=`, `===` and the conversions cannot be defined. A conversion is written as a constructor.
@@ -1321,7 +1340,7 @@ extension     = "extend" type "{" { member } "}" ;
 bases         = ":" type { "," type } ;
 member        = declaration | constructor | operator ;
 constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ] block ;
-operator      = { modifier } "operator" op parameters "->" type ( block | "=>" expression ) ;
+operator      = { modifier } "operator" [ "prefix" | "postfix" ] op parameters "->" type ( block | "=>" expression ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
 enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
@@ -1340,7 +1359,7 @@ statement     = local | constant | function | assignment | expression | block
               | "throw" [ expression ] | "yield" expression ;
 local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expression [ "else" block ] ] ;
 binding       = name | "_" | "(" binding { "," binding } ")" ;
-assignment    = expression ( assignOp expression | "++" | "--" ) ;
+assignment    = expression assignOp expression ;
 
 if            = "if" condition block [ "else" ( if | block ) ] ;
 condition     = conditionPart { "&&" conditionPart } ;
@@ -1367,9 +1386,9 @@ expression    = lambda | ifExpression | match | "throw" expression | binary ;
 binary        = unary { binaryOp unary | ( "as" | "as!" ) type
                       | "is" ( type [ name ] | single )
                       | "with" "{" name ":" expression { "," name ":" expression } "}" } ;
-unary         = ( "-" | "!" | "~" | "start" | "try?" ) unary | postfix ;
+unary         = ( "-" | "!" | "~" | "++" | "--" | "start" | "try?" ) unary | postfix ;
 postfix       = primary { [ "?" ] "." ( name | integer ) [ typeArgs ]
-                        | [ "?" ] "[" index { "," index } "]" | arguments | "!" } ;
+                        | [ "?" ] "[" index { "," index } "]" | arguments | "!" | "++" | "--" } ;
 index         = expression | [ expression ] ( ".." | "..=" ) [ expression ] ;
 arguments     = "(" [ argument { "," argument } ] ")" ;
 argument      = [ name ":" ] ( expression | ( "ref" | "in" ) expression
