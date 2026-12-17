@@ -1,6 +1,6 @@
 # Thrud language reference
 
-Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L25` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
+Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L27` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
 
 A version in Spanish, with examples for every entry, is in the interactive artifact. If they disagree, this document wins.
 
@@ -108,7 +108,7 @@ Names of types such as `i32`, `string` or `List` are predefined names, not keywo
 - `any` has `toString()`, `hash()` and `==`. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
 - **Tuples** have two or more elements, reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
 - **`T[N]`:** `N` is a positive constant. A constant index out of range is a compile error. Copying it copies all the elements. It converts to `Span<T>`.
-- **Function types:** `ref`, `in` and `out` belong to the type; names and default values do not. Two function types fit only if they are identical. `co fn(A)` is the type of a coroutine function.
+- **Function types:** `ref`, `in` and `out` belong to the type; names and default values do not. A function type fits where another is expected if its parameters accept more and its result gives less, through the conversions of [variance](language.md#variance); `ref` and `out` parameters must be identical. `co fn(A)` is the type of a coroutine function.
 - **Game objects** are 8-byte handles with `isValid`. `==` compares whether they are the same game object. Scripts cannot create them with a constructor or inherit from them, but can extend them.
 - An alias creates no new type and can be generic: `type Filter<T> = fn(T) -> bool`.
 
@@ -283,10 +283,12 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 | Interface of the language | Members |
 |---|---|
-| `Comparable<T>` | `compareTo(other: T) -> i32`: negative, 0 or positive |
+| `Comparable<in T>` | `compareTo(other: T) -> i32`: negative, 0 or positive |
 | `Equatable` | Every type with `==` and `hash()` has it automatically |
-| `Iterable<T>` | `iterator()` |
-| `Iterator<T>` | `moveNext()`, `current` |
+| `Iterable<out T>` | `iterator()` |
+| `Iterator<out T>` |
+| `ReadList<out T>` | `length`, `[i]`, `first`, `last`, iteration and the common operations that change nothing. Implemented by arrays and lists |
+| `ReadMap<K, out V>` | `length`, `[k]`, `get`, `containsKey`, `keys`, `values`. Implemented by maps | `moveNext()`, `current` |
 
 ## Enums
 
@@ -312,6 +314,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `T: class` allows `===` and `weak`. `T: struct` means a non-nullable value type. `T: enum` means one without data.
 - `T()` takes no arguments. For others, receive a function that creates it.
 - A type that expands without end through recursion is an error.
+- **Variance** (`in T`, `out T`) has its rules in [language.md](language.md#variance). A position is checked through every nesting: inside `Source<out T>`, returning `Iterable<T>` is valid and returning `List<T>` is not. Conversions through variance rank like reference conversions in overload resolution.
 
 ## Collections
 

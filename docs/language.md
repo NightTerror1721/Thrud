@@ -1,6 +1,6 @@
 # Thrud language
 
-Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L25`; the text and the examples use the recommended option of each one.
+Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L27`; the text and the examples use the recommended option of each one.
 
 The detailed rules of each construct, member by member, are in [language-reference.md](language-reference.md). This document gives the design, its reasons, the open questions and the grammar.
 
@@ -368,8 +368,8 @@ outer: for row in rows {
 Any type with these members can be used in `for`; the interface is `Iterable<T>`:
 
 ```thrud
-interface Iterable<T> { fn iterator() -> Iterator<T> }
-interface Iterator<T> { mut fn moveNext() -> bool; var current: T { get } }
+interface Iterable<out T> { fn iterator() -> Iterator<T> }
+interface Iterator<out T> { mut fn moveNext() -> bool; var current: T { get } }
 ```
 
 The standard collections return a struct as their iterator, and `for` uses that type directly, so nothing is boxed or allocated.
@@ -728,7 +728,33 @@ let pool = Pool<Bullet>()
 | `T: constructor()` | A public constructor without parameters, so that `T()` can be used |
 
 - Without constraints, a `T` can only be stored, passed and tested with `is`.
-- `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read can take `<T: Creature>`.
+- `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read take a covariant interface, such as `ReadList<Creature>`, or `<T: Creature>`.
+
+### Variance
+
+**Decided 17 December 2026** (Marc): generics have covariance and contravariance. Declared on the type parameter, as in C# and Kotlin:
+
+```thrud
+interface Source<out T> { fn next() -> T? }          // covariant: only gives T
+interface Sink<in T> { fn put(item: T) }              // contravariant: only receives T
+interface Converter<in A, out B> { fn convert(value: A) -> B }
+
+let orcs: Source<Orc> = …
+let creatures: Source<Creature> = orcs                // a Source<Orc> is a Source<Creature>
+let log: Sink<Creature> = …
+let orcLog: Sink<Orc> = log                           // a Sink<Creature> accepts orcs
+```
+
+- **Where `T` can appear.** `out T`: results, get-only properties, event data, `yields`. `in T`: parameters by value or `in`, set-only properties. Neither: `ref` and `out` parameters, properties with `get` and `set`, `var` fields. `T?` counts as `T`. As the argument of another generic, the position takes that parameter's variance, reversed for `in`; a parameter of function type reverses again, so `fn each(f: fn(T))` is an output position. The compiler checks every position.
+- **Function types** are variant without declaring it: contravariant in their parameters, covariant in their result. `fn(Creature) -> Orc` fits where `fn(Orc) -> Creature` is expected. `ref` and `out` parameters are invariant. Event handlers follow the same rule.
+- **Which types declare it:** interfaces (L26). Classes, structs, enums, arrays and spans are invariant.
+- **Which conversions count:** only those that keep the representation, so variance costs nothing: subclass to parent class; class, array or string to `any`; a reference to its nullable type; and between compatible function types. Not value types (`Source<i32>` is not a `Source<i64>` or a `Source<any>`), and not a class to an interface (L27), because an interface value carries its itable next to the object.
+- A type cannot implement the same variant interface twice with arguments that convert into each other.
+- `is`, `as` and generic constraints take variance into account: `Orc` implementing `Comparable<Creature>` satisfies `T: Comparable<T>` with `T = Orc`.
+- **Library:** `Iterable<out T>`, `Iterator<out T>`, `ReadList<out T>` (implemented by arrays and lists), `ReadMap<K, out V>` (by maps), `Comparable<in T>`, `Coroutine<out R>`, `Generator<out T>`. `List`, `Map`, `Set`, `T[]` and `Span` are invariant because they can be written. `contains` and `indexOf` of `ReadList` are extensions, since a member could not receive a `T`.
+- There is no use-site variance (`List<out Creature>`): read-only interfaces cover it.
+
+**In the VM:** a conversion known when compiling emits nothing: references to orcs and to creatures are the same pointer, and the itable of `Source<Orc>` serves as that of `Source<Creature>`, since reference arguments share code. At run time, `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` must accept an interface that is compatible through variance: see [What the VM still needs](#what-the-vm-still-needs).
 - `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#. The `>>` of `List<List<i32>>` closes two lists.
 
 **In the VM:** specialized code for value types. Interfaces and function values take two registers, so as type arguments they are also specialized. Classes, arrays and strings share code, with the type as a hidden argument.
@@ -1058,7 +1084,7 @@ Only what the language itself refers to. The complete library will have its own 
 |---|---|
 | Basics | `print`, `log`, `assert`, `panic`, `unreachable`, `typeOf`, `nameOf` |
 | Collections | `Array`, `List`, `Map`, `Set`, `Span`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
-| Interfaces | `Comparable<T>`, `Equatable`, `Iterable<T>`, `Iterator<T>` |
+| Interfaces | `Comparable<in T>`, `Equatable`, `Iterable<out T>`, `Iterator<out T>`, `ReadList<out T>`, `ReadMap<K, out V>` |
 | Text | `string`, `char`, `StringBuilder` |
 | Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Random(seed)` |
 | Time and coroutines | `wait…`, `Coroutine<R>`, `Generator<T>` |
@@ -1081,7 +1107,7 @@ Only what the language itself refers to. The complete library will have its own 
 | Implicit conversions written by the user | They hide costs and make overloads unpredictable |
 | `goto`, C-style `for`, `switch` with fall-through | Labels on loops, ranges and `match` |
 | A `Result` type in the language | Exceptions and `T?` cover it; an enum can define one |
-| Covariance and contravariance of generics | Complexity for the reader. It can be added later without breaking anything |
+| Use-site variance (`List<out Creature>`) | Read-only interfaces, such as `ReadList`, cover it |
 | Static members in interfaces | Same |
 | Queries (LINQ syntax) | Methods with lambdas |
 
@@ -1099,6 +1125,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Metadata | Attributes, default values, constants, generics between modules | Section already planned in modules.md |
 | Library exceptions | `ArgumentException`, `KeyNotFoundException`, `FormatException`, `InvalidOperationException` and `CancelledException` are not in the VM's `std` types | Add them to the standard types, or write them in Thrud in `std` |
 | Scheduler | `waitFor` with a timeout, `bindTo`, and failing the wait when the event's object is destroyed | Part of the runtime's scheduler, which does not exist yet. No opcodes |
+| Variance at run time | `is` and `as` with variant interfaces | `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` accept an implemented interface of the same generic definition whose arguments convert through variance. A slower path only when the target is a variant interface; the result can be cached per type pair. No new opcodes |
 | Handler signatures | `[Handler]` | List in the host's module, used only by the compiler |
 
 vm.md used to say that a constructor calls its parent's first. The language assigns the class's own fields before, for the reason given in [Order of construction](#order-of-construction). The VM is not affected.
@@ -1134,6 +1161,8 @@ The first option is the recommended one and the one used in this document.
 | L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
 | L24 | Word that declares a value type (raised by Marc) | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. `struct` is also the name that C# and both engines use. In favor of B: a single concept, "everything is an object", and it explains itself |
 | L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: GDScript's `float` is 64-bit. B is more familiar to beginners |
+| L26 | Which types can declare variance? (Variance itself was decided by Marc) | **A** interfaces, plus function types implicitly · **B** also classes, structs and enums whose `T` only appear in `let` fields and results, as in Kotlin | Covers read-only collections and callbacks, as in C#, with a small VM addition. B would allow `Option<Orc>` as `Option<Creature>`, at the cost of more rules and a slower type test for classes |
+| L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 
 ## Grammar
 
@@ -1158,7 +1187,7 @@ function      = "fn" name [ typeParams ] parameters [ "yields" type ] [ "->" typ
 parameters    = "(" [ parameter { "," parameter } ] ")" ;
 parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;
 typeParams    = "<" typeParam { "," typeParam } ">" ;
-typeParam     = name [ ":" constraint ] ;
+typeParam     = [ "in" | "out" ] name [ ":" constraint ] ;
 where         = "where" name ":" constraint { "," constraint } ;
 constraint    = type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
 
