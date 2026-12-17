@@ -259,6 +259,7 @@ readonly struct Color { let r: u8; let g: u8; let b: u8 }
 | `readonly T` | Everything reached through that value |
 | `readonly struct`, `readonly class`, `readonly enum` | Every value of the type: all fields `let`, all methods `readonly` without writing it, reference fields seen as `readonly`; `readonly X` is the same as `X` |
 
+- `let` and `readonly` stay separate words (**decided 17 December 2026**, Marc): `readonly var` is not a synonym of `let`, because `let` fixes only the name and a reader would expect `readonly` to fix the object.
 - **What a read-only value forbids:** assigning its fields, calling methods that are not `readonly fn`, the `set` of its properties and indexers, adding, removing or changing elements, passing it as `ref`, `out` or to a non-`readonly` parameter. Subscribing to its events is allowed: it does not change its data.
 - **Deep** (L31): what is read through a read-only value is read-only too: fields, elements, getter results. A copy of a value type with no references inside (numbers, `Vector3`, enums without data) comes out as an ordinary value, since it is a copy; one with references stays read-only.
 - **Scope of the modifier:** it applies to the whole type on its right. `readonly Item[]` cannot change at all; `(readonly Item)[]` and `List<readonly Item>` make only the elements read-only. `readonly Span<T>` is a read-only view. `string` is always read-only.
