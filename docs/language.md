@@ -659,6 +659,31 @@ class Player {
 
 **In the VM:** functions. The compiler inlines simple ones, which then cost the same as a field.
 
+### Callers: fn this
+
+**Decided 17 December 2026** (Marc): a value can be called like a function. As the indexer is a property named `this`, the caller is a method named `this`:
+
+```thrud
+struct Curve {
+    let keys: Key[]
+    public var this[i: i32]: Key { get => keys[i] }          // indexer: curve[2]
+    public readonly fn this(t: f32) -> f32 { … }              // caller: curve(0.5)
+    public readonly fn this(t: f32, wrap: bool) -> f32 { … }
+}
+
+let y = curve(0.5)
+let z = level.curves[2](0.5, wrap: true)
+```
+
+- It is an ordinary instance method without a name, so it has everything a method has: `readonly`, overloads, generics, default values, named arguments, `params`, `ref`, `in`, `out`, `virtual`, `abstract`, `override`, `co fn`. In classes, structs, enums, interfaces and extensions. It cannot be `static`: `Curve(…)` is a constructor.
+- Any expression of that type can be called: a variable, a field, an element, a result. A nullable one is called as a nullable function value is.
+- **Names:** in `x.f(1)`, a method `f` wins; otherwise `f` is a field or property and its value is called, whether it is a function value or has `fn this`.
+- **Inside the type**, `this(…)` calls the caller, except as the first statement of a constructor, where it calls another constructor; there it is written `(this)(…)`.
+- It cannot be taken as a value, since it has no name: `λt => curve(t)`. A type with `fn this` does not convert to a function type, because that would allocate without being seen.
+- An interface can ask for it, so generic code can call a `T`: `interface Sampler { readonly fn this(t: f32) -> f32 }` and `fn bake<T: Sampler>(s: T)` uses `s(0.5)`.
+
+**In the VM:** a normal method call: `Call`, `CallVirt` if virtual, `CallIface` through an interface. Nothing new.
+
 ## Interfaces
 
 ```thrud
@@ -1317,7 +1342,7 @@ attribute     = path [ arguments ] ;
 modifier      = "public" | "protected" | "private" | "static" | "abstract"
               | "virtual" | "override" | "sealed" | "weak" | "readonly" | "co" ;
 
-function      = "fn" name [ typeParams ] parameters [ "yields" type ] [ "->" type ]
+function      = "fn" ( name | "this" ) [ typeParams ] parameters [ "yields" type ] [ "->" type ]
                 { where } [ block | "=>" expression ] ;
 parameters    = "(" [ parameter { "," parameter } ] ")" ;
 parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;

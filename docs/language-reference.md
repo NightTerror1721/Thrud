@@ -76,7 +76,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `as` | Conversion to a subclass; new name in an `import` |
 | `class`, `struct`, `enum` | Declaration; generic constraint |
 | `constructor` | Declaration; `static constructor`; generic constraint |
-| `this` | Current object; call to another constructor; name of an indexer |
+| `this` | Current object; call to another constructor; name of an indexer; name of the caller, `fn this(…)` |
 | `super` | Call to the parent's constructor; the parent's version of a member |
 | `try` | Statement; `try?` expression |
 | `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
@@ -274,6 +274,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed after `super(…)`.
 - An overridden property keeps the same accessors.
 - Indexers take one or more parameters of any type, can be overloaded, and cannot be `static` or automatic.
+- Callers, `fn this(…)`, are methods without a name: rules in [language.md](language.md#callers-fn-this).
 
 ## Interfaces
 
