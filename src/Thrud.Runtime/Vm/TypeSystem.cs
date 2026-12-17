@@ -140,13 +140,20 @@ internal static unsafe class TypeSystem
             : type->Depth >= target->Depth && type->Ancestors[target->Depth] == target;
     }
 
-    /// <summary>The slow path of <see cref="OpCode.CallIface"/>: finds the itable and keeps it in the cache.</summary>
+    /// <summary>
+    /// The slow path of <see cref="OpCode.CallIface"/>: finds the itable and keeps it in the cache. Null if the
+    /// type does not implement the interface, which only wrong bytecode can cause.
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static RuntimeFunction** FindItable(ExecState* s, InterfaceCache* cache, int type, TypeDescriptor* target)
     {
         RuntimeFunction** itable = FindItable(s->Types[type], target);
-        cache->Type = type;
-        cache->Itable = itable;
+        if (itable != null)
+        {
+            cache->Type = type;
+            cache->Itable = itable;
+        }
+
         return itable;
     }
 

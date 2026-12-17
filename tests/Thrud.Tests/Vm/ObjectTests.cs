@@ -383,12 +383,22 @@ public sealed class ObjectTests
               CheckType o, Base
               Ret0
             }
+            public fn badcall() -> (i32) {
+              strong o
+              window 1
+              New o, Other
+              Mov w0, o
+              CallIface w0, Shape, Shape.sides
+              Ret1 w0
+            }
             """);
         Assert.Equal(25_410ul, script.Call("f", 0));
         Assert.Equal(310ul, script.Call("f", 1));
         Assert.Equal(710ul, script.Call("f", 2));
+        Assert.Equal(25_410ul, script.Call("f", 0));
         Assert.Equal(0b00101ul, script.Call("tests"));
         script.Fails("InvalidCastException", "cast");
+        script.Fails("InvalidCastException", "badcall");
         script.AssertNoLeaks();
     }
 

@@ -593,8 +593,8 @@ With NativeAOT (one of three similar runs of `--quick`, medians in µs):
 |---|---:|---:|---:|---:|
 | `CallVirt`, 1 type | 345 | 23 500 | 7800 | 7730 |
 | `CallVirt`, 3 types | 1100 | 23 300 | 9440 | 9480 |
-| `CallIface`, 1 type | 347 | 23 500 | 7760 | 8970 |
-| `CallIface`, 3 types | 1240 | 24 500 | 10 490 | 10 580 |
+| `CallIface`, 1 type | 343 | 23 500 | 7770 | 8970 |
+| `CallIface`, 3 types | 1240 | 24 500 | 10 640 | 10 580 |
 
 - When a call site keeps seeing the same type, which is the usual case, an interface call costs the same as a virtual one.
 - When the type changes on every call, the cache always misses and the search costs about 1 ns more per call than `CallVirt` (11 %). Inlining the search into the interpreter did not reduce it. A cache per call site would not help here either, because it is one site. Where the dynamic type is known, the IL and C# backends call the method directly.

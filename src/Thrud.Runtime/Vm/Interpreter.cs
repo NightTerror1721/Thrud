@@ -831,7 +831,13 @@ internal static unsafe class Interpreter
                 {
                     int typeId = ((ObjectHeader*)r[ip->A])->Type;
                     InterfaceCache* cache = module->InterfaceCaches + ip->B;
-                    RuntimeFunction** itable = cache->Type == typeId ? cache->Itable : TypeSystem.FindItable(s, cache, typeId, module->Types[ip->B]);
+                    RuntimeFunction** itable = cache->Itable;
+                    if (cache->Type != typeId && (itable = TypeSystem.FindItable(s, cache, typeId, module->Types[ip->B])) == null)
+                    {
+                        status = Status.InvalidCast;
+                        goto fail;
+                    }
+
                     function = itable[ip->C];
                     environment = 0;
                     goto call;
