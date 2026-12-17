@@ -10,16 +10,16 @@ This document was written before implementing the VM (roadmap step 1). It refine
 
 1. **Speed without type checks.** The compiler chooses an instruction per type. The interpreter never inspects a value's type.
 2. **No allocation while running.** The interpreter loop allocates no managed memory, boxes nothing and throws no exceptions.
-3. **Portable.** Pure .NET 10, unsafe code allowed, no dynamic code, so it runs the same on CoreCLR, NativeAOT and IL2CPP.
+3. **Portable.** Pure .NET 10, unsafe code allowed, no dynamic code, so it runs the same on CoreCLR, NativeAOT and other ahead-of-time toolchains.
 4. **Sandboxed.** Every resource a script can consume (instructions, heap, stack, call depth) has a limit checked by the VM.
 5. **Same result as IL and C#.** Every instruction has exact semantics that the other two backends can reproduce.
 6. **Translatable to IL** one instruction at a time, without analysis the VM does not need.
 
 ## Target workload
 
-**Decided 16 December 2026:** the VM is designed for the scripts that users and modders write, not around engine math types. Thrud plays the role of a game's own modding language, like the C-like script language of Neverwinter Nights: event handlers, game rules, quests, dialogue, AI decisions, level triggers. That code is dominated by:
+**Decided 16 December 2026:** the VM is designed for the scripts that users and modders write, not around math types. Thrud plays the role of a game's own modding language, like the C-like script language of Neverwinter Nights: event handlers, game rules, quests, dialogue, AI decisions, level triggers. That code is dominated by:
 
-- calls into the game's API, mostly with engine objects as arguments;
+- calls into the host's API, mostly with host objects as arguments;
 - control flow, integer and boolean logic;
 - strings, collections and short-lived objects;
 - some floating point, rarely tight vector math over thousands of elements.
@@ -55,7 +55,7 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
 
 | | Value types | Reference types |
 |---|---|---|
-| Declared with | `struct`, and every primitive (`bool`, integers, floats, `char`, engine handles) | `class`, arrays, strings, closures' environments |
+| Declared with | `struct`, and every primitive (`bool`, integers, floats, `char`, host handles) | `class`, arrays, strings, closures' environments |
 | Storage | Inline: flattened in registers, packed in memory | On the instance's heap, behind a 64-bit pointer |
 | Header | None | 16 bytes: counts, type, length or flags |
 | Copy | Copies the value | Copies the reference (counted) |
@@ -81,7 +81,7 @@ How object-oriented features map to the VM for value types:
 
 - **Nullable references** have the same representation as non-nullable ones: a pointer, with 0 for null. `T` to `T?` costs nothing; the difference is enforced by the compiler. Field and element instructions only ever receive non-nullable references, which is why they need no null check.
 - **Nullable value types** are a presence flag plus the value, like C#'s `Nullable<T>`. In registers the flag is one extra `bool` register before the flattened fields; in memory it is one byte before the packed value, with the value's alignment.
-- **No flag where 0 already means none:** engine handles, function values (function pointer 0) and interface values (object 0) use the same space when nullable.
+- **No flag where 0 already means none:** host handles, function values (function pointer 0) and interface values (object 0) use the same space when nullable.
 - **Opcodes:** tests and `if let`/`?.`/`??` use `JmpIfNull`, `JmpIfNotNull`, `IsNull`, `JmpIf` and `JmpIfNot` on the pointer or the flag. Force-unwrap `x!` is `CheckNotNull`, which traps with `NullReference` when the register is 0; it works on every representation because all of them use 0 for none. That is the only opcode specific to nullability.
 - Boxing a `T?` gives null when it has no value, as in C#.
 
@@ -98,12 +98,12 @@ A frame is an array of **8-byte registers** (architecture.md). Every scalar valu
 | `f32` `f64` | 1 | An `f32` uses the low 4 bytes |
 | Reference (class, array, string) | 1 | 64-bit pointer to the object header, or null |
 | Weak reference | 1 | Pointer to the header; the weak count keeps it valid |
-| Engine object | 1 | 32-bit index + 32-bit generation, resolved by the host |
+| Host object | 1 | 32-bit index + 32-bit generation, resolved by the host |
 | Struct | one per scalar field | Flattened in registers; packed in memory (below) |
 
 **Structs are flattened in registers.** A local `Vector3` takes three registers, one per field, and `mover.velocity.y` is simply one of them. A struct that mixes references and scalars has its reference fields in the owned reference area and its scalar fields with the other locals, because each field is an independent register.
 
-**In memory, structs are packed.** Inside objects, arrays, globals and memory views, a struct has its natural packed layout (fields in declaration order, each aligned to its size), so an array of `Vector3` is 12 bytes per element and matches the engine's layout. Field and element instructions convert between the two forms one field at a time.
+**In memory, structs are packed.** Inside objects, arrays, globals and memory views, a struct has its natural packed layout (fields in declaration order, each aligned to its size), so an array of `Vector3` is 12 bytes per element and can match a host's layout. Field and element instructions convert between the two forms one field at a time.
 
 Why 8-byte registers with flattening, rather than smaller cells:
 
@@ -200,7 +200,7 @@ The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes o
 - A handler does one simple thing or calls a non-inlined helper. Allocation, release to zero, host calls and traps are always helpers.
 - The interpreter method's IL size and the JIT's output are checked in CI once it exists (a test that fails above a budget, and a disassembly check on release builds).
 - If it ever becomes necessary, the set splits in two levels: the hot opcodes in the main `switch`, the rare ones (unusual conversions, debugging, some intrinsics) behind an `Ext` opcode that dispatches to a second `switch` in another method. The common path pays nothing; rare opcodes pay one extra dispatch.
-- With the real 282 handlers, RyuJIT compiles `Interpreter.Run` with full optimizations to 11,567 bytes, and `ip`, the register pointer, the call record, the module and the budget stay in CPU registers. All handlers share one indirect jump. NativeAOT is measured below; IL2CPP is still to be measured.
+- With the real 282 handlers, RyuJIT compiles `Interpreter.Run` with full optimizations to 11,567 bytes, and `ip`, the register pointer, the call record, the module and the budget stay in CPU registers. All handlers share one indirect jump. NativeAOT is measured below.
 
 ### Superinstructions
 
@@ -255,7 +255,7 @@ Rules for references across calls (from architecture.md: parameters borrowed, re
 
 **Direct calls first.** `Call` names a fixed function, so the IL backend can call it directly; the compiler uses it for every non-virtual method and for virtual methods it can resolve statically (sealed classes, final methods, known dynamic type). Dynamic dispatch uses `CallVirt` and `CallIface`, and function values use `CallFunc`, below.
 
-**Host calls.** `CallHost A, Bx`: Bx indexes the instance's import table, already resolved at load time to a managed C# function pointer (supported by NativeAOT and IL2CPP):
+**Host calls.** `CallHost A, Bx`: Bx indexes the instance's import table, already resolved at load time to a managed C# function pointer (supported by NativeAOT and ahead-of-time toolchains):
 
 ```csharp
 delegate*<HostContext*, ulong* /* window */, Status>
@@ -295,7 +295,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 
 **Null.** Reference types in the language are non-nullable by default; nullable references (`T?`) and weak upgrades are checked explicitly with `IsNull` or a fused `JmpIfNull`. Field and element instructions do **not** check for null. This relies on the compiler, and on the verifier if bytecode ever comes from outside (see open question 4).
 
-**Memory views.** A view is a 2-register struct `{pointer, length}` over memory that belongs to an array or to the engine. It uses the same element instructions as arrays, with a bounds check. It is the general mechanism for batches: a game that wants a script to process many objects at once can hand it a view over its own buffer, with no copy. It is not the common case for mod scripts.
+**Memory views.** A view is a 2-register struct `{pointer, length}` over memory that belongs to an array or to the host. It uses the same element instructions as arrays, with a bounds check. It is the general mechanism for batches: a game that wants a script to process many objects at once can hand it a view over its own buffer, with no copy. It is not the common case for mod scripts.
 
 ## Classes, inheritance and interfaces
 
@@ -370,7 +370,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - Ordinal comparison is a byte comparison, because UTF-8 preserves the order of code points. Equality first compares pointers. Hashing runs on the bytes.
 - Literals are stored in UTF-8 in the module and interned once per instance (`LoadStr`).
 - Concatenation, slicing, search and formatting are intrinsics; a string builder avoids quadratic concatenation in loops.
-- **Cost at the engine boundary:** Godot strings are UTF-32 and .NET and Unity strings are UTF-16, so passing a string to the engine transcodes it. The bindings will cache conversions of the same string object, and prefer engine APIs that accept UTF-8 or interned names (Godot's `StringName`) where they exist. To be measured in the engine prototype.
+- **Cost at the host boundary:** .NET strings are UTF-16, so passing a string to a .NET host transcodes it. The bindings will cache conversions of the same string object, and let host APIs take UTF-8 or interned names where the host has them. To be measured in the prototype host.
 
 ## Generics
 
@@ -382,15 +382,15 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - Interface constraints on value types are still monomorphized, so calls are static and nothing is boxed.
 - Instantiations are created by the compiler of the module that uses them, from the generic definition published in the defining module's metadata (see [modules.md](modules.md)).
 
-## Engine calls and batches
+## Host calls and batches
 
-The VM side of the engine boundary (architecture.md, "Engine boundary"):
+The VM side of the host boundary (architecture.md, "Host boundary"):
 
 - Imports are resolved **once per instance at load time**, by name and signature, into the import table. A missing import fails the load, not the call.
 - `CallHost` is one indirect call; the adapter reads registers directly, so there is no marshalling. For mod scripts this is the hottest path of all, so its cost is measured from the first benchmark.
-- **Events:** most mod code runs because the game calls a handler (`on_damaged`, `on_enter`…). Entering the VM must be cheap: no allocation, a call record and a jump.
-- **Batched entry:** where a game does want per-object updates, it can call one script function per frame with a view over its data, instead of one call per object.
-- Engine objects are 8-byte handles (index + generation). Using a stale handle is detected by the host and becomes a trap, never a read of freed memory.
+- **Events:** most mod code runs because the host calls a handler (`on_damaged`, `on_enter`…). Entering the VM must be cheap: no allocation, a call record and a jump.
+- **Batched entry:** where a host does want per-object updates, it can call one script function per frame with a view over its data, instead of one call per object.
+- Host objects are 8-byte handles (index + generation). Using a stale handle is detected by the host and becomes a trap, never a read of freed memory.
 
 ## Errors and exceptions
 
@@ -518,7 +518,7 @@ static Status Run(ExecState* s)
 - One method, one `switch`, hot locals (`ip`, `r`, `budget`) kept in registers by the JIT. No `try` in this method, because it prevents the JIT from keeping locals in registers.
 - Rare and heavy operations (allocation, release to zero, host calls, traps) are non-inlined helpers.
 - The state struct `ExecState` is written back only at calls, traps and exits.
-- No generics or virtual calls in the loop, so NativeAOT and IL2CPP compile the same code.
+- No generics or virtual calls in the loop, so ahead-of-time compilers produce the same code.
 
 ## Translation to IL
 
@@ -548,7 +548,7 @@ Roadmap step 2 implements this design with programs written directly in bytecode
 | Binary trees | Allocation and reference counting |
 | Host call loop | Cost of `CallHost` |
 
-Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCLR and NativeAOT. GDScript and IL2CPP are measured in the engine prototype (roadmap step 4).
+Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCLR and NativeAOT.
 
 ### Measured results
 
@@ -595,12 +595,12 @@ With NativeAOT (one of three similar runs of `--quick`, medians in µs):
 - **Call records** take 32 bytes instead of 24, with pointers instead of indexes.
 - **Register kinds** are inferred by the verifier instead of stored in the module.
 - **ASCII strings** are marked by type instead of by a flag.
-- **Not implemented yet**, because they need the compiler or an engine: metadata and attributes, exported constants and generic definitions, serialization, and the string builder and collections of the standard library.
+- **Not implemented yet**, because they need the compiler or a host: metadata and attributes, exported constants and generic definitions, serialization, and the string builder and collections of the standard library.
 
 ## Changes to architecture.md
 
 - Structs are flattened in registers and packed in memory.
-- Engine math types are ordinary structs with no instructions of their own (decided).
+- Math types are ordinary structs with no instructions of their own (decided).
 - The budget is charged by backward-jump distance and per call, rather than "per block" (decided).
 
 ## Decisions on the open questions

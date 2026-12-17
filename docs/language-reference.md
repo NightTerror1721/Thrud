@@ -463,9 +463,8 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | `[Inline]`, `[ForceInline]`, `[NoInline]` | Inlining: a hint, forced (error if impossible), or never. Rules in [language.md](language.md#attributes-and-reflection) |
 | `[Test]` | Marks a test; `assert` decides whether it passes |
 | `[Suppress("name")]` | Silences a warning |
-| `[Group("…")]`, `[Tooltip("…")]`, `[Range(a, b)]`, `[Export]` | From the engines: how the field is shown |
 
-The others are in [language.md](language.md#attributes-and-reflection). The editor's value replaces the initial one before the first handler.
+The others are in [language.md](language.md#attributes-and-reflection). A value that the host sets in a field, such as one edited in its tools, replaces the initial one before the first handler.
 
 - **`Type`:** `name`, `fullName`, `module`, `parent`, `interfaces`, `fields`, `properties`, `methods`, `cases`, `attributes`, `attribute<A>()`, `isSubtypeOf(t)`. `f.read(object)` gives a field's value as `any`. Reflection cannot write, call or create.
 - **Saving:** `serialize(x)` gives `u8[]` and `deserialize<T>(bytes)` the object. A type that cannot be saved is a compile error, or an exception if it is only known when running. Loading runs no constructor. Damaged data throws `FormatException`. See [serialization.md](serialization.md).
@@ -483,7 +482,7 @@ The others are in [language.md](language.md#attributes-and-reflection). The edit
 |---|---|
 | Messages | `print`, `log`, `logWarning`, `logError`. The game decides whether they are shown, and limits their amount |
 | `math` | `Pi`, `Tau`, `E` (`f32`; `Pi64`… in `f64`), `lerp`, `inverseLerp`, `remap`, `moveTowards`, `smoothStep` |
-| Geometry | `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Color`, `Matrix`: structs with the engine's layout. `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
+| Geometry | `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Color`, `Matrix`: structs with a fixed packed layout of `f32` fields. `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
 | `random`, `Random(seed:)` | `next(range)`, `float()`, `float(a, b)`, `chance(p)`, `pick(list)` (`T?`), `shuffle(list)`. Not for cryptography |
 | `time` | `now`, `real`, `delta`, `frame`, given by the game. No access to the date |
 

@@ -8,7 +8,7 @@ Draft, last updated 16 December 2026. Everything is a proposal unless marked **d
 .thrud source
    │  lexing, parsing, names, types
    ▼
-typed IR ───────────► C# generator ──► compiled with the game
+typed IR ───────────► C# generator ──► compiled with the host
    │  optimization
    ▼
 typed bytecode ─────► VM (every platform)
@@ -16,7 +16,7 @@ typed bytecode ─────► VM (every platform)
    └────────────────► IL (only where a JIT is available)
 ```
 
-| Project | Contents | NativeAOT / IL2CPP |
+| Project | Contents | NativeAOT |
 |---|---|---|
 | `Thrud.Runtime` | Unmanaged memory, bytecode format, verifier and VM | Yes |
 | `Thrud.Compiler` | Parsing, types, IR, bytecode and C# emitters | Yes |
@@ -25,7 +25,7 @@ typed bytecode ─────► VM (every platform)
 | `Thrud.AotSmoke` | Checks that the core publishes and runs with NativeAOT | Yes |
 | `Thrud.Benchmarks` | Performance measurements | – |
 
-`Thrud.Runtime` depends on nothing else. A game can ship only the runtime if it does not need to compile scripts on the player's machine. Integrations will be separate projects, `Thrud.Godot` and `Thrud.Unity`, built on the same host interface.
+`Thrud.Runtime` depends on nothing else. A host program can ship only the runtime if it does not need to compile scripts on the user's machine. Integrations with particular engines or programs will be separate extensions, outside the core, built only on the public host API and on the language's own mechanisms, and usable by any other program in the same way.
 
 As of this draft, `Thrud.Compiler` and `Thrud.Jit` are empty and `Thrud.Runtime` contains only `NativeArena`.
 
@@ -33,28 +33,20 @@ As of this draft, `Thrud.Compiler` and `Thrud.Jit` are empty and `Thrud.Runtime`
 
 Everything targets `net10.0` only.
 
-- **Godot 4.8** requires .NET 10.
-- **Unity 7** compiles with .NET 10 and C# 14 on the platforms that support it, according to the [7000.0.0b1 beta notes](https://unity.com/releases/editor/beta/7000.0.0b1). The others remain on .NET Standard 2.1 and C# 9, and Thrud will not work there until Unity migrates them. This is a beta: check again against the final release.
+Any .NET 10 program can host Thrud. The IL backend is enabled only when `RuntimeFeature.IsDynamicCodeCompiled` is true. Elsewhere, mods run on the VM, so the VM has to be fast on its own.
 
-The IL backend is enabled only when `RuntimeFeature.IsDynamicCodeCompiled` is true. Elsewhere, mods run on the VM, so the VM has to be fast on its own.
+## Host requirements
 
-## Engine requirements
+**Decided 17 December 2026** (Marc): the language, its library and the runtime exist on their own. Nothing in them refers to, or is designed for, a particular engine or program. Integrations come later, as extensions that use only what the public API and the language offer, so any other project can do the same. This replaces the decision of 16 December 2026 that designed Thrud around two specific engines.
 
-**Decided 16 December 2026:** Thrud is designed for general-purpose engines, Godot and Unity 7.0 onwards. No core decision is accepted unless it works in both.
+What the core assumes of any host:
 
-The engine facts in this table come from general knowledge and must be confirmed by the engine prototype.
-
-| Aspect | Godot | Unity | Consequence for Thrud |
-|---|---|---|---|
-| Execution | .NET with JIT on desktop | CoreCLR or IL2CPP depending on the platform | The VM is the common base; IL is an optional accelerator |
-| Vectors | `float`, or `double` in double-precision engine builds | `float` | `Vector2/3/4` use `f32`; Godot double precision is out of scope at first |
-| Matrices and transforms | 3×3 basis plus origin | 4×4 matrix | Defined by each integration, not by the core |
-| Axes | Y up, right-handed | Y up, left-handed | The language does not define "forward"; each engine supplies it |
-| Objects | `GodotObject` | `UnityEngine.Object` | Opaque identifiers resolved by the integration |
-| Threads | Engine API mostly on the main thread | Same | A Thrud instance belongs to a single thread |
-| Editor reload | Unloads and reloads assemblies | Same | All unmanaged memory has an owner and is freed on unload; no static state |
-
-Scripts can be portable or engine-specific. The common modules (`math`, collections, strings) are the same in both engines. The `godot` and `unity` modules expose each engine's API. There will be no single API that hides the differences between engines.
+- **Execution:** with or without a JIT. The VM is the common base; IL is an optional accelerator where dynamic code is allowed.
+- **Ahead-of-time compilation:** the runtime and compiler use no dynamic code, so they run under NativeAOT and any other toolchain that compiles IL ahead of time.
+- **Objects of the host:** opaque 8-byte handles, resolved by the host.
+- **Threads:** a Thrud instance belongs to a single thread; the host calls it from that thread.
+- **Reload:** a host may unload and reload the runtime. All unmanaged memory has an owner and is freed on unload; there is no static state.
+- **Math types:** the language does not define axes, handedness or "forward". `Vector2/3/4`, `Quaternion`, `Color` and `Matrix` are library structs with a fixed packed layout of `f32` fields; a host whose types share that layout can pass arrays of them by pointer, and checks it at startup.
 
 The bindings generator will target `netstandard2.0`, as Roslyn source generators require. The code it generates will use .NET 10.
 
@@ -62,15 +54,15 @@ The bindings generator will target `netstandard2.0`, as Roslyn source generators
 
 - Every Thrud value is an unmanaged type whose layout is known at compile time. There is no tagged dynamic value and no boxing.
 - Each function has a frame of 8-byte registers on an unmanaged stack. Structs are flattened into one register per field; in memory they are packed ([vm.md](vm.md)).
-- **Decided 16 December 2026:** the VM is designed for user and mod scripts (event handlers, game rules, API calls), not around engine math types. `Vector3` and similar are ordinary library structs with no instructions of their own. In memory they keep the engine's layout, so arrays of them can still be passed by pointer; each integration checks this at startup with `sizeof` and field offsets.
-- Engine objects (nodes, GameObjects) are not pointers in scripts. They are 8-byte identifiers, made of an index and a generation, that the host resolves. A destroyed object is detected instead of reading freed memory.
+- **Decided 16 December 2026:** the VM is designed for user and mod scripts (event handlers, game rules, API calls), not around math types. `Vector3` and similar are ordinary library structs with no instructions of their own. In memory they have a fixed packed layout, so arrays of them can be passed by pointer to a host with the same layout; the host checks this at startup with `sizeof` and field offsets.
+- Host objects are not pointers in scripts. They are 8-byte identifiers, made of an index and a generation, that the host resolves. A destroyed object is detected instead of reading freed memory.
 - Temporary per-frame memory comes from `NativeArena`, which is emptied all at once.
 
 ## Memory management
 
 **Decided 16 December 2026:** structs by value and reference counting. The details below are a proposal.
 
-**Structs.** They are copied by value and live in registers, inside other structs or in contiguous arrays. Copying a struct without references is a byte copy, and only those structs can be passed to the engine in batches. Copying a struct that contains references increments their counts.
+**Structs.** They are copied by value and live in registers, inside other structs or in contiguous arrays. Copying a struct without references is a byte copy, and only those structs can be passed to the host in batches. Copying a struct that contains references increments their counts.
 
 **Classes, arrays and strings.** They live in their instance's unmanaged heap. Each object has a 16-byte header:
 
@@ -91,7 +83,7 @@ Counts are not atomic, because each instance belongs to a single thread. The ins
 
 **Errors.** Registers holding references occupy a fixed area of the frame, zeroed on entry. If a script fails, that area is walked to release what it held. The IL backend keeps its references there too.
 
-**References held by the engine.** The host retains and releases them explicitly. A release from another thread, such as the .NET GC's finalizer thread, is queued until the instance's thread runs.
+**References held by the host.** The host retains and releases them explicitly. A release from another thread, such as the .NET GC's finalizer thread, is queued until the instance's thread runs.
 
 ## Bytecode and VM
 
@@ -116,14 +108,14 @@ Conclusions:
 - Fusing frequent instructions pays off: it saves 19% in this loop.
 - The IL backend can match C# in numeric code.
 
-This is a minimal loop with only 8 opcodes, no instruction limit and no memory access, measured only on CoreCLR. A `switch` with hundreds of cases may behave worse, so it was repeated with the real VM, against Lua and on NativeAOT: see [vm.md](vm.md#measured-results). GDScript and IL2CPP are measured in the engine prototype.
+This is a minimal loop with only 8 opcodes, no instruction limit and no memory access, measured only on CoreCLR. A `switch` with hundreds of cases may behave worse, so it was repeated with the real VM, against Lua and on NativeAOT: see [vm.md](vm.md#measured-results).
 
-## Engine boundary
+## Host boundary
 
 1. **Generated bindings.** For each exposed function, a source generator creates a static adapter that reads its arguments directly from the register frame. No reflection and no `object[]`.
 2. **Resolved at load time.** Each import is bound once by name and signature. After that, a call is a jump through an indexed function pointer. If a function is missing, the script does not load.
 3. **Batches.** The API will offer operations on memory views (`positions[i] += velocities[i] * dt`), with a single crossing for many objects.
-4. **Batched entry.** The engine calls once per frame and script type, not once per object.
+4. **Batched entry.** The host calls once per frame and script type, not once per object.
 
 ## Same result in all three backends
 
@@ -145,7 +137,7 @@ Each test program will run on all three backends and the results will be compare
 A VM that does not check types can be corrupted by tampered bytecode. Hence these rules:
 
 - Mods are distributed **as source code** and compiled when loaded. If external bytecode is ever accepted, it first goes through a verifier that checks types, registers, jumps and imports.
-- A script sees only the imports the game grants it. It has no access to .NET, files or the network.
+- A script sees only the imports the host grants it. It has no access to .NET, files or the network.
 - **Instructions:** a counter decremented per block, on backward jumps and on calls. The VM and IL count the same way.
 - **Memory:** each instance has its own heap with a maximum size. Closing the instance frees all of it.
 - **Recursion:** limits on depth and on unmanaged stack size.
@@ -180,8 +172,9 @@ struct Mover {
 1. Design the VM: bytecode, instruction set, internal structure.
 2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#. **Done 16 December 2026**; results in [vm.md](vm.md#measured-results).
 3. Design the language ([language.md](language.md), **in progress**), then compile a first part of it (integers, floats, booleans, structs, functions and control flow) down to the VM.
-4. **Prototype in both engines:** the same script moves thousands of objects in Godot and in Unity, including IL2CPP. Measure the cost of crossing the boundary and correct the design before growing the language.
+4. **Prototype host:** a plain .NET program, with no engine, where the same script moves thousands of host objects through bindings and batches, on CoreCLR and NativeAOT. Measure the cost of crossing the boundary and correct the design before growing the language.
 5. Add IL and the tests that compare backends.
 6. Bindings generator.
 7. Arrays, strings and classes, with reference counting.
-8. C# generation, mod loading and editor tools in each engine.
+8. C# generation, mod loading and tools.
+9. Later, and separately: integration extensions for particular engines, built only on the public API.

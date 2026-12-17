@@ -850,9 +850,9 @@ struct Vector4 {
     operator Vector4(c: Color) => Vector4(c.r, c.g, c.b, c.a)      // Color to Vector4
 }
 
-extend godot.Vector2 {                                            // between two types of others
-    operator thrud.Vector2(v: godot.Vector2) => thrud.Vector2(v.x, v.y)
-    operator godot.Vector2(v: thrud.Vector2) => godot.Vector2(v.x, v.y)
+extend physics.Point {                                            // between two types of others
+    operator math.Vector2(p: physics.Point) => math.Vector2(p.x, p.y)
+    operator physics.Point(v: math.Vector2) => physics.Point(v.x, v.y)
 }
 
 let c = Color(myVector)
@@ -1083,7 +1083,7 @@ Rules of every `stack struct`, `Span` included:
 - **Where it can be:** locals, parameters, `params`, and results. It cannot be stored in fields (not even of structs), globals, arrays, collections or closures, be a generic argument, be converted to `any` or an interface, or be alive across a wait in a `co fn`.
 - **Keeping the memory alive:** where a span, or a `ref` field, is made from a heap array or a list, the compiler keeps a strong reference to the backing array in a hidden register of that frame until the last use of the span. A span passed as an argument needs nothing more, because the caller holds it for the whole call. A list's span points to its buffer: if the list grows, the span keeps the old buffer alive and keeps seeing it.
 - **Results:** a function can return a span or another `stack struct` with spans or `ref` fields only if it comes from one of its span or `ref` parameters, so it never outlives what it points to: `fn firstHalf(xs: Span<i32>) -> Span<i32> => xs[..xs.length / 2]` is valid; returning a span of a local `T[N]` or of a list made inside is an error. The compiler checks it as C# does with `scoped`.
-- **Sources:** `T[]`, `List<T>`, a `T[N]` (in a struct or in the frame's memory area), `params`, a collection literal (in the frame's memory area), and engine memory in batches, valid only during the call that gives it.
+- **Sources:** `T[]`, `List<T>`, a `T[N]` (in a struct or in the frame's memory area), `params`, a collection literal (in the frame's memory area), and host memory in batches, valid only during the call that gives it.
 
 **In the VM:** elements use `LdElem…` with a bounds check. `T[N]` indexed with a variable lives in the frame's memory area and uses `ViewPtr`, as does `Span`. `Map` and `Set` must be native: measured, the one written in bytecode is slower than Lua's.
 
@@ -1180,7 +1180,7 @@ orc.damaged -= onOrcDamaged
 - **The type of an event** (**decided 17 December 2026**, Marc) has its own signature, like a function type with `event` instead of `fn`: `event(amount: i32, source: Creature?)`, or `event()` without parameters. Names are optional, as in function types: `event(i32, Creature?)` is the same type. It is what is passed to `waitFor(orc.died)`, which gives the event's data: nothing, the single value, or a tuple with the parameters' names.
   - It is covariant in its parameters: an `event(Orc)` fits where an `event(Creature)` is expected, because it only offers subscribing, and every handler of a `Creature` accepts the `Orc` it will receive. The reverse does not fit.
   - A value of this type only allows `+=`, `-=` and waiting; raising stays with the declaring type.
-- The game's own events (Godot signals, Unity events) look the same.
+- Events declared by the host in its modules look and work the same.
 
 **In the VM:** a list of function values and a loop with `CallFunc`. Without subscribers there is no list. A tuple and separate parameters use the same registers, so no adapter is needed.
 
@@ -1329,7 +1329,8 @@ for f in t.fields {
 ```
 
 - They go before what they describe. `[module: …]` at the start of the file describes the module.
-- Predefined ones: `Export` and similar (from each engine), `Serializable`, `NonSerialized`, `FormerlyNamed`, `Flags`, `Usage`, `Handler`, `Obsolete("use X")`, `Test`.
+- Predefined ones: `Serializable`, `NonSerialized`, `FormerlyNamed`, `Flags`, `Usage`, `Handler`, `Obsolete("use X")`, `Test`.
+- Hosts can declare their own attributes in their modules, such as `[Export]`, `[Range]` or `[Tooltip]` in the examples, which their tools read through the runtime API. They are not part of the language.
 - Reflection only reads: names, types and attributes. A script cannot use it to reach something private or that the game has not exposed.
 - `nameOf(hp)` is the text `"hp"`, checked when compiling.
 
@@ -1459,9 +1460,9 @@ The first option is the recommended one and the one used in this document.
 | L3 | ~~Is a struct method that changes the struct marked?~~ | **Decided 17 December 2026** (Marc): no `mut fn`; read-only methods are marked `readonly fn`, see [readonly](#read-only-readonly) | |
 | L4 | How does a function return its value? | **A** `return`, or `=>` for one expression · **B** the last expression, as in Rust | Clearer to beginners; no value returned by accident |
 | L5 | Which number conversions are automatic? | **A** as in C#, also from integers of up to 32 bits to `f32` · **B** only those without any loss · **C** none, as in Rust | `hp * 0.5` should work. Above 16.7 million an `f32` loses units |
-| L6 | What type is `1.5`? | **A** `f32` · **B** `f64` | Engines use `f32` |
+| L6 | What type is `1.5`? | **A** `f32` · **B** `f64` | Games and graphics use `f32` |
 | L7 | Does `if x != null` make `x` non-null? | **A** yes, for locals and parameters · **B** no, only `if let` | It is what people expect, at no cost |
-| L8 | Logical operators | **A** `&&` `\|\|` `!` · **B** `and` `or` `not` | Known from C#, Rust and Swift. B is easier to read for beginners and known from Lua and GDScript |
+| L8 | Logical operators | **A** `&&` `\|\|` `!` · **B** `and` `or` `not` | Known from C#, Rust and Swift. B is easier to read for beginners and known from Lua and Python |
 | L9 | Array type | **A** `i32[]` · **B** `[i32]` | Known from C#, already used in the VM documents |
 | L10 | ~~What does `[1, 2, 3]` create?~~ | **Decided 17 December 2026** (Marc): a `List`, unless the expected type says otherwise | |
 | L11 | `map[key]` without that key | **A** throws; `get(key)` gives `V?` · **B** gives `V?` | `counts[k] += 1` works, and the type read is the type written |
@@ -1469,16 +1470,16 @@ The first option is the recommended one and the one used in this document.
 | L13 | Integer overflow | **A** wraps; `checked` throws · **B** throws; `wrapping` wraps | The fastest. B finds more errors, at the cost of extra work in each operation |
 | L14 | Events | **A** part of the language: `event died()` · **B** library class: `let died = Event<void>()` | Parameters with names, and only the owner can raise it |
 | L15 | Cleanup | **A** only `defer` · **B** `defer` and `using` | One way. Scripts hardly handle resources that need closing |
-| L16 | Names of functions and variables | **A** `camelCase` · **B** `snake_case` | The common style in Swift and C# variables. B is that of GDScript and Rust |
+| L16 | Names of functions and variables | **A** `camelCase` · **B** `snake_case` | The common style in Swift and C# variables. B is that of Python and Rust |
 | L17 | What is a module? | **A** each file · **B** each folder | No hidden dependencies between files. Cycles are allowed, so splitting costs nothing |
-| L18 | Overloads | **A** allowed · **B** a single function per name | Engine APIs use them, above all Unity's |
+| L18 | Overloads | **A** allowed · **B** a single function per name | Host APIs written in C# use them |
 | L19 | Does `cancel()` run `finally` and `defer`? | **A** yes · **B** no, it only frees memory | Otherwise a cancelled scene would leave the camera locked. It needs a small addition to the VM |
 | L20 | Type `any` | **A** yes, with a boxing warning · **B** no | For generic data, such as debugging or messages between mods |
 | L21 | Unwrap or leave | **A** `let x = y else { return }` · **B** `guard let x = y else { return }` | No extra keyword |
 | L22 | Choosing between two values | **A** `if c { a } else { b }` · **B** also `c ? a : b` | One way, and `?` already has several meanings |
 | L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
-| L24 | Word that declares a value type (raised by Marc) | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. `struct` is also the name that C# and both engines use. In favor of B: a single concept, "everything is an object", and it explains itself |
-| L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: GDScript's `float` is 64-bit. B is more familiar to beginners |
+| L24 | Word that declares a value type (raised by Marc) | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. `struct` is also the name that C# uses. In favor of B: a single concept, "everything is an object", and it explains itself |
+| L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: Python's `float` is 64-bit. B is more familiar to beginners |
 | L26 | ~~Which types can declare variance?~~ | **Decided 17 December 2026** (Marc): interfaces always; classes, structs and enums through `readonly`. See [variance](#variance) | |
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
