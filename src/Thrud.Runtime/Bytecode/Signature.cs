@@ -9,13 +9,12 @@ public enum RegisterKind : byte
     Unknown,
     Scalar,
 
-    /// <summary>64 bits loaded from memory that may be a scalar, a handle, a function pointer or an itable.</summary>
+    /// <summary>64 bits loaded from memory that may be a scalar, a handle or a function pointer.</summary>
     Raw64,
     Ref,
     Weak,
     Pointer,
     Function,
-    Itable,
     TypeHandle,
 }
 
@@ -91,7 +90,6 @@ public sealed class Signature : IEquatable<Signature>
             "weak" => RegisterKind.Weak,
             "ptr" => RegisterKind.Pointer,
             "fn" => RegisterKind.Function,
-            "itable" => RegisterKind.Itable,
             "type" => RegisterKind.TypeHandle,
             _ => null,
         };

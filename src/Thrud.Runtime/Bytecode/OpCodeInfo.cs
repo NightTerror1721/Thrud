@@ -40,8 +40,6 @@ public enum Operand : byte
     DstWeak,
     Ptr,
     DstPtr,
-    Itable,
-    DstItable,
     TypeHandle,
     DstType,
     DstFunction,
@@ -360,8 +358,7 @@ public readonly struct OpCodeInfo
         new(OpCode.LoadStr, InstructionFormat.ABx, Operand.DstOwned, Operand.Literal),
         // Inheritance and interfaces
         new(OpCode.CallVirt, InstructionFormat.ABC, Operand.Window, Operand.Slot),
-        new(OpCode.CallIface, InstructionFormat.ABC, Operand.Window, Operand.Itable, Operand.Slot),
-        new(OpCode.ToIface, InstructionFormat.ABC, Operand.DstItable, Operand.Ref, Operand.Type),
+        new(OpCode.CallIface, InstructionFormat.ABC, Operand.Window, Operand.Type, Operand.Slot),
         new(OpCode.IsType, InstructionFormat.ABC, Operand.Dst, Operand.Ref, Operand.Type),
         new(OpCode.IsIface, InstructionFormat.ABC, Operand.Dst, Operand.Ref, Operand.Type),
         new(OpCode.Box, InstructionFormat.ABC, Operand.DstOwned, Operand.Any, Operand.Type),

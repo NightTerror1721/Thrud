@@ -94,6 +94,8 @@ internal sealed unsafe class Linker(Instance instance)
         ThrudModule module = draft.Module;
         ModuleContext* context = draft.Context;
         context->Types = _blocks.AllocatePointers<TypeDescriptor>(draft.Types.Length);
+        context->InterfaceCaches = _blocks.Allocate<InterfaceCache>(draft.Types.Length);
+        new Span<InterfaceCache>(context->InterfaceCaches, draft.Types.Length).Fill(new InterfaceCache { Type = -1 });
         context->Functions = _blocks.AllocatePointers<RuntimeFunction>(draft.FunctionCount);
         Instruction* code = module.CodePointer;
         if (instance.Options.IsDebuggable)

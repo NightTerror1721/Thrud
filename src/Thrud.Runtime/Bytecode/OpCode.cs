@@ -298,29 +298,28 @@ public enum OpCode : ushort
     // Inheritance and interfaces
     CallVirt = 261,
     CallIface = 262,
-    ToIface = 263,
-    IsType = 264,
-    IsIface = 265,
-    Box = 266,
-    CheckType = 267,
+    IsType = 263,
+    IsIface = 264,
+    Box = 265,
+    CheckType = 266,
 
     // Function values
-    LoadFunc = 268,
-    LoadHostFunc = 269,
-    CallFunc = 270,
-    LdEnv = 271,
+    LoadFunc = 267,
+    LoadHostFunc = 268,
+    CallFunc = 269,
+    LdEnv = 270,
 
     // Coroutines
-    CoCreate = 272,
-    CoResume = 273,
-    Yield = 274,
+    CoCreate = 271,
+    CoResume = 272,
+    Yield = 273,
 
     // Modules and generics
-    ExtGlobPtr = 275,
-    LoadType = 276,
-    LdTypeArg = 277,
-    NewDyn = 278,
-    NewArrayDyn = 279,
-    IsTypeDyn = 280,
-    CheckTypeDyn = 281,
+    ExtGlobPtr = 274,
+    LoadType = 275,
+    LdTypeArg = 276,
+    NewDyn = 277,
+    NewArrayDyn = 278,
+    IsTypeDyn = 279,
+    CheckTypeDyn = 280,
 }

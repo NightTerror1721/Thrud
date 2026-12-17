@@ -133,7 +133,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             case Operand.DstWeak:
                 Require(IsWeak(register), $"r{register} is not an owned weak reference");
                 break;
-            case Operand.Dst or Operand.DstAny or Operand.DstRef or Operand.DstPtr or Operand.DstItable
+            case Operand.Dst or Operand.DstAny or Operand.DstRef or Operand.DstPtr
                 or Operand.DstType or Operand.DstFunction or Operand.SrcDst:
                 Require(!IsOwned(register), $"r{register} is owned: only reference instructions can write it");
                 break;
@@ -167,7 +167,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                     OpCode.New => shape.Kind == TypeKind.Class && !shape.IsAbstract,
                     OpCode.NewArray => shape.Kind == TypeKind.Array,
                     OpCode.Box => shape.Kind == TypeKind.Boxed,
-                    OpCode.ToIface or OpCode.IsIface => shape.Kind == TypeKind.Interface,
+                    OpCode.CallIface or OpCode.IsIface => shape.Kind == TypeKind.Interface,
                     _ => true,
                 },
                 $"a type of kind {shape.Kind} is not valid here");
@@ -318,7 +318,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         {
             Held.Anything => high == Held.Nothing ? Held.Nothing : high == Held.Zero ? Held.Anything : high,
             Held.Zero => high,
-            Held.Raw64 when high is Held.Scalar or Held.Function or Held.Itable or Held.TypeHandle => high,
+            Held.Raw64 when high is Held.Scalar or Held.Function or Held.TypeHandle => high,
             _ => Held.Nothing,
         };
     }
@@ -456,9 +456,6 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             case Operand.Ptr:
                 RequireHeld(register, Held.Pointer);
                 break;
-            case Operand.Itable:
-                RequireHeld(register, Held.Itable);
-                break;
             case Operand.TypeHandle:
                 RequireHeld(register, Held.TypeHandle);
                 break;
@@ -485,7 +482,6 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 OpCode.LdGlob64 when !module.HasUnknownGlobals => module.Globals[ins.Bx] switch
                 {
                     FieldKind.Function => Held.Function,
-                    FieldKind.Itable => Held.Itable,
                     _ => Held.Scalar,
                 },
                 OpCode.LdGlob64 => Held.Raw64,
@@ -494,7 +490,6 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             Operand.SrcDst => Held.Scalar,
             Operand.DstRef => Held.Ref,
             Operand.DstPtr => Held.Pointer,
-            Operand.DstItable => Held.Itable,
             Operand.DstType => Held.TypeHandle,
             Operand.DstFunction => Held.Function,
             _ => null,
@@ -568,7 +563,6 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 FieldKind.Ref => Held.Ref,
                 FieldKind.Weak => Held.Weak,
                 FieldKind.Function => Held.Function,
-                FieldKind.Itable => Held.Itable,
                 _ => Held.Scalar,
             };
             RequireHeld(register, expected);
@@ -663,7 +657,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         bool isValid = held == expected || held switch
         {
             Held.Anything or Held.Zero => true,
-            Held.Raw64 => expected is Held.Scalar or Held.Function or Held.Itable or Held.TypeHandle,
+            Held.Raw64 => expected is Held.Scalar or Held.Function or Held.TypeHandle,
             Held.CountedRef => expected == Held.Ref,
             Held.CountedWeak => expected == Held.Weak,
             _ => false,
@@ -717,7 +711,6 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         RegisterKind.Weak => isCounted ? Held.CountedWeak : Held.Weak,
         RegisterKind.Pointer => Held.Pointer,
         RegisterKind.Function => Held.Function,
-        RegisterKind.Itable => Held.Itable,
         RegisterKind.TypeHandle => Held.TypeHandle,
         _ => Held.Scalar,
     };

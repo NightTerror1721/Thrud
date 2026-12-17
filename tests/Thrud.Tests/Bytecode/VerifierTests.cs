@@ -68,7 +68,7 @@ public sealed class VerifierTests
     [InlineData("New s, Shape", "type of kind Class")]
     [InlineData("New s, Nodes", "type of kind Array")]
     [InlineData("NewArray s, a, Node", "type of kind Class")]
-    [InlineData("ToIface a, p, Node", "type of kind Class")]
+    [InlineData("window 1\nMov w0, p\nCallIface w0, Node, 0", "type of kind Class")]
     [InlineData("LdGlob64 a, count", "global")]
     [InlineData("LdGlob32 a, first", "no such global")]
     [InlineData("LdGlobRef s, count", "global")]
@@ -78,7 +78,7 @@ public sealed class VerifierTests
     [InlineData("CallFunc w0, a", "read before")]
     [InlineData("LoadFunc a, use\nLoadK32 b, 3\nCallFunc w0, a", "holds Scalar, not Ref")]
     [InlineData("LdInd32 a, p, 0", "holds Ref, not Pointer")]
-    [InlineData("LoadFunc a, use\nCallIface w0, a, 0", "holds Function")]
+    [InlineData("window 1\nLoadFunc w0, use\nCallIface w0, Named, 0", "holds Function")]
     [InlineData("StFld64 p, p, 0", "stored as bits")]
     public void RejectsWrongCode(string body, string problem)
     {
