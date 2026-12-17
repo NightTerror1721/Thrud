@@ -12,16 +12,16 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Modules
 
-- A module is the unit of compilation and loading: one script, a mod's library, a game library. It has a name made of dotted parts (`game.items`, `mymod.ai`).
-- Everything is private to its module unless marked `public` (syntax to be settled).
+- A module is the unit of compilation and loading: one script, a mod's library, a library of the host. It has a name made of dotted parts (`shop.items`, `mymod.ai`).
+- Visibility uses `private`, `protected`, `internal` and `public`; without a word, a declaration is visible to its whole mod ([language.md](language.md#visibility)).
 - The host's API is also a set of modules (`game.api`…), provided by the host. A script imports them the same way; their functions are the module's imports resolved to host functions.
-- **Host modules** (**decided 17 December 2026**, Marc) are registered by the host when it creates the runtime. Only they can contain `extern` declarations. Their declarations are distributed as `.d.thrud` files, generated from the host's C# code or written by hand, and checked against the registered metadata ([language.md](language.md#host-interoperability)).
+- **Host modules** are registered by the host when it creates the runtime. Only they can contain `extern` declarations. Their declarations are distributed as `.d.thrud` files, generated from the host's C# code or written by hand, and checked against the registered metadata ([language.md](language.md#host-interoperability)).
 
 ## Imports
 
-- `import game.items` makes the public names of `game.items` available, qualified (`items.Sword`) or individually (`import game.items.{Sword, Rarity}`). The exact syntax is part of the language design.
-- A module can only import modules the game allows for that instance: a mod cannot reach the game's internal modules or another mod's private code.
-- **Import cycles are allowed** (decided 16 December 2026; Marc reversed an earlier "no cycles" the same day). See *Cycles* below.
+- `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
+- A module can only import modules the host allows for that instance: a mod cannot reach the host's internal modules or another mod's private code.
+- **Import cycles are allowed**. See *Cycles* below.
 
 ## Cycles
 

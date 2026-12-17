@@ -1,8 +1,6 @@
 # Thrud language reference
 
-Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L33` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
-
-A version in Spanish, with examples for every entry, is in the interactive artifact. If they disagree, this document wins.
+The detailed rules of every construct: what each one accepts, gives and rejects. [language.md](language.md) has the design, its reasons and the grammar. Where one of its [open questions](language.md#open-questions) applies, this document follows the recommended option.
 
 ## Contents
 
@@ -45,7 +43,7 @@ When things run:
 
 1. Compiling: constants are computed and types checked.
 2. Loading: globals and `static` members are initialized in order of dependency, then static constructors run. Imported modules go first.
-3. Playing: the host raises events that `on` answers, calls functions, and coroutines continue.
+3. Running: the host raises events that `on` answers, calls functions, and coroutines continue.
 4. Closing: all memory is freed at once, without running script code.
 
 ## Lexical details
@@ -60,7 +58,7 @@ When things run:
 - In an interpolation, an expression with a `:` outside parentheses must be parenthesized, because `:` starts the format. `$"""` interpolates over several lines.
 - In `"""`, the first and last line breaks do not count; a line with less indentation than the closing quotes is an error.
 - `null` does not determine a type: `let x = null` is an error.
-- Collection literals accept a trailing comma. Empty ones are `[]` and `[:]` and need a known type. `{ … }` in an expression is a literal with names (L29).
+- Collection literals accept a trailing comma. Empty ones are `[]` and `[:]` and need a known type. `{ … }` in an expression is a literal with names.
 - A block `{ … }` on its own is a statement and creates a scope.
 
 ## Keywords
@@ -95,7 +93,7 @@ Names of types such as `int`, `string` or `List` are predefined names, not keywo
 
 | | Value | Reference |
 |---|---|---|
-| Which | Numbers, `bool`, `char`, structs, enums, tuples, `T[N]`, `Span`, game objects, function values | Classes, `T[]`, `List`, `Map`, `Set`, `string`, interfaces, `any` |
+| Which | Numbers, `bool`, `char`, structs, enums, tuples, ranges, `T[N]`, `Span`, `extern class` handles, function values | Classes, `T[]`, `List`, `Map`, `Set`, `string`, interfaces, `any` |
 | Assigning | Copies the value | Copies the reference |
 | `==` | Contents | Identity, unless the type replaces `equals` (as `string` does) |
 
@@ -103,7 +101,7 @@ Names of types such as `int`, `string` or `List` are predefined names, not keywo
 
 - **Integers:** `Min`, `Max`, `abs()`, `sign()`, `min`, `max`, `clamp(a, b)`, `pow(n)`, `mod(n)` (never negative for a positive `n`), `countOnes()`, `leadingZeros()`, `trailingZeros()`, `rotateLeft(n)`, `rotateRight(n)`, `reverseBytes()`, `isPowerOfTwo`, `toString()`, `parse`, `tryParse`. Between integers of the same size, `u32(x)` and `int(x)` keep the bits, since they wrap. `abs()` of the minimum throws `OverflowException`; `clamp` with `a > b` throws `ArgumentException`.
 - **Floating point:** `Min`, `Max`, `Epsilon`, `Infinity`, `NaN`, `isNaN`, `isFinite`, `isNear(y, tolerance)`, `abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round` (halves to even), `truncate`, `sqrt`, `pow`, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `lerp`, `toRadians`, `toDegrees`, `toBits()`, `fromBits`. IEEE 754: division by zero gives an infinity or NaN.
-- **Bits of a floating-point number** (**decided 17 December 2026**, Marc, instead of C-style unions): `x.toBits()` gives the IEEE 754 bits, `u32` for `float` and `u64` for `f64`; `float.fromBits(u32)` and `f64.fromBits(u64)` do the opposite. They keep every bit, NaN payloads included, so `float.fromBits(x.toBits())` is always `x` bit for bit. In the VM they emit nothing: a `float` already lives as its bits in the low 4 bytes of a register, as a `u32` does.
+- **Bits of a floating-point number:** `x.toBits()` gives the IEEE 754 bits, `u32` for `float` and `u64` for `f64`; `float.fromBits(u32)` and `f64.fromBits(u64)` do the opposite. They keep every bit, NaN payloads included, so `float.fromBits(x.toBits())` is always `x` bit for bit. In the VM they emit nothing: a `float` already lives as its bits in the low 4 bytes of a register, as a `u32` does.
 - **`char`:** `isLetter`, `isDigit`, `isWhitespace`, `isUpper`, `isLower`, `toUpper()`, `toLower()`, `digitValue` (`int?`). It is compared by code and has no arithmetic.
 - Arithmetic between two `i8`, `i16`, `u8` or `u16` gives that same type, not `int` as in C#.
 - `bool` does not convert to or from numbers.
@@ -111,11 +109,11 @@ Names of types such as `int`, `string` or `List` are predefined names, not keywo
 ### Other types
 
 - `void` cannot be the type of a variable; it appears in `Coroutine<void>`. `never` is the type of `throw`, `return` inside an expression, `panic()` and `unreachable()`; a function `-> never` that can end normally is an error.
-- Every type has `==`, `hash()` and `toString()`; there is no root class ([members of every type](language.md#members-of-every-type)). `any` holds any value. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
+- Every type has `==`, `hash()` and `toString()`; there is no root class ([equality, hashing and text](language.md#equality-hashing-and-text)). `any` holds any value. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
 - **Tuples** have two or more elements (one, only if it has a name and comes from `{ name: v }`), reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
 - **`T[N]`:** `N` is a positive constant. A constant index out of range is a compile error. Copying it copies all the elements. It converts to `Span<T>`.
 - **Function types:** `ref`, `in` and `out` belong to the type; names and default values do not. A function type fits where another is expected if its parameters accept more and its result gives less, through the conversions of [variance](language.md#variance); `ref` and `out` parameters must be identical. `co fn(A)` is the type of a coroutine function.
-- **Game objects** are 8-byte handles with `isValid`. `==` compares whether they are the same game object. Scripts cannot create them with a constructor or inherit from them, but can extend them. All inherit from `HostObject`.
+- **`extern class` objects** are 8-byte handles with `isValid`. `==` compares whether they are the same object of the host. Scripts create them only through a constructor that the host declares, cannot inherit from them, but can extend them. All inherit from `HostObject`.
 - An alias creates no new type and can be generic: `type Filter<T> = fn(T) -> bool`.
 
 ### Zero value
@@ -124,7 +122,7 @@ Only types for which all zeros is valid have one: numbers, `bool`, `char`, any `
 
 ## Conversions
 
-Implicit ones, besides numbers (L5): `T` to `T?`; subclass to parent; type to an interface it implements and to `any` (boxing value types); `T[]`, `List<T>` and `T[N]` to `Span<T>`; a literal to the type of its context if it fits.
+Implicit ones, besides numbers: `T` to `T?`; subclass to parent; type to an interface it implements and to `any` (boxing value types); `T[]`, `List<T>` and `T[N]` to `Span<T>`; a literal to the type of its context if it fits.
 
 | Form | Behavior |
 |---|---|
@@ -136,7 +134,7 @@ Implicit ones, besides numbers (L5): `T` to `T?`; subclass to parent; type to an
 | `char(n)` | `InvalidCharException` if it is not a scalar value |
 | `x as T`, `x as! T` | Null, or `InvalidCastException`. An impossible conversion is a compile error; one to a parent, a warning. They also unbox from `any` and interfaces |
 
-Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator T(x: S)`) conversions; rules in [language.md](language.md#operators-and-extensions).
+Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator T(x: S)`) conversions; rules in [language.md](language.md#conversions-of-a-type).
 
 ## Variables and scope
 
@@ -185,7 +183,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 
 - `void?` and `T??` do not exist. With `T = int?`, `T?` is `int?`, so `map.get(k)` cannot tell "missing" from "null": use `containsKey`.
 - `if let`, `while let` and `let … else` can be combined with `&&`, not with `||`. `if var x = y` gives a copy that can change.
-- **Narrowing** (L7) covers `!= null`, `== null` followed by leaving, and `&&`. Only locals and parameters; it ends when the variable is assigned, and does not apply to a `var` that a closure can change.
+- **Narrowing** covers `!= null`, `== null` followed by leaving, and `&&`. Only locals and parameters; it ends when the variable is assigned, and does not apply to a `var` that a closure can change.
 - Interpolating a null writes `null`.
 
 ## Control flow
@@ -253,7 +251,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - **Automatic constructor:** as visible as the struct, and usable from wherever all the fields that appear in it are visible. A private field without an initial value forces writing one.
 - **Written constructors** replace it. All fields must have a value at the end. `this` as a whole, and its methods, cannot be used before that. Another constructor is called in the header, `: this(…)`; fields can also be assigned there, and a constructor without a body ends with `;`.
 - Copying is shallow: a list inside is shared by both copies.
-- Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
+- Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a property of the host, two crossings.
 - A method that is not `readonly` can replace the whole value: `this = …`.
 - **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
 - `equals(other: T)`, `equals(other: any)` (both used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. Replacing an `equals` requires replacing `hash()`.
@@ -282,7 +280,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed in the body once the object is complete.
 - `virtual`, `abstract`, `override` and `sealed` go only on the declaration of the property or indexer, never on `get` or `set`: the property is overridden as a whole. Accessors only take a visibility, and only one more restricted than the property's.
 - An `abstract` property lists the accessors it requires without bodies: `abstract prop icon: string { get }`. A `virtual` one has bodies, or is automatic.
-- An `override` writes only the accessors it changes; the others are inherited from the parent. It cannot remove an accessor or change its visibility. It can **add a `set`** to a property that only has `get`, as Kotlin allows a `val` to become a `var`: through the parent's type it stays read-only, through the subclass it can be written. Then it must also write the `get`, or be automatic (`{ get; set }`), because the parent's `get` does not know where the new value is stored. The new `set` is a new virtual method of the subclass.
+- An `override` writes only the accessors it changes; the others are inherited from the parent. It cannot remove an accessor or change its visibility. It can **add a `set`** to a property that only has `get`: through the parent's type it stays read-only, through the subclass it can be written. Then it must also write the `get`, or be automatic (`{ get; set }`), because the parent's `get` does not know where the new value is stored. The new `set` is a new virtual method of the subclass.
 - **Interfaces** ask for a minimum: a class or struct can implement `prop hp: int { get }` with a property that also has `set`, or with a `var` field. No `override` is written. `super.cost` reads the parent's version; `super.cost = x` calls the parent's `set`.
 - `sealed override` stops further overriding. The same rules hold for indexers (`override prop this[i: int]: Item { get => … }`) and callers.
 - Indexers take one or more parameters of any type, can be overloaded, and cannot be `static` or automatic.
@@ -300,9 +298,9 @@ Besides the table in [language.md](language.md#pattern-matching):
 |---|---|
 | `Comparable<in T>` | `compareTo(other: T) -> int`: negative, 0 or positive |
 | `Iterable<out T>` | `iterator()` |
-| `Iterator<out T>` |
+| `Iterator<out T>` | `moveNext()`, `current` |
 | `ReadOnlyList<out T>` | `length`, `[i]`, `first`, `last`, iteration and the common operations that change nothing. Implemented by arrays and lists |
-| `ReadOnlyMap<K, out V>` | `length`, `[k]`, `get`, `containsKey`, `keys`, `values`. Implemented by maps | `moveNext()`, `current` |
+| `ReadOnlyMap<K, out V>` | `length`, `[k]`, `get`, `containsKey`, `keys`, `values`. Implemented by maps |
 
 ## Enums
 
@@ -348,7 +346,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 |---|---|
 | `T[]` | `length`, `[i]`, `[a..b]`, `fill`, `copyTo(b, at:)`, `toList`, `clone` |
 | `List<T>` | `length`, `isEmpty`, `add`, `addAll`, `insert`, `pop` (`T?`), `removeAt`, `remove` (`bool`), `removeSwap`, `removeWhere` (count), `clear` (keeps the capacity), `reserve`, `toArray` |
-| `Map<K, V>` | `[k]` (throws `KeyNotFoundException`, L11), `[k] = v`, `get` (`V?`), `getOrAdd(k, fn)`, `add` (`false` if present), `containsKey`, `remove` (`V?`), `length`, `clear`, `keys`, `values` |
+| `Map<K, V>` | `[k]` (throws `KeyNotFoundException`), `[k] = v`, `get` (`V?`), `getOrAdd(k, fn)`, `add` (`false` if present), `containsKey`, `remove` (`V?`), `length`, `clear`, `keys`, `values` |
 | `Set<T>` | `add` (`false` if present), `contains`, `remove`, `length`, `clear`, `union`, `intersect`, `except`, `isSubsetOf` |
 | `Span<T>` | A library `stack struct`. `length`, `[i]`, `[a..b]`, `toArray`, `toList` |
 | All but `Map` | `first`, `last`, `contains`, `indexOf`, `find`, `findIndex`, `filter`, `map`, `any`, `all`, `count`, `sum`, `min`, `max`, `minBy`, `maxBy`, `reduce`, `sort`, `sortBy`, `sorted`, `reversed`, `distinct`, `indexed`, `join`, `equals` |
@@ -385,9 +383,9 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | `NullReferenceException` | `x!` |
 | `InvalidCastException` | `as!` |
 | `InvalidCharException` | `char(n)` |
-| `InvalidHandleException` | A destroyed game object |
+| `InvalidHandleException` | An object of the host that no longer exists |
 | `InvalidCoroutineException` | Resuming a coroutine that cannot continue |
-| `HostException` | The game's code failed; `hostType` is the name of its error |
+| `HostException` | The host's code failed; `hostType` is the name of its error |
 | `ArgumentException` | Invalid argument |
 | `KeyNotFoundException` | `map[k]` |
 | `FormatException` | `parse`, `deserialize`, `string.fromBytes` |
@@ -405,7 +403,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - Neither `finally` nor `defer` can wait, or be left with `return`, `break` or `continue`.
 - `try?` covers the expression attached to it, with its calls and accesses.
 - The message of an `assert` is computed only if it fails.
-- An exception that no one catches reaches the game; changes already made are not undone, and the script stays loaded.
+- An exception that no one catches reaches the host; changes already made are not undone, and the script stays loaded.
 
 ## Events
 
@@ -415,7 +413,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - An event can be raised while it is being raised.
 - A subscriber is kept alive, with its objects, by the event.
 - An event's type is written `event(amount: int, source: Creature?)`, names optional. A value of it only allows subscribing, unsubscribing and waiting. Covariant in its parameters.
-- Closing a script removes its subscriptions to the game's events.
+- Closing a script removes its subscriptions to the host's events.
 
 ## Coroutines
 
@@ -425,7 +423,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | Wait | Continues |
 |---|---|
 | `waitFrame()`, `waitFrames(n)` | On the next frame, or after `n` |
-| `wait(s)` | After that game time; stops during a pause. `wait(0)` is `waitFrame()` |
+| `wait(s)` | After that time of the host, which stops during a pause. `wait(0)` is `waitFrame()` |
 | `waitReal(s)` | After that real time |
 | `waitUntil(f)`, `waitWhile(f)` | Checked once per frame; does not wait if already fulfilled |
 | `waitFor(event)` | When raised after starting to wait, in the same frame, once all subscribers have run. Gives its data |
@@ -435,16 +433,16 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | `waitAny(…)` | When the first ends; gives its position, from 0. The rest go on |
 
 - Waiting for an event whose object is destroyed throws `InvalidHandleException`, since it would never end.
-- `Coroutine<R>`: `isRunning`, `isFinished`, `isCancelled`, `result` (`R?`), `exception` (`Exception?`), `cancel()`, and `bindTo(object)`, which cancels it when that game object disappears.
-- **Cancelling** (L19) runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
-- An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the game.
+- `Coroutine<R>`: `isRunning`, `isFinished`, `isCancelled`, `result` (`R?`), `exception` (`Exception?`), `cancel()`, and `bindTo(object)`, which cancels it when that object of the host disappears.
+- **Cancelling** runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
+- An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the host.
 - If the event of a `co on` is raised again before it ends, there are two at once.
 - **Generators:** `start` does not run them until the first value is requested. `next()` gives `T?`. Leaving a `for` with `break` cancels it. They end with `return` without a value, cannot have `->`, and have the common operations of collections that do not need the length.
 - The instruction limit applies to each stretch.
 
 ## Memory
 
-- `weak` applies to classes, arrays and interfaces, always as a nullable `var`. Not to elements of collections: store a struct with a `weak` field. Game objects do not need it, as a script never keeps them alive.
+- `weak` applies to classes, arrays and interfaces, always as a nullable `var`. Not to elements of collections: store a struct with a `weak` field. Handles of `extern class` objects do not need it, as a script never keeps them alive.
 - Allocates: objects, arrays and collections (and their growth), joining text, closures with captures, boxing, `start`, `filter`, `map`, `toList`, throwing. Does not: structs, enums, tuples, spans, iteration, text literals, generics, waiting, `any`, `all`, `sum`, `find`, a `try` that does not fail.
 - `[NoAlloc]` on a function makes allocating directly in it a compile error.
 
@@ -492,14 +490,14 @@ The others are in [language.md](language.md#attributes-and-reflection). A value 
 
 | Group | Members |
 |---|---|
-| Messages | `print`, `log`, `logWarning`, `logError`. The game decides whether they are shown, and limits their amount |
+| Messages | `print`, `log`, `logWarning`, `logError`. The host decides whether they are shown, and limits their amount |
 | `math` | `Pi`, `Tau`, `E` (`float`; `Pi64`… in `f64`), `lerp`, `inverseLerp`, `remap`, `moveTowards`, `smoothStep` |
-| Geometry | `Vector2`, `Vector3`, `Vector4`, `Vector2i`, `Vector3i`, `Quaternion`, `Matrix4x4`, `Color`, `Color32`, `Rect`: structs with a fixed packed layout of numbers ([layouts](language.md#standard-library)). `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
+| Geometry | `Vector2`, `Vector3`, `Vector4`, `Vector2i`, `Vector3i`, `Quaternion`, `Matrix4x4`, `Color`, `Color32`, `Rect`: structs with a fixed compact layout of numbers ([layouts](language.md#standard-library)). `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
 | `random`, `Random(seed:)` | `next(range)`, `float()`, `float(a, b)`, `chance(p)`, `pick(list)` (`T?`), `shuffle(list)`. Not for cryptography |
-| `time` | `now`, `real`, `delta`, `frame`, given by the game. No access to the date |
+| `time` | `now`, `real`, `delta`, `frame`, given by the host. No access to the date |
 
 The last bit of trigonometric functions can differ between platforms.
 
 ## Warnings
 
-Unused variable, parameter, label or import (a name starting with `_` is exempt); a `var` that never changes; unreachable code; boxing; joining text in a loop; likely reference cycle; `x!` on a non-nullable value; ignored `[MustUse]` result; name against the convention; unnecessary conversion to a parent. The game can treat warnings as errors.
+Unused variable, parameter, label or import (a name starting with `_` is exempt); a `var` that never changes; unreachable code; boxing; joining text in a loop; likely reference cycle; `x!` on a non-nullable value; ignored `[MustUse]` result; name against the convention; unnecessary conversion to a parent. The host can treat warnings as errors.

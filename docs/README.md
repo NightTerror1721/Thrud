@@ -17,7 +17,8 @@ This folder is the source of truth for the project. Read it before changing the 
 
 - Official documentation lives in this folder and is written in English.
 - Artifacts in Spanish are made only when Marc asks for one, as a way to view the content. If an artifact and these documents disagree, these documents win.
-- Mark what is **decided** (with its date) and what is **measured**. Everything else is a proposal.
+- Write what is decided as the rule it is; git history keeps when and why it was decided. [language.md](language.md#open-questions) lists the parts of the language still open. In the other documents, mark what is **decided** (with its date) and what is **measured**; everything else is a proposal.
+- The documents describe the language and the runtime in neutral terms: no engine or product is named, and integrations with specific hosts are separate extensions.
 
 ## Branches
 

@@ -37,7 +37,7 @@ Any .NET 10 program can host Thrud. The IL backend is enabled only when `Runtime
 
 ## Host requirements
 
-**Decided 17 December 2026** (Marc): the language, its library and the runtime exist on their own. Nothing in them refers to, or is designed for, a particular engine or program. Integrations come later, as extensions that use only what the public API and the language offer, so any other project can do the same. This replaces the decision of 16 December 2026 that designed Thrud around two specific engines.
+**Decided 17 December 2026** (Marc): the language, its library and the runtime exist on their own. Nothing in them refers to, or is designed for, a particular engine or program. Integrations come later, as extensions that use only what the public API and the language offer, so any other project can do the same.
 
 What the core assumes of any host:
 
@@ -114,7 +114,7 @@ This is a minimal loop with only 8 opcodes, no instruction limit and no memory a
 
 1. **Generated bindings.** For each exposed function, a source generator creates a static adapter that reads its arguments directly from the register frame. No reflection and no `object[]`.
 2. **Resolved at load time.** Each import is bound once by name and signature. After that, a call is a jump through an indexed function pointer. If a function is missing, the script does not load.
-   Host modules are declared in `.d.thrud` files and implemented in C#; each call counts its declared cost against the instruction budget ([language.md](language.md#host-interoperability), decided 17 December 2026).
+   Host modules are declared in `.d.thrud` files and implemented in C#; each call counts its declared cost against the instruction budget ([language.md](language.md#host-interoperability)).
 3. **Batches.** The API will offer operations on memory views (`positions[i] += velocities[i] * dt`), with a single crossing for many objects.
 4. **Batched entry.** The host calls once per frame and script type, not once per object.
 
@@ -148,7 +148,7 @@ Isolation is in-process: a bug in the VM or in a binding can break it. The verif
 
 ## Syntax
 
-**Decided 16 December 2026:** a style close to Rust and Swift. The complete proposal, with its open questions, is in [language.md](language.md). This was the first example, which set the direction:
+**Decided 16 December 2026:** a style close to Rust and Swift. The complete design is in [language.md](language.md). This was the first example, which set the direction:
 
 ```rust
 struct Mover {

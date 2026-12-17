@@ -17,7 +17,7 @@ This document was written before implementing the VM (roadmap step 1). It refine
 
 ## Target workload
 
-**Decided 16 December 2026:** the VM is designed for the scripts that users and modders write, not around math types. Thrud plays the role of a game's own modding language, like the C-like script language of Neverwinter Nights: event handlers, game rules, quests, dialogue, AI decisions, level triggers. That code is dominated by:
+**Decided 16 December 2026:** the VM is designed for the scripts that users and modders write, not around math types. Thrud plays the role of a modding and level scripting language: event handlers, rules, quests, dialogue, AI decisions, level triggers. That code is dominated by:
 
 - calls into the host's API, mostly with host objects as arguments;
 - control flow, integer and boolean logic;
@@ -312,7 +312,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 How these language features map to the VM (**decided 16 December 2026**, Marc):
 
 - **Properties** are methods: a getter function and a setter function, called with `Call`, `CallVirt` or `CallIface` like any method, so they can be virtual and part of interfaces. An auto-property has a hidden backing field. The compiler inlines trivial getters and setters of non-virtual properties, which leaves a single `LdFld`/`StFld`. No opcodes.
-- **Constructors** are functions. For a class: `New` (zeroed object) followed by `Call` to the constructor with the object as `this`; a constructor assigns its own fields, then calls its parent's, then runs the rest ([language.md](language.md#order-of-construction), proposal). For a struct: a function that returns the flattened fields. Static constructors run once per instance, when the module is loaded. No opcodes.
+- **Constructors** are functions. For a class: `New` (zeroed object) followed by `Call` to the constructor with the object as `this`; the order in which a constructor assigns its fields and calls its parent's is fixed by the compiler ([language.md](language.md#order-of-construction)) and needs nothing from the VM. For a struct: a function that returns the flattened fields. Static constructors run once per instance, when the module is loaded. No opcodes.
 - **Enums** (decided: cases can carry data, as in Swift and Rust). An enum is a value type.
   - Without data, it is its integer tag: integer opcodes and `Switch`, flags included.
   - With data, it is the tag plus the fields of its cases. In registers every case's fields are flattened one after another, with no overlap, so a reference field always has its own owned register (zero when its case is not active) and unwinding stays simple. In memory, scalar fields of different cases share the same bytes; reference fields never share bytes with anything else, for the same reason.
@@ -616,4 +616,4 @@ With NativeAOT (one of three similar runs of `--quick`, medians in µs):
 
 Also decided the same day: instructions are 8 bytes (see *Instruction encoding*).
 
-**Decided 16 December 2026:** the full integer range `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` (Marc's request) and a 32-bit `char` holding any Unicode scalar value, like Rust and Swift, rather than a 16-bit UTF-16 unit as in C#. Small integers reuse the 32-bit opcodes; they add `DivS8`, `DivS16` (the `MIN / -1` check) and `Sat8S`, `Sat8U`, `Sat16S`, `Sat16U` (saturating float conversion). `char` adds only `CheckChar`.
+**Decided 16 December 2026:** the full integer range `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` and a 32-bit `char` holding any Unicode scalar value, like Rust and Swift, rather than a 16-bit UTF-16 unit as in C#. Small integers reuse the 32-bit opcodes; they add `DivS8`, `DivS16` (the `MIN / -1` check) and `Sat8S`, `Sat8U`, `Sat16S`, `Sat16U` (saturating float conversion). `char` adds only `CheckChar`.
