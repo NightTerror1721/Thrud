@@ -270,10 +270,42 @@ readonly struct Color { let r: u8; let g: u8; let b: u8 }
 - **Interfaces and inheritance:** a `readonly fn` of an interface or a base class is implemented or overridden only by a `readonly fn`; an ordinary one can be implemented or overridden by a `readonly fn`.
 - **Generics:** an unconstrained `T` accepts `readonly X`. With `T: Damageable`, a `readonly Orc` does not fit; with `T: readonly Damageable` both fit and only read-only members can be used. `readonly T` can be written inside generic code.
 - **Parameters** are of the type written (L32): `fn heal(e: Enemy)` can change the enemy, `fn show(e: readonly Enemy)` cannot. `in` passes a large struct without copying, as read-only.
-- **Read-only is not immutable:** whoever holds the same object without `readonly` can change it, and the read-only holder sees it. What is created read-only from the start, or belongs to a `readonly` type, never changes.
+- **Read-only is not immutable:** whoever holds the same object without `readonly` can change it, and the read-only holder sees it. For a value no one can change, [`const`](#immutable-const).
 - Read-only views make classes, structs and enums covariant: `readonly List<Orc>` is a `readonly List<Creature>` ([variance](#variance)). `ReadOnlyList` and `ReadOnlyMap` are kept to accept arrays and lists with one type (**decided 17 December 2026**, Marc, who also named them).
 
 **In the VM:** nothing: no instruction and no check. Signatures in module metadata record `readonly`, so the compiler checks calls across modules. A struct method that is not `readonly` receives the fields in registers and returns them changed; a `readonly fn` does not return them. The VM does not check `readonly` again, so for mods the security boundary is still what the game's bindings expose: a view a mod must not change has no setters in its bindings.
+
+### Immutable: const
+
+**Decided 17 December 2026** (Marc): besides `readonly`, a type can be marked `const`: a value that **no one** can change, ever. `readonly T` says "I do not change it", and other code may change it while I look at it; `const T` says "nobody changes it". It is the difference between D's `const` and `immutable`.
+
+```thrud
+fn load(level: const LevelData) { … }          // nothing can change it while it is used
+
+let table: const i32[] = freeze(values)         // a frozen copy
+let names: const List<string> = ["Ana", "Bob"]  // a new literal: frozen without copying
+const Costs = [10, 20, 40]                      // constants are const i32[]
+```
+
+| Form | Who can change the value |
+|---|---|
+| `T` | Anyone who holds it |
+| `readonly T` | Not me; others who hold it as `T` can |
+| `const T` | No one |
+
+- **Conversions:** `const T` to `readonly T`, implicit and free. `T` or `readonly T` to `const T`, never implicit, because another holder could still change it.
+- **`freeze(x)`** gives a `const T` from any value. For reference types it copies deeply what is reachable through `x`; the copy is no longer reachable as modifiable. It does not copy when the compiler sees that no one else can hold the value: a literal, the result of a constructor, `freeze` of a value that is not used again, and the result of a `const fn`.
+- **Deep:** what is read through a `const` value is `const`: fields, elements, results of getters. Methods that can be called on it are the `readonly fn`.
+- **Value types** gain nothing, since they are copied; `const` matters on classes, arrays, collections and structs that contain references. On a value type with no references, `const S` is the same as `S`. `string` is always `const`.
+- **`readonly struct`, `readonly class` and `readonly enum`** whose fields are all of `const` types are `const` too: `const X` is the same as `X`.
+- **Constants** of reference types are `const`: `const Costs = [10, 20, 40]` is a `const i32[]`. They live in the module's constant data and are never freed.
+- **Variance:** like `readonly`, `const` makes classes, structs and enums covariant: `const List<Orc>` is a `const List<Creature>`.
+- **Generics:** `T: const I` accepts only `const` values that implement `I`. `const T` can be written inside generic code; on a value type argument it changes nothing.
+- **Not to be confused** with a `const` parameter, `fn blur(const radius: i32)`, which asks for a value known when compiling ([constant parameters](#constant-parameters)). In a parameter, `const` before the name is "known when compiling"; `const` in the type is "immutable".
+- **What the compiler does with it:** values read from a `const` object can stay in registers across calls, since nothing can change them; `[Pure]` functions with `const` arguments can be computed once.
+- **Between mods and the host:** a mod receives `const` data that another mod or the host validated, and no one can change it after the validation. Inside Thrud this is guaranteed by the compiler, since mods are compiled from source; on the host's side, a binding that gives a `const` value promises that the host will not change it.
+
+**In the VM:** nothing new. `freeze` is a deep copy, or nothing when it is not needed. Objects are counted and freed as usual.
 
 ### Tuples and destructuring
 
@@ -1377,7 +1409,7 @@ for f in t.fields {
 **Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const` blocks, `if const`, `const for` and compile-time reflection.
 
 ```thrud
-const fn powersOfTwo(n: i32) -> readonly i32[] {
+const fn powersOfTwo(n: i32) -> const i32[] {
     var xs = Array<i32>(n)
     for i in 0..n { xs[i] = 1 << i }
     return xs
@@ -1417,7 +1449,7 @@ struct Rgb {
 - The compiler checks its body when it is declared, against the table in [What can run when compiling](#what-can-run-when-compiling), so a `const fn` can always be evaluated.
 - **`const fn` methods of structs** take `this` by value. In classes, only `static` methods can be `const`, since objects of classes are never constants.
 - **Only when compiling:** `constonly fn` (**decided 17 December 2026**, Marc) can never run at run time, like C++'s `consteval`. Calling it outside a constant context is an error. It can use what would be too slow or too large at run time, and it is not compiled into the module's code at all. Compile-time reflection functions are of this kind.
-- Generic `const fn` are allowed. Calls on a `T` are allowed only through constraints whose members are `const`: `fn sum<T: const Addable<T>>(…)`. A `const I` constraint asks that the implementation of each member of `I` is `const fn`.
+- Generic `const fn` are allowed. Calls on a `T` are allowed only through constraints whose members are `const`: `fn sum<T: const fn Addable<T>>(…)`. A `const fn I` constraint asks that the implementation of each member of `I` is a `const fn`. (`T: const I`, without `fn`, asks for an [immutable](#immutable-const) value.)
 
 ### Constant contexts
 
@@ -1458,7 +1490,7 @@ What can be the value of a constant:
 - Numbers, `bool`, `char`, `string`.
 - Enums, also with data, if the data are constant values.
 - Structs and tuples whose fields are constant values, built with a `const constructor` or the automatic one.
-- `T[N]`, and `readonly T[]`, `readonly List<T>`, `readonly Map<K, V>` and `readonly Set<T>` of constant values. They are stored once in the module's constant data and shared: reading them allocates nothing and their reference count is never touched. A `List`, `Map` or `Set` returned by a `const fn` becomes `readonly` and is frozen.
+- `T[N]`, and `const T[]`, `const List<T>`, `const Map<K, V>` and `const Set<T>` of constant values ([immutable](#immutable-const)). They are stored once in the module's constant data and shared: reading them allocates nothing and their reference count is never touched. A `List`, `Map` or `Set` returned by a `const fn` becomes `const` and is frozen.
 - `null`, for a nullable constant; `Type` and the reflection values of the compile-time reflection, only in constant contexts.
 - Not constants: objects of classes (they have identity), function values, `any`, interfaces, events, coroutines, spans and handles of the host.
 
@@ -1808,7 +1840,7 @@ parameter     = { attributes } [ "const" | "ref" | "in" | "out" | "params" ] nam
 typeParams    = "<" typeParam { "," typeParam } ">" ;
 typeParam     = [ "in" | "out" ] name [ ":" constraint ] | "const" name ":" type ;
 where         = "where" ( name ":" constraint { "," constraint } | expression ) ;
-constraint    = [ "const" ] type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
+constraint    = [ "const" [ "fn" ] ] type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
 
 constant      = "const" ( name [ ":" type ] "=" expression | "assert" "(" expression "," expression ")" ) ;
 alias         = "type" name [ typeParams ] "=" type ;
@@ -1833,7 +1865,7 @@ event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
 enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
 
-type          = [ "readonly" ] ( path [ typeArgs ] | tupleType | functionType | eventType | "(" type ")" )
+type          = [ "readonly" | "const" ] ( path [ typeArgs ] | tupleType | functionType | eventType | "(" type ")" )
                 { "?" | "[" [ expression ] "]" } ;
 typeArgs      = "<" typeArg { "," typeArg } ">" ;
 typeArg       = type | expression ;                         (* a constant *)
