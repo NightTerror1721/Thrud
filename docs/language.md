@@ -219,17 +219,19 @@ Open ranges (`..b`, `a..`, `..`) are not values. They are only written in slices
 
 ### Members of every type
 
-**Decided 17 December 2026** (Marc). There is no root class like C#'s `object`, but every type has three members, built in by the compiler: numbers, `string`, structs, tuples, enums, classes, interfaces, function values and `extern` types.
+**Decided 17 December 2026** (Marc). There is no root class like C#'s `object`, but every type has three members, `equals`, `hash()` and `toString()`, built in by the compiler: numbers, `string`, structs, tuples, enums, classes, interfaces, function values and `extern` types.
 
 | Member | Classes | Structs, tuples and enums | Numbers, `bool`, `char`, `string` |
 |---|---|---|---|
-| `==` (and `!=`) | The same object | Field by field, in order | By value; `string` by its contents |
+| `equals`, used by `==` and `!=` | The same object | Field by field, in order | By value; `string` by its contents |
 | `hash()` | From the object's identity | Combines the fields | From the value |
 | `toString()` | The type's name | `Vector2(x: 3, y: 4)`; an enum, its case | The value as text |
 
 - **Generic code** can use them on any `T` without a constraint. They compile to a direct call or an opcode for each type argument, never to boxing.
 - **Function values** compare by identity: the same function with the same environment.
-- **Replacing them:** in a struct or enum, declare `operator ==` and `fn hash()`, always together, and `fn toString()`. In a class they behave as if an invisible root declared them `virtual`, so a class writes `override operator ==`, `override fn hash()` and `override fn toString()`, and a subclass can replace them again. `operator ==` in a class is chosen by the left operand's real type and never receives null: the compiler handles null before calling it.
+- **`==` calls `equals`.** `==` and `!=` cannot be defined as operators: operators are static, and equality has to follow inheritance. `a == b` handles null first (two nulls are equal; null and a value are not) and then calls `a.equals(b)`, so `equals` never receives null. `a.equals(b)` can also be called directly.
+- **Replacing them:** a type declares `fn equals(other: T) -> bool`, always together with `fn hash() -> int`, and `fn toString() -> string`. In a struct or enum they are direct calls. In a class they behave as if an invisible root declared them `virtual`: a class writes `override fn equals(other: Account)`, `override fn hash()` and `override fn toString()`, and a subclass can replace them again. The parameter of `equals` has the type of the class that first replaces it, and its subclasses keep it; to compare their own data they check `other is Savings s`. The real type of the left operand chooses the version.
+- **Collections** keep identity: `==` on two arrays, lists or maps tells whether they are the same object, and `a.contentEquals(b)` compares their elements.
 - **Holding any value** is the job of `any`, not of a root class: a root class would box every struct to treat it as an object and would make every `hash()` a virtual call.
 - The `Equatable` interface no longer exists: every type would have it. `Map` and `Set` accept any key type.
 - `extern` classes get theirs from [`HostObject`](#hostobject-the-root-of-extern-classes).
@@ -912,7 +914,7 @@ struct Money {
 }
 ```
 
-- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-`, `==`, `++` and `--`. At least one operand must be of the type itself.
+- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-`, `++` and `--`. At least one operand must be of the type itself.
 - **`++` and `--`** can be defined together or each form apart:
 
 ```thrud
@@ -933,7 +935,7 @@ struct Version {
   - `operator prefix ++(ref x: T) -> R` and `operator postfix ++(ref x: T) -> R` replace one form each, so a type can change itself in place without copying, or a class can avoid creating an object. `R` can be any type. A form that is not written comes from the step if there is one; otherwise it does not exist and using it is an error. One form is never built from the other, because for a class the old value would be the same object.
   - `prefix` and `postfix` are words only here. Defining `++` does not define `+=` or the other way round.
 - `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
-- Defining `==` requires defining `hash()`.
+- `==` and `!=` are not defined as operators: they call `equals` ([members of every type](#members-of-every-type)).
 - `&&`, `||`, `??`, `=` and `===` cannot be defined.
 - **Explicit conversions** (**decided 17 December 2026**, Marc): explicit ones are written `T(x)`, like `int(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
 
@@ -1382,7 +1384,7 @@ A module still has to import another module of its own mod to use its `internal`
 | Types, functions, globals, constants, aliases, extensions' members | `internal` |
 | Fields, methods, properties, indexers, callers, constructors, events, static members | `internal` |
 | A member that implements an interface member, or an `override` | That of what it implements or overrides |
-| Operators, `==`, `hash()`, `toString()`, `compareTo`, automatic and default constructors | That of its type |
+| Operators, `equals`, `hash()`, `toString()`, `compareTo`, automatic and default constructors | That of its type |
 | Members of an interface; cases of an enum | That of the interface or enum; they cannot have their own |
 | `get` and `set` | That of the property; they can only be restricted (`private set`) |
 | Local functions, the `static constructor` | None |
