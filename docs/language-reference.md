@@ -140,7 +140,7 @@ There are no implicit conversions defined by users.
 - `const`: numbers, `bool`, `char`, `string`, and enums without data. Its value uses only literals, other constants and operators. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
-- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing from other modules: `public var score: i32 { get; private set } = 0`, where `private` means this module.
+- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing from other modules: `public prop score: i32 { get; private set } = 0`, where `private` means this module.
 - `_ = f()` discards a result on purpose. Ignoring one without it is allowed, except for functions with `[MustUse]`.
 
 ## Operators
@@ -268,7 +268,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 ## Properties and indexers
 
-- Always declared with `var` and a written type. Computed ones (`=>`) run on every read.
+- Always declared with `prop` and a written type; `var` and `let` declare fields. Computed ones (`=>`) run on every read.
 - `{ get }` is assigned only while constructing. One accessor can be less visible than the property, never more. There are no write-only properties.
 - `value` is read-only. `x.hp -= 5` calls `get` and then `set`. If no accessor mentions `field`, there is no hidden storage.
 - The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed after `super(…)`.

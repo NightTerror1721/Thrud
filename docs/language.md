@@ -124,7 +124,7 @@ let names = party
 
 ### Keywords
 
-Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match null operator out override private protected public readonly ref return sealed static struct super this throw true try var virtual weak while yield`.
+Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface is let match null operator out override private prop protected public readonly ref return sealed static struct super this throw true try var virtual weak while yield`.
 
 Only special in their position, and usable as names elsewhere: `checked constructor extern field get handler module params set start type value where with yields`.
 
@@ -412,7 +412,7 @@ Any type with these members can be used in `for`; the interface is `Iterable<T>`
 
 ```thrud
 interface Iterable<out T> { fn iterator() -> Iterator<T> }
-interface Iterator<out T> { fn moveNext() -> bool; var current: T { get } }
+interface Iterator<out T> { fn moveNext() -> bool; prop current: T { get } }
 ```
 
 The standard collections return a struct as their iterator, and `for` uses that type directly, so nothing is boxed or allocated.
@@ -549,7 +549,7 @@ struct Vector2 {
 
     static let Zero = Vector2(0, 0)
 
-    var length: f32 => (x * x + y * y).sqrt()
+    prop length: f32 => (x * x + y * y).sqrt()
 
     readonly fn dot(other: Vector2) -> f32 => x * other.x + y * other.y
 
@@ -630,15 +630,15 @@ Before step 2 ends, `this` can only be used to assign its own fields. This way, 
 
 ## Properties and indexers
 
-**Decided** that they exist and that they are not fields. The accessor block makes the difference visible:
+**Decided** that they exist and that they are not fields. **Decided 17 December 2026** (Marc): they are declared with `prop`, so a field (`var`, `let`) and a property, which runs code, are told apart at a glance:
 
 ```thrud
 class Player {
     var gold = 0                                       // field
-    public var level: i32 { get; private set } = 1     // automatic property
-    public var isRich: bool => gold > 1000             // computed, read-only
+    public prop level: i32 { get; private set } = 1     // automatic property
+    public prop isRich: bool => gold > 1000             // computed, read-only
 
-    public var hp: i32 {
+    public prop hp: i32 {
         get => field
         set {
             field = value.clamp(0, maxHp)
@@ -646,7 +646,7 @@ class Player {
         }
     } = 100
 
-    public var this[slot: i32]: Item? {                // indexer: player[3]
+    public prop this[slot: i32]: Item? {                // indexer: player[3]
         get => items[slot]
         set { items[slot] = value }
     }
@@ -666,7 +666,7 @@ class Player {
 ```thrud
 struct Curve {
     let keys: Key[]
-    public var this[i: i32]: Key { get => keys[i] }          // indexer: curve[2]
+    public prop this[i: i32]: Key { get => keys[i] }          // indexer: curve[2]
     public readonly fn this(t: f32) -> f32 { … }              // caller: curve(0.5)
     public readonly fn this(t: f32, wrap: bool) -> f32 { … }
 }
@@ -688,7 +688,7 @@ let z = level.curves[2](0.5, wrap: true)
 
 ```thrud
 public interface Damageable {
-    var hp: i32 { get }
+    prop hp: i32 { get }
     fn damage(amount: i32)
     readonly fn isDead() -> bool => hp <= 0        // default implementation
 }
@@ -783,7 +783,7 @@ struct Version {
 
 ```thrud
 extend Creature {
-    public var isWounded: bool => hp < maxHp / 2
+    public prop isWounded: bool => hp < maxHp / 2
     public fn healFully() { hp = maxHp }
 }
 ```
@@ -1197,14 +1197,14 @@ What a script can see is decided by the game, through modules written in C#. The
 module game.api
 
 public extern type Creature {
-    var name: string { get }
-    var hp: i32 { get set }
-    var isValid: bool { get }
+    prop name: string { get }
+    prop hp: i32 { get set }
+    prop isValid: bool { get }
     fn step(target: Vector3)
     event died()
 }
 
-public extern type Boss : Creature { var phase: i32 { get } }
+public extern type Boss : Creature { prop phase: i32 { get } }
 
 public extern fn spawn(kind: string) -> Creature
 
@@ -1335,7 +1335,7 @@ importName    = name [ "as" name ] ;
 path          = name { "." name } ;
 
 declaration   = { attributes } { modifier }
-                ( function | variable | constant | alias | struct | class
+                ( function | variable | property | constant | alias | struct | class
                 | interface | enum | extension | event ) ;
 attributes    = "[" [ "module" ":" ] attribute { "," attribute } "]" ;
 attribute     = path [ arguments ] ;
@@ -1353,8 +1353,9 @@ constraint    = type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
 
 constant      = "const" name [ ":" type ] "=" expression ;
 alias         = "type" name [ typeParams ] "=" type ;
-variable      = ( "let" | "var" ) ( name | "this" "[" parameter { "," parameter } "]" )
-                [ ":" type ] ( [ accessors ] [ "=" expression ] | "=>" expression ) ;
+variable      = ( "let" | "var" ) name [ ":" type ] [ "=" expression ] ;
+property      = "prop" ( name | "this" "[" parameter { "," parameter } "]" ) ":" type
+                ( accessors [ "=" expression ] | "=>" expression ) ;
 accessors     = "{" accessor { accessor } "}" ;
 accessor      = [ modifier ] ( "get" | "set" ) [ block | "=>" expression ] ;
 
