@@ -309,8 +309,11 @@ From highest to lowest precedence:
 | 13 | `&&` | Stops early (L8) |
 | 14 | `\|\|` | Stops early |
 | 15 | `x => …`, `throw e`, `if` and `match` as expressions | |
+| 16 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `??=` | Right to left: `a = b = 0` |
 
-- **Assignment is a statement**, not an expression, so `if a = b` does not compile. Forms: `=`, `+= -= *= /= %= &= |= ^= <<= >>= ??=`.
+- **Assignment is an expression** (**decided 17 December 2026**, Marc), as in C#. Forms: `=`, `+= -= *= /= %= &= |= ^= <<= >>= ??=`. Its value is the value stored, of the target's type: for `=`, the right side after conversion (a property's `get` is not called again); for `+=` and the rest, the new value; for `??=`, the final value of the target, not nullable. `a?.b = x` gives `T?`, null if `a` was null. Right to left: `a = b = 0` assigns 0 to `b` and then to `a`.
+  - **Protection:** an assignment that is the whole condition of `if`, `while`, `do … while`, `guard` or a `case … if`, or an operand of `&&` or `||`, is an error unless it is in parentheses: `if a = b` does not compile, `while (line = read()) != null` does. This keeps `=` written for `==` from compiling.
+  - A warning when the value of an assignment is used in an expression that also reads or writes the same variable: `a = (a = 1) + a`. The result is defined (left to right), but hard to read.
 - **Increment and decrement** (**decided 17 December 2026**, Marc): prefix and postfix are different and both are expressions. `++x` adds 1 and gives the new value; `x++` adds 1 and gives the value before. The same with `--`. The operand is a modifiable place (a `var`, a `var` field, an element, a property or indexer with `get` and `set`, a `ref`), evaluated once; never a `let` or a `readonly` value. For integers, floating point, `char` and types that define them. Integers wrap, or throw inside `checked`. Evaluation stays left to right, so `items[i++] = next()` uses the old `i` and then calls `next()`; using the same variable twice in an expression that increments it is a warning.
 - `==` compares values: numbers, strings, structs field by field, enums. Classes compare identity unless they define `==`. `===` always compares identity and only accepts references.
 - Evaluation order is left to right, always.
@@ -492,7 +495,7 @@ spawnWave(5, boss: true)                 // named arguments
 | Cases of `match` | `case .Idle => wander()` |
 
 - With a result, what follows `=>` is an expression whose value is returned, `throw` included.
-- Without a result (`set`, constructors, functions without `->`), it can also be a single statement that is not a declaration: an assignment (`=`, `+=`…), `++` or `--`, a call, `throw`. `set => field = value` therefore works even though assignment is not an expression.
+- Without a result (`set`, constructors, functions without `->`), the value of the expression is discarded: `set => field = value`, `fn reset() => hp = 0`. A declaration (`let`, `var`) cannot be an arrow body.
 - The body ends with the line, by the usual rules, or with `;`. For more than one statement, a block.
 
 - Parameters need a type. The result type is written after `->`; without it, the function returns nothing.
@@ -1406,7 +1409,7 @@ modifier      = "public" | "internal" | "protected" | "private" | "static" | "ab
 
 function      = "fn" ( name | "this" ) [ typeParams ] parameters [ "yields" type ] [ "->" type ]
                 { where } [ block | arrowBody ] ;
-arrowBody     = "=>" ( expression | assignment ) ;
+arrowBody     = "=>" expression ;
 parameters    = "(" [ parameter { "," parameter } ] ")" ;
 parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;
 typeParams    = "<" typeParam { "," typeParam } ">" ;
@@ -1443,14 +1446,14 @@ tupleType     = "(" [ name ":" ] type "," [ name ":" ] type { "," [ name ":" ] t
 functionType  = [ "co" ] "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
 
 block         = "{" { statement NL } "}" ;
-statement     = local | constant | function | assignment | expression | block
+statement     = local | constant | function | expression | block
               | if | while | doWhile | for | match | try | defer
               | "checked" block
               | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
               | "throw" [ expression ] | "yield" expression ;
 local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expression [ "else" block ] ] ;
 binding       = name | "_" | "(" binding { "," binding } ")" ;
-assignment    = expression assignOp expression ;
+assignment    = postfix assignOp expression ;
 
 if            = "if" condition block [ "else" ( if | block ) ] ;
 condition     = conditionPart { "&&" conditionPart } ;
@@ -1473,7 +1476,7 @@ single        = "_" | name | literal | literal ( ".." | "..=" ) literal
               | "{" subPattern { "," subPattern } "}" ;
 subPattern    = [ name ":" ] pattern ;
 
-expression    = lambda | ifExpression | match | "throw" expression | binary ;
+expression    = assignment | lambda | ifExpression | match | "throw" expression | binary ;
 binary        = unary { binaryOp unary | ( "as" | "as!" ) type
                       | "is" ( type [ name ] | single )
                       | "with" "{" name ":" expression { "," name ":" expression } "}" } ;

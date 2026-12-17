@@ -163,7 +163,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 | `&&`, `\|\|`, `!` | `bool` only; the second operand only if needed |
 | `& \| ^ ~` | Integers, `[Flags]` enums, and `bool` except `~`, always evaluating both |
 | `<<`, `>>` | Only the low bits of the count are used, as in C#. Never fail |
-| `a = b` | Target: `var`, field, element, property with `set`, tuple of those, `_` |
+| `a = b` | Target: `var`, field, element, property with `set`, tuple of those, `_`. An expression: gives the value stored; rules in [language.md](language.md#expressions-and-operators) |
 | `a += b`, etc. | `a` is evaluated once |
 | `a ??= b` | `b` is evaluated only if `a` is null |
 | `.Name` | Looks the name up in the expected type: enum cases and static members of that same type |
