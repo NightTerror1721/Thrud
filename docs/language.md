@@ -983,9 +983,7 @@ for ref s in middle { s *= 2 }           // changes the original list
 let copy = middle.toArray()
 ```
 
-A `Span` lives only on the stack, as `Span<T>` does in C#.
-
-**Stack-only types** (L30): `Span<T>` is not a special case but a kind of type that the user can declare too, a value type that can only live on the stack. Marc does not want C#'s name, `ref struct`; the recommended name is `stack struct`.
+**Stack-only types: `stack struct`** (**decided 17 December 2026**, Marc; L30): a value type that can only live on the stack, C#'s `ref struct` under a name that says where it lives. Anyone can declare one.
 
 ```thrud
 stack struct Window<T> {
@@ -995,16 +993,31 @@ stack struct Window<T> {
 }
 ```
 
-- It has every rule of a struct, plus those of a span below: only in locals, parameters and results; never in the heap, a closure, a generic argument, `any`, an interface, or across a wait.
-- It is the only kind of type whose fields can be spans or other stack-only types, or `ref` fields.
+- It has every rule of a struct, plus those below: only in locals, parameters and results; never in the heap, a closure, a generic argument, `any`, an interface, or across a wait.
+- It is the only kind of type whose fields can be other stack-only types, such as spans, or `ref` fields.
 - It can implement no interface, since it could never be converted to one.
 
-Rules of `Span` and of every stack-only type:
+**`Span<T>` is an ordinary `stack struct`** of the core library, not a special type:
 
-- **Representation:** two registers, a borrowed pointer to the first element and the length. It owns nothing and costs no refcounting. It is what `ViewPtr` takes.
+```thrud
+public stack struct Span<out T> {        // covariant through readonly, like List
+    private ref let first: T             // borrowed reference to the first element
+    public let length: i32
+    public prop this[i: i32]: ref T { … }
+    public prop this[r: Range]: Span<T> { … }
+    …
+}
+```
+
+- Its indexers move the `ref` field with an intrinsic of the core library, the same as C#'s `Unsafe.Add`; scripts cannot use it.
+- What stays in the language is only the built-in conversions from `T[]`, `List<T>`, `T[N]`, `params` and collection literals, which are not user conversions (there are none), and the compiler's knowledge of how to keep their memory alive. Any other `stack struct` gets the same treatment from the compiler.
+
+Rules of every `stack struct`, `Span` included:
+
+- **Representation:** flattened, as every struct, one register per field. A `ref` field is a borrowed pointer, so `Span` is two registers, the pointer and the length. It owns nothing and costs no refcounting. It is what `ViewPtr` takes.
 - **Where it can be:** locals, parameters, `params`, and results. It cannot be stored in fields (not even of structs), globals, arrays, collections or closures, be a generic argument, be converted to `any` or an interface, or be alive across a wait in a `co fn`.
-- **Keeping the memory alive:** where a span is made from a heap array or a list, the compiler keeps a strong reference to the backing array in a hidden register of that frame until the last use of the span. A span passed as an argument needs nothing more, because the caller holds it for the whole call. A list's span points to its buffer: if the list grows, the span keeps the old buffer alive and keeps seeing it.
-- **Results:** a function can return a span only if it comes from one of its span or `ref` parameters, so it never outlives what it points to: `fn firstHalf(xs: Span<i32>) -> Span<i32> => xs[..xs.length / 2]` is valid; returning a span of a local `T[N]` or of a list made inside is an error. The compiler checks it as C# does with `scoped`.
+- **Keeping the memory alive:** where a span, or a `ref` field, is made from a heap array or a list, the compiler keeps a strong reference to the backing array in a hidden register of that frame until the last use of the span. A span passed as an argument needs nothing more, because the caller holds it for the whole call. A list's span points to its buffer: if the list grows, the span keeps the old buffer alive and keeps seeing it.
+- **Results:** a function can return a span or another `stack struct` with spans or `ref` fields only if it comes from one of its span or `ref` parameters, so it never outlives what it points to: `fn firstHalf(xs: Span<i32>) -> Span<i32> => xs[..xs.length / 2]` is valid; returning a span of a local `T[N]` or of a list made inside is an error. The compiler checks it as C# does with `scoped`.
 - **Sources:** `T[]`, `List<T>`, a `T[N]` (in a struct or in the frame's memory area), `params`, a collection literal (in the frame's memory area), and engine memory in batches, valid only during the call that gives it.
 
 **In the VM:** elements use `LdElem…` with a bounds check. `T[N]` indexed with a variable lives in the frame's memory area and uses `ViewPtr`, as does `Span`. `Map` and `Set` must be native: measured, the one written in bytecode is slower than Lua's.
@@ -1385,7 +1398,7 @@ The first option is the recommended one and the one used in this document.
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
 | L29 | Literal with names `{ name: value }`, as in JavaScript | **A** yes · **B** no: `["name": value]` or the constructor with names | Convenient for settings and mod data, and it doubles as a constructor call with names. B is one form less
-| L30 | Name of the stack-only value types (C#'s `ref struct`), which Marc does not want to call `ref struct` | **A** `stack struct` · **B** `scoped struct` · **C** `local struct` · **D** `frame struct` · **E** `view struct` | A says where it lives, so the rule explains itself. B matches the word for values that cannot leave their scope. C says it only goes in locals, though it can also be a parameter. D uses the VM's word. E fits `Span` but not other uses |
+| L30 | ~~Name of the stack-only value types (C#'s `ref struct`)~~ | **Decided 17 December 2026** (Marc): `stack struct`; `Span<T>` is one of the library | |
 | L31 | Is `readonly` deep? | **A** yes: what is read through a read-only value is read-only, as in D · **B** only the first level, as C++'s `const` | A leaves no way to change what arrived as read-only. With B, `party.leader.hp = 0` would change an object received as `readonly Party` |
 | L32 | Are parameters of reference types read-only by default? | **A** no, they are of the type written · **B** yes, with `mut` to change them, as Rust's references | A is what C# and C++ programmers expect. B is safer for mods but forces marking most parameters that are game objects |
 | L33 | ~~Keep the read-only collection interfaces?~~ | **Decided 17 December 2026** (Marc): kept, named `ReadOnlyList` and `ReadOnlyMap` | |

@@ -345,7 +345,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 | `List<T>` | `length`, `isEmpty`, `add`, `addAll`, `insert`, `pop` (`T?`), `removeAt`, `remove` (`bool`), `removeSwap`, `removeWhere` (count), `clear` (keeps the capacity), `reserve`, `toArray` |
 | `Map<K, V>` | `[k]` (throws `KeyNotFoundException`, L11), `[k] = v`, `get` (`V?`), `getOrAdd(k, fn)`, `add` (`false` if present), `containsKey`, `remove` (`V?`), `length`, `clear`, `keys`, `values` |
 | `Set<T>` | `add` (`false` if present), `contains`, `remove`, `length`, `clear`, `union`, `intersect`, `except`, `isSubsetOf` |
-| `Span<T>` | `length`, `[i]`, `[a..b]`, `toArray`, `toList` |
+| `Span<T>` | A library `stack struct`. `length`, `[i]`, `[a..b]`, `toArray`, `toList` |
 | All but `Map` | `first`, `last`, `contains`, `indexOf`, `find`, `findIndex`, `filter`, `map`, `any`, `all`, `count`, `sum`, `min`, `max`, `minBy`, `maxBy`, `reduce`, `sort`, `sortBy`, `sorted`, `reversed`, `distinct`, `indexed`, `join`, `equals` |
 
 - What may not exist gives null: `first`, `find`, `indexOf`, `min` of an empty collection.
