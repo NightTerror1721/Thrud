@@ -312,7 +312,7 @@ From highest to lowest precedence:
 | 16 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `??=` | Right to left: `a = b = 0` |
 
 - **Assignment is an expression** (**decided 17 December 2026**, Marc), as in C#. Forms: `=`, `+= -= *= /= %= &= |= ^= <<= >>= ??=`. Its value is the value stored, of the target's type: for `=`, the right side after conversion (a property's `get` is not called again); for `+=` and the rest, the new value; for `??=`, the final value of the target, not nullable. `a?.b = x` gives `T?`, null if `a` was null. Right to left: `a = b = 0` assigns 0 to `b` and then to `a`.
-  - **Protection:** an assignment that is the whole condition of `if`, `while`, `do … while`, `guard` or a `case … if`, or an operand of `&&` or `||`, is an error unless it is in parentheses: `if a = b` does not compile, `while (line = read()) != null` does. This keeps `=` written for `==` from compiling.
+  - **Protection:** an assignment that is the whole condition of `if`, `while`, `do … while` or a `case … if`, or an operand of `&&` or `||`, is an error unless it is in parentheses: `if a = b` does not compile, `while (line = read()) != null` does. This keeps `=` written for `==` from compiling.
   - A warning when the value of an assignment is used in an expression that also reads or writes the same variable: `a = (a = 1) + a`. The result is defined (left to right), but hard to read.
 - **Increment and decrement** (**decided 17 December 2026**, Marc): prefix and postfix are different and both are expressions. `++x` adds 1 and gives the new value; `x++` adds 1 and gives the value before. The same with `--`. The operand is a modifiable place (a `var`, a `var` field, an element, a property or indexer with `get` and `set`, a `ref`), evaluated once; never a `let` or a `readonly` value. For integers, floating point, `char` and types that define them. Integers wrap, or throw inside `checked`. Evaluation stays left to right, so `items[i++] = next()` uses the old `i` and then calls `next()`; using the same variable twice in an expression that increments it is a warning.
 - `==` compares values: numbers, strings, structs field by field, enums. Classes compare identity unless they define `==`. `===` always compares identity and only accepts references.
@@ -405,7 +405,27 @@ outer: for row in rows {
 }
 ```
 
-- Braces are mandatory and parentheses around the condition are not needed.
+- Parentheses around the condition are not needed, so something must mark where the condition ends: a block, or `=>`.
+- **Without braces** (**decided 17 December 2026**, Marc): `=>` followed by a single statement replaces a block, the same `=>` as in arrow bodies and `match` cases:
+
+```thrud
+if hp <= 0 => die()
+else if hp < 20 => flee()
+else => fight()
+
+while i < n => i++
+for e in enemies => e.act(dt)
+let target = find(id) else => return
+try => save() catch e: IOException => log(e) finally => close()
+defer => file.close()
+let label = if hp > 0 => "alive" else => "dead"
+```
+
+  - It goes after `if`, `else`, `while`, `for`, `try`, `catch`, `finally`, `defer` and the `else` of `let … else`, and in `if` expressions. Not in `do … while`, where the closing `while` would read as a new loop.
+  - **One statement, starting on the same line** as `=>`. It may continue on the next lines by the usual rules, but a second statement is never part of it (and putting one after it with `;` on the same line is an error), so an indented second line that looks like part of the `if` is not (Apple's "goto fail").
+  - **It cannot be `if`, `while`, `do`, `for`, `try`, `match`, `defer` or a declaration.** Nesting needs braces, so there is no dangling `else`: every `else` belongs to the chain it is in. `if a => if b => x() else => y()` does not compile.
+  - Each link of an `if … else if … else` chain chooses its own form; they can be mixed.
+  - In a condition, a lambda goes in parentheses, so that `if x => y` is never read as the lambda `x => y`.
 - There is no C-style `for (;;)`: ranges cover it.
 - `for ref` requires an array, a `Span`, a fixed array or a `List`. It avoids copying large structs.
 - Changing the size of a `List` or `Map` while iterating over it throws `InvalidOperationException`.
@@ -1532,21 +1552,24 @@ statement     = local | constant | function | expression | block
               | "checked" block
               | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
               | "throw" [ expression ] | "yield" expression ;
-local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expression [ "else" block ] ] ;
+local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expression [ "else" body ] ] ;
 binding       = name | "_" | "(" binding { "," binding } ")" ;
 assignment    = postfix assignOp expression ;
 
-if            = "if" condition block [ "else" ( if | block ) ] ;
+if            = "if" condition body [ "else" ( if | body ) ] ;
+body          = block | "=>" simpleStatement ;      (* starts on the same line *)
+simpleStatement = expression | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
+              | "throw" [ expression ] | "yield" expression | "checked" block ;
 condition     = conditionPart { "&&" conditionPart } ;
 conditionPart = "let" binding "=" expression | expression ;
-while         = [ name ":" ] "while" condition block ;
+while         = [ name ":" ] "while" condition body ;
 doWhile       = [ name ":" ] "do" block "while" expression ;
-for           = [ name ":" ] "for" [ "ref" ] binding "in" expression block ;
+for           = [ name ":" ] "for" [ "ref" ] binding "in" expression body ;
 match         = "match" expression "{" { matchCase NL } "}" ;
 matchCase     = "case" pattern [ "if" expression ] "=>" ( statement | block ) ;
-try           = "try" block { "catch" [ name [ ":" type ] ] [ "if" expression ] block }
-                [ "finally" block ] ;
-defer         = "defer" block ;
+try           = "try" body { "catch" [ name [ ":" type ] ] [ "if" expression ] body }
+                [ "finally" body ] ;
+defer         = "defer" body ;
 
 pattern       = single { "|" single } ;
 single        = "_" | name | literal | literal ( ".." | "..=" ) literal
@@ -1580,7 +1603,7 @@ field         = name ":" expression ;
 lambda        = [ "[" "weak" captured { "," "weak" captured } "]" ] [ "co" ]
                 ( name | parameters | "(" [ name { "," name } ] ")" ) "=>" ( statement | block ) ;
 captured      = name | "this" ;
-ifExpression  = "if" condition block "else" ( ifExpression | block ) ;
+ifExpression  = "if" condition ( block | "=>" expression ) "else" ( ifExpression | block | "=>" expression ) ;
 ```
 
 Precedence of `binary` is that of the [operators table](#expressions-and-operators). `extern` declarations are only valid in modules generated by the game.
