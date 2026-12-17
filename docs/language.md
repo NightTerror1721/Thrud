@@ -217,6 +217,23 @@ To the writer, everything is an object: `(-5).abs()`, `'a'.isLetter`, `3.5.round
 
 Open ranges (`..b`, `a..`, `..`) are not values. They are only written in slices, where the compiler fills the missing end with 0 or the length (`xs[2..]` is `xs[2..xs.length]`), and in patterns (`case ..0`). A slice also accepts a closed range, which it turns into a half-open one.
 
+### Members of every type
+
+**Decided 17 December 2026** (Marc). There is no root class like C#'s `object`, but every type has three members, built in by the compiler: numbers, `string`, structs, tuples, enums, classes, interfaces, function values and `extern` types.
+
+| Member | Classes | Structs, tuples and enums | Numbers, `bool`, `char`, `string` |
+|---|---|---|---|
+| `==` (and `!=`) | The same object | Field by field, in order | By value; `string` by its contents |
+| `hash()` | From the object's identity | Combines the fields | From the value |
+| `toString()` | The type's name | `Vector2(x: 3, y: 4)`; an enum, its case | The value as text |
+
+- **Generic code** can use them on any `T` without a constraint. They compile to a direct call or an opcode for each type argument, never to boxing.
+- **Function values** compare by identity: the same function with the same environment.
+- **Replacing them:** in a struct or enum, declare `operator ==` and `fn hash()`, always together, and `fn toString()`. In a class they behave as if an invisible root declared them `virtual`, so a class writes `override operator ==`, `override fn hash()` and `override fn toString()`, and a subclass can replace them again. `operator ==` in a class is chosen by the left operand's real type and never receives null: the compiler handles null before calling it.
+- **Holding any value** is the job of `any`, not of a root class: a root class would box every struct to treat it as an object and would make every `hash()` a virtual call.
+- The `Equatable` interface no longer exists: every type would have it. `Map` and `Set` accept any key type.
+- `extern` classes get theirs from [`HostObject`](#hostobject-the-root-of-extern-classes).
+
 ### Conversions
 
 | Conversion | Syntax |
@@ -688,7 +705,7 @@ let up = v with { x: 0 }        // a copy with some fields changed
 - **Constructor:** if none is written, a struct has one with its non-private fields in order; those with an initial value are optional. Writing a `constructor` replaces it.
 - **Methods** can change the struct unless marked `readonly fn` ([readonly](#read-only-readonly)). Those that change it cannot be called on a `let`, a parameter or a temporary value, and cannot be `co fn`, because the changes are stored when they return. The `set` of a property counts as changing.
 - Structs do not inherit (**decided**) but implement interfaces. They cannot contain themselves.
-- `==`, `hash()` and `toString()` are created automatically from the fields.
+- `==`, `hash()` and `toString()` are created automatically from the fields ([members of every type](#members-of-every-type)).
 
 **In the VM:** one register per field. A method that is not `readonly` receives the fields and returns them; the caller stores them back. `with` changes only the registers of those fields.
 
@@ -1867,7 +1884,6 @@ public extern class Creature {
     prop name: string { get }
     prop hp: int { get set }
     prop position: Vector3 { get set }
-    prop isValid: bool { get }
     fn moveTo(target: Vector3)
     co fn walkTo(target: Vector3)
     event died()
@@ -1889,12 +1905,33 @@ public extern class Chest : Interactable {     // and implement interfaces
 - Members: `constructor`, properties, indexers, methods, `co fn`, events, operators and `static` members. Members are not written `extern` again: everything inside an `extern class` is.
 - **No fields:** an `extern class` has no memory on the Thrud side. Its data is read through properties.
 - A `constructor` is the host's factory: `Creature("orc")` asks the host to create one. Without a declared constructor, only the host creates them.
-- **Handles:** 8 bytes, an index and a generation. Using one whose object the host has destroyed throws `InvalidHandleException`; it never reads freed memory. `isValid` is a property that every `extern class` has.
-- **Identity:** `==` and `===` compare handles. `Creature?` is a handle that can be null.
+- **Handles:** 8 bytes, an index and a generation. Using one whose object the host has destroyed throws `InvalidHandleException`; it never reads freed memory. `isValid` is a property that every `extern class` has, from [`HostObject`](#hostobject-the-root-of-extern-classes).
+- **Identity:** `==` and `===` compare handles. Every `extern class` inherits from `HostObject`. `Creature?` is a handle that can be null.
 - **Inheritance:** an `extern class` can inherit from another `extern class` and implement any interface, Thrud or `extern`. **Scripts cannot inherit from an `extern class`**; they keep one in a field or add methods with `extend`.
 - **Lifetime:** the host decides it. A script holding a handle does not keep the object alive; it only detects that it is gone. There is no reference counting on handles, so `weak` is not needed with them.
 - `is`, `as` and `match` work on handles, with the host's type hierarchy.
 - An `extern class` can be `const class` when the host promises that its objects never change.
+
+#### `HostObject`: the root of `extern` classes
+
+**Decided 17 December 2026** (Marc). Handles need no common parent to manage memory, but every `extern class` inherits from a predefined `extern class HostObject` without writing it, so a script can treat any object of the host in the same way:
+
+```thrud
+let watched: List<HostObject> = [door, boss, chest]
+for o in watched {
+    if o is Creature c && c.hp < 10 { … }
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `isValid` | Whether the host's object still exists |
+| `==`, `hash()` | The same object of the host: they compare and hash the handle |
+| `toString()` | Given by the host; if it gives none, the type's name and the handle's index, such as `Creature#123` |
+
+- Converting to `HostObject` costs nothing: it is the same handle. An interface would have needed boxing.
+- It cannot be created, and scripts cannot inherit from it, as from any `extern class`.
+- A host can still have its own roots below it, such as one for every object of its scene.
 
 #### `extern struct`
 
@@ -2122,7 +2159,7 @@ Only what the language itself refers to. The complete library will have its own 
 |---|---|
 | Basics | `print`, `log`, `assert`, `panic`, `unreachable` |
 | Collections | `Array`, `List`, `Map`, `Set`, `Queue`, `Stack`, `Span`, `Range`, `ClosedRange`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
-| Interfaces | `Comparable<in T>`, `Equatable`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
+| Interfaces | `Comparable<in T>`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
 | Text | `string`, `char`, `StringBuilder` |
 | Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Vector2i`, `Vector3i`, `Quaternion`, `Matrix4x4`, `Color`, `Color32`, `Rect`, `Half`, `Random(seed)` |
 | Other | `Coroutine<R>`, `Generator<T>`, `Exception`, `StringBuilder` |

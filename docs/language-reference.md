@@ -111,11 +111,11 @@ Names of types such as `int`, `string` or `List` are predefined names, not keywo
 ### Other types
 
 - `void` cannot be the type of a variable; it appears in `Coroutine<void>`. `never` is the type of `throw`, `return` inside an expression, `panic()` and `unreachable()`; a function `-> never` that can end normally is an error.
-- `any` has `toString()`, `hash()` and `==`. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
+- Every type has `==`, `hash()` and `toString()`; there is no root class ([members of every type](language.md#members-of-every-type)). `any` holds any value. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
 - **Tuples** have two or more elements (one, only if it has a name and comes from `{ name: v }`), reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
 - **`T[N]`:** `N` is a positive constant. A constant index out of range is a compile error. Copying it copies all the elements. It converts to `Span<T>`.
 - **Function types:** `ref`, `in` and `out` belong to the type; names and default values do not. A function type fits where another is expected if its parameters accept more and its result gives less, through the conversions of [variance](language.md#variance); `ref` and `out` parameters must be identical. `co fn(A)` is the type of a coroutine function.
-- **Game objects** are 8-byte handles with `isValid`. `==` compares whether they are the same game object. Scripts cannot create them with a constructor or inherit from them, but can extend them.
+- **Game objects** are 8-byte handles with `isValid`. `==` compares whether they are the same game object. Scripts cannot create them with a constructor or inherit from them, but can extend them. All inherit from `HostObject`.
 - An alias creates no new type and can be generic: `type Filter<T> = fn(T) -> bool`.
 
 ### Zero value
@@ -256,7 +256,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
 - A method that is not `readonly` can replace the whole value: `this = …`.
 - **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
-- `==`, `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. `==` and `hash()` are replaced together. If a field cannot be compared, using `==` is an error where it is used.
+- `==`, `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. `==` and `hash()` are replaced together.
 
 ## Classes
 
@@ -272,7 +272,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
 - `this` cannot be assigned in a class. `super` is not a value.
-- By default `==` is identity, `hash()` agrees with it and `toString()` gives the class name; the last two are `virtual`. `operator ==` never receives null: the compiler handles it before.
+- By default `==` is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. `operator ==` never receives null: the compiler handles it before.
 
 ## Properties and indexers
 
@@ -299,7 +299,6 @@ Besides the table in [language.md](language.md#pattern-matching):
 | Interface of the language | Members |
 |---|---|
 | `Comparable<in T>` | `compareTo(other: T) -> int`: negative, 0 or positive |
-| `Equatable` | Every type with `==` and `hash()` has it automatically |
 | `Iterable<out T>` | `iterator()` |
 | `Iterator<out T>` |
 | `ReadOnlyList<out T>` | `length`, `[i]`, `first`, `last`, iteration and the common operations that change nothing. Implemented by arrays and lists |
@@ -326,7 +325,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - Type arguments are all deduced or all written.
 - A generic method cannot be `virtual` or belong to an interface: it would need versions that no one has compiled.
-- `T` without constraints: store, pass, return, `is`, `toString()`. `==` needs `T: Equatable`.
+- `T` without constraints: store, pass, return, `is`, `==`, `hash()`, `toString()`.
 - `T: class` allows `===` and `weak`. `T: struct` means a non-nullable value type. `T: enum` means one without data.
 - `T()` takes no arguments. For others, receive a function that creates it.
 - A type that expands without end through recursion is an error.
