@@ -460,6 +460,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 |---|---|
 | `[MustUse]` | Ignoring the result is a warning |
 | `[NoAlloc]` | Allocating is an error |
+| `[Inline]`, `[ForceInline]`, `[NoInline]` | Inlining: a hint, forced (error if impossible), or never. Rules in [language.md](language.md#attributes-and-reflection) |
 | `[Test]` | Marks a test; `assert` decides whether it passes |
 | `[Suppress("name")]` | Silences a warning |
 | `[Group("…")]`, `[Tooltip("…")]`, `[Range(a, b)]`, `[Export]` | From the engines: how the field is shown |

@@ -1313,6 +1313,25 @@ for f in t.fields {
 - Reflection only reads: names, types and attributes. A script cannot use it to reach something private or that the game has not exposed.
 - `nameOf(hp)` is the text `"hp"`, checked when compiling.
 
+**Inlining** (**decided 17 December 2026**, Marc): controlled with attributes, not keywords, because they change how code is compiled, not what it does. Without any, the compiler inlines small functions by itself.
+
+```thrud
+[Inline]      fn lerp(a: f32, b: f32, t: f32) -> f32 => a + (b - a) * t
+[ForceInline] fn idx(x: i32, y: i32) -> i32 => y * width + x
+[NoInline]    fn logError(msg: string) { … }      // cold path: keeps the loop small
+```
+
+| Attribute | Effect |
+|---|---|
+| `[Inline]` | A hint: raises the size limit; the compiler may still not inline |
+| `[ForceInline]` | Always inlined where called directly; if it cannot be, a compile error says why |
+| `[NoInline]` | Never inlined |
+
+- **Where:** Thrud's compiler inlines in the typed representation, before the three outputs, so the VM, IL and generated C# receive the same code and still give the same result. In IL and C# it also passes `AggressiveInlining` or `NoInlining` to .NET.
+- **`[ForceInline]` is an error on:** recursive functions (direct or through others), `virtual`, `abstract` and interface methods, `co fn`, and functions that other mods call when they are `public`: inlining across mods would keep the old body after the other mod is updated. So only calls inside the same mod are inlined, by any of the three, and a public function is still inlined inside its own mod. Calls through a function value are not inlined.
+- The instruction, memory and recursion limits of untrusted code count the same: inlined code is charged as if it were called, so the budget does not depend on the optimization.
+- On functions, methods, operators, property accessors, indexers and local functions. Lambdas are inlined by the compiler only on its own judgment.
+
 ## The game's side
 
 What a script can see is decided by the game, through modules written in C#. The bindings generator also produces their declaration in Thrud, which the compiler, the editor and the documentation use:
