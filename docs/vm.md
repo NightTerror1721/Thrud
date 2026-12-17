@@ -64,7 +64,7 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
 | Methods | Yes, dispatched statically | Yes, static or virtual |
 | Inheritance | No (decided 16 December 2026): interfaces and composition only | Single inheritance |
 | Interfaces | Yes | Yes |
-| As an interface value | Boxed: `Box` copies it into a heap object | Directly: object plus itable |
+| As an interface value | Boxed: `Box` copies it into a heap object | Directly: the reference |
 | Null | Never (`T?` is a value plus a flag) | Only `T?`, and weak references |
 
 How object-oriented features map to the VM for value types:
@@ -304,7 +304,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - **Type descriptors.** The header's type field is an index into the instance's type table. Each class descriptor holds its vtable, its depth in the hierarchy, its ancestors indexed by depth, and its list of implemented interfaces with one itable each. Descriptors are built at load time in unmanaged memory and never change.
 - **Field layout.** A subclass places its own fields after its parent's, so a parent's field offsets stay valid and `LdFld`/`StFld` need nothing new.
 - **Methods.** A method is a function whose first parameter is `this`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
-- **Interfaces as fat values.** A value of interface type is two registers: the object and a pointer to the itable of that interface for the object's dynamic type, as in Rust and Go. `ToIface` finds the itable once, when an object starts being used as the interface; after that `CallIface` costs the same as `CallVirt`, with no search per call.
+- **Interfaces as single references** (decided 17 December 2026, Marc; not implemented yet). A value of interface type is only the reference to the object, one register, so converting to an interface emits nothing and variance can turn `Source<Orc>` into `Source<Damageable>` for free. `CallIface A, B, C` calls method slot C of interface B: it finds the itable in the object's type descriptor and keeps the last type and itable in a cache per call site, so a site that always sees the same type pays one comparison more than `CallVirt`. `ToIface` is no longer needed. The current implementation still uses two registers (the object and its itable) and `ToIface`; the change will be measured against it before it replaces it.
 - **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
 
 ## Properties, constructors, enums and references

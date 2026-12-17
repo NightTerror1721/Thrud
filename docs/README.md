@@ -5,7 +5,7 @@ This folder is the source of truth for the project. Read it before changing the 
 | Document | Contents |
 |---|---|
 | [architecture.md](architecture.md) | Components, host requirements, memory, VM, security, decisions and roadmap |
-| [language.md](language.md) | Language design: syntax, every construct, open questions and grammar |
+| [language.md](language.md) | Language design: syntax, every construct and grammar |
 | [language-reference.md](language-reference.md) | Detailed rules of every type, keyword, operator and construct, and the members of the basic types |
 | [vm.md](vm.md) | VM and bytecode design: cells, instruction set, frames, calls, objects, errors, limits, module format, IL translation |
 | [opcodes.md](opcodes.md) | Every opcode: ID, name, format, operands, semantics and traps |
@@ -17,7 +17,7 @@ This folder is the source of truth for the project. Read it before changing the 
 
 - Official documentation lives in this folder and is written in English.
 - Artifacts in Spanish are made only when Marc asks for one, as a way to view the content. If an artifact and these documents disagree, these documents win.
-- Write what is decided as the rule it is; git history keeps when and why it was decided. [language.md](language.md#open-questions) lists the parts of the language still open. In the other documents, mark what is **decided** (with its date) and what is **measured**; everything else is a proposal.
+- In language.md and language-reference.md every rule is written as final; git history keeps when and why it was decided. In the other documents, mark what is **decided** (with its date) and what is **measured**; everything else is a proposal.
 - The documents describe the language and the runtime in neutral terms: no engine or product is named, and integrations with specific hosts are separate extensions.
 
 ## Branches

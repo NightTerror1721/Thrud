@@ -430,7 +430,7 @@ Reference counting and allocation. own(A, v) releases the previous value of owne
 
 ## Inheritance and interfaces
 
-Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces). typeOf(p) reads the type index from the object header and gives its type descriptor: vtable, depth in the hierarchy, ancestors and implemented interfaces. An interface value is two registers: the object and a pointer to the itable of that interface for the object's type.
+Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces). typeOf(p) reads the type index from the object header and gives its type descriptor: vtable, depth in the hierarchy, ancestors and implemented interfaces. In the current implementation an interface value is two registers: the object and a pointer to the itable of that interface for the object's type. The language has decided that it will be only the reference (17 December 2026): `CallIface` will take the interface index instead of the itable register and find the itable through a cache per call site, and `ToIface` will be removed. See [vm.md](vm.md#classes-inheritance-and-interfaces).
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|

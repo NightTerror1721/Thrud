@@ -2,7 +2,7 @@
 
 The design of the Thrud language: its principles, every construct, what each one compiles to, and the grammar. It is the specification the compiler will implement; nothing here is implemented yet.
 
-- Every rule in this document is decided, except the few listed in [Open questions](#open-questions). Where a question is open, the text and the examples use the recommended option.
+- Every rule in this document is decided.
 - The detailed rules of each construct, member by member, are in [language-reference.md](language-reference.md).
 - The VM that runs the language is described in [vm.md](vm.md), modules and linking in [modules.md](modules.md), and saved games in [serialization.md](serialization.md).
 
@@ -41,8 +41,7 @@ The design of the Thrud language: its principles, every construct, what each one
 31. [Standard library](#standard-library)
 32. [What is left out](#what-is-left-out)
 33. [What the VM still needs](#what-the-vm-still-needs)
-34. [Open questions](#open-questions)
-35. [Grammar](#grammar)
+34. [Grammar](#grammar)
 
 ## Principles
 
@@ -110,8 +109,8 @@ A statement ends at the end of the line. `;` also ends a statement or a declarat
 A line continues on the next one when:
 
 - a `(` or `[` is still open;
-- it ends with something that cannot finish a statement: a binary operator, `,`, `=`, `=>`, `->`, `.`;
-- the next line starts with `.`, `?.`, `??`, `&&`, `||`, `else`, `catch` or `finally`;
+- it ends with something that cannot finish a statement: a binary operator, `,`, `=`, `=>`, `->`, `.`, or the `:` of a conditional;
+- the next line starts with `.`, `?.`, `??`, `?`, `:`, `&&`, `||`, `else`, `catch` or `finally`;
 - the statement still needs its block, so `{` may go on its own line.
 
 A line that starts with `-`, `(` or `[` is therefore always a new statement. An expression that does nothing is an error, so a `- penalty` left alone on its line does not go unnoticed.
@@ -130,7 +129,7 @@ let names = party
 
 ### Keywords
 
-Reserved: `abstract alignof as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface internal is let match nameof null operator out override private prop protected public readonly ref return sealed sizeof static struct super this throw true try typeof var virtual weak while yield`.
+Reserved: `abstract alignof as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface internal is let match nameof null operator out override private prop protected public readonly ref return sealed sizeof static struct super this throw true try typeof using var virtual weak while yield`.
 
 Contextual, special only in their position and usable as names elsewhere: `checked constonly constructor extern field get implicit module on params postfix prefix set stack start type value where with yields`.
 
@@ -398,8 +397,9 @@ From highest to lowest precedence:
 | 12 | `<` `<=` `>` `>=` `==` `!=` `===` `!==` `is` | Cannot be chained: `a < b < c` is an error |
 | 13 | `&&` | Stops early |
 | 14 | `\|\|` | Stops early |
-| 15 | `x => …`, `throw e`, `if` and `match` as expressions | |
-| 16 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `??=` | Right to left: `a = b = 0` |
+| 15 | `c ? a : b` | Right to left: `a ? b : c ? d : e` |
+| 16 | `x => …`, `throw e`, `if` and `match` as expressions | |
+| 17 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `??=` | Right to left: `a = b = 0` |
 
 - Evaluation order is left to right, always: operands, arguments (named ones included) and the parts of `a[i()] = f()`; the assignment itself is last.
 - `==` compares values and `===` identity; the rules are in [Equality, hashing and text](#equality-hashing-and-text).
@@ -429,7 +429,16 @@ let label = if hp < 20 { "critical" } else { "fine" }
 let short = if hp > 0 => "alive" else => "dead"
 ```
 
-There is no `?:` operator.
+For two values, the conditional operator is shorter:
+
+```thrud
+let label = hp < 20 ? "critical" : "fine"
+let color = rarity == .Epic ? Purple : rarity == .Rare ? Blue : Gray
+```
+
+- The condition is a `bool`. Only the chosen side is evaluated. Both sides need a common type, by the same rules as the branches of an `if` expression.
+- `?.`, `?[` and `??` are tokens of their own, so a side that starts with `.` or `[` is separated by a space: `c ? .Fire : .Ice`.
+- After a type, as in `x is Boss ? a : b`, a `?` followed by an expression and `:` is the conditional operator, never a nullable type.
 
 ### Overflow
 
@@ -884,7 +893,7 @@ fn blastAny(target: Damageable) { target.damage(5) }          // a struct is box
 
 A boxed struct is a copy: changing it does not change the original. A value of interface type is a reference, so its methods that are not `readonly` can be called even from a `let` or a parameter, unless its type is `readonly`.
 
-**In the VM:** object plus itable; `ToIface` once and `CallIface` per call. `Box` for value types.
+**In the VM:** a value of interface type is only the reference to the object, so converting an object to an interface emits nothing and an interface fits wherever a reference does. `CallIface` finds the method through the object's type, with a cache at each call site that makes the common case, always the same type there, one comparison more than a virtual call. `Box` for value types.
 
 ## Enums
 
@@ -1086,7 +1095,7 @@ let pool = Pool<Bullet>()
 - `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator. The `>>` of `List<List<int>>` closes two lists.
 - `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read take a read-only view, `readonly List<Creature>`, which is covariant, or `ReadOnlyList<Creature>` to accept arrays too.
 
-**In the VM:** specialized code for value types. Interfaces and function values take two registers, so as type arguments they are also specialized. Classes, arrays and strings share code, with the type as a hidden argument.
+**In the VM:** specialized code for value types. Function values take two registers, so as type arguments they are also specialized. Classes, interfaces, arrays and strings are references and share code, with the type as a hidden argument.
 
 ### Variance
 
@@ -1117,7 +1126,7 @@ let view: readonly Box<Creature> = orcBox        // valid
 let raw: Box<Creature> = orcBox                  // error: raw.put(goblin)
 ```
 
-- **Which conversions count:** only those that keep the representation, so variance costs nothing: subclass to parent class; class, array or string to `any`; a reference to its nullable type; and between compatible function types. Not value types (`Source<int>` is not a `Source<i64>` or a `Source<any>`), and not a class to an interface, because an interface value carries its itable next to the object.
+- **Which conversions count:** only those that keep the representation, so variance costs nothing: subclass to parent class; class or interface to an interface it implements or extends (`Source<Orc>` is a `Source<Damageable>`); class, interface, array or string to `any`; a reference to its nullable type; and between compatible function types. Not value types (`Source<int>` is not a `Source<i64>` or a `Source<any>`), because they would have to be boxed.
 - A type cannot implement the same variant interface twice with arguments that convert into each other.
 - `is`, `as` and generic constraints take variance into account: `Orc` implementing `Comparable<Creature>` satisfies `T: Comparable<T>` with `T = Orc`.
 - **Library:** interfaces `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>` (implemented by arrays and lists), `ReadOnlyMap<K, out V>` (by maps), `Comparable<in T>`, `Coroutine<out R>`, `Generator<out T>`; types `T[]`, `List<out T>`, `Set<out T>`, `Span<out T>` and `Map<K, out V>`, covariant through `readonly`. `contains` and `indexOf` of all of them are extensions, since a read-only member could not receive a `T`; an extension sees the elements as the view's type, so comparing an orc with a goblin is safe.
@@ -1315,9 +1324,24 @@ fn cutscene() {
 }
 ```
 
-A `defer` or `finally` block cannot leave itself with `return`, `break` or `continue`. If a limit or a panic stops the script, neither of them runs; the host must clean up.
+**`using`** declares a local that is closed when leaving the block. It is the same as a `let` followed by a `defer` that calls `close()`:
 
-**In the VM:** `try` and `defer` emit nothing on the normal path except the cleanup itself. They are entries in the function's handler table.
+```thrud
+fn showShop(who: Creature) {
+    using menu = openMenu("shop")      // menu.close() when leaving, for any reason
+    using log = openLog()
+    …
+}
+```
+
+- The type implements the library's `Closeable` interface, with `fn close()`; a struct implements it without boxing. On a nullable value, `close()` is called only if it is not null.
+- The variable is a `let`. `using _ = acquire()` keeps the value only to close it.
+- `using` and `defer` share one order: at the end of the block they run in reverse order of declaration.
+- `close()` cannot wait. Use `defer` for cleanup that is not a call to `close()`.
+
+A `defer`, `finally` or `close()` block cannot leave itself with `return`, `break` or `continue`. If a limit or a panic stops the script, none of them runs; the host must clean up.
+
+**In the VM:** `try`, `defer` and `using` emit nothing on the normal path except the cleanup itself. They are entries in the function's handler table.
 
 ## Events
 
@@ -2219,7 +2243,7 @@ Only what the language itself refers to. The complete library will have its own 
 |---|---|
 | Basics | `print`, `log`, `logWarning`, `logError`, `assert`, `panic`, `unreachable` |
 | Collections | `Array`, `List`, `Map`, `Set`, `Queue`, `Stack`, `Span`, `Range`, `ClosedRange`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
-| Interfaces | `Comparable<in T>`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
+| Interfaces | `Closeable`, `Comparable<in T>`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
 | Text | `string`, `char`, `StringBuilder` |
 | Mathematics | Members of the numbers, `math`, `Random`, and the mathematical types below |
 | Time and coroutines | `wait…`, `time`, `Coroutine<R>`, `Generator<T>` |
@@ -2278,39 +2302,8 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Variance at run time | `is` and `as` with variant interfaces | `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` accept an implemented interface of the same generic definition whose arguments convert through variance, and `IsType` and `CheckType` do the same for instantiations of a variant generic class, needed for `x is readonly List<Creature>`. A slower path only when the target is a variant interface; the result can be cached per type pair. No new opcodes |
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |
 | Waiting for the host | `extern co fn` | A pending operation that the host completes from the owner thread. Part of the runtime's scheduler; no opcodes |
+| Interfaces as one reference | `CallIface` without an itable in the value | `CallIface` takes the interface and the method slot, finds the itable through the object's type and keeps the last type and itable in a cache per call site. `ToIface` disappears. The current VM still carries the itable in a second register; the change must be measured against it |
 | Cost of host calls | `[Cost(n)]` | The adapter subtracts `n` from the budget; or `CallHost` reads the cost from the import table |
-
-## Open questions
-
-These are the only parts of the design still open. The first option is the recommended one, and the one this document and [language-reference.md](language-reference.md) use.
-
-| ID | Question | Options | Reason for the recommendation |
-|---|---|---|---|
-| L1 | How is text with values written? | **A** `$"HP: {hp}"` · **B** `"HP: {hp}"` always · **C** `"HP: \(hp)"` | Known from C#, and a normal text can contain braces |
-| L2 | How is an object created? | **A** `Orc()` · **B** `new Orc()` for classes, `Vector2()` for structs | Less text, and one form for everything. B makes each allocation visible |
-| L4 | How does a function return its value? | **A** `return`, or `=>` for one expression · **B** the last expression | Clearer to beginners; no value returned by accident |
-| L5 | Which number conversions are automatic? | **A** widening, also from integers of up to 32 bits to `float` · **B** only those without any loss · **C** none | `hp * 0.5` should work. Above 16.7 million a `float` loses units |
-| L7 | Does `if x != null` make `x` non-null? | **A** yes, for locals and parameters · **B** no, only `if let` | It is what people expect, at no cost |
-| L8 | Logical operators | **A** `&&` `\|\|` `!` · **B** `and` `or` `not` | Known from most languages. B is easier to read for beginners |
-| L9 | Array type | **A** `int[]` · **B** `[int]` | Familiar, and already used in the VM documents |
-| L11 | `map[key]` without that key | **A** throws; `get(key)` gives `V?` · **B** gives `V?` | `counts[k] += 1` works, and the type read is the type written |
-| L12 | Lambdas | **A** `x => x * 2` · **B** `\|x\| x * 2` | The same arrow as the rest of the language |
-| L13 | Integer overflow | **A** wraps; `checked` throws · **B** throws; `wrapping` wraps | The fastest. B finds more errors, at the cost of extra work in each operation |
-| L14 | Events | **A** part of the language: `event died()` · **B** library class: `let died = Event<void>()` | Parameters with names, and only the owner can raise it |
-| L15 | Cleanup | **A** only `defer` · **B** `defer` and `using` | One way. Scripts hardly handle resources that need closing |
-| L16 | Names of functions and variables | **A** `camelCase` · **B** `snake_case` | The common style of C-family languages |
-| L17 | What is a module? | **A** each file · **B** each folder | No hidden dependencies between files. Cycles are allowed, so splitting costs nothing |
-| L18 | Overloads | **A** allowed · **B** a single function per name | Host APIs written in C# use them |
-| L19 | Does `cancel()` run `finally` and `defer`? | **A** yes · **B** no, it only frees memory | Otherwise a cancelled sequence would leave its state half changed. It needs a small addition to the VM |
-| L20 | Type `any` | **A** yes, with a boxing warning · **B** no | For generic data, such as debugging or messages between mods |
-| L21 | Unwrap or leave | **A** `let x = y else { return }` · **B** `guard let x = y else { return }` | No extra keyword |
-| L22 | Choosing between two values | **A** `if c { a } else { b }` · **B** also `c ? a : b` | One way, and `?` already has several meanings |
-| L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
-| L24 | Word that declares a value type | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. In favor of B: a single concept, "everything is an object", and it explains itself |
-| L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call: every interface call would be slower |
-| L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]` | The form of the literal is visible in the declaration. B adds no syntax |
-| L31 | Is `readonly` deep? | **A** yes: what is read through a read-only value is read-only · **B** only the first level | A leaves no way to change what arrived as read-only. With B, `party.leader.hp = 0` would change an object received as `readonly Party` |
-| L32 | Are parameters of reference types read-only by default? | **A** no, they are of the type written · **B** yes, with `mut` to change them | A is what most programmers expect. B is safer for mods but forces marking most parameters that are host objects |
 
 ## Grammar
 
@@ -2379,7 +2372,7 @@ eventType     = "event" "(" [ [ name ":" ] type { "," [ name ":" ] type } ] ")" 
 block         = "{" { statement NL } "}" ;
 statement     = local | constant | function | expression | block
               | if | while | doWhile | for | match | try | defer
-              | "checked" block
+              | "checked" block | "using" binding [ ":" type ] "=" expression
               | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
               | "throw" [ expression ] | "yield" expression ;
 local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expression [ "else" body ] ] ;
@@ -2410,7 +2403,8 @@ single        = "_" | name | literal | literal ( ".." | "..=" ) literal
               | "{" subPattern { "," subPattern } "}" ;
 subPattern    = [ name ":" ] pattern ;
 
-expression    = assignment | lambda | ifExpression | match | "throw" expression | binary ;
+expression    = assignment | lambda | ifExpression | match | "throw" expression | conditional ;
+conditional   = binary [ "?" expression ":" expression ] ;
 binary        = unary { binaryOp unary | ( "as" | "as!" ) type
                       | "is" ( type [ name ] | single )
                       | "with" "{" name ":" expression { "," name ":" expression } "}" } ;

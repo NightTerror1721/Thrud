@@ -1,6 +1,6 @@
 # Thrud language reference
 
-The detailed rules of every construct: what each one accepts, gives and rejects. [language.md](language.md) has the design, its reasons and the grammar. Where one of its [open questions](language.md#open-questions) applies, this document follows the recommended option.
+The detailed rules of every construct: what each one accepts, gives and rejects. [language.md](language.md) has the design, its reasons and the grammar.
 
 ## Contents
 
@@ -174,6 +174,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 | `a[i]` | `IndexOutOfRangeException`. No negative indexes. With a range gives a `Span`; either end can be omitted |
 | `a!` | `NullReferenceException` if null; a warning on a non-nullable value |
 | `a ?? b` | `b` only if `a` is null; `b` can be `throw` |
+| `c ? a : b` | `c` is `bool`; only the chosen side is evaluated; both sides need a common type, as the branches of an `if` expression. Right to left. A side starting with `.` or `[` is written after a space |
 | `a..b`, `a..=b` | `Range<T>` and `ClosedRange<T>` of integers or `char`, with `contains`, `step(n)` and `reversed()`. Floating-point ranges only for `contains` and patterns. Start after end means empty. A `step` below 1 throws `ArgumentException` |
 | `a is …` | Type or pattern. Its variables exist only where the pattern surely matched. False for null. No `is not` |
 | `a with { f: x }` | Struct, or tuple with names |
@@ -189,7 +190,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 ## Control flow
 
 - Conditions are `bool`. Braces are mandatory.
-- `if` as an expression needs `else`, and both sides a common type. `null` on one side makes it nullable; a side that never ends does not count. Only in `if` and `match` is the last expression of a block its value.
+- `if` as an expression needs `else`, and both sides a common type; so do the two sides of `c ? a : b`. `null` on one side makes it nullable; a side that never ends does not count. Only in `if` and `match` is the last expression of a block its value.
 - `while true` without `break` is known not to end. The condition of `do … while` can use variables of the block.
 - `for` over a range: the ends are computed once; the variable is new on each iteration and cannot be assigned; `1..=int.Max` ends correctly.
 - `for` over a collection gives copies of values. Adding or removing elements throws `InvalidOperationException` on the next iteration; replacing one is allowed.
@@ -296,6 +297,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 | Interface of the language | Members |
 |---|---|
+| `Closeable` | `close()`, called by `using` |
 | `Comparable<in T>` | `compareTo(other: T) -> int`: negative, 0 or positive |
 | `Iterable<out T>` | `iterator()` |
 | `Iterator<out T>` | `moveNext()`, `current` |
@@ -400,7 +402,8 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - `throw` alone keeps the original trace; `throw e` starts a new one.
 - The value of `return` is computed before `finally`, which cannot change it. An exception thrown in `finally` replaces the one in progress.
 - `defer` belongs to the **block**: inside a loop, it runs at the end of each iteration. If execution does not reach it, it does not run. It sees the values that variables have when leaving. If one throws, the rest still run and the last exception goes on.
-- Neither `finally` nor `defer` can wait, or be left with `return`, `break` or `continue`.
+- `using x = e` is `let x = e` plus a `defer` that calls `x.close()`, skipped if `x` is null; the type implements `Closeable`. It shares the reverse order of `defer`.
+- Neither `finally`, `defer` nor `close()` can wait, or be left with `return`, `break` or `continue`.
 - `try?` covers the expression attached to it, with its calls and accesses.
 - The message of an `assert` is computed only if it fails.
 - An exception that no one catches reaches the host; changes already made are not undone, and the script stays loaded.
