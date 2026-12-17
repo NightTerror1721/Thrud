@@ -1428,7 +1428,7 @@ for f in t.fields {
 
 ## Compile-time evaluation
 
-**Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const` blocks, `if const`, `const for` and compile-time reflection.
+**Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const(…)` expressions, `if const`, `const for` and compile-time reflection.
 
 ```thrud
 const fn powersOfTwo(n: i32) -> const i32[] {
@@ -1442,7 +1442,7 @@ const assert(Powers[15] == 32768, "wrong table")
 
 fn damage(base: i32) -> i32 {
     if const Build.debug => log($"base {base}")  // only in debug builds
-    return base * const { powersOfTwo(4)[3] }   // 8, folded when compiling
+    return base * const(powersOfTwo(4)[3])      // 8, folded when compiling
 }
 ```
 
@@ -1481,7 +1481,7 @@ A constant context is a place whose value must be known when compiling. Inside o
 |---|---|
 | A `const`, global, local or member | `const Limit = MaxLevel * 2` |
 | `const assert(condition, message)`, at any level | `const assert(Slots <= 64, "too many slots")` |
-| A `const { … }` block | `let mask = const { buildMask(Layers) }` |
+| A `const(…)` expression | `let mask = const(buildMask(Layers))` |
 | The condition of `if const` and the collection of `const for` | `if const T is Numeric { … }` |
 | An argument for a `const` parameter or a constant generic parameter | `Matrix<4, 4>`, `shuffle(v, const [3, 2, 1, 0])` |
 | Size of a fixed array | `var slots: ItemId[Slots]` |
@@ -1490,20 +1490,35 @@ A constant context is a place whose value must be known when compiling. Inside o
 | Default values of parameters | `fn spawn(count: i32 = BaseCount * 2)` |
 | Arguments of attributes | `[Range(0, MaxHp)]` |
 
-Outside them, a call to a `const fn` whose arguments are all constants may be evaluated when compiling, at the compiler's choice; the result is the same either way.
+Outside them, a call to a `const fn` whose arguments are all constants is computed when compiling if it is cheap ([when a call is computed while compiling](#when-a-call-is-computed-while-compiling)); the result is the same either way.
 
-### `const` blocks
+### Compile-time expressions: `const(…)`
 
-`const { … }` is an expression evaluated when compiling, wherever it is. It turns any part of a function into a constant without declaring a name for it.
+**Decided 17 December 2026** (Marc): `const(expression)` is evaluated when compiling, wherever it is. It turns any expression of a function into a constant without declaring a name for it.
 
 ```thrud
 fn colorOf(r: Rarity) -> Rgb {
-    let palette = const { buildPalette() }   // computed once, when compiling
+    let palette = const(buildPalette())     // computed once, when compiling
     return palette[i32(r)]
 }
 ```
 
-The block follows the rules of a `const fn` body and can only use constants, `const` parameters and constant generic parameters of the function it is in.
+- It holds one expression, not statements: code that needs several statements goes in a `const fn`, local if needed, so it can be tested and reused.
+- The expression follows the rules of a `const fn` body and can only use constants, `const` parameters and constant generic parameters of the function it is in.
+- At the start of a statement, `const (` is always a declaration, such as `const (low, high) = Range`; anywhere else it is a compile-time expression. A `const(f())` alone as a statement would discard its value, so nothing is lost.
+
+### When a call is computed while compiling
+
+**Decided 17 December 2026** (Marc):
+
+| How it is written | When it is computed |
+|---|---|
+| `const Xp10 = xpForLevel(10)`, `const(xpForLevel(10))`, any constant context | Always when compiling. An exception or a limit reached is a compilation error |
+| `let x = xpForLevel(10)`, a `const fn` with constant arguments outside a constant context | When compiling if it is cheap; otherwise, when running |
+
+- **Cheap** means it finishes within a small budget of instructions (by default 10,000) and its result is not a collection larger than a small size (by default 256 elements). Past either, the call is left for run time, so a function that builds a large table only used once does not bloat the module.
+- **If it throws** while the compiler tries it, the call is left for run time with a warning, since it may be in code that never runs: `if level > 99 { xpForLevel(0) }` must not stop the build.
+- The result is the same either way. Write `const(…)` or a named constant when the guarantee matters: an error that must show when compiling, or a call that must cost nothing when running.
 
 ### Constant values
 
@@ -1729,7 +1744,7 @@ Besides the changes to `constant`, `modifier`, `parameter`, `typeParam`, `typeAr
 
 ```ebnf
 constModifier = "const" | "constonly" ;                 (* before fn, constructor, operator, prop, get *)
-constBlock    = "const" block ;                               (* an expression *)
+constExpr     = "const" "(" expression ")" ;                  (* an expression; at the start of a statement, "const (" is a declaration *)
 matchConst    = "match" "const" expression "{" { matchCase NL } "}" ;
 memberByValue = postfix "." "(" expression ")" [ arguments ] ;  (* compile-time reflection *)
 externConst   = "extern" "const" name ":" type ;              (* only in modules of the host *)
