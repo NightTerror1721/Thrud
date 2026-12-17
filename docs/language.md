@@ -297,7 +297,29 @@ const Costs = [10, 20, 40]                      // constants are const i32[]
 - **`freeze(x)`** gives a `const T` from any value. For reference types it copies deeply what is reachable through `x`; the copy is no longer reachable as modifiable. It does not copy when the compiler sees that no one else can hold the value: a literal, the result of a constructor, `freeze` of a value that is not used again, and the result of a `const fn`.
 - **Deep:** what is read through a `const` value is `const`: fields, elements, results of getters. Methods that can be called on it are the `readonly fn`.
 - **Value types** gain nothing, since they are copied; `const` matters on classes, arrays, collections and structs that contain references. On a value type with no references, `const S` is the same as `S`. `string` is always `const`.
-- **`readonly struct`, `readonly class` and `readonly enum`** whose fields are all of `const` types are `const` too: `const X` is the same as `X`.
+- **Types that are always `const`:** numbers, `bool`, `char`, enums without data, `string`, the values of reflection (`Type`, `FieldInfo`…), and structs, tuples and enums with data whose fields are all of `const` types (`Vector3`, `(i32, string)`). For them `const T` is the same as `T`, and passing them to a `const` parameter copies nothing.
+- **`const struct`, `const class`, `const enum` and `const interface`** (**decided 17 December 2026**, Marc) declare a type whose every value is immutable, more strictly than `readonly`:
+
+```thrud
+const class Recipe {
+    let name: string
+    let ingredients: const List<ItemId>   // must be const
+    fn total() -> i32 => …                // readonly without writing it
+}
+
+const interface Shape {
+    fn area() -> f32
+}
+const struct Circle : Shape { let r: f32; fn area() -> f32 => Pi * r * r }
+
+const Bread = Recipe("Bread", [.Flour, .Water])   // an object of a const class can be a constant
+```
+
+  - Every field is `let` and of a `const` type, all the way down; every method is `readonly fn` without writing it. `readonly struct` only fixes its own fields, and sees what they point to as read-only while others may change it; `const struct` makes the whole value immutable.
+  - `const X` is the same as `X`, so values of the type are shared freely and never need `freeze`.
+  - **`const class`:** its objects keep their identity (`===`), but since nothing can change them, they can be constants of the module, built by a `const constructor`. A `const class` can only inherit from a `const class`, and its subclasses are `const` too.
+  - **`const interface`:** only `const` types can implement it, so a `List<Shape>` holds only immutable values; a `const interface` can only extend `const` interfaces. An ordinary interface can be implemented by a `const` type.
+  - **`const enum`:** an enum with data whose data are all `const`; on an enum without data it changes nothing.
 - **Constants** of reference types are `const`: `const Costs = [10, 20, 40]` is a `const i32[]`. They live in the module's constant data and are never freed.
 - **Variance:** like `readonly`, `const` makes classes, structs and enums covariant: `const List<Orc>` is a `const List<Creature>`.
 - **Generics:** `T: const I` accepts only `const` values that implement `I`. `const T` can be written inside generic code; on a value type argument it changes nothing.
@@ -1492,7 +1514,7 @@ What can be the value of a constant:
 - Structs and tuples whose fields are constant values, built with a `const constructor` or the automatic one.
 - `T[N]`, and `const T[]`, `const List<T>`, `const Map<K, V>` and `const Set<T>` of constant values ([immutable](#immutable-const)). They are stored once in the module's constant data and shared: reading them allocates nothing and their reference count is never touched. A `List`, `Map` or `Set` returned by a `const fn` becomes `const` and is frozen.
 - `null`, for a nullable constant; `Type` and the reflection values of the compile-time reflection, only in constant contexts.
-- Not constants: objects of classes (they have identity), function values, `any`, interfaces, events, coroutines, spans and handles of the host.
+- Not constants: objects of classes that are not `const class`, function values, `any`, interfaces, events, coroutines, spans and handles of the host.
 
 ### What can run when compiling
 

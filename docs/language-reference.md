@@ -73,7 +73,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `ref` | Parameter by reference; `for ref` |
 | `if` | Statement, expression, and extra condition of `case` and `catch` |
 | `else` | `if`, and `let … else` |
-| `const` | Constant; immutable type, `const T`; `const fn` and other constant members (`constonly fn` only when compiling); `const` parameter; constant generic parameter; `const { }` block; `if const`, `match const`, `const for`; `const assert`; `extern const` of the host |
+| `const` | Constant; immutable type, `const T`; `const struct`, `const class`, `const enum`, `const interface`; `const fn` and other constant members (`constonly fn` only when compiling); `const` parameter; constant generic parameter; `const { }` block; `if const`, `match const`, `const for`; `const assert`; `extern const` of the host |
 | `as` | Conversion to a subclass; new name in an `import` |
 | `class`, `struct`, `enum` | Declaration; generic constraint |
 | `constructor` | Declaration; `static constructor`; generic constraint |
