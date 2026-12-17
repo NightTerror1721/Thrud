@@ -52,11 +52,11 @@ When things run:
 
 - UTF-8, with or without BOM; line ends LF or CRLF. Indentation has no meaning. Names are case-sensitive.
 - An unclosed `/* */` is an error reported where it opens. `///` not followed by a declaration is a warning.
-- `_` alone is not a name. `_` inside a number separates digits, but not at its start or end. There is no octal.
-- An integer literal without suffix or context is `i32`; if it does not fit it is an error, never an `i64`. In a floating-point context, it takes that type. `-2147483648` and `-128i8` are accepted.
-- Floating-point literals need digits on both sides of the point and are rounded to the nearest value. Infinity and NaN are `f32.Infinity` and `f32.NaN`.
+- `_` alone is not a name. `_` inside a number separates digits, but not at its start or end, nor next to a prefix, point or exponent; one `_` may go before a suffix (`255_u8`). Prefixes are lowercase: `0x`, `0b`, `0o`. A number that starts with `0` followed by a digit, such as `012`, is an error. Suffixes are the sized names (`u8`, `i64`, `f32`, `f64`…), never `int` or `float`; C's `u`, `L`, `f` and `d` are errors with a suggested fix. `.5` and `5.` are not numbers.
+- An integer literal without suffix or context is `int`. If it does not fit, a decimal one is `i64` (never unsigned); a hexadecimal, binary or octal one is the first of `int`, `u32`, `i64` and `u64` that holds it. In a floating-point context, it takes that type. `-2147483648` and `-128i8` are accepted.
+- Floating-point literals need digits on both sides of the point and are rounded to the nearest value. Infinity and NaN are `float.Infinity` and `float.NaN`.
 - A `char` literal has exactly one Unicode scalar value.
-- Escapes other than `\n \r \t \0 \\ \" \' \u{…}` (1 to 6 hexadecimal digits) are errors. Equal literals are stored once.
+- Escapes other than `\n \r \t \0 \\ \" \' \x…` (two hexadecimal digits, up to `\x7F` outside byte literals) and `\u{…}` (1 to 6 hexadecimal digits) are errors. `b'…'` and `b"…"` only accept ASCII characters and escapes. Equal literals are stored once.
 - In an interpolation, an expression with a `:` outside parentheses must be parenthesized, because `:` starts the format. `$"""` interpolates over several lines.
 - In `"""`, the first and last line breaks do not count; a line with less indentation than the closing quotes is an error.
 - `null` does not determine a type: `let x = null` is an error.
@@ -87,7 +87,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `checked` | Expression `checked(…)`; block `checked { … }` |
 | `readonly` | Type modifier; `readonly fn`; `readonly struct`, `readonly class`, `readonly enum` |
 
-Names of types such as `i32`, `string` or `List` are predefined names, not keywords.
+Names of types such as `int`, `string` or `List` are predefined names, not keywords.
 
 ## Types
 
@@ -101,11 +101,11 @@ Names of types such as `i32`, `string` or `List` are predefined names, not keywo
 
 ### Members of numbers
 
-- **Integers:** `Min`, `Max`, `abs()`, `sign()`, `min`, `max`, `clamp(a, b)`, `pow(n)`, `mod(n)` (never negative for a positive `n`), `countOnes()`, `leadingZeros()`, `trailingZeros()`, `rotateLeft(n)`, `rotateRight(n)`, `reverseBytes()`, `isPowerOfTwo`, `toString()`, `parse`, `tryParse`. Between integers of the same size, `u32(x)` and `i32(x)` keep the bits, since they wrap. `abs()` of the minimum throws `OverflowException`; `clamp` with `a > b` throws `ArgumentException`.
+- **Integers:** `Min`, `Max`, `abs()`, `sign()`, `min`, `max`, `clamp(a, b)`, `pow(n)`, `mod(n)` (never negative for a positive `n`), `countOnes()`, `leadingZeros()`, `trailingZeros()`, `rotateLeft(n)`, `rotateRight(n)`, `reverseBytes()`, `isPowerOfTwo`, `toString()`, `parse`, `tryParse`. Between integers of the same size, `u32(x)` and `int(x)` keep the bits, since they wrap. `abs()` of the minimum throws `OverflowException`; `clamp` with `a > b` throws `ArgumentException`.
 - **Floating point:** `Min`, `Max`, `Epsilon`, `Infinity`, `NaN`, `isNaN`, `isFinite`, `isNear(y, tolerance)`, `abs`, `sign`, `min`, `max`, `clamp`, `floor`, `ceil`, `round` (halves to even), `truncate`, `sqrt`, `pow`, `exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `lerp`, `toRadians`, `toDegrees`, `toBits()`, `fromBits`. IEEE 754: division by zero gives an infinity or NaN.
-- **Bits of a floating-point number** (**decided 17 December 2026**, Marc, instead of C-style unions): `x.toBits()` gives the IEEE 754 bits, `u32` for `f32` and `u64` for `f64`; `f32.fromBits(u32)` and `f64.fromBits(u64)` do the opposite. They keep every bit, NaN payloads included, so `f32.fromBits(x.toBits())` is always `x` bit for bit. In the VM they emit nothing: a `f32` already lives as its bits in the low 4 bytes of a register, as a `u32` does.
-- **`char`:** `isLetter`, `isDigit`, `isWhitespace`, `isUpper`, `isLower`, `toUpper()`, `toLower()`, `digitValue` (`i32?`). It is compared by code and has no arithmetic.
-- Arithmetic between two `i8`, `i16`, `u8` or `u16` gives that same type, not `i32` as in C#.
+- **Bits of a floating-point number** (**decided 17 December 2026**, Marc, instead of C-style unions): `x.toBits()` gives the IEEE 754 bits, `u32` for `float` and `u64` for `f64`; `float.fromBits(u32)` and `f64.fromBits(u64)` do the opposite. They keep every bit, NaN payloads included, so `float.fromBits(x.toBits())` is always `x` bit for bit. In the VM they emit nothing: a `float` already lives as its bits in the low 4 bytes of a register, as a `u32` does.
+- **`char`:** `isLetter`, `isDigit`, `isWhitespace`, `isUpper`, `isLower`, `toUpper()`, `toLower()`, `digitValue` (`int?`). It is compared by code and has no arithmetic.
+- Arithmetic between two `i8`, `i16`, `u8` or `u16` gives that same type, not `int` as in C#.
 - `bool` does not convert to or from numbers.
 
 ### Other types
@@ -128,11 +128,11 @@ Implicit ones, besides numbers (L5): `T` to `T?`; subclass to parent; type to an
 
 | Form | Behavior |
 |---|---|
-| `i32(3.99)`, `i32(-3.99)` | 3, -3: truncates |
+| `int(3.99)`, `int(-3.99)` | 3, -3: truncates |
 | `u8(300)`, `u32(-1)` | Wraps |
-| `i32(1.0e20)`, `i32(f32.NaN)` | Saturates; NaN gives 0 |
+| `int(1.0e20)`, `int(float.NaN)` | Saturates; NaN gives 0 |
 | `checked(u8(x))` | `OverflowException` if out of range or NaN. Losing decimals is not a failure |
-| `i32.parse(s)`, `i32.tryParse(s)` | `FormatException`, or null. Accepts spaces around and a sign; the decimal point is always `.` |
+| `int.parse(s)`, `int.tryParse(s)` | `FormatException`, or null. Accepts spaces around and a sign; the decimal point is always `.` |
 | `char(n)` | `InvalidCharException` if it is not a scalar value |
 | `x as T`, `x as! T` | Null, or `InvalidCastException`. An impossible conversion is a compile error; one to a parent, a warning. They also unbox from `any` and interfaces |
 
@@ -143,10 +143,10 @@ Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator 
 - A `let` local without initial value needs a type, and is assigned exactly once on each path, never inside a loop that started after its declaration.
 - `let` with a struct forbids changing its fields and calling its methods that are not `readonly`; with an object, the object can change. `readonly` in a type forbids changing anything reached through the value: rules in [language.md](language.md#read-only-readonly).
 - `const T` is immutable: no one can change it. `const T` converts to `readonly T`; the reverse needs `freeze(x)`, which copies deeply unless the value is new. Deep, like `readonly`. Rules in [language.md](language.md#immutable-const).
-- `const`: numbers, `bool`, `char`, `string`, enums, structs and tuples of those, `T[N]` and `const` collections. Its value uses literals, other constants, operators and `const fn` ([compile-time evaluation](language.md#compile-time-evaluation): `const fn`, `const` parameters, constant generic parameters `<const N: i32>`, `const(…)`, `const if`, `const match`, `const for`, reflection with `std.meta`, `Build` and `extern const`). `const assert(cond, "message")` checks a condition when compiling. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
+- `const`: numbers, `bool`, `char`, `string`, enums, structs and tuples of those, `T[N]` and `const` collections. Its value uses literals, other constants, operators and `const fn` ([compile-time evaluation](language.md#compile-time-evaluation): `const fn`, `const` parameters, constant generic parameters `<const N: int>`, `const(…)`, `const if`, `const match`, `const for`, reflection with `std.meta`, `Build` and `extern const`). `const assert(cond, "message")` checks a condition when compiling. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
-- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: i32 { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole mod write.
+- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: int { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole mod write.
 - `_ = f()` discards a result on purpose. Ignoring one without it is allowed, except for functions with `[MustUse]`.
 
 ## Operators
@@ -176,14 +176,14 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 | `a[i]` | `IndexOutOfRangeException`. No negative indexes. With a range gives a `Span`; either end can be omitted |
 | `a!` | `NullReferenceException` if null; a warning on a non-nullable value |
 | `a ?? b` | `b` only if `a` is null; `b` can be `throw` |
-| `a..b`, `a..=b` | `Range<T>` of integers or `char`, with `contains`, `step(n)` and `reversed()`. Floating-point ranges only for `contains` and patterns. Start after end means empty. A `step` below 1 throws `ArgumentException` |
+| `a..b`, `a..=b` | `Range<T>` and `ClosedRange<T>` of integers or `char`, with `contains`, `step(n)` and `reversed()`. Floating-point ranges only for `contains` and patterns. Start after end means empty. A `step` below 1 throws `ArgumentException` |
 | `a is …` | Type or pattern. Its variables exist only where the pattern surely matched. False for null. No `is not` |
 | `a with { f: x }` | Struct, or tuple with names |
 | `checked(…)` | Affects `+ - * /`, negation, `++`, `--`, compound assignments and conversions between integers or to them, written inside |
 
 ## Null
 
-- `void?` and `T??` do not exist. With `T = i32?`, `T?` is `i32?`, so `map.get(k)` cannot tell "missing" from "null": use `containsKey`.
+- `void?` and `T??` do not exist. With `T = int?`, `T?` is `int?`, so `map.get(k)` cannot tell "missing" from "null": use `containsKey`.
 - `if let`, `while let` and `let … else` can be combined with `&&`, not with `||`. `if var x = y` gives a copy that can change.
 - **Narrowing** (L7) covers `!= null`, `== null` followed by leaving, and `&&`. Only locals and parameters; it ends when the variable is assigned, and does not apply to a `var` that a closure can change.
 - Interpolating a null writes `null`.
@@ -193,7 +193,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 - Conditions are `bool`. Braces are mandatory.
 - `if` as an expression needs `else`, and both sides a common type. `null` on one side makes it nullable; a side that never ends does not count. Only in `if` and `match` is the last expression of a block its value.
 - `while true` without `break` is known not to end. The condition of `do … while` can use variables of the block.
-- `for` over a range: the ends are computed once; the variable is new on each iteration and cannot be assigned; `1..=i32.Max` ends correctly.
+- `for` over a range: the ends are computed once; the variable is new on each iteration and cannot be assigned; `1..=int.Max` ends correctly.
 - `for` over a collection gives copies of values. Adding or removing elements throws `InvalidOperationException` on the next iteration; replacing one is allowed.
 - `for ref`: arrays, lists, `T[N]`, `Span`. Not maps, sets or ranges. The variable cannot be stored, captured or alive across a wait.
 - `iterator()` can return a concrete type that implements `Iterator<T>`, and `for` uses it without boxing.
@@ -283,8 +283,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `virtual`, `abstract`, `override` and `sealed` go only on the declaration of the property or indexer, never on `get` or `set`: the property is overridden as a whole. Accessors only take a visibility, and only one more restricted than the property's.
 - An `abstract` property lists the accessors it requires without bodies: `abstract prop icon: string { get }`. A `virtual` one has bodies, or is automatic.
 - An `override` writes only the accessors it changes; the others are inherited from the parent. It cannot remove an accessor or change its visibility. It can **add a `set`** to a property that only has `get`, as Kotlin allows a `val` to become a `var`: through the parent's type it stays read-only, through the subclass it can be written. Then it must also write the `get`, or be automatic (`{ get; set }`), because the parent's `get` does not know where the new value is stored. The new `set` is a new virtual method of the subclass.
-- **Interfaces** ask for a minimum: a class or struct can implement `prop hp: i32 { get }` with a property that also has `set`, or with a `var` field. No `override` is written. `super.cost` reads the parent's version; `super.cost = x` calls the parent's `set`.
-- `sealed override` stops further overriding. The same rules hold for indexers (`override prop this[i: i32]: Item { get => … }`) and callers.
+- **Interfaces** ask for a minimum: a class or struct can implement `prop hp: int { get }` with a property that also has `set`, or with a `var` field. No `override` is written. `super.cost` reads the parent's version; `super.cost = x` calls the parent's `set`.
+- `sealed override` stops further overriding. The same rules hold for indexers (`override prop this[i: int]: Item { get => … }`) and callers.
 - Indexers take one or more parameters of any type, can be overloaded, and cannot be `static` or automatic.
 - Callers, `fn this(…)`, are methods without a name: rules in [language.md](language.md#callers-fn-this).
 
@@ -298,7 +298,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 | Interface of the language | Members |
 |---|---|
-| `Comparable<in T>` | `compareTo(other: T) -> i32`: negative, 0 or positive |
+| `Comparable<in T>` | `compareTo(other: T) -> int`: negative, 0 or positive |
 | `Equatable` | Every type with `==` and `hash()` has it automatically |
 | `Iterable<out T>` | `iterator()` |
 | `Iterator<out T>` |
@@ -308,7 +308,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 ## Enums
 
 - Numbered from 0; a case without a number is the previous one plus 1. Repeated numbers and numbers that do not fit the base type are errors.
-- Without data: `name`, `toString()`, `i32(r)`, `Rarity.from(n)`, `Rarity.parse(s)`, `Rarity.tryParse(s)`, `Rarity.all`.
+- Without data: `name`, `toString()`, `int(r)`, `Rarity.from(n)`, `Rarity.parse(s)`, `Rarity.tryParse(s)`, `Rarity.all`.
 - With data: by position or name, with default values allowed. Data cannot be changed in place. They have `name`, but no numbers or conversion to an integer.
 - After the cases: methods (those that are not `readonly` can replace `this`), computed properties, operators, static members and constants. They can implement interfaces, named after the base type. No fields or constructors.
 - `[Flags]`: without numbers, cases are 1, 2, 4… `|`, `&`, `~` and `has` work; `.None` (0) always exists; `toString()` gives `"Up | Jump"`. Without `[Flags]`, `|` does not compile.
@@ -319,7 +319,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators.
 - `++` and `--`: the step `operator ++(a: T) -> T`, and the forms `operator prefix ++(ref x: T)` and `operator postfix ++(ref x: T)`, each optional. A `readonly` type cannot have them, except the step.
 - Extensions can have methods, `co fn`, computed properties, and static members without storage. They see what any code of their module sees: `public` members, and `internal` ones if the type is of the same mod; never `private` or `protected` ones.
-- They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<i32>`).
+- They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<int>`).
 - They exist where their module is imported. A member of the type wins over an extension, with a warning. If two imported extensions offer the same, using it is an error.
 
 ## Generics
@@ -360,7 +360,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `Array(n, fill: x)` shares the same object in every position; `Array(n, i => …)` creates one for each. A negative length throws `ArgumentException`.
 - The literal of a `T[N]` must have exactly `N` elements.
 - A slice outside the limits throws `IndexOutOfRangeException`.
-- There are no multidimensional arrays: `i32[][]`, or one array with an indexer.
+- There are no multidimensional arrays: `int[][]`, or one array with an indexer.
 
 ## Strings
 
@@ -415,7 +415,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - A subscriber must accept exactly the parameters. Subscribing twice runs it twice; `-=` removes the last one, and does nothing if there is none.
 - An event can be raised while it is being raised.
 - A subscriber is kept alive, with its objects, by the event.
-- An event's type is written `event(amount: i32, source: Creature?)`, names optional. A value of it only allows subscribing, unsubscribing and waiting. Covariant in its parameters.
+- An event's type is written `event(amount: int, source: Creature?)`, names optional. A value of it only allows subscribing, unsubscribing and waiting. Covariant in its parameters.
 - Closing a script removes its subscriptions to the game's events.
 
 ## Coroutines
@@ -494,8 +494,8 @@ The others are in [language.md](language.md#attributes-and-reflection). A value 
 | Group | Members |
 |---|---|
 | Messages | `print`, `log`, `logWarning`, `logError`. The game decides whether they are shown, and limits their amount |
-| `math` | `Pi`, `Tau`, `E` (`f32`; `Pi64`… in `f64`), `lerp`, `inverseLerp`, `remap`, `moveTowards`, `smoothStep` |
-| Geometry | `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Color`, `Matrix`: structs with a fixed packed layout of `f32` fields. `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
+| `math` | `Pi`, `Tau`, `E` (`float`; `Pi64`… in `f64`), `lerp`, `inverseLerp`, `remap`, `moveTowards`, `smoothStep` |
+| Geometry | `Vector2`, `Vector3`, `Vector4`, `Vector2i`, `Vector3i`, `Quaternion`, `Matrix4x4`, `Color`, `Color32`, `Rect`: structs with a fixed packed layout of numbers ([layouts](language.md#standard-library)). `length`, `lengthSquared`, `normalized()` (zero stays zero), `dot`, `cross`, `distance`, `lerp` |
 | `random`, `Random(seed:)` | `next(range)`, `float()`, `float(a, b)`, `chance(p)`, `pick(list)` (`T?`), `shuffle(list)`. Not for cryptography |
 | `time` | `now`, `real`, `delta`, `frame`, given by the game. No access to the date |
 

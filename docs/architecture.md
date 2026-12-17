@@ -46,7 +46,7 @@ What the core assumes of any host:
 - **Objects of the host:** opaque 8-byte handles, resolved by the host.
 - **Threads:** a Thrud instance belongs to a single thread; the host calls it from that thread.
 - **Reload:** a host may unload and reload the runtime. All unmanaged memory has an owner and is freed on unload; there is no static state.
-- **Math types:** the language does not define axes, handedness or "forward". `Vector2/3/4`, `Quaternion`, `Color` and `Matrix` are library structs with a fixed packed layout of `f32` fields; a host whose types share that layout can pass arrays of them by pointer, and checks it at startup.
+- **Math types:** the language does not define axes, handedness or "forward". `Vector2/3/4`, `Vector2i/3i`, `Quaternion`, `Matrix4x4`, `Color`, `Color32` and `Rect` are library structs with a fixed packed layout of numbers; a host whose types share that layout can pass arrays of them by pointer, and checks it at startup.
 
 The bindings generator will target `netstandard2.0`, as Roslyn source generators require. The code it generates will use .NET 10.
 
@@ -125,7 +125,7 @@ The language fixes every point where C#, IL and C++ can differ:
 - Integers are two's complement, with wrapping overflow and masked shifts.
 - Dividing an integer by zero, or `MinValue` by -1, raises a Thrud error.
 - Converting floating point to integer saturates, and `NaN` gives 0.
-- `f32` is computed in 32 bits. `a * b + c` does not become an FMA unless the script asks for it.
+- `float` (`f32`) is computed in 32 bits. `a * b + c` does not become an FMA unless the script asks for it.
 - Evaluation order is left to right.
 - Array accesses always check bounds, unless the compiler proves the check unnecessary.
 
@@ -155,7 +155,7 @@ struct Mover {
     var position: Vector3
     var velocity: Vector3
 
-    fn update(dt: f32) {
+    fn update(dt: float) {
         let step = velocity * dt
         if position.y < 0.0 { velocity.y = -velocity.y }
         position += step

@@ -83,7 +83,7 @@ co on entered(who: Creature) {
     who.gold += RewardGold
 }
 
-fn spawnWave(size: i32) {
+fn spawnWave(size: int) {
     for _ in 0..size {
         let goblin = spawn("goblin")
         alive += 1
@@ -98,10 +98,11 @@ fn spawnWave(size: i32) {
 - **Comments:** `// line`, `/* block, can be nested */` and `/// documentation`, which editors show and which accepts Markdown.
 - **Identifiers** use letters (any alphabet), digits and `_`, and do not start with a digit. A keyword can be used as a name between backticks: `` `match` ``.
 - **Naming convention** (a formatter and a warning, not a rule of the language; see L16): types, enum cases and constants in `PascalCase`; everything else in `camelCase`.
+- **Lowercase type names** (**decided 17 December 2026**, Marc): only the types that the compiler knows by itself are lowercase: `bool`, `char`, `string`, the numbers (`int`, `float`, `i8`…`u64`, `f64`), `any`, `void` and `never`. Every type declared as Thrud code, in the library or in a script, is `PascalCase`, so a lowercase type is always part of the language. There is no `object`: `any` plays that role.
 
 ### End of statement
 
-A statement ends at the end of the line. `;` ends a statement or a declaration (**decided 17 December 2026**, Marc): it is optional at the end of a line, and the formatter removes it there; it is needed to put two on one line and to end a constructor without a body (`constructor(name: string) : super(name, 80);`). It is also accepted after members without a body, such as `fn act(dt: f32);` in an interface. A line continues on the next one when:
+A statement ends at the end of the line. `;` ends a statement or a declaration (**decided 17 December 2026**, Marc): it is optional at the end of a line, and the formatter removes it there; it is needed to put two on one line and to end a constructor without a body (`constructor(name: string) : super(name, 80);`). It is also accepted after members without a body, such as `fn act(dt: float);` in an interface. A line continues on the next one when:
 
 - a `(` or `[` is still open;
 - it ends with something that cannot finish a statement: a binary operator, `,`, `=`, `=>`, `->`, `.`;
@@ -132,25 +133,39 @@ Only special in their position, and usable as names elsewhere: `checked constonl
 
 | Literal | Type |
 |---|---|
-| `42`, `1_000_000`, `0xFF`, `0b1010` | `i32`, or the integer or floating-point type that the context expects. A value that does not fit is an error |
-| `10u8`, `5i64`, `0xFFu32` | The type of the suffix |
-| `1.5`, `2.0e3` | `f32`, or `f64` if the context expects it (L6). There must be digits on both sides of the point, so `1..5` and `1.max(2)` are not ambiguous |
-| `1.5f64` | The type of the suffix |
+| `42`, `1_000_000` | `int`, or the numeric type that the context expects. Without context, a value that does not fit in an `int` is an `i64`; never an unsigned type |
+| `0xFF`, `0b1010`, `0o755` | The same, but without context the first of `int`, `u32`, `i64` and `u64` that holds it: `0xFF8800FF` is a `u32` |
+| `10u8`, `255_u8`, `5i64`, `0xFFu32` | The type of the suffix. A value that does not fit is an error |
+| `1.5`, `2.0e3`, `1e3`, `1.5e-3` | `float`, or `f64` if the context expects it. There must be digits on both sides of the point, so `1..5` and `1.max(2)` are not ambiguous |
+| `1.5f64`, `1f64` | The type of the suffix. A floating-point suffix makes a whole number floating point |
 | `true`, `false` | `bool` |
-| `'a'`, `'ñ'`, `'\n'`, `'\u{1F600}'` | `char` |
-| `"text\n"` | `string`. Escapes: `\n \r \t \0 \\ \" \' \u{…}` |
+| `'a'`, `'ñ'`, `'\n'`, `'\x7F'`, `'\u{1F600}'` | `char` |
+| `b'a'`, `b'\xFF'` | `u8`: an ASCII character or an escaped byte |
+| `"text\n"` | `string`. Escapes: `\n \r \t \0 \\ \" \' \x7F \u{…}`; `\x` only up to `\x7F` |
+| `b"GET\r\n"` | `const u8[]`: ASCII characters and escapes, `\x00` to `\xFF` |
 | `$"HP: {hp}/{maxHp}"` | Interpolated `string` (L1). `{{` and `}}` are literal braces |
 | `"""…"""` | Text over several lines, no escapes; the indentation of the closing quotes is removed from every line |
+| `$"""…"""` | The same, interpolated |
 | `null` | Any `T?` |
 | `[1, 2, 3]`, `["a": 1]` | Collections ([below](#collections-spans-and-fixed-arrays)) |
+
+**Rules of number literals** (**decided 17 December 2026**, Marc):
+
+- **Prefixes** are lowercase: `0x` hexadecimal, `0b` binary, `0o` octal. Hexadecimal digits can be in either case; the formatter writes them in uppercase. A number that starts with `0` followed by another digit, such as `012`, is an error that suggests `12` or `0o12`, so C's octal trap does not exist.
+- **`_`** separates digits: only between two digits, never at the start or end, after a prefix or next to the point or the exponent. One `_` may go before a suffix: `255_u8`.
+- **Suffixes** are the names with a size: `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` `f32` `f64`. `int` and `float` are not suffixes. An integer suffix on a number with a point or exponent is an error. C's `u`, `L`, `f` and `d` are errors with a suggested fix, such as "`1.5` is already a `float`".
+- **`.5` and `5.`** are not numbers: `0.5` and `5.0`.
+- **A `-` before a literal** belongs to it, so `-128i8` and `-2147483648` are valid even though `128i8` and `2147483648` alone would not fit.
+- Infinity and NaN have no literal: `float.Infinity`, `float.NaN`.
 
 ## Types
 
 | Type | Kind | Notes |
 |---|---|---|
-| `bool`, `char` | Value | `char` is a Unicode scalar value |
-| `i8` `i16` `i32` `i64` `u8` `u16` `u32` `u64` | Value | |
-| `f32` `f64` | Value | |
+| `bool`, `char` | Value | `char` is a Unicode scalar value, 32 bits, as in Rust (**decided 17 December 2026**, Marc: `char`, not `rune`). The host sees it as `Rune` |
+| `int`, `i8` `i16` `i64` `u8` `u16` `u32` `u64` | Value | `int` is `i32`. [Names](#names-of-the-numeric-types) |
+| `float`, `f64` | Value | `float` is `f32` |
+| `Range<T>`, `ClosedRange<T>` | Value | `a..b` and `a..=b`. [Ranges](#ranges) |
 | `struct`, `enum` | Value | Copied |
 | `(A, B)` tuple | Value | Structural: two tuples with the same element types are the same type |
 | `T[N]` fixed array | Value | Stored inline |
@@ -166,48 +181,56 @@ Only special in their position, and usable as names elsewhere: `checked constonl
 
 `void` is the result of a function that returns nothing, and need not be written. `never` is the type of an expression that does not finish (`throw`, `panic()`); it fits anywhere.
 
-Type syntax combines from left to right: `i32?[]` is an array of nullable integers, `i32[]?` a nullable array. A nullable function type needs parentheses: `(fn() -> i32)?`. `T??` does not exist: it collapses to `T?`, also when a generic type produces it.
+Type syntax combines from left to right: `int?[]` is an array of nullable integers, `int[]?` a nullable array. A nullable function type needs parentheses: `(fn() -> int)?`. `T??` does not exist: it collapses to `T?`, also when a generic type produces it.
 
 ```thrud
 type ItemId = u32                        // alias: the same type with another name
-type DamageFilter = fn(Creature, i32) -> i32
+type DamageFilter = fn(Creature, int) -> int
 ```
 
-### Long names of the numeric types
+### Names of the numeric types
 
-Requested by Marc (16 December 2026). Each numeric type has a second name, the one that C# uses:
+**Decided 17 December 2026** (Marc; L25, replacing the long C# names requested on 16 December). A script mostly needs one integer type and one floating-point type, so those two have plain names. The others are named by their size, because they only appear where the size matters: fields of structs, large arrays, data shared with the host and saved games.
 
-| Short | Long | | Short | Long |
-|---|---|---|---|---|
-| `i8` | `sbyte` | | `u8` | `byte` |
-| `i16` | `short` | | `u16` | `ushort` |
-| `i32` | `int` | | `u32` | `uint` |
-| `i64` | `long` | | `u64` | `ulong` |
-| `f32` | `float` | | `f64` | `double` |
+| Type | Name | Same type | Bytes |
+|---|---|---|---|
+| Signed 32-bit integer | `int` | `i32` | 4 |
+| 32-bit floating point | `float` | `f32` | 4 |
+| Signed integers | `i8` `i16` `i64` | | 1, 2, 8 |
+| Unsigned integers | `u8` `u16` `u32` `u64` | | 1, 2, 4, 8 |
+| 64-bit floating point | `f64` | | 8 |
 
-- They are aliases: exactly the same type, so `i32[]` and `int[]` are interchangeable, two overloads cannot differ only in that, and `int(x)`, `int.parse(s)` work.
-- They are predefined type names, like `i32`, not reserved words.
-- The suffixes of literals only use the short names: `10u8`.
-- Error messages, the editor and generated declarations always use one of the two styles (L25). The formatter can unify a file.
+- **`int` is `i32` and `float` is `f32`**: exactly the same type, so `int[]` and `i32[]` are interchangeable and two overloads cannot differ only in that. `i32` and `f32` exist for code that mixes sizes and for suffixes. The formatter writes `int` and `float`, and error messages, the editor, documentation and generated declarations always use them.
+- **No other aliases.** `sbyte`, `short`, `long`, `byte`, `ushort`, `uint`, `ulong` and `double` do not exist; the compiler suggests the Thrud name.
+- **`int` stays at 32 bits** instead of 64, as in some scripting languages: 64 bits would double the memory of arrays and structs, and hosts mostly use 32-bit integers. It reaches about ±2,100 million; `i64` goes further.
+- **Not included:** `isize` and `usize` (there are no pointers; lengths and indexes are `int`), `i128` and `u128`, and a 16-bit floating-point type. The library's `Half` stores one for data.
+- They are predefined type names, not reserved words, so a member can be called `float()`.
+- Their constants are `PascalCase`, like any constant: `int.Min`, `int.Max`, `float.Epsilon` (the distance from 1 to the next value), `float.Infinity`, `float.NaN`.
 
 ### Everything has members
 
 To the writer, everything is an object: `(-5).abs()`, `'a'.isLetter`, `3.5.round()`, `"a,b".split(",")`. On value types these are direct calls, or a single opcode.
 
+### Ranges
+
+**Decided 17 December 2026** (Marc). `a..b` is a `Range<T>`, from `a` up to `b` without it, and `a..=b` a `ClosedRange<T>`, with `b`. Both are structs of the library with `start` and `end`. A `for` over a range written in place creates no value: it is a counter.
+
+Open ranges (`..b`, `a..`, `..`) are not values. They are only written in slices, where the compiler fills the missing end with 0 or the length (`xs[2..]` is `xs[2..xs.length]`), and in patterns (`case ..0`). A slice also accepts a closed range, which it turns into a half-open one.
+
 ### Conversions
 
 | Conversion | Syntax |
 |---|---|
-| Integer to a wider integer that holds all its values; `f32` to `f64`; integers of up to 32 bits to `f32` or `f64` | Implicit (L5) |
-| Any other between numbers | `i32(x)`, `u8(x)`, `f32(x)`: integers wrap; floating point to integer saturates and NaN gives 0 |
+| Integer to a wider integer that holds all its values; `float` to `f64`; integers of up to 32 bits to `float` or `f64` | Implicit (L5) |
+| Any other between numbers | `int(x)`, `u8(x)`, `float(x)`: integers wrap; floating point to integer saturates and NaN gives 0 |
 | Same, throwing if the value does not fit | `checked(u8(x))` |
 | `char` and integers | `u32(c)`, `char(n)` (throws if it is not a valid character) |
-| Enum and integer | `i32(rarity)`, `Rarity.from(n)`, which gives `Rarity?` |
-| Text to number | `i32.parse(s)` throws, `i32.tryParse(s)` gives `i32?` |
+| Enum and integer | `int(rarity)`, `Rarity.from(n)`, which gives `Rarity?` |
+| Text to number | `int.parse(s)` throws, `int.tryParse(s)` gives `int?` |
 | Class to its parent or to an interface; `T` to `T?`; array or `List` to `Span` | Implicit |
 | Parent or interface to a concrete class | `x as Enemy` gives `Enemy?`; `x as! Enemy` throws `InvalidCastException` |
 
-Mixing `i32` and `u32` in an operation is an error: one of them must be converted. An integer is never a condition: `if count` does not compile.
+Mixing `int` and `u32` in an operation is an error: one of them must be converted. An integer is never a condition: `if count` does not compile.
 
 **In the VM:** each conversion is one opcode of the Conversions family. `as` is `IsType` and a jump, `as!` is `CheckType`.
 
@@ -215,8 +238,8 @@ Mixing `i32` and `u32` in an operation is an error: one of them must be converte
 
 ```thrud
 let name = "Thrud"          // does not change
-var hp = 100                // changes; the type is deduced (i32)
-var speed: f32 = 4          // explicit type
+var hp = 100                // changes; the type is deduced (int)
+var speed: float = 4          // explicit type
 let target: Creature        // assigned later, exactly once on every path
 const MaxLevel = 40         // known when compiling
 ```
@@ -244,10 +267,10 @@ fn show(e: readonly Enemy) {
 class Enemy {
     var hp = 100
     readonly fn isDead() -> bool => hp <= 0
-    fn damage(amount: i32) { hp -= amount }
+    fn damage(amount: int) { hp -= amount }
 }
 
-let Costs: readonly i32[] = [10, 20, 40]  // an array whose contents cannot change
+let Costs: readonly int[] = [10, 20, 40]  // an array whose contents cannot change
 let bag: List<readonly Item> = []         // items can be added, not changed
 type Frozen<T> = readonly List<T>         // aliases work as usual
 readonly struct Color { let r: u8; let g: u8; let b: u8 }
@@ -281,9 +304,9 @@ readonly struct Color { let r: u8; let g: u8; let b: u8 }
 ```thrud
 fn load(level: const LevelData) { … }          // nothing can change it while it is used
 
-let table: const i32[] = freeze(values)         // a frozen copy
+let table: const int[] = freeze(values)         // a frozen copy
 let names: const List<string> = ["Ana", "Bob"]  // a new literal: frozen without copying
-const Costs = [10, 20, 40]                      // constants are const i32[]
+const Costs = [10, 20, 40]                      // constants are const int[]
 ```
 
 | Form | Who can change the value |
@@ -296,20 +319,20 @@ const Costs = [10, 20, 40]                      // constants are const i32[]
 - **`freeze(x)`** gives a `const T` from any value. For reference types it copies deeply what is reachable through `x`; the copy is no longer reachable as modifiable. It does not copy when the compiler sees that no one else can hold the value: a literal, the result of a constructor, `freeze` of a value that is not used again, and the result of a `const fn`.
 - **Deep:** what is read through a `const` value is `const`: fields, elements, results of getters. Methods that can be called on it are the `readonly fn`.
 - **Value types** gain nothing, since they are copied; `const` matters on classes, arrays, collections and structs that contain references. On a value type with no references, `const S` is the same as `S`. `string` is always `const`.
-- **Types that are always `const`:** numbers, `bool`, `char`, enums without data, `string`, the values of reflection (`Type`, `FieldInfo`…), and structs, tuples and enums with data whose fields are all of `const` types (`Vector3`, `(i32, string)`). For them `const T` is the same as `T`, and passing them to a `const` parameter copies nothing.
+- **Types that are always `const`:** numbers, `bool`, `char`, enums without data, `string`, the values of reflection (`Type`, `FieldInfo`…), and structs, tuples and enums with data whose fields are all of `const` types (`Vector3`, `(int, string)`). For them `const T` is the same as `T`, and passing them to a `const` parameter copies nothing.
 - **`const struct`, `const class`, `const enum` and `const interface`** (**decided 17 December 2026**, Marc) declare a type whose every value is immutable, more strictly than `readonly`:
 
 ```thrud
 const class Recipe {
     let name: string
     let ingredients: const List<ItemId>   // must be const
-    fn total() -> i32 => …                // readonly without writing it
+    fn total() -> int => …                // readonly without writing it
 }
 
 const interface Shape {
-    fn area() -> f32
+    fn area() -> float
 }
-const struct Circle : Shape { let r: f32; fn area() -> f32 => Pi * r * r }
+const struct Circle : Shape { let r: float; fn area() -> float => Pi * r * r }
 
 const Bread = Recipe("Bread", [.Flour, .Water])   // an object of a const class can be a constant
 ```
@@ -319,10 +342,10 @@ const Bread = Recipe("Bread", [.Flour, .Water])   // an object of a const class 
   - **`const class`:** its objects keep their identity (`===`), but since nothing can change them, they can be constants of the module, built by a `const constructor`. A `const class` can only inherit from a `const class`, and its subclasses are `const` too.
   - **`const interface`:** only `const` types can implement it, so a `List<Shape>` holds only immutable values; a `const interface` can only extend `const` interfaces. An ordinary interface can be implemented by a `const` type.
   - **`const enum`:** an enum with data whose data are all `const`; on an enum without data it changes nothing.
-- **Constants** of reference types are `const`: `const Costs = [10, 20, 40]` is a `const i32[]`. They live in the module's constant data and are never freed.
+- **Constants** of reference types are `const`: `const Costs = [10, 20, 40]` is a `const int[]`. They live in the module's constant data and are never freed.
 - **Variance:** like `readonly`, `const` makes classes, structs and enums covariant: `const List<Orc>` is a `const List<Creature>`.
 - **Generics:** `T: const I` accepts only `const` values that implement `I`. `const T` can be written inside generic code; on a value type argument it changes nothing.
-- **Not to be confused** with a `const` parameter, `fn blur(const radius: i32)`, which asks for a value known when compiling ([constant parameters](#constant-parameters)). In a parameter, `const` before the name is "known when compiling"; `const` in the type is "immutable".
+- **Not to be confused** with a `const` parameter, `fn blur(const radius: int)`, which asks for a value known when compiling ([constant parameters](#constant-parameters)). In a parameter, `const` before the name is "known when compiling"; `const` in the type is "immutable".
 - **What the compiler does with it:** values read from a `const` object can stay in registers across calls, since nothing can change them; `[Pure]` functions with `const` arguments can be computed once.
 - **Between mods and the host:** a mod receives `const` data that another mod or the host validated, and no one can change it after the validation. Inside Thrud this is guaranteed by the compiler, since mods are compiled from source; on the host's side, a binding that gives a `const` value promises that the host will not change it.
 
@@ -331,7 +354,7 @@ const Bread = Recipe("Bread", [.Flour, .Water])   // an object of a const class 
 ### Tuples and destructuring
 
 ```thrud
-fn minMax(values: i32[]) -> (min: i32, max: i32) { … }
+fn minMax(values: int[]) -> (min: int, max: int) { … }
 
 let range = minMax(scores)
 print(range.max)
@@ -430,7 +453,7 @@ fn heal(who: Creature?) {
 ```
 
 - The block of `let … else` must leave: `return`, `break`, `continue`, `throw` or `panic()`.
-- `?.` gives the nullable version of the member's type: `target?.hp` is `i32?`.
+- `?.` gives the nullable version of the member's type: `target?.hp` is `int?`.
 
 **In the VM:** `JmpIfNull` and `JmpIfNotNull` on references, `JmpIf` and `JmpIfNot` on the presence flag of value types. `!` is `CheckNotNull`. Narrowing costs nothing.
 
@@ -544,13 +567,13 @@ let grade = match score {
 ## Functions
 
 ```thrud
-fn add(a: i32, b: i32) -> i32 {
+fn add(a: int, b: int) -> int {
     return a + b
 }
 
-fn double(x: i32) -> i32 => x * 2        // a single expression
+fn double(x: int) -> int => x * 2        // a single expression
 
-fn spawnWave(size: i32, kind: string = "goblin", boss: bool = false) { … }
+fn spawnWave(size: int, kind: string = "goblin", boss: bool = false) { … }
 
 spawnWave(5)
 spawnWave(5, boss: true)                 // named arguments
@@ -560,7 +583,7 @@ spawnWave(5, boss: true)                 // named arguments
 
 | Where | Example |
 |---|---|
-| Functions, methods, local functions, `co fn`, callers | `fn double(x: i32) -> i32 => x * 2` |
+| Functions, methods, local functions, `co fn`, callers | `fn double(x: int) -> int => x * 2` |
 | Computed properties and indexers | `prop isDead: bool => hp <= 0` |
 | `get` and `set` | `set => field = value.clamp(0, maxHp)` |
 | Operators | `operator -(a: Money) -> Money => Money(-a.amount)` |
@@ -581,7 +604,7 @@ spawnWave(5, boss: true)                 // named arguments
 - **Variable number of arguments:** `params` receives a `Span`, so nothing is allocated.
 
 ```thrud
-fn sum(params values: Span<i32>) -> i32 { … }
+fn sum(params values: Span<int>) -> int { … }
 sum(1, 2, 3)
 sum(scores)                              // an array also fits
 ```
@@ -593,8 +616,8 @@ sum(scores)                              // an array also fits
 **Decided** that they exist. They are written both in the declaration and in the call:
 
 ```thrud
-fn takeDamage(ref hp: i32, amount: i32) { hp -= amount }
-fn determinant(in m: Matrix) -> f32 { … }     // read-only, avoids copying a large struct
+fn takeDamage(ref hp: int, amount: int) { hp -= amount }
+fn determinant(in m: Matrix) -> float { … }     // read-only, avoids copying a large struct
 fn find(id: ItemId, out item: Item) -> bool { … }
 
 takeDamage(ref enemy.hp, 5)
@@ -611,7 +634,7 @@ if find(7, out let item) { use(item) }
 ## Function values and closures
 
 ```thrud
-let double = (x: i32) => x * 2
+let double = (x: int) => x * 2
 let greet = () => print("hi")
 enemies.sort((a, b) => a.hp - b.hp)
 let living = enemies.filter(e => e.hp > 0)
@@ -620,7 +643,7 @@ button.clicked += () => {
     refresh()
 }
 
-let op: fn(i32, i32) -> i32 = add        // a function by its name
+let op: fn(int, int) -> int = add        // a function by its name
 let act = enemy.attack                   // a method with its object
 ```
 
@@ -639,14 +662,14 @@ timer.elapsed += [weak this] () => this?.refresh()
 
 ```thrud
 struct Vector2 {
-    var x: f32 = 0
-    var y: f32 = 0
+    var x: float = 0
+    var y: float = 0
 
     static let Zero = Vector2(0, 0)
 
-    prop length: f32 => (x * x + y * y).sqrt()
+    prop length: float => (x * x + y * y).sqrt()
 
-    readonly fn dot(other: Vector2) -> f32 => x * other.x + y * other.y
+    readonly fn dot(other: Vector2) -> float => x * other.x + y * other.y
 
     fn normalize() {
         let l = length
@@ -674,19 +697,19 @@ let up = v with { x: 0 }        // a copy with some fields changed
 ```thrud
 abstract class Creature {
     public let name: string
-    public var hp: i32
+    public var hp: int
 
-    constructor(name: string, hp: i32) {
+    constructor(name: string, hp: int) {
         this.name = name
         this.hp = hp
     }
 
     public virtual fn describe() -> string => $"{name} ({hp} HP)"
-    public abstract fn act(dt: f32)
+    public abstract fn act(dt: float)
 }
 
 class Orc : Creature, Damageable {
-    var rage: f32 = 0
+    var rage: float = 0
     weak var leader: Creature? = null
 
     constructor(name: string) : super(name, 80) {      // the parent first
@@ -694,8 +717,8 @@ class Orc : Creature, Damageable {
     }
 
     public override fn describe() -> string => $"{super.describe()}, rage {rage}"
-    public override fn act(dt: f32) { rage += dt }
-    public fn damage(amount: i32) { hp -= amount }
+    public override fn act(dt: float) { rage += dt }
+    public fn damage(amount: int) { hp -= amount }
 }
 
 let orc = Orc("Grom")
@@ -752,10 +775,10 @@ The VM does not check non-nullable references when it uses them, so the language
 ```thrud
 class Player {
     var gold = 0                                       // field
-    public prop level: i32 { get; private set } = 1     // automatic property
+    public prop level: int { get; private set } = 1     // automatic property
     public prop isRich: bool => gold > 1000             // computed, read-only
 
-    public prop hp: i32 {
+    public prop hp: int {
         get => field
         set {
             field = value.clamp(0, maxHp)
@@ -763,7 +786,7 @@ class Player {
         }
     } = 100
 
-    public prop this[slot: i32]: Item? {                // indexer: player[3]
+    public prop this[slot: int]: Item? {                // indexer: player[3]
         get => items[slot]
         set { items[slot] = value }
     }
@@ -783,9 +806,9 @@ class Player {
 ```thrud
 struct Curve {
     let keys: Key[]
-    public prop this[i: i32]: Key { get => keys[i] }          // indexer: curve[2]
-    public readonly fn this(t: f32) -> f32 { … }              // caller: curve(0.5)
-    public readonly fn this(t: f32, wrap: bool) -> f32 { … }
+    public prop this[i: int]: Key { get => keys[i] }          // indexer: curve[2]
+    public readonly fn this(t: float) -> float { … }              // caller: curve(0.5)
+    public readonly fn this(t: float, wrap: bool) -> float { … }
 }
 
 let y = curve(0.5)
@@ -797,7 +820,7 @@ let z = level.curves[2](0.5, wrap: true)
 - **Names:** in `x.f(1)`, a method `f` wins; otherwise `f` is a field or property and its value is called, whether it is a function value or has `fn this`.
 - **Inside the type**, `this(…)` calls the caller, also inside a constructor's body: another constructor is called in the header.
 - It cannot be taken as a value, since it has no name: `λt => curve(t)`. A type with `fn this` does not convert to a function type, because that would allocate without being seen.
-- An interface can ask for it, so generic code can call a `T`: `interface Sampler { readonly fn this(t: f32) -> f32 }` and `fn bake<T: Sampler>(s: T)` uses `s(0.5)`.
+- An interface can ask for it, so generic code can call a `T`: `interface Sampler { readonly fn this(t: float) -> float }` and `fn bake<T: Sampler>(s: T)` uses `s(0.5)`.
 
 **In the VM:** a normal method call: `Call`, `CallVirt` if virtual, `CallIface` through an interface. Nothing new.
 
@@ -805,14 +828,14 @@ let z = level.curves[2](0.5, wrap: true)
 
 ```thrud
 public interface Damageable {
-    prop hp: i32 { get }
-    fn damage(amount: i32)
+    prop hp: int { get }
+    fn damage(amount: int)
     readonly fn isDead() -> bool => hp <= 0        // default implementation
 }
 
 struct Barrel : Damageable {
-    public var hp: i32 = 10
-    public fn damage(amount: i32) { hp -= amount }
+    public var hp: int = 10
+    public fn damage(amount: int) { hp -= amount }
 }
 ```
 
@@ -838,7 +861,7 @@ enum Layer: u8 { Ground = 1, Water = 2, Air = 4 }
 
 enum Effect {
     None
-    Damage(amount: i32, kind: DamageType)
+    Damage(amount: int, kind: DamageType)
     Teleport(to: Vector3)
 
     fn isHarmful() -> bool => this is .Damage
@@ -854,7 +877,7 @@ if keys.has(.Jump) { jump() }
 ```
 
 - Cases are separated by commas or new lines.
-- Without data, an enum is an integer (`i32` by default). With data, it is a value with the case and its data (**decided**).
+- Without data, an enum is an integer (`int` by default). With data, it is a value with the case and its data (**decided**).
 - `r.name` gives the case's name and `Rarity.all` the list of cases, for enums without data.
 - A recursive enum needs a class, an array or a `List` in the recursive position.
 
@@ -877,8 +900,8 @@ struct Money {
 
 ```thrud
 struct Version {
-    var major: i32
-    var minor: i32
+    var major: int
+    var minor: int
 
     // The step: gives both forms, ++v and v++
     operator ++(v: Version) -> Version => Version(v.major, v.minor + 1)
@@ -895,7 +918,7 @@ struct Version {
 - `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
 - Defining `==` requires defining `hash()`.
 - `&&`, `||`, `??`, `=` and `===` cannot be defined.
-- **Explicit conversions** (**decided 17 December 2026**, Marc): explicit ones are written `T(x)`, like `i32(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
+- **Explicit conversions** (**decided 17 December 2026**, Marc): explicit ones are written `T(x)`, like `int(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
 
 ```thrud
 struct Vector4 {
@@ -934,8 +957,8 @@ public stack struct Span<out T> {
 }
 
 struct Angle {
-    let radians: f32
-    implicit operator f32(a: Angle) => a.radians       // free and lossless
+    let radians: float
+    implicit operator float(a: Angle) => a.radians       // free and lossless
 }
 ```
 
@@ -1007,24 +1030,24 @@ let view: readonly Box<Creature> = orcBox        // valid
 let raw: Box<Creature> = orcBox                  // error: raw.put(goblin)
 ```
 
-- **Which conversions count:** only those that keep the representation, so variance costs nothing: subclass to parent class; class, array or string to `any`; a reference to its nullable type; and between compatible function types. Not value types (`Source<i32>` is not a `Source<i64>` or a `Source<any>`), and not a class to an interface (L27), because an interface value carries its itable next to the object.
+- **Which conversions count:** only those that keep the representation, so variance costs nothing: subclass to parent class; class, array or string to `any`; a reference to its nullable type; and between compatible function types. Not value types (`Source<int>` is not a `Source<i64>` or a `Source<any>`), and not a class to an interface (L27), because an interface value carries its itable next to the object.
 - A type cannot implement the same variant interface twice with arguments that convert into each other.
 - `is`, `as` and generic constraints take variance into account: `Orc` implementing `Comparable<Creature>` satisfies `T: Comparable<T>` with `T = Orc`.
 - **Library:** interfaces `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>` (implemented by arrays and lists), `ReadOnlyMap<K, out V>` (by maps), `Comparable<in T>`, `Coroutine<out R>`, `Generator<out T>`; types `T[]`, `List<out T>`, `Set<out T>`, `Span<out T>` and `Map<K, out V>`, covariant through `readonly`. `contains` and `indexOf` of all of them are extensions, since a read-only member could not receive a `T`; an extension sees the elements as the view's type, so comparing an orc with a goblin is safe.
 - There is no use-site variance (`List<out Creature>`): read-only views cover it.
 
 **In the VM:** a conversion known when compiling emits nothing: references to orcs and to creatures are the same pointer, and the itable of `Source<Orc>` serves as that of `Source<Creature>`, since reference arguments share code. The same holds for a generic class seen through `readonly`. At run time, `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` must accept an interface, and `IsType` and `CheckType` an instantiation of a generic class, that is compatible through variance: see [What the VM still needs](#what-the-vm-still-needs).
-- `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#. The `>>` of `List<List<i32>>` closes two lists.
+- `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#. The `>>` of `List<List<int>>` closes two lists.
 
 **In the VM:** specialized code for value types. Interfaces and function values take two registers, so as type arguments they are also specialized. Classes, arrays and strings share code, with the type as a hidden argument.
 
 ## Collections, spans and fixed arrays
 
 ```thrud
-let scores = [10, 20, 30]                // List<i32> (L10)
-let ages = ["Ana": 30, "Leo": 25]        // Map<string, i32>
+let scores = [10, 20, 30]                // List<int> (L10)
+let ages = ["Ana": 30, "Leo": 25]        // Map<string, int>
 let tags: Set<string> = ["fire", "boss"]
-let fixed: i32[] = [1, 2, 3]             // array, because the type says so
+let fixed: int[] = [1, 2, 3]             // array, because the type says so
 let empty: List<Item> = []
 
 scores.add(40)
@@ -1033,7 +1056,7 @@ let first = scores.first ?? 0
 
 ages["Eva"] = 41
 let a = ages["Ana"]                      // KeyNotFoundException if missing (L11)
-let b = ages.get("Bob") ?? 0             // i32?
+let b = ages.get("Bob") ?? 0             // int?
 ```
 
 | Type | Use |
@@ -1051,11 +1074,11 @@ let b = ages.get("Bob") ?? 0             // i32?
 
 ```thrud
 let all = [..party, boss, ..reinforcements]     // sequence, with spread
-let costs: i32[] = [0: 10, 3: 40]               // indexed by position: [10, 0, 0, 40]
+let costs: int[] = [0: 10, 3: 40]               // indexed by position: [10, 0, 0, 40]
 let byId: Map<ItemId, Item> = [sword.id: sword] // indexed by key
 let cfg = { volume: 0.8, music: 0.5 }           // with names: (volume: f64, music: f64)
 let pos: Vector2 = { x: 1, y: 2 }               // Vector2(x: 1, y: 2)
-let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
+let ring: RingBuffer<float> = [0.5, 1.0]          // user type with constructor[]
 ```
 
 | Literal | Built by |
@@ -1065,7 +1088,7 @@ let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
 | `{ name: v }` | Without an expected type, a tuple with names. A `Map` or `constructor[:]` whose key is `string`; for any other type, its constructor with named arguments |
 
 - The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10, decided 17 December 2026, Marc), `[k: v]` a `Map` and `{…}` a tuple with names.
-- **`{ name: v }` without an expected type** (**decided 17 December 2026**, Marc; L29): a tuple with those names and the types of the values, in written order, as C#'s anonymous types but a value: no allocation, no refcounting, fields in registers. `{ name: "Grom", hp: 80 }` is a `(name: string, hp: i32)`; it can be read by name, destructured, changed with `with`, passed and returned, and compares, hashes and prints as any tuple. A single field makes a tuple of one element, `{ hp: 80 }` is `(hp: i32)`, the only way to get one. A `Map` must be asked for: `let m: Map<string, i32> = { a: 1 }` or `["a": 1]`. For `ReadOnlyList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadOnlyMap<K, V>`, a `Map`.
+- **`{ name: v }` without an expected type** (**decided 17 December 2026**, Marc; L29): a tuple with those names and the types of the values, in written order, as C#'s anonymous types but a value: no allocation, no refcounting, fields in registers. `{ name: "Grom", hp: 80 }` is a `(name: string, hp: int)`; it can be read by name, destructured, changed with `with`, passed and returned, and compares, hashes and prints as any tuple. A single field makes a tuple of one element, `{ hp: 80 }` is `(hp: int)`, the only way to get one. A `Map` must be asked for: `let m: Map<string, int> = { a: 1 }` or `["a": 1]`. For `ReadOnlyList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadOnlyMap<K, V>`, a `Map`.
 - `..xs` spreads anything that `for` can iterate, ranges included: `[0, ..(1..=5)]`. In an indexed literal, `..m` copies another map's entries; a repeated key keeps the last value.
 - **Indexed arrays and lists:** the length is the highest key plus one (`N` for a `T[N]`, where a key out of range is an error). Missing positions take the zero value, so a type without one needs every position. Constant keys that are negative or repeated are compile errors; a computed negative key throws `IndexOutOfRangeException`.
 - **Names:** a name that is not an identifier goes between backticks. A `{` that would open a block does not start a literal: at the start of a statement, or right after `if`, `while`, `for`, `match`, `else`, `return` or `=>`; parentheses make it a literal there. Inside a sequence literal, a leading `..` always spreads; an open range goes in parentheses.
@@ -1083,7 +1106,7 @@ public class RingBuffer<T> {
 ### Creating arrays
 
 ```thrud
-let grid = Array<i32>(100)               // zeros
+let grid = Array<int>(100)               // zeros
 let names = Array(10, fill: "")          // every element the same
 let squares = Array(10, i => i * i)      // computed from the index
 ```
@@ -1097,7 +1120,7 @@ struct Inventory {
     var slots: ItemId[8]                 // 32 bytes inside the struct
 }
 
-let middle = scores[1..3]                // Span<i32>, without copying
+let middle = scores[1..3]                // Span<int>, without copying
 for ref s in middle { s *= 2 }           // changes the original list
 let copy = middle.toArray()
 ```
@@ -1107,7 +1130,7 @@ let copy = middle.toArray()
 ```thrud
 stack struct Window<T> {
     let items: Span<T>
-    var pos: i32
+    var pos: int
     fn next() -> T? { … }
 }
 ```
@@ -1121,9 +1144,9 @@ stack struct Window<T> {
 ```thrud
 public stack struct Span<out T> {        // covariant through readonly, like List
     private ref let first: T             // borrowed reference to the first element
-    public let length: i32
-    public prop this[i: i32]: ref T { … }
-    public prop this[r: Range]: Span<T> { … }
+    public let length: int
+    public prop this[i: int]: ref T { … }
+    public prop this[r: Range<int>]: Span<T> { … }
     …
 }
 ```
@@ -1136,7 +1159,7 @@ Rules of every `stack struct`, `Span` included:
 - **Representation:** flattened, as every struct, one register per field. A `ref` field is a borrowed pointer, so `Span` is two registers, the pointer and the length. It owns nothing and costs no refcounting. It is what `ViewPtr` takes.
 - **Where it can be:** locals, parameters, `params`, and results. It cannot be stored in fields (not even of structs), globals, arrays, collections or closures, be a generic argument, be converted to `any` or an interface, or be alive across a wait in a `co fn`.
 - **Keeping the memory alive:** where a span, or a `ref` field, is made from a heap array or a list, the compiler keeps a strong reference to the backing array in a hidden register of that frame until the last use of the span. A span passed as an argument needs nothing more, because the caller holds it for the whole call. A list's span points to its buffer: if the list grows, the span keeps the old buffer alive and keeps seeing it.
-- **Results:** a function can return a span or another `stack struct` with spans or `ref` fields only if it comes from one of its span or `ref` parameters, so it never outlives what it points to: `fn firstHalf(xs: Span<i32>) -> Span<i32> => xs[..xs.length / 2]` is valid; returning a span of a local `T[N]` or of a list made inside is an error. The compiler checks it as C# does with `scoped`.
+- **Results:** a function can return a span or another `stack struct` with spans or `ref` fields only if it comes from one of its span or `ref` parameters, so it never outlives what it points to: `fn firstHalf(xs: Span<int>) -> Span<int> => xs[..xs.length / 2]` is valid; returning a span of a local `T[N]` or of a list made inside is an error. The compiler checks it as C# does with `scoped`.
 - **Sources:** `T[]`, `List<T>`, a `T[N]` (in a struct or in the frame's memory area), `params`, a collection literal (in the frame's memory area), and host memory in batches, valid only during the call that gives it.
 
 **In the VM:** elements use `LdElem…` with a bounds check. `T[N]` indexed with a variable lives in the frame's memory area and uses `ViewPtr`, as does `Span`. `Map` and `Set` must be native: measured, the one written in bytecode is slower than Lua's.
@@ -1161,6 +1184,7 @@ if text.startsWith("Gr") && text.contains("om") { … }
 - `+` only joins strings with strings. For other values, interpolation.
 - Any value can be interpolated: it uses `toString()`, or the format for numbers.
 - To build a long text in a loop, `StringBuilder`.
+- **Bytes** (**Decided 17 December 2026** (Marc)): `b'a'` is a `u8` and `b"GET\r\n"` a `const u8[]`, for binary data and protocols. They hold ASCII characters and escapes; `\x00` to `\xFF` give any byte. In normal text and `char` literals, `\x` only reaches `\x7F`, so it is always a whole character.
 
 **In the VM:** `LoadStr` and intrinsics. An interpolation, or a chain of `+`, makes a single concatenation.
 
@@ -1186,12 +1210,12 @@ try {
     closeJournal()
 }
 
-let level = try? i32.parse(text) ?? 1     // 1 if it throws
+let level = try? int.parse(text) ?? 1     // 1 if it throws
 let item = find(id) ?? throw QuestException("item")
 ```
 
 - `catch e` catches any `Exception`. The order matters; an unreachable `catch` is an error.
-- `try? expr` gives `null` if `expr` throws. It covers only the call that follows it, so the example reads `(try? i32.parse(text)) ?? 1`.
+- `try? expr` gives `null` if `expr` throws. It covers only the call that follows it, so the example reads `(try? int.parse(text)) ?? 1`.
 - A function does not declare what it throws.
 - `assert(condition, "message")`, `panic("message")` and `unreachable()` stop the script and cannot be caught. `assert` is always active.
 
@@ -1213,10 +1237,10 @@ A `defer` or `finally` block cannot leave itself with `return`, `break` or `cont
 
 ```thrud
 class Creature {
-    public event damaged(amount: i32, source: Creature?)
+    public event damaged(amount: int, source: Creature?)
     public event died()
 
-    public fn hit(amount: i32, source: Creature?) {
+    public fn hit(amount: int, source: Creature?) {
         hp -= amount
         damaged(amount, source)           // raise it; only from inside the class
         if hp <= 0 { died() }
@@ -1231,7 +1255,7 @@ orc.damaged -= onOrcDamaged
 - An event is a list of functions that anyone can join and only its owner can raise (L14). They run in the order they joined. Joining or leaving while it is being raised takes effect the next time.
 - If one throws, the rest do not run and the exception reaches whoever raised the event.
 - To leave, use the same function value: a lambda must be kept in a variable.
-- **The type of an event** (**decided 17 December 2026**, Marc) has its own signature, like a function type with `event` instead of `fn`: `event(amount: i32, source: Creature?)`, or `event()` without parameters. Names are optional, as in function types: `event(i32, Creature?)` is the same type. It is what is passed to `waitFor(orc.died)`, which gives the event's data: nothing, the single value, or a tuple with the parameters' names.
+- **The type of an event** (**decided 17 December 2026**, Marc) has its own signature, like a function type with `event` instead of `fn`: `event(amount: int, source: Creature?)`, or `event()` without parameters. Names are optional, as in function types: `event(int, Creature?)` is the same type. It is what is passed to `waitFor(orc.died)`, which gives the event's data: nothing, the single value, or a tuple with the parameters' names.
   - It is covariant in its parameters: an `event(Orc)` fits where an `event(Creature)` is expected, because it only offers subscribing, and every handler of a `Creature` accepts the `Orc` it will receive. The reverse does not fit.
   - A value of this type only allows `+=`, `-=` and waiting; raising stays with the declaring type.
 - Events declared by the host in its modules look and work the same.
@@ -1277,14 +1301,14 @@ task.cancel()
 A `co fn` that says what it `yields` produces values one at a time:
 
 ```thrud
-co fn countdown(from: i32) yields i32 {
+co fn countdown(from: int) yields int {
     for i in (1..=from).reversed() { yield i }
 }
 
 for n in start countdown(3) { print(n) }     // 3, 2, 1
 ```
 
-The scheduler does not touch them: they advance when whoever iterates asks for the next one, so they cannot call `wait`. A generator can call another one normally if both yield the same type. `start` creates one object, a `Generator<i32>`.
+The scheduler does not touch them: they advance when whoever iterates asks for the next one, so they cannot call `wait`. A generator can call another one normally if both yield the same type. `start` creates one object, a `Generator<int>`.
 
 **In the VM:** `CoCreate`, `CoResume` and `Yield`. `wait(2.0)` yields a request to the scheduler. A wait costs about the same as a call.
 
@@ -1365,14 +1389,14 @@ class SaveData {
     [Export, Range(0, 100), Tooltip("Initial health")]
     public var hp = 100
 
-    [NonSerialized] var cache: Map<string, i32> = [:]
+    [NonSerialized] var cache: Map<string, int> = [:]
 }
 
 [Usage(.Field | .Property)]
 class Range : Attribute {
-    public let min: f32
-    public let max: f32
-    constructor(min: f32, max: f32) { this.min = min; this.max = max }
+    public let min: float
+    public let max: float
+    constructor(min: float, max: float) { this.min = min; this.max = max }
 }
 
 let t = typeof(data)
@@ -1400,8 +1424,8 @@ for f in t.fields {
 **Inlining** (**decided 17 December 2026**, Marc): controlled with attributes, not keywords, because they change how code is compiled, not what it does. Without any, the compiler inlines small functions by itself.
 
 ```thrud
-[Inline]      fn lerp(a: f32, b: f32, t: f32) -> f32 => a + (b - a) * t
-[ForceInline] fn idx(x: i32, y: i32) -> i32 => y * width + x
+[Inline]      fn lerp(a: float, b: float, t: float) -> float => a + (b - a) * t
+[ForceInline] fn idx(x: int, y: int) -> int => y * width + x
 [NoInline]    fn logError(msg: string) { … }      // cold path: keeps the loop small
 ```
 
@@ -1439,8 +1463,8 @@ for f in t.fields {
 **Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const(…)` expressions, `const if`, `const for` and compile-time reflection.
 
 ```thrud
-const fn powersOfTwo(n: i32) -> const i32[] {
-    var xs = Array<i32>(n)
+const fn powersOfTwo(n: int) -> const int[] {
+    var xs = Array<int>(n)
     for i in 0..n { xs[i] = 1 << i }
     return xs
 }
@@ -1448,7 +1472,7 @@ const fn powersOfTwo(n: i32) -> const i32[] {
 const Powers = powersOfTwo(16)                  // computed once, stored in the module
 const assert(Powers[15] == 32768, "wrong table")
 
-fn damage(base: i32) -> i32 {
+fn damage(base: int) -> int {
     const if Build.debug => log($"base {base}")  // only in debug builds
     return base * const(powersOfTwo(4)[3])      // 8, folded when compiling
 }
@@ -1459,7 +1483,7 @@ fn damage(base: i32) -> i32 {
 `const fn` marks a function that can run when compiling. It is a keyword and not an attribute, because it changes what a function can be used for, not only how it is compiled. It replaces the `[ConstEval]` attribute.
 
 ```thrud
-const fn xpForLevel(level: i32) -> i32 {
+const fn xpForLevel(level: int) -> int {
     if level < 1 => throw ArgumentException("level starts at 1")
     return 100 * level * level
 }
@@ -1469,7 +1493,7 @@ struct Rgb {
     let g: u8
     let b: u8
     const constructor(hex: u32) : r = u8(hex >> 16), g = u8(hex >> 8), b = u8(hex);
-    const fn luminance() -> f32 => 0.2126 * f32(r) + 0.7152 * f32(g) + 0.0722 * f32(b)
+    const fn luminance() -> float => 0.2126 * float(r) + 0.7152 * float(g) + 0.0722 * float(b)
     const operator +(a: Rgb, b: Rgb) -> Rgb => Rgb(…)
 }
 ```
@@ -1495,7 +1519,7 @@ A constant context is a place whose value must be known when compiling. Inside o
 | Size of a fixed array | `var slots: ItemId[Slots]` |
 | Explicit values of enum cases | `case Rare = 1 << 2` |
 | Constants in patterns | `case MaxLevel => …` |
-| Default values of parameters | `fn spawn(count: i32 = BaseCount * 2)` |
+| Default values of parameters | `fn spawn(count: int = BaseCount * 2)` |
 | Arguments of attributes | `[Range(0, MaxHp)]` |
 
 Outside them, a call to a `const fn` whose arguments are all constants is computed when compiling if it is cheap ([when a call is computed while compiling](#when-a-call-is-computed-while-compiling)); the result is the same either way.
@@ -1507,7 +1531,7 @@ Outside them, a call to a `const fn` whose arguments are all constants is comput
 ```thrud
 fn colorOf(r: Rarity) -> Rgb {
     let palette = const(buildPalette())     // computed once, when compiling
-    return palette[i32(r)]
+    return palette[int(r)]
 }
 ```
 
@@ -1559,8 +1583,8 @@ What can be the value of a constant:
 A parameter marked `const` must receive a constant. The function is compiled once for each distinct value, like a generic, so inside it the parameter is a constant: it can size a `T[N]`, drive `const if` and `const for`, and fold.
 
 ```thrud
-fn blur(const radius: i32, pixels: Span<f32>) {
-    var weights: f32[radius * 2 + 1]
+fn blur(const radius: int, pixels: Span<float>) {
+    var weights: float[radius * 2 + 1]
     const for i in 0..(radius * 2 + 1) { weights[i] = gauss(i - radius) }   // unrolled
     …
 }
@@ -1575,27 +1599,27 @@ blur(r, row)            // error: r is not constant
 
 ### Constant generic parameters
 
-A generic parameter can be a value instead of a type: `const N: i32`. It is part of the type, so `Matrix<3, 3>` and `Matrix<4, 4>` are different types.
+A generic parameter can be a value instead of a type: `const N: int`. It is part of the type, so `Matrix<3, 3>` and `Matrix<4, 4>` are different types.
 
 ```thrud
-struct Matrix<const R: i32, const C: i32> where R > 0 && C > 0 {
-    var cells: f32[R * C]
-    fn get(r: i32, c: i32) -> f32 => cells[r * C + c]
-    fn mul<const K: i32>(other: Matrix<C, K>) -> Matrix<R, K> { … }
+struct Matrix<const R: int, const C: int> where R > 0 && C > 0 {
+    var cells: float[R * C]
+    fn get(r: int, c: int) -> float => cells[r * C + c]
+    fn mul<const K: int>(other: Matrix<C, K>) -> Matrix<R, K> { … }
     fn transposed() -> Matrix<C, R> { … }
 }
 
 let m: Matrix<2, 3> = …
 let t = m.transposed()                   // Matrix<3, 2>
 
-fn sum<const N: i32>(xs: i32[N]) -> i32 { … }
+fn sum<const N: int>(xs: int[N]) -> int { … }
 sum([1, 2, 3])                           // N = 3, deduced from the array
 ```
 
 - Types allowed: integers, `bool`, `char` and enums without data. Not floats (two equal-looking values could differ in their bits), strings or structs, for now.
 - They can be used anywhere a constant can: array sizes, `const if`, `const for`, expressions.
 - **Conditions:** `where` takes boolean constant expressions on them, `where R > 0 && C > 0`. An instantiation that does not meet them is a compile error at the place that names it.
-- **Deduction:** from fixed arrays (`i32[N]`) and from other generic types (`Matrix<R, C>`). Not from arithmetic: `xs: i32[N + 1]` does not deduce `N`.
+- **Deduction:** from fixed arrays (`int[N]`) and from other generic types (`Matrix<R, C>`). Not from arithmetic: `xs: int[N + 1]` does not deduce `N`.
 - Two instantiations are the same type when their values are equal; `Matrix<2 + 1, 3>` is `Matrix<3, 3>`.
 - **In the VM:** every distinct value gets its own code, as value types do. There is no runtime cost and no hidden parameter.
 
@@ -1722,12 +1746,12 @@ fn validate<T>(x: T) {
 Some constants come from outside the code:
 
 - **`Build`**, in `std`: `Build.debug` (`bool`), `Build.trusted` (whether the module is compiled as trusted), `Build.backend` (`.Vm`, `.Il`, `.CSharp`; only for diagnostics: results never depend on it), `Build.version` of the compiler.
-- **Constants of the host:** a host declares `extern const` in its modules, and gives their values when it compiles: `extern const MaxPlayers: i32`, `extern const Edition: GameEdition`. They are constants like any other and can drive `const if`.
+- **Constants of the host:** a host declares `extern const` in its modules, and gives their values when it compiles: `extern const MaxPlayers: int`, `extern const Edition: GameEdition`. They are constants like any other and can drive `const if`.
 - **Feature checks:** `Build.has("name")` is true if the host enabled that name when compiling, for optional parts.
 
 ```thrud
 // In a module of the host:
-public extern const MaxPlayers: i32
+public extern const MaxPlayers: int
 public extern const Edition: GameEdition
 
 // In a script:
@@ -1776,8 +1800,8 @@ externConst   = "extern" "const" name ":" type ;              (* only in modules
 module game.api
 
 public extern class Creature {
-    prop hp: i32 { get set }
-    prop maxHp: i32 { get }
+    prop hp: int { get set }
+    prop maxHp: int { get }
 }
 
 extend Creature {
@@ -1795,9 +1819,9 @@ extend Creature {
 | `extern struct` | A value type with the same layout in memory on both sides | `extern struct Tile { let x: i16; let y: i16; let kind: u8 }` |
 | `extern enum` | An enum whose values the host fixes | `extern enum Faction { Player, Enemy, Neutral }` |
 | `extern interface` | An interface that scripts implement and the host calls | `extern interface Ability { fn cast(by: Creature) }` |
-| `extern prop` | A value of the host at module level | `extern prop time: f32 { get }` |
+| `extern prop` | A value of the host at module level | `extern prop time: float { get }` |
 | `extern event` | An event at module level, raised by the host | `extern event levelLoaded(name: string)` |
-| `extern const` | A constant that the host gives when compiling | `extern const MaxPlayers: i32` |
+| `extern const` | A constant that the host gives when compiling | `extern const MaxPlayers: int` |
 
 There are no `extern` variables: they would make the host expose its own memory. A module-level `extern prop` with `get` and `set` covers the same need through the host's code.
 
@@ -1805,9 +1829,9 @@ There are no `extern` variables: they would make the host expose its own memory.
 
 ```thrud
 public extern fn spawn(kind: string, at: Vector3 = Vector3.zero) -> Creature
-public extern fn spawn(kind: string, count: i32) -> List<Creature>
+public extern fn spawn(kind: string, count: int) -> List<Creature>
 public extern fn raycast(from: Vector3, dir: Vector3, out hit: Hit) -> bool
-public extern fn damageAll(targets: Span<Creature>, amount: i32)
+public extern fn damageAll(targets: Span<Creature>, amount: int)
 public extern fn find<T: Component>(owner: Creature) -> T?
 ```
 
@@ -1841,20 +1865,20 @@ An object that lives in the host: a creature, a door, a sound. The script holds 
 public extern class Creature {
     constructor(kind: string)                  // the host creates it
     prop name: string { get }
-    prop hp: i32 { get set }
+    prop hp: int { get set }
     prop position: Vector3 { get set }
     prop isValid: bool { get }
     fn moveTo(target: Vector3)
     co fn walkTo(target: Vector3)
     event died()
-    event damaged(amount: i32, source: Creature?)
+    event damaged(amount: int, source: Creature?)
     static fn nearest(to: Vector3) -> Creature?
-    static prop count: i32 { get }
+    static prop count: int { get }
     static event spawned(c: Creature)
 }
 
 public extern class Boss : Creature {          // extern classes can inherit from extern classes
-    prop phase: i32 { get }
+    prop phase: int { get }
 }
 
 public extern class Chest : Interactable {     // and implement interfaces
@@ -1880,7 +1904,7 @@ A value type copied between both sides, for small data used often: a tile, a col
 public extern struct Hit {
     let point: Vector3
     let normal: Vector3
-    let distance: f32
+    let distance: float
     let target: Creature?
 }
 ```
@@ -1930,8 +1954,8 @@ registerAbility(Fireball())
 #### `extern prop` and `extern event` at module level
 
 ```thrud
-public extern prop time: f32 { get }                  // seconds since the level started
-public extern prop timeScale: f32 { get set }
+public extern prop time: float { get }                  // seconds since the level started
+public extern prop timeScale: float { get set }
 public extern event levelLoaded(name: string)
 public extern event entered(who: Creature)
 ```
@@ -1982,7 +2006,7 @@ module game.api
 public class Creature { … }                  // extern implied
 public fn spawn(kind: string) -> Creature
 public event entered(who: Creature)
-public const MaxPlayers: i32
+public const MaxPlayers: int
 ```
 
 - Only the host provides `.d.thrud` files. One found inside a mod is refused.
@@ -2023,7 +2047,7 @@ public partial class Creature
 
 | Thrud | C# | Crossing |
 |---|---|---|
-| `bool`, `i8`…`u64`, `f32`, `f64` | `bool`, `sbyte`…`ulong`, `float`, `double` | Copied |
+| `bool`, `int`, `float`, `i8`…`u64`, `f64` | `bool`, `int`, `float`, `sbyte`…`ulong`, `double` | Copied |
 | `char` | `System.Text.Rune` | Copied |
 | `string` | `string`, or `ReadOnlySpan<byte>` in UTF-8 | `string` converts from UTF-16 and copies; the UTF-8 span reads it without copying, valid during the call |
 | `extern class` | The host's class, through its handle table | 8-byte handle |
@@ -2097,13 +2121,16 @@ Only what the language itself refers to. The complete library will have its own 
 | Group | Contents |
 |---|---|
 | Basics | `print`, `log`, `assert`, `panic`, `unreachable` |
-| Collections | `Array`, `List`, `Map`, `Set`, `Span`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
+| Collections | `Array`, `List`, `Map`, `Set`, `Queue`, `Stack`, `Span`, `Range`, `ClosedRange`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
 | Interfaces | `Comparable<in T>`, `Equatable`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
 | Text | `string`, `char`, `StringBuilder` |
-| Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Random(seed)` |
+| Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Vector2i`, `Vector3i`, `Quaternion`, `Matrix4x4`, `Color`, `Color32`, `Rect`, `Half`, `Random(seed)` |
+| Other | `Coroutine<R>`, `Generator<T>`, `Exception`, `StringBuilder` |
 | Time and coroutines | `wait…`, `Coroutine<R>`, `Generator<T>` |
 | Errors | `Exception` and the [standard subclasses](language-reference.md#standard-exceptions) |
 | Saving | `serialize`, `deserialize` |
+
+**Mathematical types** (**Decided 17 December 2026** (Marc)): their fields are consecutive numbers in a fixed, compact order, so a host can pass them without converting. `Vector2`, `Vector3` and `Vector4` hold `float`s (`x`, `y`, `z`, `w`); `Vector2i` and `Vector3i`, `int`s; `Quaternion`, four `float`s (`x`, `y`, `z`, `w`); `Matrix4x4`, sixteen `float`s by rows; `Color`, four `float`s (`r`, `g`, `b`, `a`); `Color32`, four `u8`; `Rect`, `x`, `y`, `width` and `height` in `float`. `Half` only stores a 16-bit floating-point number, for data; it converts to and from `float` and has no arithmetic.
 
 `filter` and `map` create a new list at once; they are not lazy. This is simpler to understand and needs no iterator objects.
 
@@ -2156,11 +2183,11 @@ The first option is the recommended one and the one used in this document.
 | L2 | How is an object created? | **A** `Orc()` · **B** `new Orc()` for classes, `Vector2()` for structs | Less text, and one form for everything. B makes each allocation visible |
 | L3 | ~~Is a struct method that changes the struct marked?~~ | **Decided 17 December 2026** (Marc): no `mut fn`; read-only methods are marked `readonly fn`, see [readonly](#read-only-readonly) | |
 | L4 | How does a function return its value? | **A** `return`, or `=>` for one expression · **B** the last expression, as in Rust | Clearer to beginners; no value returned by accident |
-| L5 | Which number conversions are automatic? | **A** as in C#, also from integers of up to 32 bits to `f32` · **B** only those without any loss · **C** none, as in Rust | `hp * 0.5` should work. Above 16.7 million an `f32` loses units |
-| L6 | What type is `1.5`? | **A** `f32` · **B** `f64` | Games and graphics use `f32` |
+| L5 | Which number conversions are automatic? | **A** as in C#, also from integers of up to 32 bits to `float` · **B** only those without any loss · **C** none, as in Rust | `hp * 0.5` should work. Above 16.7 million an `float` loses units |
+| L6 | ~~What type is `1.5`?~~ | **Decided 17 December 2026** (Marc): `float` | |
 | L7 | Does `if x != null` make `x` non-null? | **A** yes, for locals and parameters · **B** no, only `if let` | It is what people expect, at no cost |
 | L8 | Logical operators | **A** `&&` `\|\|` `!` · **B** `and` `or` `not` | Known from C#, Rust and Swift. B is easier to read for beginners and known from Lua and Python |
-| L9 | Array type | **A** `i32[]` · **B** `[i32]` | Known from C#, already used in the VM documents |
+| L9 | Array type | **A** `int[]` · **B** `[int]` | Known from C#, already used in the VM documents |
 | L10 | ~~What does `[1, 2, 3]` create?~~ | **Decided 17 December 2026** (Marc): a `List`, unless the expected type says otherwise | |
 | L11 | `map[key]` without that key | **A** throws; `get(key)` gives `V?` · **B** gives `V?` | `counts[k] += 1` works, and the type read is the type written |
 | L12 | Lambdas | **A** `x => x * 2` · **B** `\|x\| x * 2` | Known from C# and JavaScript |
@@ -2176,7 +2203,7 @@ The first option is the recommended one and the one used in this document.
 | L22 | Choosing between two values | **A** `if c { a } else { b }` · **B** also `c ? a : b` | One way, and `?` already has several meanings |
 | L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
 | L24 | Word that declares a value type (raised by Marc) | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. `struct` is also the name that C# uses. In favor of B: a single concept, "everything is an object", and it explains itself |
-| L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: Python's `float` is 64-bit. B is more familiar to beginners |
+| L25 | ~~Main names of the numeric types~~ | **Decided 17 December 2026** (Marc): `int` and `float` for the 32-bit types, names with the size for the rest. See [names of the numeric types](#names-of-the-numeric-types) | |
 | L26 | ~~Which types can declare variance?~~ | **Decided 17 December 2026** (Marc): interfaces always; classes, structs and enums through `readonly`. See [variance](#variance) | |
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
