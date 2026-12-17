@@ -73,6 +73,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `ref` | Parameter by reference; `for ref` |
 | `if` | Statement, expression, and extra condition of `case` and `catch` |
 | `else` | `if`, and `let … else` |
+| `const` | Constant; `const fn` and other constant members; `const` parameter; constant generic parameter; `const { }` block; `if const`, `match const`, `const for`; `const assert`; `extern const` of the host |
 | `as` | Conversion to a subclass; new name in an `import` |
 | `class`, `struct`, `enum` | Declaration; generic constraint |
 | `constructor` | Declaration; `static constructor`; generic constraint |
@@ -138,7 +139,7 @@ Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator 
 
 - A `let` local without initial value needs a type, and is assigned exactly once on each path, never inside a loop that started after its declaration.
 - `let` with a struct forbids changing its fields and calling its methods that are not `readonly`; with an object, the object can change. `readonly` in a type forbids changing anything reached through the value: rules in [language.md](language.md#read-only-readonly).
-- `const`: numbers, `bool`, `char`, `string`, enums, structs and tuples of those, `T[N]` and `readonly` collections. Its value uses literals, other constants, operators and `[ConstEval]` functions ([compile-time evaluation](language.md#compile-time-evaluation)). `const assert(cond, "message")` checks a condition when compiling. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
+- `const`: numbers, `bool`, `char`, `string`, enums, structs and tuples of those, `T[N]` and `readonly` collections. Its value uses literals, other constants, operators and `const fn` ([compile-time evaluation](language.md#compile-time-evaluation): `const fn`, `const` parameters, constant generic parameters `<const N: i32>`, `const { }`, `if const`, `match const`, `const for`, reflection with `std.meta`, `Build` and `extern const`). `const assert(cond, "message")` checks a condition when compiling. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
 - Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: i32 { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole mod write.
@@ -229,6 +230,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 | `readonly` | No | Yes | Yes | Yes | Yes |
 | `virtual` `abstract` `override` `sealed` | No | No | Yes | No | No |
 | `co` | Yes | Yes, if `readonly` | Yes | Yes | Yes |
+| `const` | Yes | Yes | Only `static` | No | Yes |
 
 ## Function values
 
@@ -460,7 +462,8 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 |---|---|
 | `[MustUse]` | Ignoring the result is a warning |
 | `[NoAlloc]` | Allocating is an error |
-| `[Pure]`, `[ConstEval]`, `[Flatten]`, `[Specialize]`, `[NoEscape]`, `[Hot]`, `[Cold]` | Optimizations checked by the compiler; `[NoBoundsCheck]` and `[NoBudget]` only in trusted code. Rules in [language.md](language.md#attributes-and-reflection) |
+| `[Pure]`, `[Flatten]`, `[Specialize]`, `[NoEscape]`, `[Hot]`, `[Cold]` | Optimizations checked by the compiler; `[NoBoundsCheck]` and `[NoBudget]` only in trusted code. Rules in [language.md](language.md#attributes-and-reflection) |
+| `[Unroll(n)]` | Raises the limit of copies of a `const for` |
 | `[Inline]`, `[ForceInline]`, `[NoInline]` | Inlining: a hint, forced (error if impossible), or never. Rules in [language.md](language.md#attributes-and-reflection) |
 | `[Test]` | Marks a test; `assert` decides whether it passes |
 | `[Suppress("name")]` | Silences a warning |

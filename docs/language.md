@@ -227,7 +227,7 @@ const MaxLevel = 40         // known when compiling
 - Parameters and `for` variables behave as `let`.
 - The type of a **local** is always deduced if omitted. A **field or global** can omit it only when its initial value shows it: a literal, a constructor or an enum case. This keeps module interfaces readable and import cycles solvable.
 - A local cannot have the same name as another local that is still visible, except to unwrap it: `if let target = target`. It can have the name of a field, which is then reached through `this.`.
-- `const` takes a value known when compiling: operations between literals and other constants, and calls to `[ConstEval]` functions. Its type can be a number, `bool`, `char`, `string`, an enum, a struct or tuple of those, a `T[N]` or a `readonly` collection: rules in [Compile-time evaluation](#compile-time-evaluation). It is copied into the code that uses it.
+- `const` takes a value known when compiling: operations between literals and other constants, and calls to `const fn`. Its type can be a number, `bool`, `char`, `string`, an enum, a struct or tuple of those, a `T[N]` or a `readonly` collection: rules in [Compile-time evaluation](#compile-time-evaluation). It is copied into the code that uses it.
 - `_` discards a value: `let (x, _) = position()`.
 
 **In the VM:** locals are registers; reference locals take one owned register. `const` is an immediate or a constant load.
@@ -1359,7 +1359,6 @@ for f in t.fields {
 | Attribute | On | Promise, and what the compiler does with it | Code |
 |---|---|---|---|
 | `[Pure]` | Functions, methods, operators, accessors | No side effects (below). Repeated calls with the same arguments are computed once, hoisted out of loops or removed if the result is unused; with constant arguments, evaluated when compiling | Any |
-| `[ConstEval]` | The same, and constructors | Can run when compiling: see [Compile-time evaluation](#compile-time-evaluation). Implies `[Pure]` | Any |
 | `[NoAlloc]` | Functions | Allocating, directly or through what it calls, is an error | Any |
 | `[Flatten]` | Functions | Inlines every direct call inside it, recursively, up to a size limit. Calls that cannot be inlined (`[NoInline]`, recursive, virtual, from another mod) stay calls; no error | Any |
 | `[Specialize]` | Generic functions and types | Code of its own also for each reference type argument, instead of the shared code with a hidden type handle. More code size | Any |
@@ -1375,98 +1374,277 @@ for f in t.fields {
 
 ## Compile-time evaluation
 
-**Decided 17 December 2026** (Marc): Thrud can run code while compiling. A **constant context** is a place whose value must be known when compiling; `[ConstEval]` marks the functions that can run there. The aim is to compute tables, validations and derived constants once, with the same language, instead of writing them by hand or computing them at load time.
+**Decided 17 December 2026** (Marc): Thrud can run code while compiling, with the same language and the same rules as at run time. It is used to compute tables, validate data, derive constants, choose code for each build or type, and generate code from the fields of a type, instead of writing it by hand, computing it at load time or using a separate tool. Everything below is part of one system: constant functions, constant contexts, constant parameters, constant generic parameters, `const` blocks, `if const`, `const for` and compile-time reflection.
 
 ```thrud
-[ConstEval]
-fn powersOfTwo(n: i32) -> readonly i32[] {
+const fn powersOfTwo(n: i32) -> readonly i32[] {
     var xs = Array<i32>(n)
     for i in 0..n { xs[i] = 1 << i }
     return xs
 }
 
-[ConstEval]
-fn xpForLevel(level: i32) -> i32 {
+const Powers = powersOfTwo(16)                  // computed once, stored in the module
+const assert(Powers[15] == 32768, "wrong table")
+
+fn damage(base: i32) -> i32 {
+    if const Build.debug => log($"base {base}")  // only in debug builds
+    return base * const { powersOfTwo(4)[3] }   // 8, folded when compiling
+}
+```
+
+### Constant functions: `const fn`
+
+`const fn` marks a function that can run when compiling. It is a keyword and not an attribute, because it changes what a function can be used for, not only how it is compiled. It replaces the `[ConstEval]` attribute.
+
+```thrud
+const fn xpForLevel(level: i32) -> i32 {
     if level < 1 => throw ArgumentException("level starts at 1")
     return 100 * level * level
 }
-
-[ConstEval]
-fn buildXpTable(levels: i32) -> readonly i32[] {
-    var xs = Array<i32>(levels)
-    for l in 0..levels { xs[l] = xpForLevel(l + 1) }
-    return xs
-}
-
-const Powers = powersOfTwo(16)                // computed once, stored in the module
-const XpTable = buildXpTable(MaxLevel)
-const assert(XpTable.length == MaxLevel, "one entry per level")
 
 struct Rgb {
     let r: u8
     let g: u8
     let b: u8
-    [ConstEval] constructor(hex: u32) : r = u8(hex >> 16), g = u8(hex >> 8), b = u8(hex);
+    const constructor(hex: u32) : r = u8(hex >> 16), g = u8(hex >> 8), b = u8(hex);
+    const fn luminance() -> f32 => 0.2126 * f32(r) + 0.7152 * f32(g) + 0.0722 * f32(b)
+    const operator +(a: Rgb, b: Rgb) -> Rgb => Rgb(…)
 }
-const Gold = Rgb(0xFFD700)
 ```
 
+- `const` goes on functions, methods, local functions, constructors, operators, conversions, properties (on the whole property or on its `get`) and indexers. Not on `co fn`, `virtual`, `abstract` or interface methods, or `set`.
+- A `const fn` is also an ordinary function: with arguments that are not constant it runs at run time. It implies `[Pure]`.
+- The compiler checks its body when it is declared, against the table in [What can run when compiling](#what-can-run-when-compiling), so a `const fn` can always be evaluated.
+- **`const fn` methods of structs** take `this` by value. In classes, only `static` methods can be `const`, since objects of classes are never constants.
+- **Only when compiling:** `const(only) fn` can never run at run time, like C++'s `consteval`. Calling it outside a constant context is an error. It can use what would be too slow or too large at run time, and it is not compiled into the module's code at all. Compile-time reflection functions are of this kind.
+- Generic `const fn` are allowed. Calls on a `T` are allowed only through constraints whose members are `const`: `fn sum<T: const Addable<T>>(…)`. A `const I` constraint asks that the implementation of each member of `I` is `const fn`.
+
 ### Constant contexts
+
+A constant context is a place whose value must be known when compiling. Inside one, every expression is evaluated by the compiler, and an expression that cannot be is an error that says why.
 
 | Where | Example |
 |---|---|
 | A `const`, global, local or member | `const Limit = MaxLevel * 2` |
 | `const assert(condition, message)`, at any level | `const assert(Slots <= 64, "too many slots")` |
+| A `const { … }` block | `let mask = const { buildMask(Layers) }` |
+| The condition of `if const` and the collection of `const for` | `if const T is Numeric { … }` |
+| An argument for a `const` parameter or a constant generic parameter | `Matrix<4, 4>`, `shuffle(v, const [3, 2, 1, 0])` |
 | Size of a fixed array | `var slots: ItemId[Slots]` |
 | Explicit values of enum cases | `case Rare = 1 << 2` |
 | Constants in patterns | `case MaxLevel => …` |
 | Default values of parameters | `fn spawn(count: i32 = BaseCount * 2)` |
 | Arguments of attributes | `[Range(0, MaxHp)]` |
 
-In any of them, a call to a `[ConstEval]` function whose arguments are constants is evaluated when compiling. Outside them, the same call is evaluated when compiling if every argument is constant and the compiler chooses to, and otherwise runs normally: a `[ConstEval]` function is also an ordinary function.
+Outside them, a call to a `const fn` whose arguments are all constants may be evaluated when compiling, at the compiler's choice; the result is the same either way.
 
-### Values that can be constants
+### `const` blocks
+
+`const { … }` is an expression evaluated when compiling, wherever it is. It turns any part of a function into a constant without declaring a name for it.
+
+```thrud
+fn colorOf(r: Rarity) -> Rgb {
+    let palette = const { buildPalette() }   // computed once, when compiling
+    return palette[i32(r)]
+}
+```
+
+The block follows the rules of a `const fn` body and can only use constants, `const` parameters and constant generic parameters of the function it is in.
+
+### Constant values
+
+What can be the value of a constant:
 
 - Numbers, `bool`, `char`, `string`.
 - Enums, also with data, if the data are constant values.
-- Structs and tuples whose fields are constant values. A struct can be built at compile time only through a `[ConstEval]` constructor or its automatic constructor.
-- `T[N]`, and `readonly T[]`, `readonly List<T>`, `readonly Map<K, V>` and `readonly Set<T>` of constant values. They are stored once in the module's constant data and shared: reading them allocates nothing and their reference count is never touched.
-- `null`, for a nullable constant.
-- Not constants: objects of classes (they have identity), function values, `any`, interfaces, events, coroutines, spans, handles of the host.
+- Structs and tuples whose fields are constant values, built with a `const constructor` or the automatic one.
+- `T[N]`, and `readonly T[]`, `readonly List<T>`, `readonly Map<K, V>` and `readonly Set<T>` of constant values. They are stored once in the module's constant data and shared: reading them allocates nothing and their reference count is never touched. A `List`, `Map` or `Set` returned by a `const fn` becomes `readonly` and is frozen.
+- `null`, for a nullable constant; `Type` and the reflection values of the compile-time reflection, only in constant contexts.
+- Not constants: objects of classes (they have identity), function values, `any`, interfaces, events, coroutines, spans and handles of the host.
 
-### What a `[ConstEval]` function can do
+### What can run when compiling
 
 | Allowed | Not allowed |
 |---|---|
 | Locals with `let` and `var`, and assigning them | Reading or writing globals that are not `const` |
-| All control flow: `if`, `match`, loops, `break`, `return` | `co fn`, waits, `yield`, events |
+| All control flow: `if`, `match`, loops, `break`, `return`, `defer` | `co fn`, waits, `yield`, events |
 | Arithmetic with the same rules as at run time: wrapping, `checked`, saturating conversions | Calling the host, files, time, random numbers |
-| Calling other `[ConstEval]` functions, also recursively, and `[ConstEval]` operators and constructors | Calling functions without `[ConstEval]`, virtual methods, function values |
-| Creating and changing arrays, lists, maps, sets, structs and strings that live only during the evaluation | Objects of classes that outlive it, `weak`, `unsafe` operations |
-| `throw`: at compile time it becomes a compile error with its message, at the place that asked for the value | `try` and `catch`: a constant either has its value or does not compile |
-| `nameOf`, `sizeOf<T>()`, generic functions whose type arguments are known | Reflection on values, `typeOf(x)` of a value at run time |
-| `sqrt`, `abs`, `min`, `max`, `floor`, `pow` with integer exponent, and every library function marked `[ConstEval]` | `sin`, `cos` and similar, whose last bits can differ between platforms |
+| Calling `const` functions, also recursively, and `const` operators, constructors, conversions and properties | Calling functions that are not `const`, virtual methods, function values |
+| Creating and changing arrays, lists, maps, sets, structs and strings that live only during the evaluation | Objects of classes that outlive it, `weak` |
+| `throw`: when compiling, a compile error with its message at the place that asked for the value | `try` and `catch`: a constant has its value or does not compile |
+| `nameOf`, `sizeOf<T>()`, `alignOf<T>()`, reflection when compiling | Reflection on values at run time, `typeOf(x)` of a value |
+| `sqrt`, `abs`, `min`, `max`, `floor`, `ceil`, `round`, `pow` with integer exponent, and every library function that is `const` | `sin`, `cos`, `exp`, `log` and similar, whose last bits can differ between platforms |
 
-- The compiler checks the body against this table when the function is declared, not only when it is called at compile time, so a function marked `[ConstEval]` always can be.
-- Generic `[ConstEval]` functions are allowed. Calls on a `T` are allowed only through constraints whose methods are `[ConstEval]`.
-- What is created during the evaluation and not returned is discarded. A returned array or list becomes `readonly` and is frozen into the module.
+`print` and `log` in a `const fn` evaluated when compiling write a compiler message instead, which helps to debug a table.
+
+### Constant parameters
+
+A parameter marked `const` must receive a constant. The function is compiled once for each distinct value, like a generic, so inside it the parameter is a constant: it can size a `T[N]`, drive `if const` and `const for`, and fold.
+
+```thrud
+fn blur(const radius: i32, pixels: Span<f32>) {
+    var weights: f32[radius * 2 + 1]
+    const for i in 0..(radius * 2 + 1) { weights[i] = gauss(i - radius) }   // unrolled
+    …
+}
+
+blur(2, row)            // one version for radius 2
+blur(r, row)            // error: r is not constant
+```
+
+- They go before the other parameters, can have default values, and cannot be `ref`, `out` or `params`.
+- A function with `const` parameters cannot be stored as a function value: there is no single function.
+- Each distinct value creates a version; the compiler warns past 16 versions of one function.
+
+### Constant generic parameters
+
+A generic parameter can be a value instead of a type: `const N: i32`. It is part of the type, so `Matrix<3, 3>` and `Matrix<4, 4>` are different types.
+
+```thrud
+struct Matrix<const R: i32, const C: i32> where R > 0 && C > 0 {
+    var cells: f32[R * C]
+    fn get(r: i32, c: i32) -> f32 => cells[r * C + c]
+    fn mul<const K: i32>(other: Matrix<C, K>) -> Matrix<R, K> { … }
+    fn transposed() -> Matrix<C, R> { … }
+}
+
+let m: Matrix<2, 3> = …
+let t = m.transposed()                   // Matrix<3, 2>
+
+fn sum<const N: i32>(xs: i32[N]) -> i32 { … }
+sum([1, 2, 3])                           // N = 3, deduced from the array
+```
+
+- Types allowed: integers, `bool`, `char` and enums without data. Not floats (two equal-looking values could differ in their bits), strings or structs, for now.
+- They can be used anywhere a constant can: array sizes, `if const`, `const for`, expressions.
+- **Conditions:** `where` takes boolean constant expressions on them, `where R > 0 && C > 0`. An instantiation that does not meet them is a compile error at the place that names it.
+- **Deduction:** from fixed arrays (`i32[N]`) and from other generic types (`Matrix<R, C>`). Not from arithmetic: `xs: i32[N + 1]` does not deduce `N`.
+- Two instantiations are the same type when their values are equal; `Matrix<2 + 1, 3>` is `Matrix<3, 3>`.
+- **In the VM:** every distinct value gets its own code, as value types do. There is no runtime cost and no hidden parameter.
+
+### `if const`
+
+A branch chosen when compiling. The branch that is not taken is parsed but **not type-checked or compiled**, so it can use names that do not exist in this build or members that this `T` does not have.
+
+```thrud
+fn describe<T>(x: T) -> string {
+    if const T is Numeric => return $"number {x}"
+    else if const T is Named => return x.name     // only checked when T is Named
+    else => return "something"
+}
+
+if const Build.debug {
+    validateEverything()
+}
+
+match const Build.target {
+    case .Desktop => useHighDetail()
+    case .Mobile => useLowDetail()
+}
+```
+
+- The condition is any boolean constant expression, including type tests: `T is I` (implements, inherits or is), `T is class`, `T is struct`, `T == U`, `sizeOf<T>() <= 16`.
+- **Inside a branch taken because of `T is I`**, `T` is treated as satisfying `I`, so its members can be called.
+- `match const` works the same with a constant subject; only the matching case is compiled.
+- The compiler still warns about a discarded branch that does not parse, and the formatter formats it.
+- Combined with constant parameters and generics it replaces specialization: one function with a fast path for each case, decided before running.
+
+### Unrolled loops: `const for`
+
+`const for` repeats its body once for each element of a constant collection or range, when compiling. In each copy the loop variable is a constant.
+
+```thrud
+const for i in 0..4 {
+    acc[i] += a[i] * b[i]          // four statements, no loop
+}
+```
+
+- The collection is a constant expression: a range, an array or list constant, or the result of a `const fn`.
+- `break` and `continue` work on the copies, decided when compiling.
+- Each copy is type-checked on its own, so the loop variable can be of a different type in each one: this is what makes compile-time reflection work.
+- The compiler refuses more than 1,024 copies unless the loop has `[Unroll(n)]` with a larger limit.
+
+### Compile-time reflection
+
+The `std.meta` module describes types while compiling. Its functions are `const(only)`, and its values (`Type`, `FieldInfo`, `PropertyInfo`, `MethodInfo`, `CaseInfo`, `ParamInfo`) only exist in constant contexts.
+
+```thrud
+import std.meta.{fieldsOf, Field}
+
+fn toDebugString<T: struct>(x: T) -> string {
+    var parts = List<string>()
+    const for f in fieldsOf<T>() {
+        parts.add($"{f.name} = {x.(f)}")
+    }
+    return $"{nameOf<T>()} {{ {parts.join(", ")} }}"
+}
+
+fn validate<T>(x: T) {
+    const for f in fieldsOf<T>() {
+        if const f.has<Range>() {
+            const r = f.attribute<Range>()
+            if x.(f) < r.min || x.(f) > r.max => throw ArgumentException(f.name)
+        }
+    }
+}
+```
+
+| Function or member | Gives |
+|---|---|
+| `typeOf<T>()` | `Type` of `T`: `name`, `fullName`, `module`, `kind` (class, struct, enum…), `parent`, `interfaces`, `typeArgs` |
+| `fieldsOf<T>()`, `propertiesOf<T>()`, `methodsOf<T>()`, `casesOf<T>()` | `readonly` arrays of descriptors, in declaration order |
+| A descriptor | `name`, `type`, `visibility`, `isReadonly`, `isStatic`, `attributes`, `has<A>()`, `attribute<A>()` |
+| `x.(f)` | The member that `f` describes, read or written, with its real type |
+| `x.(m)(args)` | The method that `m` describes, called |
+| `nameOf<T>()`, `nameOf(x.hp)` | The name as text |
+| `sizeOf<T>()`, `alignOf<T>()` | Bytes in memory |
+
+- `x.(f)` is checked as if the member had been written by hand: same type, same visibility rules, same errors. A private member is only visible where it would be by name.
+- Reflection when compiling sees what the code can see by name, no more: a script never reaches through it something private or not exposed.
+- At run time, reflection stays as it was: read-only, through `typeOf(x)`, described in [Attributes and reflection](#attributes-and-reflection).
+
+### Constants of the build and of the host
+
+Some constants come from outside the code:
+
+- **`Build`**, in `std`: `Build.debug` (`bool`), `Build.trusted` (whether the module is compiled as trusted), `Build.backend` (`.Vm`, `.Il`, `.CSharp`; only for diagnostics: results never depend on it), `Build.version` of the compiler.
+- **Constants of the host:** a host declares `extern const` in its modules, and gives their values when it compiles: `extern const MaxPlayers: i32`, `extern const Edition: GameEdition`. They are constants like any other and can drive `if const`.
+- **Feature checks:** `Build.has("name")` is true if the host enabled that name when compiling, for optional parts.
+
+```thrud
+// In a module of the host:
+public extern const MaxPlayers: i32
+public extern const Edition: GameEdition
+
+// In a script:
+var slots: PlayerId[MaxPlayers]
+
+fn startMatch() {
+    if const Edition == .Demo => return
+    …
+}
+```
 
 ### How it runs
 
-- The compiler compiles the function to bytecode and runs it in a VM instance of its own, with the same instructions as at run time. The value is therefore exactly what the program would compute, in all three outputs.
-- That instance has **limits**: instructions (by default 10 million per constant), memory (by default 64 MiB) and recursion depth. Exceeding one is a compile error. Mods are compiled when loaded, often on the player's machine, so this matters: a mod cannot hang or exhaust the loader with a constant. The host can lower the limits.
+- The compiler compiles what must be evaluated to bytecode and runs it in a VM instance of its own, with the same instructions as at run time. The value is therefore exactly what the program would compute, in all three outputs.
+- That instance has **limits**: instructions (by default 10 million per constant and 100 million per module), memory (by default 64 MiB) and recursion depth. Exceeding one is a compile error. Mods are compiled when loaded, often on the player's machine, so a mod cannot hang or exhaust the loader with a constant. The host can lower the limits.
 - The result is written into the module's constant data. At run time a constant is an immediate or a constant load, never a call.
 - Constants of another module are copied into the module that uses them, as in C#. Mods are compiled from source when loaded, so they always see the current value; a module compiled ahead of time records the source of each copied constant, and the linker refuses it if that module has changed.
 - Constants that depend on each other in a circle are a compile error.
+- Instantiations for constant parameters and constant generic parameters are created by the module that uses them, like generic instantiations.
 
-### Planned extensions
+### Grammar
 
-Not designed yet, recorded so that the design leaves room for them:
+Besides the changes to `constant`, `modifier`, `parameter`, `typeParam`, `typeArgs`, `constraint`, `where`, `if` and `for` in the [grammar](#grammar):
 
-- **Constant generic parameters:** `struct Matrix<const R: i32, const C: i32>`.
-- **`if const`:** a branch chosen when compiling, whose other branch is not compiled, for code that depends on constants of the host or of the build.
-- **Compile-time reflection:** iterating the fields of a type while compiling, to generate serializers or validations.
-- **`[ConstEval(only)]`:** a function that can only run when compiling, like C++'s `consteval`, so it may use things that would be too slow at run time.
+```ebnf
+constModifier = "const" [ "(" "only" ")" ] ;                 (* before fn, constructor, operator, prop, get *)
+constBlock    = "const" block ;                               (* an expression *)
+matchConst    = "match" "const" expression "{" { matchCase NL } "}" ;
+memberByValue = postfix "." "(" expression ")" [ arguments ] ;  (* compile-time reflection *)
+externConst   = "extern" "const" name ":" type ;              (* only in modules of the host *)
+```
 
 ## The game's side
 
@@ -1620,17 +1798,17 @@ declaration   = { attributes } { modifier }
 attributes    = "[" [ "module" ":" ] attribute { "," attribute } "]" ;
 attribute     = path [ arguments ] ;
 modifier      = "public" | "internal" | "protected" | "private" | "static" | "abstract"
-              | "virtual" | "override" | "sealed" | "weak" | "readonly" | "co" ;
+              | "virtual" | "override" | "sealed" | "weak" | "readonly" | "co" | constModifier ;
 
 function      = "fn" ( name | "this" ) [ typeParams ] parameters [ "yields" type ] [ "->" type ]
                 { where } [ block | arrowBody ] ;
 arrowBody     = "=>" expression ;
 parameters    = "(" [ parameter { "," parameter } ] ")" ;
-parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;
+parameter     = { attributes } [ "const" | "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;
 typeParams    = "<" typeParam { "," typeParam } ">" ;
-typeParam     = [ "in" | "out" ] name [ ":" constraint ] ;
-where         = "where" name ":" constraint { "," constraint } ;
-constraint    = type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
+typeParam     = [ "in" | "out" ] name [ ":" constraint ] | "const" name ":" type ;
+where         = "where" ( name ":" constraint { "," constraint } | expression ) ;
+constraint    = [ "const" ] type | "class" | "struct" | "enum" | "constructor" "(" ")" ;
 
 constant      = "const" ( name [ ":" type ] "=" expression | "assert" "(" expression "," expression ")" ) ;
 alias         = "type" name [ typeParams ] "=" type ;
@@ -1657,7 +1835,8 @@ enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
 
 type          = [ "readonly" ] ( path [ typeArgs ] | tupleType | functionType | eventType | "(" type ")" )
                 { "?" | "[" [ expression ] "]" } ;
-typeArgs      = "<" type { "," type } ">" ;
+typeArgs      = "<" typeArg { "," typeArg } ">" ;
+typeArg       = type | expression ;                         (* a constant *)
 tupleType     = "(" [ name ":" ] type "," [ name ":" ] type { "," [ name ":" ] type } ")" ;
 functionType  = [ "co" ] "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
 eventType     = "event" "(" [ [ name ":" ] type { "," [ name ":" ] type } ] ")" ;
@@ -1672,7 +1851,7 @@ local         = [ "weak" ] ( "let" | "var" ) binding [ ":" type ] [ "=" expressi
 binding       = name | "_" | "(" binding { "," binding } ")" ;
 assignment    = postfix assignOp expression ;
 
-if            = "if" condition body [ "else" ( if | body ) ] ;
+if            = "if" [ "const" ] condition body [ "else" ( if | body ) ] ;
 body          = block | "=>" simpleStatement ;      (* starts on the same line *)
 simpleStatement = expression | "return" [ expression ] | "break" [ name ] | "continue" [ name ]
               | "throw" [ expression ] | "yield" expression | "checked" block ;
@@ -1680,7 +1859,7 @@ condition     = conditionPart { "&&" conditionPart } ;
 conditionPart = "let" binding "=" expression | expression ;
 while         = [ name ":" ] "while" condition body ;
 doWhile       = [ name ":" ] "do" block "while" expression ;
-for           = [ name ":" ] "for" [ "ref" ] binding "in" expression body ;
+for           = [ name ":" ] [ "const" ] "for" [ "ref" ] binding "in" expression body ;
 match         = "match" expression "{" { matchCase NL } "}" ;
 matchCase     = "case" pattern [ "if" expression ] "=>" ( statement | block ) ;
 try           = "try" body { "catch" [ name [ ":" type ] ] [ "if" expression ] body }
