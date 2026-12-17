@@ -106,7 +106,7 @@ Names of types such as `i32`, `string` or `List` are predefined names, not keywo
 
 ### Other types
 
-- `void` cannot be the type of a variable; it appears in `Event<void>` and `Coroutine<void>`. `never` is the type of `throw`, `return` inside an expression, `panic()` and `unreachable()`; a function `-> never` that can end normally is an error.
+- `void` cannot be the type of a variable; it appears in `Coroutine<void>`. `never` is the type of `throw`, `return` inside an expression, `panic()` and `unreachable()`; a function `-> never` that can end normally is an error.
 - `any` has `toString()`, `hash()` and `==`. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
 - **Tuples** have two or more elements (one, only if it has a name and comes from `{ name: v }`), reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
 - **`T[N]`:** `N` is a positive constant. A constant index out of range is a compile error. Copying it copies all the elements. It converts to `Span<T>`.
@@ -409,7 +409,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - A subscriber must accept exactly the parameters. Subscribing twice runs it twice; `-=` removes the last one, and does nothing if there is none.
 - An event can be raised while it is being raised.
 - A subscriber is kept alive, with its objects, by the event.
-- An `Event<…>` value only allows subscribing, unsubscribing and waiting.
+- An event's type is written `event(amount: i32, source: Creature?)`, names optional. A value of it only allows subscribing, unsubscribing and waiting. Covariant in its parameters.
 - Closing a script removes its subscriptions to the game's events.
 
 ## Coroutines

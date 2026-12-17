@@ -1157,7 +1157,9 @@ orc.damaged -= onOrcDamaged
 - An event is a list of functions that anyone can join and only its owner can raise (L14). They run in the order they joined. Joining or leaving while it is being raised takes effect the next time.
 - If one throws, the rest do not run and the exception reaches whoever raised the event.
 - To leave, use the same function value: a lambda must be kept in a variable.
-- The type of an event is `Event<(amount: i32, source: Creature?)>`, or `Event<void>` without parameters, so it can be passed to `waitFor(orc.died)`.
+- **The type of an event** (**decided 17 December 2026**, Marc) has its own signature, like a function type with `event` instead of `fn`: `event(amount: i32, source: Creature?)`, or `event()` without parameters. Names are optional, as in function types: `event(i32, Creature?)` is the same type. It is what is passed to `waitFor(orc.died)`, which gives the event's data: nothing, the single value, or a tuple with the parameters' names.
+  - It is covariant in its parameters: an `event(Orc)` fits where an `event(Creature)` is expected, because it only offers subscribing, and every handler of a `Creature` accepts the `Orc` it will receive. The reverse does not fit.
+  - A value of this type only allows `+=`, `-=` and waiting; raising stays with the declaring type.
 - The game's own events (Godot signals, Unity events) look the same.
 
 **In the VM:** a list of function values and a loop with `CallFunc`. Without subscribers there is no list. A tuple and separate parameters use the same registers, so no adapter is needed.
@@ -1498,11 +1500,12 @@ event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
 enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
 
-type          = [ "readonly" ] ( path [ typeArgs ] | tupleType | functionType | "(" type ")" )
+type          = [ "readonly" ] ( path [ typeArgs ] | tupleType | functionType | eventType | "(" type ")" )
                 { "?" | "[" [ expression ] "]" } ;
 typeArgs      = "<" type { "," type } ">" ;
 tupleType     = "(" [ name ":" ] type "," [ name ":" ] type { "," [ name ":" ] type } ")" ;
 functionType  = [ "co" ] "fn" "(" [ type { "," type } ] ")" [ "->" type ] ;
+eventType     = "event" "(" [ [ name ":" ] type { "," [ name ":" ] type } ] ")" ;
 
 block         = "{" { statement NL } "}" ;
 statement     = local | constant | function | expression | block
