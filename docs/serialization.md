@@ -19,7 +19,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 | Strings | UTF-8 bytes |
 | Objects (classes, arrays) | Once each, with an id; references are written as ids, so shared references and cycles are preserved |
 | Weak references | As an id if the object is also saved strongly, otherwise as null |
-| Engine handles | Through the host: the integration maps each handle to a stable id of its own (node path, asset id) and back |
+| Host handles | Through the host: the integration maps each handle to a stable id of its own (node path, asset id) and back |
 | Function values | Function by module and name, plus the environment as an object |
 | Coroutines | Their frames: function, instruction offset and registers, using each register's kind from the function descriptor |
 

@@ -12,15 +12,16 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Modules
 
-- A module is the unit of compilation and loading: one script, a mod's library, a game library. It has a name made of dotted parts (`game.items`, `mymod.ai`).
-- Everything is private to its module unless marked `public` (syntax to be settled).
-- The game's API is also a set of modules (`godot`, `unity`, `game.api`…), provided by the host. A script imports them the same way; their functions are the module's imports resolved to host functions.
+- A module is the unit of compilation and loading: one script, a mod's library, a library of the host. It has a name made of dotted parts (`shop.items`, `mymod.ai`).
+- Visibility uses `private`, `protected`, `internal` and `public`; without a word, a declaration is visible to its whole mod ([language.md](language.md#visibility)).
+- The host's API is also a set of modules (`game.api`…), provided by the host. A script imports them the same way; their functions are the module's imports resolved to host functions.
+- **Host modules** are registered by the host when it creates the runtime. Only they can contain `extern` declarations. Their declarations are distributed as `.d.thrud` files, generated from the host's C# code or written by hand, and checked against the registered metadata ([language.md](language.md#host-interoperability)).
 
 ## Imports
 
-- `import game.items` makes the public names of `game.items` available, qualified (`items.Sword`) or individually (`import game.items.{Sword, Rarity}`). The exact syntax is part of the language design.
-- A module can only import modules the game allows for that instance: a mod cannot reach the game's internal modules or another mod's private code.
-- **Import cycles are allowed** (decided 16 December 2026; Marc reversed an earlier "no cycles" the same day). See *Cycles* below.
+- `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
+- A module can only import modules the host allows for that instance: a mod cannot reach the host's internal modules or another mod's private code.
+- **Import cycles are allowed**. See *Cycles* below.
 
 ## Cycles
 
@@ -63,6 +64,6 @@ Field offsets and vtable slots of imported types are compiled into the importing
 - An attribute is an instance of a class that inherits from `Attribute`, attached to a module, type, field, property, method or parameter: `[Export]`, `[Range(0, 100)]`, `[Tooltip("Speed in m/s")]`, `[Serializable]`, `[NonSerialized]`.
 - Arguments must be constants (numbers, strings, enums, types, arrays of them), as in C#. They are stored in a **metadata** section of the module as constant data, not as code.
 - Each attribute class declares where it may be used and whether it is kept at run time. Compile-time attributes (conditional compilation, warnings) are dropped from the module.
-- **Reading attributes:** scripts use reflection intrinsics (`typeOf(x).attributes<Range>()`); the host reads the same metadata from C# through the runtime API, which is how an engine integration shows `[Export]` fields in Godot's or Unity's inspector.
+- **Reading attributes:** scripts use reflection intrinsics (`typeof(x).attributes<Range>()`); the host reads the same metadata from C# through the runtime API, which is how a host or an integration extension can show `[Export]` fields in its own tools.
 - The metadata section also holds the reflection data the serializer needs: names and types of fields (see [serialization.md](serialization.md)).
-- Engine integrations define their own attribute classes in their host modules (`godot.Export`, `unity.SerializeField`).
+- Hosts and integration extensions define their own attribute classes in their host modules (`game.api.Export`).
