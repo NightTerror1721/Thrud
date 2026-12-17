@@ -80,6 +80,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `this` | Current object; call to another constructor, in the header; name of an indexer; name of the caller, `fn this(…)` |
 | `super` | Call to the parent's constructor; the parent's version of a member |
 | `try` | Statement; `try?` expression |
+| `typeof`, `nameof`, `sizeof`, `alignof` | Operators: the `Type` of a type or value, a name as text, size and alignment in bytes. Only `typeof` of a value runs when playing |
 | `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
 | `checked` | Expression `checked(…)`; block `checked { … }` |
 | `readonly` | Type modifier; `readonly fn`; `readonly struct`, `readonly class`, `readonly enum` |

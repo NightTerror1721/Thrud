@@ -125,7 +125,7 @@ let names = party
 
 ### Keywords
 
-Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface internal is let match null operator out override private prop protected public readonly ref return sealed static struct super this throw true try var virtual weak while yield`.
+Reserved: `abstract alignof as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface internal is let match nameof null operator out override private prop protected public readonly ref return sealed sizeof static struct super this throw true try typeof var virtual weak while yield`.
 
 Only special in their position, and usable as names elsewhere: `checked constonly constructor extern field get handler module params set start type value where with yields`.
 
@@ -1376,7 +1376,7 @@ class Range : Attribute {
     constructor(min: f32, max: f32) { this.min = min; this.max = max }
 }
 
-let t = typeOf(data)
+let t = typeof(data)
 print(t.name)
 for f in t.fields {
     if let r = f.attribute<Range>() { print($"{f.name}: {r.min} to {r.max}") }
@@ -1387,7 +1387,16 @@ for f in t.fields {
 - Predefined ones: `Serializable`, `NonSerialized`, `FormerlyNamed`, `Flags`, `Usage`, `Handler`, `Obsolete("use X")`, `Test`.
 - Hosts can declare their own attributes in their modules, such as `[Export]`, `[Range]` or `[Tooltip]` in the examples, which their tools read through the runtime API. They are not part of the language.
 - Reflection only reads: names, types and attributes. A script cannot use it to reach something private or that the game has not exposed.
-- `nameOf(hp)` is the text `"hp"`, checked when compiling.
+- **`typeof`, `nameof`, `sizeof` and `alignof` are operators** with reserved names, not functions (**decided 17 December 2026**, Marc). Their operand is not evaluated, except in `typeof` of a value:
+
+| Operator | Operand | Gives | When |
+|---|---|---|---|
+| `typeof(T)` | A type | Its `Type` | When compiling: a constant |
+| `typeof(x)` | An expression | The `Type` of the value it holds; on a class, its real class | When running, unless the static type is a value type or a sealed class |
+| `nameof(x)` | A variable, parameter, member, type or case: `nameof(hp)`, `nameof(Creature.hp)`, `nameof(T)` | Its name as text, `"hp"`; checked, so renaming it leaves no stale text | When compiling |
+| `sizeof(T)`, `alignof(T)` | A type | Bytes it takes in memory and its alignment; for a reference type, the size of the reference | When compiling |
+
+  When the operand of `typeof` names both a type and a value, the value wins; `typeof(type X)` asks for the type.
 
 **Inlining** (**decided 17 December 2026**, Marc): controlled with attributes, not keywords, because they change how code is compiled, not what it does. Without any, the compiler inlines small functions by itself.
 
@@ -1541,7 +1550,7 @@ What can be the value of a constant:
 | Calling `const` functions, also recursively, and `const` operators, constructors, conversions and properties | Calling functions that are not `const`, virtual methods, function values |
 | Creating and changing arrays, lists, maps, sets, structs and strings that live only during the evaluation | Objects of classes that outlive it, `weak` |
 | `throw`: when compiling, a compile error with its message at the place that asked for the value | `try` and `catch`: a constant has its value or does not compile |
-| `nameOf`, `sizeOf<T>()`, `alignOf<T>()`, reflection when compiling | Reflection on values at run time, `typeOf(x)` of a value |
+| `nameof`, `sizeof(T)`, `alignof(T)`, reflection when compiling | Reflection on values at run time, `typeof(x)` of a value |
 | `sqrt`, `abs`, `min`, `max`, `floor`, `ceil`, `round`, `pow` with integer exponent, and every library function that is `const` | `sin`, `cos`, `exp`, `log` and similar, whose last bits can differ between platforms |
 
 `print` and `log` in a `const fn` evaluated when compiling write a compiler message instead, which helps to debug a table.
@@ -1614,7 +1623,7 @@ const match Build.target {
 }
 ```
 
-- The condition is any boolean constant expression, including type tests: `T is I` (implements, inherits or is), `T is class`, `T is struct`, `T == U`, `sizeOf<T>() <= 16`.
+- The condition is any boolean constant expression, including type tests: `T is I` (implements, inherits or is), `T is class`, `T is struct`, `T == U`, `sizeof(T) <= 16`.
 - **Inside a branch taken because of `T is I`**, `T` is treated as satisfying `I`, so its members can be called.
 - `const match` works the same with a constant subject; only the matching case is compiled.
 - The compiler still warns about a discarded branch that does not parse, and the formatter formats it.
@@ -1682,7 +1691,7 @@ fn toDebugString<T: struct>(x: T) -> string {
     const for f in fieldsOf<T>() {
         parts.add($"{f.name} = {x.(f)}")
     }
-    return $"{nameOf<T>()} {{ {parts.join(", ")} }}"
+    return $"{nameof(T)} {{ {parts.join(", ")} }}"
 }
 
 fn validate<T>(x: T) {
@@ -1697,17 +1706,17 @@ fn validate<T>(x: T) {
 
 | Function or member | Gives |
 |---|---|
-| `typeOf<T>()` | `Type` of `T`: `name`, `fullName`, `module`, `kind` (class, struct, enum…), `parent`, `interfaces`, `typeArgs` |
+| `typeof(T)` (operator) | `Type` of `T`: `name`, `fullName`, `module`, `kind` (class, struct, enum…), `parent`, `interfaces`, `typeArgs` |
 | `fieldsOf<T>()`, `propertiesOf<T>()`, `methodsOf<T>()`, `casesOf<T>()` | `readonly` arrays of descriptors, in declaration order |
 | A descriptor | `name`, `type`, `visibility`, `isReadonly`, `isStatic`, `attributes`, `has<A>()`, `attribute<A>()` |
 | `x.(f)` | The member that `f` describes, read or written, with its real type |
 | `x.(m)(args)` | The method that `m` describes, called |
-| `nameOf<T>()`, `nameOf(x.hp)` | The name as text |
-| `sizeOf<T>()`, `alignOf<T>()` | Bytes in memory |
+| `nameof(T)`, `nameof(x.hp)` (operator) | The name as text |
+| `sizeof(T)`, `alignof(T)` (operators) | Bytes in memory |
 
 - `x.(f)` is checked as if the member had been written by hand: same type, same visibility rules, same errors. A private member is only visible where it would be by name.
 - Reflection when compiling sees what the code can see by name, no more: a script never reaches through it something private or not exposed.
-- At run time, reflection stays as it was: read-only, through `typeOf(x)`, described in [Attributes and reflection](#attributes-and-reflection).
+- At run time, reflection stays as it was: read-only, through `typeof(x)`, described in [Attributes and reflection](#attributes-and-reflection).
 
 ### Constants of the build and of the host
 
@@ -1800,7 +1809,7 @@ Only what the language itself refers to. The complete library will have its own 
 
 | Group | Contents |
 |---|---|
-| Basics | `print`, `log`, `assert`, `panic`, `unreachable`, `typeOf`, `nameOf` |
+| Basics | `print`, `log`, `assert`, `panic`, `unreachable` |
 | Collections | `Array`, `List`, `Map`, `Set`, `Span`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
 | Interfaces | `Comparable<in T>`, `Equatable`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
 | Text | `string`, `char`, `StringBuilder` |
@@ -1997,6 +2006,8 @@ argument      = [ name ":" ] ( expression | ( "ref" | "in" ) expression
                              | "out" ( "let" name | "_" | expression ) ) ;
 primary       = literal | type | name | "this" | "super" | "." name
               | "checked" "(" expression ")"
+              | "typeof" "(" ( [ "type" ] type | expression ) ")" | "nameof" "(" path ")"
+              | ( "sizeof" | "alignof" ) "(" type ")"
               | "(" [ name ":" ] expression { "," [ name ":" ] expression } ")"
               | "[" [ element { "," element } [ "," ] ] "]"
               | "[" ( ":" | entry { "," entry } [ "," ] ) "]"
