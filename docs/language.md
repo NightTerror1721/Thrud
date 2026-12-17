@@ -821,7 +821,7 @@ struct Version {
 - `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
 - Defining `==` requires defining `hash()`.
 - `&&`, `||`, `??`, `=` and `===` cannot be defined.
-- **Explicit conversions** (**decided 17 December 2026**, Marc): users cannot define implicit conversions. Explicit ones are written `T(x)`, like `i32(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
+- **Explicit conversions** (**decided 17 December 2026**, Marc): explicit ones are written `T(x)`, like `i32(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
 
 ```thrud
 struct Vector4 {
@@ -844,6 +844,27 @@ let c = Color(myVector)
   - It cannot redefine a conversion the language already has: between numbers, to a parent or an interface, to `T?`, `any` or `Span`.
   - It can be generic, `operator List<T>(s: Set<T>)`, and can throw if the value does not fit.
   - `as` and `as!` never use them: they check, they do not convert.
+- **Implicit conversions** (**decided 17 December 2026**, Marc): `implicit operator T(x: S)` also lets an `S` be used where a `T` is expected, without writing `T(x)`. They exist so that library and user types need no special rules: the conversions of `T[]`, `List<T>` and `T[N]` to `Span<T>` are declared this way in the library. Limits, so that overloads stay predictable and costs stay visible:
+  - Declared only in `S` or `T`, never in an extension, so that what a line does does not depend on the imports.
+  - At most one user conversion per value, never chained. Before it nothing; after it, only `T` to `T?`, to a parent or to an interface.
+  - In overloads, a candidate that needs no user conversion beats one that does. Two that need one are an ambiguity error at the call.
+  - Not applied to the object of a member access (`x.method()` does not look in `T`), to `ref` and `out` arguments, to the operands of `==`, `===`, `is`, `as` and `??`, or to deduce generic arguments.
+  - It cannot redefine a conversion the language already has, nor convert to or from `any`, an interface, or a parent or child of the other type.
+  - It should be cheap and should not fail. The compiler warns if its body can throw, and if it creates a class object (a cost hidden in a line that looks free).
+  - Every implicit conversion can also be written explicitly, `T(x)`.
+
+```thrud
+public stack struct Span<out T> {
+    implicit operator Span<T>(a: T[]) => …
+    implicit operator Span<T>(l: List<T>) => …
+}
+
+struct Angle {
+    let radians: f32
+    implicit operator f32(a: Angle) => a.radians       // free and lossless
+}
+```
+
 
 **Extensions** add methods and computed properties to types from other modules. They are used where they are imported:
 
@@ -1033,7 +1054,7 @@ public stack struct Span<out T> {        // covariant through readonly, like Lis
 ```
 
 - Its indexers move the `ref` field with an intrinsic of the core library, the same as C#'s `Unsafe.Add`; scripts cannot use it.
-- What stays in the language is only the built-in conversions from `T[]`, `List<T>`, `T[N]`, `params` and collection literals, which are not user conversions (there are none), and the compiler's knowledge of how to keep their memory alive. Any other `stack struct` gets the same treatment from the compiler.
+- Its conversions from `T[]` and `List<T>` are `implicit operator`s of the library, like any user conversion. What stays in the language is only what has no type to declare it in: `T[N]` (a built-in type), `params` and collection literals, which the compiler builds in the frame's memory area. Any other `stack struct` gets the same treatment from the compiler.
 
 Rules of every `stack struct`, `Span` included:
 
@@ -1359,7 +1380,6 @@ Only what the language itself refers to. The complete library will have its own 
 | `async`/`await` | `co fn` covers waiting, without marking each call |
 | Macros, textual preprocessor | They make code and errors hard to understand. Conditions on constants (`if Debug { … }`) are removed when compiling |
 | Dynamic types | Static typing is what gives the speed. `any` covers the rare cases |
-| Implicit conversions written by the user | They hide costs and make overloads unpredictable |
 | `goto`, C-style `for`, `switch` with fall-through | Labels on loops, ranges and `match` |
 | A `Result` type in the language | Exceptions and `T?` cover it; an enum can define one |
 | C and C++ unions (fields sharing bytes, without a tag) | Reading the wrong field reinterprets bytes, and with references it breaks reference counting and memory safety, which untrusted mods cannot be allowed. Enums with data are tagged unions; `toBits` and `fromBits` give the bits of a number (**decided 17 December 2026**, Marc). Overlapping numeric fields only, as C#'s `FieldOffset`, could be added if a binary format needs it |
@@ -1471,7 +1491,7 @@ member        = declaration | constructor | operator ;
 constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ]
                 [ ":" initializer { "," initializer } ] ( block | arrowBody | ";" ) ;
 initializer   = ( "super" | "this" ) arguments | name "=" expression ;
-operator      = { modifier } "operator" ( [ "prefix" | "postfix" ] op parameters "->" type | type parameters )
+operator      = { modifier } "operator" ( [ "prefix" | "postfix" ] op parameters "->" type | [ "implicit" ] type parameters )
                 ( block | arrowBody ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;

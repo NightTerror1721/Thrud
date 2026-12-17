@@ -132,7 +132,7 @@ Implicit ones, besides numbers (L5): `T` to `T?`; subclass to parent; type to an
 | `char(n)` | `InvalidCharException` if it is not a scalar value |
 | `x as T`, `x as! T` | Null, or `InvalidCastException`. An impossible conversion is a compile error; one to a parent, a warning. They also unbox from `any` and interfaces |
 
-There are no implicit conversions defined by users.
+Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator T(x: S)`) conversions; rules in [language.md](language.md#operators-and-extensions).
 
 ## Variables and scope
 
