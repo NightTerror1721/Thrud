@@ -979,7 +979,7 @@ let b = ages.get("Bob") ?? 0             // i32?
 let all = [..party, boss, ..reinforcements]     // sequence, with spread
 let costs: i32[] = [0: 10, 3: 40]               // indexed by position: [10, 0, 0, 40]
 let byId: Map<ItemId, Item> = [sword.id: sword] // indexed by key
-let cfg = { volume: 0.8, music: 0.5 }           // with names: Map<string, f32> (L29)
+let cfg = { volume: 0.8, music: 0.5 }           // with names: (volume: f64, music: f64)
 let pos: Vector2 = { x: 1, y: 2 }               // Vector2(x: 1, y: 2)
 let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
 ```
@@ -988,9 +988,10 @@ let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
 |---|---|
 | `[a, b, ..xs]` | The type's `constructor[]` |
 | `[k: v, ..m]` | The type's `constructor[:]`. For arrays and lists, keys are positions |
-| `{ name: v }` | A `Map` or `constructor[:]` whose key is `string`; for any other type, its constructor with named arguments |
+| `{ name: v }` | Without an expected type, a tuple with names. A `Map` or `constructor[:]` whose key is `string`; for any other type, its constructor with named arguments |
 
-- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10), `[k: v]` a `Map` and `{…}` a `Map<string, V>`. For `ReadOnlyList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadOnlyMap<K, V>`, a `Map`.
+- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10), `[k: v]` a `Map` and `{…}` a tuple with names.
+- **`{ name: v }` without an expected type** (**decided 17 December 2026**, Marc; L29): a tuple with those names and the types of the values, in written order, as C#'s anonymous types but a value: no allocation, no refcounting, fields in registers. `{ name: "Grom", hp: 80 }` is a `(name: string, hp: i32)`; it can be read by name, destructured, changed with `with`, passed and returned, and compares, hashes and prints as any tuple. A single field makes a tuple of one element, `{ hp: 80 }` is `(hp: i32)`, the only way to get one. A `Map` must be asked for: `let m: Map<string, i32> = { a: 1 }` or `["a": 1]`. For `ReadOnlyList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadOnlyMap<K, V>`, a `Map`.
 - `..xs` spreads anything that `for` can iterate, ranges included: `[0, ..(1..=5)]`. In an indexed literal, `..m` copies another map's entries; a repeated key keeps the last value.
 - **Indexed arrays and lists:** the length is the highest key plus one (`N` for a `T[N]`, where a key out of range is an error). Missing positions take the zero value, so a type without one needs every position. Constant keys that are negative or repeated are compile errors; a computed negative key throws `IndexOutOfRangeException`.
 - **Names:** a name that is not an identifier goes between backticks. A `{` that would open a block does not start a literal: at the start of a statement, or right after `if`, `while`, `for`, `match`, `else`, `return` or `=>`; parentheses make it a literal there. Inside a sequence literal, a leading `..` always spreads; an open range goes in parentheses.
@@ -1440,7 +1441,7 @@ The first option is the recommended one and the one used in this document.
 | L26 | ~~Which types can declare variance?~~ | **Decided 17 December 2026** (Marc): interfaces always; classes, structs and enums through `readonly`. See [variance](#variance) | |
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
-| L29 | Literal with names `{ name: value }`, as in JavaScript | **A** yes · **B** no: `["name": value]` or the constructor with names | Convenient for settings and mod data, and it doubles as a constructor call with names. B is one form less
+| L29 | ~~Literal with names `{ name: value }`, as in JavaScript~~ | **Decided 17 December 2026** (Marc): yes; without an expected type it is a tuple with names | |
 | L30 | ~~Name of the stack-only value types (C#'s `ref struct`)~~ | **Decided 17 December 2026** (Marc): `stack struct`; `Span<T>` is one of the library | |
 | L31 | Is `readonly` deep? | **A** yes: what is read through a read-only value is read-only, as in D · **B** only the first level, as C++'s `const` | A leaves no way to change what arrived as read-only. With B, `party.leader.hp = 0` would change an object received as `readonly Party` |
 | L32 | Are parameters of reference types read-only by default? | **A** no, they are of the type written · **B** yes, with `mut` to change them, as Rust's references | A is what C# and C++ programmers expect. B is safer for mods but forces marking most parameters that are game objects |

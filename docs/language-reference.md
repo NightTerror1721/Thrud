@@ -108,7 +108,7 @@ Names of types such as `i32`, `string` or `List` are predefined names, not keywo
 
 - `void` cannot be the type of a variable; it appears in `Event<void>` and `Coroutine<void>`. `never` is the type of `throw`, `return` inside an expression, `panic()` and `unreachable()`; a function `-> never` that can end normally is an error.
 - `any` has `toString()`, `hash()` and `==`. Storing a value type in it boxes a copy, with a warning. Null needs `any?`.
-- **Tuples** have two or more elements, reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
+- **Tuples** have two or more elements (one, only if it has a name and comes from `{ name: v }`), reached by name or `.0`, `.1`. Types must match in order; names do not count, though contradictory ones are a warning. Elements of a `var` can be assigned. `==` compares element by element.
 - **`T[N]`:** `N` is a positive constant. A constant index out of range is a compile error. Copying it copies all the elements. It converts to `Span<T>`.
 - **Function types:** `ref`, `in` and `out` belong to the type; names and default values do not. A function type fits where another is expected if its parameters accept more and its result gives less, through the conversions of [variance](language.md#variance); `ref` and `out` parameters must be identical. `co fn(A)` is the type of a coroutine function.
 - **Game objects** are 8-byte handles with `isValid`. `==` compares whether they are the same game object. Scripts cannot create them with a constructor or inherit from them, but can extend them.
