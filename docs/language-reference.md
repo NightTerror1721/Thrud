@@ -288,8 +288,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 | `Equatable` | Every type with `==` and `hash()` has it automatically |
 | `Iterable<out T>` | `iterator()` |
 | `Iterator<out T>` |
-| `ReadList<out T>` | `length`, `[i]`, `first`, `last`, iteration and the common operations that change nothing. Implemented by arrays and lists |
-| `ReadMap<K, out V>` | `length`, `[k]`, `get`, `containsKey`, `keys`, `values`. Implemented by maps | `moveNext()`, `current` |
+| `ReadOnlyList<out T>` | `length`, `[i]`, `first`, `last`, iteration and the common operations that change nothing. Implemented by arrays and lists |
+| `ReadOnlyMap<K, out V>` | `length`, `[k]`, `get`, `containsKey`, `keys`, `values`. Implemented by maps | `moveNext()`, `current` |
 
 ## Enums
 
@@ -326,8 +326,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 | `T[]`, `T[N]`, `List<T>`, `Span<T>` | Yes | By position | No |
 | `Set<T>` | Yes | No | No |
 | `Map<K, V>` | No | Yes | If `K` is `string` |
-| `ReadList<T>`, `Iterable<T>` | Builds a `List` | Builds a `List` | No |
-| `ReadMap<K, V>` | No | Builds a `Map` | If `K` is `string` |
+| `ReadOnlyList<T>`, `Iterable<T>` | Builds a `List` | Builds a `List` | No |
+| `ReadOnlyMap<K, V>` | No | Builds a `Map` | If `K` is `string` |
 | User struct or class | With `constructor[]` | With `constructor[:]` | `constructor[:]` with `string` keys, or else its constructor with named arguments |
 
 | Type | Members |

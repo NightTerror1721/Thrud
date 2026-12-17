@@ -269,7 +269,7 @@ readonly struct Color { let r: u8; let g: u8; let b: u8 }
 - **Generics:** an unconstrained `T` accepts `readonly X`. With `T: Damageable`, a `readonly Orc` does not fit; with `T: readonly Damageable` both fit and only read-only members can be used. `readonly T` can be written inside generic code.
 - **Parameters** are of the type written (L32): `fn heal(e: Enemy)` can change the enemy, `fn show(e: readonly Enemy)` cannot. `in` passes a large struct without copying, as read-only.
 - **Read-only is not immutable:** whoever holds the same object without `readonly` can change it, and the read-only holder sees it. What is created read-only from the start, or belongs to a `readonly` type, never changes.
-- `ReadList` and `ReadMap` are kept (L33), because they are covariant and accept arrays and lists alike; `readonly List<Orc>` is not a `readonly List<Creature>`.
+- Read-only views make classes, structs and enums covariant: `readonly List<Orc>` is a `readonly List<Creature>` ([variance](#variance)). `ReadOnlyList` and `ReadOnlyMap` are kept to accept arrays and lists with one type (**decided 17 December 2026**, Marc, who also named them).
 
 **In the VM:** nothing: no instruction and no check. Signatures in module metadata record `readonly`, so the compiler checks calls across modules. A struct method that is not `readonly` receives the fields in registers and returns them changed; a `readonly fn` does not return them. The VM does not check `readonly` again, so for mods the security boundary is still what the game's bindings expose: a view a mod must not change has no setters in its bindings.
 
@@ -770,7 +770,7 @@ let pool = Pool<Bullet>()
 | `T: constructor()` | A public constructor without parameters, so that `T()` can be used |
 
 - Without constraints, a `T` can only be stored, passed and tested with `is`.
-- `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read take a covariant interface, such as `ReadList<Creature>`, or `<T: Creature>`.
+- `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read take a read-only view, `readonly List<Creature>`, which is covariant, or `ReadOnlyList<Creature>` to accept arrays too.
 
 ### Variance
 
@@ -789,14 +789,25 @@ let orcLog: Sink<Orc> = log                           // a Sink<Creature> accept
 
 - **Where `T` can appear.** `out T`: results, get-only properties, event data, `yields`. `in T`: parameters by value or `in`, set-only properties. Neither: `ref` and `out` parameters, properties with `get` and `set`, `var` fields. `T?` counts as `T`. As the argument of another generic, the position takes that parameter's variance, reversed for `in`; a parameter of function type reverses again, so `fn each(f: fn(T))` is an output position. The compiler checks every position.
 - **Function types** are variant without declaring it: contravariant in their parameters, covariant in their result. `fn(Creature) -> Orc` fits where `fn(Orc) -> Creature` is expected. `ref` and `out` parameters are invariant. Event handlers follow the same rule.
-- **Which types declare it:** interfaces (L26). Classes, structs, enums, arrays and spans are invariant.
+- **Which types declare it** (**decided 17 December 2026**, Marc): interfaces, always; classes, structs and enums **through `readonly`**. A class, struct or enum can declare `out T` if `T` only goes out in all its read-only members (`readonly fn`, getters and reading fields); its other members can use `T` freely, since they cannot be called through a read-only view. Then `readonly C<Orc>` is a `readonly C<Creature>`, while `C<Orc>` stays invariant: `C<Creature>` would let a goblin in through a non-read-only method. `in T` is the opposite: `T` only goes in in the read-only members. For `readonly class`, `readonly struct` and `readonly enum`, whose values are always read-only, the conversion always applies: `Option<Orc>` is an `Option<Creature>`. Since `readonly` is deep, `readonly List<Orc>` and `readonly List<readonly Orc>` are the same type.
+
+```thrud
+public class Box<out T> {
+    var item: T
+    public readonly fn get() -> T => item        // T goes out: valid
+    public fn put(x: T) { item = x }             // not read-only: anything goes
+}
+let view: readonly Box<Creature> = orcBox        // valid
+let raw: Box<Creature> = orcBox                  // error: raw.put(goblin)
+```
+
 - **Which conversions count:** only those that keep the representation, so variance costs nothing: subclass to parent class; class, array or string to `any`; a reference to its nullable type; and between compatible function types. Not value types (`Source<i32>` is not a `Source<i64>` or a `Source<any>`), and not a class to an interface (L27), because an interface value carries its itable next to the object.
 - A type cannot implement the same variant interface twice with arguments that convert into each other.
 - `is`, `as` and generic constraints take variance into account: `Orc` implementing `Comparable<Creature>` satisfies `T: Comparable<T>` with `T = Orc`.
-- **Library:** `Iterable<out T>`, `Iterator<out T>`, `ReadList<out T>` (implemented by arrays and lists), `ReadMap<K, out V>` (by maps), `Comparable<in T>`, `Coroutine<out R>`, `Generator<out T>`. `List`, `Map`, `Set`, `T[]` and `Span` are invariant because they can be written. `contains` and `indexOf` of `ReadList` are extensions, since a member could not receive a `T`.
-- There is no use-site variance (`List<out Creature>`): read-only interfaces cover it.
+- **Library:** interfaces `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>` (implemented by arrays and lists), `ReadOnlyMap<K, out V>` (by maps), `Comparable<in T>`, `Coroutine<out R>`, `Generator<out T>`; types `T[]`, `List<out T>`, `Set<out T>`, `Span<out T>` and `Map<K, out V>`, covariant through `readonly`. `contains` and `indexOf` of all of them are extensions, since a read-only member could not receive a `T`; an extension sees the elements as the view's type, so comparing an orc with a goblin is safe.
+- There is no use-site variance (`List<out Creature>`): read-only views cover it.
 
-**In the VM:** a conversion known when compiling emits nothing: references to orcs and to creatures are the same pointer, and the itable of `Source<Orc>` serves as that of `Source<Creature>`, since reference arguments share code. At run time, `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` must accept an interface that is compatible through variance: see [What the VM still needs](#what-the-vm-still-needs).
+**In the VM:** a conversion known when compiling emits nothing: references to orcs and to creatures are the same pointer, and the itable of `Source<Orc>` serves as that of `Source<Creature>`, since reference arguments share code. The same holds for a generic class seen through `readonly`. At run time, `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` must accept an interface, and `IsType` and `CheckType` an instantiation of a generic class, that is compatible through variance: see [What the VM still needs](#what-the-vm-still-needs).
 - `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator, as in C#. The `>>` of `List<List<i32>>` closes two lists.
 
 **In the VM:** specialized code for value types. Interfaces and function values take two registers, so as type arguments they are also specialized. Classes, arrays and strings share code, with the type as a hidden argument.
@@ -847,7 +858,7 @@ let ring: RingBuffer<f32> = [0.5, 1.0]          // user type with constructor[]
 | `[k: v, ..m]` | The type's `constructor[:]`. For arrays and lists, keys are positions |
 | `{ name: v }` | A `Map` or `constructor[:]` whose key is `string`; for any other type, its constructor with named arguments |
 
-- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10), `[k: v]` a `Map` and `{…}` a `Map<string, V>`. For `ReadList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadMap<K, V>`, a `Map`.
+- The expected type (variable, parameter, result) decides what is built. Without one, `[…]` is a `List` (L10), `[k: v]` a `Map` and `{…}` a `Map<string, V>`. For `ReadOnlyList<T>` and `Iterable<T>` the literal builds a `List`; for `ReadOnlyMap<K, V>`, a `Map`.
 - `..xs` spreads anything that `for` can iterate, ranges included: `[0, ..(1..=5)]`. In an indexed literal, `..m` copies another map's entries; a repeated key keeps the last value.
 - **Indexed arrays and lists:** the length is the highest key plus one (`N` for a `T[N]`, where a key out of range is an error). Missing positions take the zero value, so a type without one needs every position. Constant keys that are negative or repeated are compile errors; a computed negative key throws `IndexOutOfRangeException`.
 - **Names:** a name that is not an identifier goes between backticks. A `{` that would open a block does not start a literal: at the start of a statement, or right after `if`, `while`, `for`, `match`, `else`, `return` or `=>`; parentheses make it a literal there. Inside a sequence literal, a leading `..` always spreads; an open range goes in parentheses.
@@ -1182,7 +1193,7 @@ Only what the language itself refers to. The complete library will have its own 
 |---|---|
 | Basics | `print`, `log`, `assert`, `panic`, `unreachable`, `typeOf`, `nameOf` |
 | Collections | `Array`, `List`, `Map`, `Set`, `Span`, with `filter`, `map`, `any`, `all`, `count`, `sum`, `sort`, `first`, `last`, `indexed` |
-| Interfaces | `Comparable<in T>`, `Equatable`, `Iterable<out T>`, `Iterator<out T>`, `ReadList<out T>`, `ReadMap<K, out V>` |
+| Interfaces | `Comparable<in T>`, `Equatable`, `Iterable<out T>`, `Iterator<out T>`, `ReadOnlyList<out T>`, `ReadOnlyMap<K, out V>` |
 | Text | `string`, `char`, `StringBuilder` |
 | Mathematics | Members of the numbers, `math.Pi`, `Vector2`, `Vector3`, `Vector4`, `Random(seed)` |
 | Time and coroutines | `wait…`, `Coroutine<R>`, `Generator<T>` |
@@ -1205,7 +1216,7 @@ Only what the language itself refers to. The complete library will have its own 
 | Implicit conversions written by the user | They hide costs and make overloads unpredictable |
 | `goto`, C-style `for`, `switch` with fall-through | Labels on loops, ranges and `match` |
 | A `Result` type in the language | Exceptions and `T?` cover it; an enum can define one |
-| Use-site variance (`List<out Creature>`) | Read-only interfaces, such as `ReadList`, cover it |
+| Use-site variance (`List<out Creature>`) | Read-only views, `readonly List<Creature>`, cover it |
 | Static members in interfaces | Same |
 | Queries (LINQ syntax) | Methods with lambdas |
 
@@ -1223,7 +1234,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Metadata | Attributes, default values, constants, generics between modules | Section already planned in modules.md |
 | Library exceptions | `ArgumentException`, `KeyNotFoundException`, `FormatException`, `InvalidOperationException` and `CancelledException` are not in the VM's `std` types | Add them to the standard types, or write them in Thrud in `std` |
 | Scheduler | `waitFor` with a timeout, `bindTo`, and failing the wait when the event's object is destroyed | Part of the runtime's scheduler, which does not exist yet. No opcodes |
-| Variance at run time | `is` and `as` with variant interfaces | `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` accept an implemented interface of the same generic definition whose arguments convert through variance. A slower path only when the target is a variant interface; the result can be cached per type pair. No new opcodes |
+| Variance at run time | `is` and `as` with variant interfaces | `IsIface`, `ToIface`, `IsTypeDyn` and `CheckTypeDyn` accept an implemented interface of the same generic definition whose arguments convert through variance, and `IsType` and `CheckType` do the same for instantiations of a variant generic class, needed for `x is readonly List<Creature>`. A slower path only when the target is a variant interface; the result can be cached per type pair. No new opcodes |
 | Handler signatures | `[Handler]` | List in the host's module, used only by the compiler |
 
 vm.md used to say that a constructor calls its parent's first. The language assigns the class's own fields before, for the reason given in [Order of construction](#order-of-construction). The VM is not affected.
@@ -1259,14 +1270,14 @@ The first option is the recommended one and the one used in this document.
 | L23 | Cases of a `match` | **A** `case .Fire => …` · **B** `.Fire => …,` with commas | Without `case` or commas, a line starting with `.` would continue the previous one |
 | L24 | Word that declares a value type (raised by Marc) | **A** `struct` · **B** `value class` | Whether it is copied is the most important fact about a type, and a word of its own shows it at once. A `class` suggests identity, sharing and inheritance, which it would not have. `struct` is also the name that C# and both engines use. In favor of B: a single concept, "everything is an object", and it explains itself |
 | L25 | Main names of the numeric types | **A** `i32`, `f32` · **B** `int`, `float` | Both always work; this is the style of messages, documentation and examples. A shows the size and avoids a misunderstanding: GDScript's `float` is 64-bit. B is more familiar to beginners |
-| L26 | Which types can declare variance? (Variance itself was decided by Marc) | **A** interfaces, plus function types implicitly · **B** also classes, structs and enums whose `T` only appear in `let` fields and results, as in Kotlin | Covers read-only collections and callbacks, as in C#, with a small VM addition. B would allow `Option<Orc>` as `Option<Creature>`, at the cost of more rules and a slower type test for classes |
+| L26 | ~~Which types can declare variance?~~ | **Decided 17 December 2026** (Marc): interfaces always; classes, structs and enums through `readonly`. See [variance](#variance) | |
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
 | L29 | Literal with names `{ name: value }`, as in JavaScript | **A** yes · **B** no: `["name": value]` or the constructor with names | Convenient for settings and mod data, and it doubles as a constructor call with names. B is one form less
 | L30 | Name of the stack-only value types (C#'s `ref struct`), which Marc does not want to call `ref struct` | **A** `stack struct` · **B** `scoped struct` · **C** `local struct` · **D** `frame struct` · **E** `view struct` | A says where it lives, so the rule explains itself. B matches the word for values that cannot leave their scope. C says it only goes in locals, though it can also be a parameter. D uses the VM's word. E fits `Span` but not other uses |
 | L31 | Is `readonly` deep? | **A** yes: what is read through a read-only value is read-only, as in D · **B** only the first level, as C++'s `const` | A leaves no way to change what arrived as read-only. With B, `party.leader.hp = 0` would change an object received as `readonly Party` |
 | L32 | Are parameters of reference types read-only by default? | **A** no, they are of the type written · **B** yes, with `mut` to change them, as Rust's references | A is what C# and C++ programmers expect. B is safer for mods but forces marking most parameters that are game objects |
-| L33 | Keep `ReadList` and `ReadMap` now that `readonly` exists? | **A** yes · **B** no: always `readonly` | They are covariant and accept arrays and lists alike: `ReadList<Creature>` accepts an `Orc[]`, which `readonly List<Creature>` cannot. B is one form less |
+| L33 | ~~Keep the read-only collection interfaces?~~ | **Decided 17 December 2026** (Marc): kept, named `ReadOnlyList` and `ReadOnlyMap` | |
 
 ## Grammar
 
