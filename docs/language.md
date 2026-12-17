@@ -1261,6 +1261,7 @@ Only what the language itself refers to. The complete library will have its own 
 | Implicit conversions written by the user | They hide costs and make overloads unpredictable |
 | `goto`, C-style `for`, `switch` with fall-through | Labels on loops, ranges and `match` |
 | A `Result` type in the language | Exceptions and `T?` cover it; an enum can define one |
+| C and C++ unions (fields sharing bytes, without a tag) | Reading the wrong field reinterprets bytes, and with references it breaks reference counting and memory safety, which untrusted mods cannot be allowed. Enums with data are tagged unions; `toBits` and `fromBits` give the bits of a number (**decided 17 December 2026**, Marc). Overlapping numeric fields only, as C#'s `FieldOffset`, could be added if a binary format needs it |
 | Use-site variance (`List<out Creature>`) | Read-only views, `readonly List<Creature>`, cover it |
 | Static members in interfaces | Same |
 | Queries (LINQ syntax) | Methods with lambdas |
