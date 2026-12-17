@@ -141,7 +141,7 @@ There are no implicit conversions defined by users.
 - `const`: numbers, `bool`, `char`, `string`, and enums without data. Its value uses only literals, other constants and operators. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
-- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing from other modules: `public prop score: i32 { get; private set } = 0`, where `private` means this module.
+- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: i32 { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole mod write.
 - `_ = f()` discards a result on purpose. Ignoring one without it is allowed, except for functions with `[MustUse]`.
 
 ## Operators
@@ -222,7 +222,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 | Modifier | Global | Struct | Class | Interface | Extension |
 |---|---|---|---|---|---|
 | `public` | Yes | Yes | Yes | Implicit | Yes |
-| `private` | No | Yes | Yes | No | Yes |
+| `internal` | Yes | Yes | Yes | No | Yes |
+| `private` | Yes (the module) | Yes | Yes | No | Yes |
 | `protected` | No | No | Yes | No | No |
 | `static` | No | Yes | Yes | No | Yes |
 | `readonly` | No | Yes | Yes | Yes | Yes |
@@ -243,7 +244,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - Can contain: fields, constants, static members (also static events), constructors, properties, indexers, methods, operators and aliases. Types cannot be declared inside other types. The order of the fields is their order in memory.
 - Fields can be of any type but `Span` and the struct itself.
-- **Automatic constructor:** usable from another module if all the fields that appear in it are `public`. A private field without an initial value forces writing one.
+- **Automatic constructor:** as visible as the struct, and usable from wherever all the fields that appear in it are visible. A private field without an initial value forces writing one.
 - **Written constructors** replace it. All fields must have a value at the end. `this` as a whole, and its methods, cannot be used before that. `this(…)`, if used, is the first statement.
 - Copying is shallow: a list inside is shared by both copies.
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
@@ -255,12 +256,12 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - Can contain the same as a struct, plus events, virtual members, and `protected` ones.
 - Initial values of fields are computed for each object and cannot use `this` or other fields.
-- A constructor can be `public`, `protected` or `private`; not `co`, `virtual` or generic. `return` without a value is allowed once every field has one. If it throws, the object is discarded.
+- A constructor can be `public`, `internal`, `protected` or `private`; not `co`, `virtual` or generic. `return` without a value is allowed once every field has one. If it throws, the object is discarded.
 - **Default constructor:** without parameters, if every field has an initial value and the parent has one without parameters. As visible as the class; `protected` if it is abstract. A class never gets an automatic one with its fields.
 - `this(…)` goes first. Constructors that call each other in a circle are an error.
 - `super(…)` is called exactly once on every path, outside loops, `try` and closures. If omitted, it is called as soon as all own fields have a value. Constructors are not inherited.
 - **Static** members have one value per instance of the script, and one per combination of type arguments in a generic class. They are reached through the type, not through an object. `static constructor { }` is single, without parameters, and runs after the initial values of the static fields.
-- **Inheritance:** the parent goes first after `:`. Public classes of other modules can be inherited; `extern` types cannot.
+- **Inheritance:** the parent goes first after `:`. Classes visible from the module can be inherited, also `public` ones of other mods; `extern` types cannot.
 - `override` needs the same parameters, result and visibility. Redeclaring a visible member of the parent without `override` is an error. `private` and `static` members cannot be `virtual`.
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
@@ -311,7 +312,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators.
 - `++` and `--`: the step `operator ++(a: T) -> T`, and the forms `operator prefix ++(ref x: T)` and `operator postfix ++(ref x: T)`, each optional. A `readonly` type cannot have them, except the step.
-- Extensions can have methods, `co fn`, computed properties, and static members without storage. They see only what is public, plus the module's own if it is the same.
+- Extensions can have methods, `co fn`, computed properties, and static members without storage. They see what any code of their module sees: `public` members, and `internal` ones if the type is of the same mod; never `private` or `protected` ones.
 - They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<i32>`).
 - They exist where their module is imported. A member of the type wins over an extension, with a warning. If two imported extensions offer the same, using it is an error.
 
