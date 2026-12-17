@@ -1018,10 +1018,7 @@ if text.startsWith("Gr") && text.contains("om") { … }
 ```thrud
 class QuestException : Exception {
     public let quest: string
-    constructor(quest: string) {
-        this.quest = quest
-        super($"Quest '{quest}' failed")
-    }
+    constructor(quest: string) : super($"Quest '{quest}' failed"), quest = quest;
 }
 
 try {
