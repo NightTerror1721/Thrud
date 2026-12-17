@@ -127,7 +127,7 @@ let names = party
 
 Reserved: `abstract as break case catch class co const continue defer do else enum event extend false finally fn for if import in interface internal is let match null operator out override private prop protected public readonly ref return sealed static struct super this throw true try var virtual weak while yield`.
 
-Only special in their position, and usable as names elsewhere: `checked constructor extern field get handler module params set start type value where with yields`.
+Only special in their position, and usable as names elsewhere: `checked constonly constructor extern field get handler module params set start type value where with yields`.
 
 ### Literals
 
@@ -1416,7 +1416,7 @@ struct Rgb {
 - A `const fn` is also an ordinary function: with arguments that are not constant it runs at run time. It implies `[Pure]`.
 - The compiler checks its body when it is declared, against the table in [What can run when compiling](#what-can-run-when-compiling), so a `const fn` can always be evaluated.
 - **`const fn` methods of structs** take `this` by value. In classes, only `static` methods can be `const`, since objects of classes are never constants.
-- **Only when compiling:** `const(only) fn` can never run at run time, like C++'s `consteval`. Calling it outside a constant context is an error. It can use what would be too slow or too large at run time, and it is not compiled into the module's code at all. Compile-time reflection functions are of this kind.
+- **Only when compiling:** `constonly fn` (**decided 17 December 2026**, Marc) can never run at run time, like C++'s `consteval`. Calling it outside a constant context is an error. It can use what would be too slow or too large at run time, and it is not compiled into the module's code at all. Compile-time reflection functions are of this kind.
 - Generic `const fn` are allowed. Calls on a `T` are allowed only through constraints whose members are `const`: `fn sum<T: const Addable<T>>(…)`. A `const I` constraint asks that the implementation of each member of `I` is `const fn`.
 
 ### Constant contexts
@@ -1566,7 +1566,7 @@ const for i in 0..4 {
 
 ### Compile-time reflection
 
-The `std.meta` module describes types while compiling. Its functions are `const(only)`, and its values (`Type`, `FieldInfo`, `PropertyInfo`, `MethodInfo`, `CaseInfo`, `ParamInfo`) only exist in constant contexts.
+The `std.meta` module describes types while compiling. Its functions are `constonly`, and its values (`Type`, `FieldInfo`, `PropertyInfo`, `MethodInfo`, `CaseInfo`, `ParamInfo`) only exist in constant contexts.
 
 ```thrud
 import std.meta.{fieldsOf, Field}
@@ -1639,7 +1639,7 @@ fn startMatch() {
 Besides the changes to `constant`, `modifier`, `parameter`, `typeParam`, `typeArgs`, `constraint`, `where`, `if` and `for` in the [grammar](#grammar):
 
 ```ebnf
-constModifier = "const" [ "(" "only" ")" ] ;                 (* before fn, constructor, operator, prop, get *)
+constModifier = "const" | "constonly" ;                 (* before fn, constructor, operator, prop, get *)
 constBlock    = "const" block ;                               (* an expression *)
 matchConst    = "match" "const" expression "{" { matchCase NL } "}" ;
 memberByValue = postfix "." "(" expression ")" [ arguments ] ;  (* compile-time reflection *)
