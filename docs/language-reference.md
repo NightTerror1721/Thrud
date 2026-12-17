@@ -76,7 +76,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `as` | Conversion to a subclass; new name in an `import` |
 | `class`, `struct`, `enum` | Declaration; generic constraint |
 | `constructor` | Declaration; `static constructor`; generic constraint |
-| `this` | Current object; call to another constructor; name of an indexer; name of the caller, `fn this(…)` |
+| `this` | Current object; call to another constructor, in the header; name of an indexer; name of the caller, `fn this(…)` |
 | `super` | Call to the parent's constructor; the parent's version of a member |
 | `try` | Statement; `try?` expression |
 | `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
@@ -245,7 +245,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Can contain: fields, constants, static members (also static events), constructors, properties, indexers, methods, operators and aliases. Types cannot be declared inside other types. The order of the fields is their order in memory.
 - Fields can be of any type but `Span` and the struct itself.
 - **Automatic constructor:** as visible as the struct, and usable from wherever all the fields that appear in it are visible. A private field without an initial value forces writing one.
-- **Written constructors** replace it. All fields must have a value at the end. `this` as a whole, and its methods, cannot be used before that. `this(…)`, if used, is the first statement.
+- **Written constructors** replace it. All fields must have a value at the end. `this` as a whole, and its methods, cannot be used before that. Another constructor is called in the header, `: this(…)`; fields can also be assigned there, and a constructor without a body ends with `;`.
 - Copying is shallow: a list inside is shared by both copies.
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a game property, two crossings.
 - A method that is not `readonly` can replace the whole value: `this = …`.
@@ -258,8 +258,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Initial values of fields are computed for each object and cannot use `this` or other fields.
 - A constructor can be `public`, `internal`, `protected` or `private`; not `co`, `virtual` or generic. `return` without a value is allowed once every field has one. If it throws, the object is discarded.
 - **Default constructor:** without parameters, if every field has an initial value and the parent has one without parameters. As visible as the class; `protected` if it is abstract. A class never gets an automatic one with its fields.
-- `this(…)` goes first. Constructors that call each other in a circle are an error.
-- `super(…)` is called exactly once on every path, outside loops, `try` and closures. If omitted, it is called as soon as all own fields have a value. Constructors are not inherited.
+- `: this(…)` goes alone in the header. Constructors that call each other in a circle are an error.
+- `super(…)` goes in the header, once, first unless the parent's constructor is open: rules in [language.md](language.md#order-of-construction). If omitted, the parent's constructor without parameters is called. Constructors are not inherited.
 - **Static** members have one value per instance of the script, and one per combination of type arguments in a generic class. They are reached through the type, not through an object. `static constructor { }` is single, without parameters, and runs after the initial values of the static fields.
 - **Inheritance:** the parent goes first after `:`. Classes visible from the module can be inherited, also `public` ones of other mods; `extern` types cannot.
 - `override` needs the same parameters, result and visibility. Redeclaring a visible member of the parent without `override` is an error. `private` and `static` members cannot be `virtual`.
@@ -273,7 +273,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Always declared with `prop` and a written type; `var` and `let` declare fields. Computed ones (`=>`) run on every read.
 - `{ get }` is assigned only while constructing. One accessor can be less visible than the property, never more. There are no write-only properties.
 - `value` is read-only. `x.hp -= 5` calls `get` and then `set`. If no accessor mentions `field`, there is no hidden storage.
-- The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed after `super(…)`.
+- The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed in the body once the object is complete.
 - `virtual`, `abstract`, `override` and `sealed` go only on the declaration of the property or indexer, never on `get` or `set`: the property is overridden as a whole. Accessors only take a visibility, and only one more restricted than the property's.
 - An `abstract` property lists the accessors it requires without bodies: `abstract prop icon: string { get }`. A `virtual` one has bodies, or is automatic.
 - An `override` writes only the accessors it changes; the others are inherited from the parent. It cannot remove an accessor or change its visibility. It can **add a `set`** to a property that only has `get`, as Kotlin allows a `val` to become a `var`: through the parent's type it stays read-only, through the subclass it can be written. Then it must also write the `get`, or be automatic (`{ get; set }`), because the parent's `get` does not know where the new value is stored. The new `set` is a new virtual method of the subclass.

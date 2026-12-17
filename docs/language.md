@@ -101,7 +101,7 @@ fn spawnWave(size: i32) {
 
 ### End of statement
 
-A statement ends at the end of the line. `;` is only needed to put two on one line. A line continues on the next one when:
+A statement ends at the end of the line. `;` ends a statement or a declaration (**decided 17 December 2026**, Marc): it is optional at the end of a line, and the formatter removes it there; it is needed to put two on one line and to end a constructor without a body (`constructor(name: string) : super(name, 80);`). It is also accepted after members without a body, such as `fn act(dt: f32);` in an interface. A line continues on the next one when:
 
 - a `(` or `[` is still open;
 - it ends with something that cannot finish a statement: a binary operator, `,`, `=`, `=>`, `->`, `.`;
@@ -594,10 +594,8 @@ class Orc : Creature, Damageable {
     var rage: f32 = 0
     weak var leader: Creature? = null
 
-    constructor(name: string) {
-        rage = 0.5                  // 1. own fields
-        super(name, 80)             // 2. parent
-        print(describe())           // 3. from here on, this is complete
+    constructor(name: string) : super(name, 80) {      // the parent first
+        print(describe())                               // this is complete
     }
 
     public override fn describe() -> string => $"{super.describe()}, rage {rage}"
@@ -612,19 +610,43 @@ let orc = Orc("Grom")
 - An object is created by calling the type, like a struct (L2).
 - Methods are not virtual unless they say so: `virtual` to allow changing them, `override` to change them, `abstract` to require it, and `sealed` to stop it, on a method or a class.
 - `static` members belong to the type. A `static constructor { }` block runs once, when the module is loaded.
-- **Several constructors** are allowed. One that calls another with `this(…)` does it first, and leaves the assignment of fields to it.
+- **Several constructors** are allowed. One that calls another does it in its header, `: this(…)`, alone, and leaves the assignment of fields to it.
 - A class that does not write one has a constructor without parameters, if every field has an initial value.
 - There are no destructors (**decided**).
 
 ### Order of construction
 
-The VM does not check non-nullable references when it uses them, so the language must guarantee that no one sees a field without a value. Hence the order, checked by the compiler:
+**Decided 17 December 2026** (Marc): the parent's constructor and another constructor of the same type are called in the **header**, after `:` and before the body, as in C#. The header can also assign own fields, as C++'s initializer lists. A constructor whose header does everything has no body and ends with `;`.
 
-1. The fields' initial values, and the assignments to own fields.
-2. The call to `super(…)`. Automatic if the parent has a constructor without parameters.
-3. The rest, where `this` can be used freely.
+```thrud
+class Door : Entity {
+    let key: ItemId
+    var isOpen: bool
 
-Before step 2 ends, `this` can only be used to assign its own fields. This way, a virtual method called by the parent's constructor finds the child's fields ready. A class without a parent is complete when its last field is assigned.
+    constructor(key: ItemId) : super("door"), key = key, isOpen = false;
+    constructor() : this(ItemId(0));
+}
+
+class Turret : Building {                   // Building's constructor calls a virtual method
+    let weapon: Weapon
+    constructor(w: Weapon) : weapon = w, super("turret") {
+        aim()                                // the object is complete
+    }
+}
+```
+
+The VM does not check non-nullable references when it uses them, so the language guarantees that no one sees a field without a value. The order, checked by the compiler:
+
+1. The initial values written in the fields' declarations, in order.
+2. The header, left to right: own fields and `super(…)` or `this(…)`.
+3. The body. Until the last own field without a value is assigned, `this` can only be used to assign own fields; from then on, freely.
+
+- **The parent first, whenever possible.** `super(…)` goes first in the header, or is implicit if the parent has a constructor without parameters. It goes later only when it must: when the parent's constructor is **open**, that is, it calls a virtual method or uses `this` for anything other than its own fields (passing it, capturing it, subscribing it, calling its methods), directly or through its own parent. Then the own fields without an initial value are assigned in the header before `super(…)`, so that the virtual method finds them ready. The compiler requires each order and says why. An implicit `super()` goes last in that case.
+- With a closed parent, fields can also be assigned in the body, as in a class without a parent.
+- Header expressions cannot use `this`. For something complex, a `static` function. Each field is assigned once in the header; the body can change `var` fields afterwards.
+- `: this(…)` goes alone in the header. `super(…)` appears only in the header, once.
+- Whether a constructor is open is recorded in the module's metadata. If a new version of a parent becomes open, a child compiled with `super(…)` first is not loaded, with an error asking to recompile it, rather than running unsafely.
+- Structs have no `super(…)`; their header can call `this(…)` or assign fields.
 
 **In the VM:** `New`, then `Call` to the constructor. Non-virtual methods, and virtual ones that the compiler can resolve, use `Call`; others use `CallVirt`.
 
@@ -678,7 +700,7 @@ let z = level.curves[2](0.5, wrap: true)
 - It is an ordinary instance method without a name, so it has everything a method has: `readonly`, overloads, generics, default values, named arguments, `params`, `ref`, `in`, `out`, `virtual`, `abstract`, `override`, `co fn`. In classes, structs, enums, interfaces and extensions. It cannot be `static`: `Curve(…)` is a constructor.
 - Any expression of that type can be called: a variable, a field, an element, a result. A nullable one is called as a nullable function value is.
 - **Names:** in `x.f(1)`, a method `f` wins; otherwise `f` is a field or property and its value is called, whether it is a function value or has `fn this`.
-- **Inside the type**, `this(…)` calls the caller, except as the first statement of a constructor, where it calls another constructor; there it is written `(this)(…)`.
+- **Inside the type**, `this(…)` calls the caller, also inside a constructor's body: another constructor is called in the header.
 - It cannot be taken as a value, since it has no name: `λt => curve(t)`. A type with `fn this` does not convert to a function type, because that would allocate without being seen.
 - An interface can ask for it, so generic code can call a `T`: `interface Sampler { readonly fn this(t: f32) -> f32 }` and `fn bake<T: Sampler>(s: T)` uses `s(0.5)`.
 
@@ -1391,7 +1413,9 @@ interface     = "interface" name [ typeParams ] [ bases ] { where } "{" { member
 extension     = "extend" type "{" { member } "}" ;
 bases         = ":" type { "," type } ;
 member        = declaration | constructor | operator ;
-constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ] block ;
+constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ]
+                [ ":" initializer { "," initializer } ] ( block | ";" ) ;
+initializer   = ( "super" | "this" ) arguments | name "=" expression ;
 operator      = { modifier } "operator" [ "prefix" | "postfix" ] op parameters "->" type ( block | "=>" expression ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
