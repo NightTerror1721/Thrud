@@ -366,6 +366,7 @@ while let next = queue.pop() { handle(next) }
 ```
 
 - **Narrowing** (L7): after checking a **local or parameter**, the compiler treats it as non-null while nothing can have changed it. The same happens with types after `is`. It does not work on fields and properties, because any call could change them; use `if let`.
+- **`if let` copies and checks** (**decided 17 December 2026**, Marc): `if let x = y` copies `y` into a new local and runs the block if it is not null. It exists for what narrowing cannot do: fields, properties, results of calls (evaluated once) and `while let`. With a local or parameter it adds nothing, so `if let x = y` where `y` is a local or parameter gives a warning: "use `if y != null`". The same for `while let` and `let … else`.
 
 ```thrud
 fn heal(who: Creature?) {
