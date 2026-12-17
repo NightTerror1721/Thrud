@@ -1,6 +1,6 @@
 # Thrud opcodes
 
-Draft, last updated 16 December 2026. Generated from one table; 282 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 17 December 2026. Generated from one table; 281 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 **Approved 16 December 2026:** Marc accepted this set as the starting point for implementation. Opcodes can still be added or changed when implementation or benchmarks require it; every change is recorded here.
 
@@ -61,13 +61,13 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Array elements](#array-elements) | 213–226 | 14 |
 | [Through a pointer](#through-a-pointer) | 227–243 | 17 |
 | [References and objects](#references-and-objects) | 244–260 | 17 |
-| [Inheritance and interfaces](#inheritance-and-interfaces) | 261–267 | 7 |
-| [Function values](#function-values) | 268–271 | 4 |
-| [Coroutines](#coroutines) | 272–274 | 3 |
-| [Modules and generics](#modules-and-generics) | 275–281 | 7 |
-| **Total** | 0–281 | **282** |
+| [Inheritance and interfaces](#inheritance-and-interfaces) | 261–266 | 6 |
+| [Function values](#function-values) | 267–270 | 4 |
+| [Coroutines](#coroutines) | 271–273 | 3 |
+| [Modules and generics](#modules-and-generics) | 274–280 | 7 |
+| **Total** | 0–280 | **281** |
 
-IDs 282–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 281–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -430,17 +430,16 @@ Reference counting and allocation. own(A, v) releases the previous value of owne
 
 ## Inheritance and interfaces
 
-Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces). typeOf(p) reads the type index from the object header and gives its type descriptor: vtable, depth in the hierarchy, ancestors and implemented interfaces. An interface value is two registers: the object and a pointer to the itable of that interface for the object's type.
+Dynamic dispatch (decided 16 December 2026: single inheritance plus interfaces). typeOf(p) reads the type index from the object header and gives its type descriptor: vtable, depth in the hierarchy, ancestors and implemented interfaces. An interface value is only the reference to the object (decided 17 December 2026), so converting an object to an interface emits nothing. Each module keeps, for each interface it calls, the last type seen and its itable.
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
 | 261 `0x0105` | `CallVirt` | ABC | A: window start (r[A] = receiver) · B: vtable slot | `f = typeOf(r[A]).vtable[B]; call f as Call does` | StackOverflow, BudgetExhausted | Calls a virtual method: the receiver's dynamic type chooses the function. Two loads more than Call. A non-overridden or sealed method is called with Call instead. |
-| 262 `0x0106` | `CallIface` | ABC | A: window start (r[A] = object) · B: itable register · C: method slot | `f = ((Function**)r[B])[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method through the itable carried by the interface value. No search at call time: same cost as CallVirt. |
-| 263 `0x0107` | `ToIface` | ABC | A: itable register · B: object · C: interface index | `r[A] = find(typeOf(r[B]).interfaces, C)` | — | Gets the itable of interface C for the object's dynamic type, to build an interface value. Searches the type's short interface list (usually 1–4 entries) once, when the object starts being used as the interface; the compiler guarantees the type implements it. When the dynamic type is known at compile time, the compiler loads the itable as a constant instead. |
-| 264 `0x0108` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
-| 265 `0x0109` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
-| 266 `0x010A` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
-| 267 `0x010B` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
+| 262 `0x0106` | `CallIface` | ABC | A: window start (r[A] = object) · B: interface index · C: method slot | `t = typeOf(r[A]); c = cache[B]; if c.type != t: c = (t, find(t.interfaces, B)); f = c.itable[C]; call f as Call does` | StackOverflow, BudgetExhausted | Calls an interface method. The cache of interface B in this module holds the last type and its itable, so when the same type comes again the cost is one comparison more than CallVirt. On a miss it searches the type's short interface list (usually 1–4 entries) and keeps the result. The compiler guarantees the type implements B. |
+| 263 `0x0107` | `IsType` | ABC | A: bool · B: reference · C: class type index | `p = r[B]; t = p ? typeOf(p) : null; w32(A, t && t.depth >= T[C].depth && t.ancestors[T[C].depth] == C ? 1 : 0)` | — | Tests whether an object is an instance of class C or of a subclass (is). Null gives false. Constant time: each type stores its ancestors indexed by depth. |
+| 264 `0x0108` | `IsIface` | ABC | A: bool · B: reference · C: interface index | `p = r[B]; w32(A, p && find(typeOf(p).interfaces, C) ? 1 : 0)` | — | Tests whether an object implements interface C. Null gives false. |
+| 265 `0x0109` | `Box` | ABC | A: owned · B: first register of the value · C: boxed type index | `v = alloc(type C), strong = 1; store r[B..] into v's fields with the packed layout, retaining reference fields; own(A, v)` | OutOfMemory | Boxes a value type: copies it into a new reference-counted object so it can be used as an interface value. The only implicit allocation in the type model, and the compiler reports it. Generic code with interface constraints is monomorphized and never boxes. Unboxing is CheckType followed by field loads. |
+| 266 `0x010A` | `CheckType` | ABx | A: reference · Bx: class type index | `if r[A] != 0 && !isType(r[A], Bx): trap(InvalidCast)` | InvalidCast | Checked downcast: traps if the object is not an instance of class Bx. Null passes. The reference itself is copied with RefCopy or Mov as usual; this instruction only checks. The as operator (null on failure) uses IsType and a jump instead. |
 
 ## Function values
 
@@ -448,10 +447,10 @@ A function value is two registers: a pointer to the function's descriptor and it
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 268 `0x010C` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
-| 269 `0x010D` | `LoadHostFunc` | ABx | A: function register · Bx: import index | `r[A] = &imports[Bx].descriptor` | — | Loads a game function as a function value, so it can be stored or passed as a callback. The descriptor is marked as a host function. Scripts only reach descriptors of imports the game granted; the host can also return such values from its API. |
-| 270 `0x010E` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; if f.isHost: call f as CallHost does (env passed to the adapter) else call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted, HostError | Calls a function value: a Thrud function, a closure or a game function. One predictable branch on the descriptor's kind. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
-| 271 `0x010F` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
+| 267 `0x010B` | `LoadFunc` | ABx | A: function register · Bx: function index | `r[A] = &functions[Bx]` | — | Loads a pointer to a function of the module, the first half of a function value. The environment half is set separately: zero for a plain function, or the closure's captured data with RefCopy/RefMove. No allocation for plain functions. |
+| 268 `0x010C` | `LoadHostFunc` | ABx | A: function register · Bx: import index | `r[A] = &imports[Bx].descriptor` | — | Loads a game function as a function value, so it can be stored or passed as a callback. The descriptor is marked as a host function. Scripts only reach descriptors of imports the game granted; the host can also return such values from its API. |
+| 269 `0x010D` | `CallFunc` | ABC | A: window start · B: function value (function in B, environment in B+1) | `f = r[B]; env = r[B+1]; if f.isHost: call f as CallHost does (env passed to the adapter) else call f as Call does, with the new frame's environment = env` | StackOverflow, BudgetExhausted, HostError | Calls a function value: a Thrud function, a closure or a game function. One predictable branch on the descriptor's kind. The environment is borrowed for the duration of the call: the caller keeps the function value alive. Call sets the environment to null. |
+| 270 `0x010E` | `LdEnv` | ABC | A: borrowed reference | `r[A] = frame.env` | — | Reads the current frame's environment, so a closure can reach its captured data with LdFld/StFld. Bound methods (obj.method used as a value) are closures whose environment is the object. |
 
 ## Coroutines
 
@@ -459,9 +458,9 @@ Stackful coroutines (decided 16 December 2026). A coroutine is a reference-type 
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 272 `0x0110` | `CoCreate` | ABC | A: owned coroutine · B: function value (function in B, environment in B+1) · C: argument count | `v = new coroutine with a stack chunk from the instance pool; copy r[B+2..B+2+C) as the arguments of its first frame; own(A, v)` | OutOfMemory | Creates a suspended coroutine that will run the function value with the given arguments. Arguments follow the function value in registers B+2…. Reference arguments are retained, since the coroutine outlives the call. |
-| 273 `0x0111` | `CoResume` | ABC | A: window start · B: coroutine · C: value count | `pass r[A..A+C) to the coroutine; switch to its stacks; on Yield or return, switch back: r[A] = state (0 suspended, 1 finished), results at r[A+1…]` | InvalidCoroutine, and any exception the coroutine does not catch | Resumes a coroutine until it yields or finishes. An exception escaping the coroutine finishes it and is rethrown in the resumer. Resuming a running or finished coroutine raises InvalidCoroutine. Charges CallCost. Values sent are borrowed; those of the first resume are ignored, because no Yield is waiting for them. References received carry a count, as from a call. |
-| 274 `0x0112` | `Yield` | ABC | A: first value · B: value count | `pass r[A..A+B) to the resumer; switch back to the resumer's stacks; when resumed, the values passed to CoResume arrive at r[A…]` | InvalidCoroutine | Suspends the current coroutine and returns values to whoever resumed it. Only valid inside a co fn (checked by the compiler and the verifier). It is a safe point: the whole state is in the coroutine's stacks, which is what makes it serializable. A must be a local or a window register, and references yielded carry a count (RefTake), as those returned do. |
+| 271 `0x010F` | `CoCreate` | ABC | A: owned coroutine · B: function value (function in B, environment in B+1) · C: argument count | `v = new coroutine with a stack chunk from the instance pool; copy r[B+2..B+2+C) as the arguments of its first frame; own(A, v)` | OutOfMemory | Creates a suspended coroutine that will run the function value with the given arguments. Arguments follow the function value in registers B+2…. Reference arguments are retained, since the coroutine outlives the call. |
+| 272 `0x0110` | `CoResume` | ABC | A: window start · B: coroutine · C: value count | `pass r[A..A+C) to the coroutine; switch to its stacks; on Yield or return, switch back: r[A] = state (0 suspended, 1 finished), results at r[A+1…]` | InvalidCoroutine, and any exception the coroutine does not catch | Resumes a coroutine until it yields or finishes. An exception escaping the coroutine finishes it and is rethrown in the resumer. Resuming a running or finished coroutine raises InvalidCoroutine. Charges CallCost. Values sent are borrowed; those of the first resume are ignored, because no Yield is waiting for them. References received carry a count, as from a call. |
+| 273 `0x0111` | `Yield` | ABC | A: first value · B: value count | `pass r[A..A+B) to the resumer; switch back to the resumer's stacks; when resumed, the values passed to CoResume arrive at r[A…]` | InvalidCoroutine | Suspends the current coroutine and returns values to whoever resumed it. Only valid inside a co fn (checked by the compiler and the verifier). It is a safe point: the whole state is in the coroutine's stacks, which is what makes it serializable. A must be a local or a window register, and references yielded carry a count (RefTake), as those returned do. |
 
 ## Modules and generics
 
@@ -469,10 +468,10 @@ Access to other modules' globals, and the type operations that generic code shar
 
 | ID | Name | Format | Operands | Semantics | Traps | Description |
 |---:|---|---|---|---|---|---|
-| 275 `0x0113` | `ExtGlobPtr` | ABx | A: borrowed pointer · Bx: imported global index | `r[A] = module.importedGlobals[Bx]` | — | Address of a public global of another module, resolved at link time. Read and written with the Ind family. |
-| 276 `0x0114` | `LoadType` | ABx | A: type handle · Bx: type index | `r[A] = module.types[Bx]` | — | Loads a type handle (a pointer to a type descriptor): for typeof, and to pass type arguments to shared generic code. |
-| 277 `0x0115` | `LdTypeArg` | ABC | A: type handle · B: object · C: type argument index | `r[A] = typeOf(r[B]).typeArgs[C]` | — | Gets a type argument from an instance of a generic class, inside its shared methods. |
-| 278 `0x0116` | `NewDyn` | ABC | A: owned · B: type handle | `if r[B] is not a class that can be instantiated: trap(InvalidCast); v = alloc(r[B]), zeroed, strong = 1; own(A, v)` | InvalidCast, OutOfMemory | New with a type known only at run time. |
-| 279 `0x0117` | `NewArrayDyn` | ABC | A: owned · B: length (s32) · C: element type handle | `as NewArray, with the array type built from r[C]` | IndexOutOfRange, BudgetExhausted, OutOfMemory | NewArray with an element type known only at run time. |
-| 280 `0x0118` | `IsTypeDyn` | ABC | A: bool · B: reference · C: type handle | `as IsType or IsIface, with the type in r[C]` | — | Type test against a type known only at run time. |
-| 281 `0x0119` | `CheckTypeDyn` | ABC | A: reference · B: type handle | `as CheckType, with the type in r[B]` | InvalidCast | Checked cast to a type known only at run time. |
+| 274 `0x0112` | `ExtGlobPtr` | ABx | A: borrowed pointer · Bx: imported global index | `r[A] = module.importedGlobals[Bx]` | — | Address of a public global of another module, resolved at link time. Read and written with the Ind family. |
+| 275 `0x0113` | `LoadType` | ABx | A: type handle · Bx: type index | `r[A] = module.types[Bx]` | — | Loads a type handle (a pointer to a type descriptor): for typeof, and to pass type arguments to shared generic code. |
+| 276 `0x0114` | `LdTypeArg` | ABC | A: type handle · B: object · C: type argument index | `r[A] = typeOf(r[B]).typeArgs[C]` | — | Gets a type argument from an instance of a generic class, inside its shared methods. |
+| 277 `0x0115` | `NewDyn` | ABC | A: owned · B: type handle | `if r[B] is not a class that can be instantiated: trap(InvalidCast); v = alloc(r[B]), zeroed, strong = 1; own(A, v)` | InvalidCast, OutOfMemory | New with a type known only at run time. |
+| 278 `0x0116` | `NewArrayDyn` | ABC | A: owned · B: length (s32) · C: element type handle | `as NewArray, with the array type built from r[C]` | IndexOutOfRange, BudgetExhausted, OutOfMemory | NewArray with an element type known only at run time. |
+| 279 `0x0117` | `IsTypeDyn` | ABC | A: bool · B: reference · C: type handle | `as IsType or IsIface, with the type in r[C]` | — | Type test against a type known only at run time. |
+| 280 `0x0118` | `CheckTypeDyn` | ABC | A: reference · B: type handle | `as CheckType, with the type in r[B]` | InvalidCast | Checked cast to a type known only at run time. |

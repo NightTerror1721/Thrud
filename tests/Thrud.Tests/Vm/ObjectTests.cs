@@ -320,19 +320,18 @@ public sealed class ObjectTests
               Ret1 r
             }
             fn describe(o: ref) -> (i32) {
-              var it, total, t
+              var total, t
               window 2
               Mov w0, o
               CallVirt w0, Base.area
               MulK32 total, w0, 1000
-              ToIface it, o, Shape
               Mov w0, o
-              CallIface w0, it, Shape.sides
+              CallIface w0, Shape, Shape.sides
               MulK32 t, w0, 100
               Add32 total, total, t
               Mov w0, o
               LoadK32 w1, 2
-              CallIface w0, it, Shape.scaled
+              CallIface w0, Shape, Shape.scaled
               Add32 total, total, w0
               Ret1 total
             }
@@ -417,16 +416,15 @@ public sealed class ObjectTests
             }
             public fn f() -> (i32) {
               strong name, box
-              var level, copy, it
+              var level, copy
               window 1
               LoadStr name, "abc"
               LoadK32 level, 10
               Mov copy, name
               Box box, level, TagBox
               RefRelease name
-              ToIface it, box, Named
               Mov w0, box
-              CallIface w0, it, Named.length
+              CallIface w0, Named, Named.length
               Ret1 w0
             }
             """);

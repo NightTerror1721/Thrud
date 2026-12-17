@@ -22,8 +22,6 @@ public enum FieldKind : byte
     /// <summary>Pointer to a function descriptor, the first half of a function value.</summary>
     Function,
 
-    /// <summary>Pointer to an itable, the second half of an interface value.</summary>
-    Itable,
     Ref,
     Weak,
 

@@ -43,11 +43,10 @@ public static class Verifier
         /// <summary>Zero: a valid null of any kind and a valid number.</summary>
         Zero,
 
-        /// <summary>64 bits from memory: a number, a handle, a function, an itable or a type.</summary>
+        /// <summary>64 bits from memory: a number, a handle, a function or a type.</summary>
         Raw64,
         Scalar,
         Function,
-        Itable,
         TypeHandle,
         Pointer,
         Ref,

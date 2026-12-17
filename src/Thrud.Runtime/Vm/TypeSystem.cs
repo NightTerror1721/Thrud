@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Thrud.Runtime.Bytecode;
 
@@ -137,6 +138,16 @@ internal static unsafe class TypeSystem
         return target->Kind == TypeKind.Interface
             ? FindItable(type, target) != null
             : type->Depth >= target->Depth && type->Ancestors[target->Depth] == target;
+    }
+
+    /// <summary>The slow path of <see cref="OpCode.CallIface"/>: finds the itable and keeps it in the cache.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static RuntimeFunction** FindItable(ExecState* s, InterfaceCache* cache, int type, TypeDescriptor* target)
+    {
+        RuntimeFunction** itable = FindItable(s->Types[type], target);
+        cache->Type = type;
+        cache->Itable = itable;
+        return itable;
     }
 
     public static RuntimeFunction** FindItable(TypeDescriptor* type, TypeDescriptor* target)

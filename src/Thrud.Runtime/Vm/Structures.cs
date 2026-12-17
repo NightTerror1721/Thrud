@@ -28,6 +28,16 @@ internal struct FieldSlot
     public FieldKind Kind;
 }
 
+/// <summary>
+/// The itable last found by <see cref="Bytecode.OpCode.CallIface"/> for one interface in one module, and the
+/// type it belongs to. <see cref="Type"/> is -1 until the first call.
+/// </summary>
+internal unsafe struct InterfaceCache
+{
+    public int Type;
+    public RuntimeFunction** Itable;
+}
+
 internal unsafe struct InterfaceEntry
 {
     public TypeDescriptor* Interface;
@@ -126,6 +136,9 @@ internal unsafe struct ModuleContext
     public RuntimeFunction** HostFunctions;
     public byte* Globals;
     public TypeDescriptor** Types;
+
+    /// <summary>One for each entry of <see cref="Types"/>; only those of interfaces are used.</summary>
+    public InterfaceCache* InterfaceCaches;
     public ObjectHeader** Literals;
     public byte** Constants;
     public byte** ImportedGlobals;

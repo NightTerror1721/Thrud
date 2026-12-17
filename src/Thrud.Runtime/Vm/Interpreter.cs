@@ -828,13 +828,14 @@ internal static unsafe class Interpreter
                     environment = 0;
                     goto call;
                 case OpCode.CallIface:
-                    function = ((RuntimeFunction**)r[ip->B])[ip->C];
+                {
+                    int typeId = ((ObjectHeader*)r[ip->A])->Type;
+                    InterfaceCache* cache = module->InterfaceCaches + ip->B;
+                    RuntimeFunction** itable = cache->Type == typeId ? cache->Itable : TypeSystem.FindItable(s, cache, typeId, module->Types[ip->B]);
+                    function = itable[ip->C];
                     environment = 0;
                     goto call;
-                case OpCode.ToIface:
-                    r[ip->A] = (ulong)TypeSystem.FindItable(s->Types[((ObjectHeader*)r[ip->B])->Type], module->Types[ip->C]);
-                    ip++;
-                    continue;
+                }
                 case OpCode.IsType:
                     r[ip->A] = TypeSystem.IsInstance(s, r[ip->B], module->Types[ip->C]) ? 1u : 0u;
                     ip++;
