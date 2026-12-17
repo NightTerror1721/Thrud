@@ -478,6 +478,23 @@ spawnWave(5)
 spawnWave(5, boss: true)                 // named arguments
 ```
 
+**Arrow bodies** (**decided 17 December 2026**, Marc): `=>` replaces a block that would hold a single expression or statement, at least everywhere C# allows it:
+
+| Where | Example |
+|---|---|
+| Functions, methods, local functions, `co fn`, callers | `fn double(x: i32) -> i32 => x * 2` |
+| Computed properties and indexers | `prop isDead: bool => hp <= 0` |
+| `get` and `set` | `set => field = value.clamp(0, maxHp)` |
+| Operators | `operator -(a: Money) -> Money => Money(-a.amount)` |
+| Constructors, also with a header | `constructor(n: string) : super(n) => World.register(this)` |
+| `static constructor` | `static constructor => Table.fill()` |
+| Lambdas | `λx => x * 2` |
+| Cases of `match` | `case .Idle => wander()` |
+
+- With a result, what follows `=>` is an expression whose value is returned, `throw` included.
+- Without a result (`set`, constructors, functions without `->`), it can also be a single statement that is not a declaration: an assignment (`=`, `+=`…), `++` or `--`, a call, `throw`. `set => field = value` therefore works even though assignment is not an expression.
+- The body ends with the line, by the usual rules, or with `;`. For more than one statement, a block.
+
 - Parameters need a type. The result type is written after `->`; without it, the function returns nothing.
 - A block returns with `return` (L4). The short form is `=>`.
 - **Default values** must be constants, `null` or structs made of constants. The caller's code supplies them.
@@ -609,7 +626,7 @@ let orc = Orc("Grom")
 - **Decided 17 December 2026** (Marc), for classes and structs: constructors are written `constructor(…)` and the object refers to itself as `this`. `super(…)` calls the parent's constructor and `this(…)` another one of the same type.
 - An object is created by calling the type, like a struct (L2).
 - Methods are not virtual unless they say so: `virtual` to allow changing them, `override` to change them, `abstract` to require it, and `sealed` to stop it, on a method or a class.
-- `static` members belong to the type. A `static constructor { }` block runs once, when the module is loaded.
+- `static` members belong to the type. A `static constructor { }` block, or `static constructor => …`, runs once, when the module is loaded.
 - **Several constructors** are allowed. One that calls another does it in its header, `: this(…)`, alone, and leaves the assignment of fields to it.
 - A class that does not write one has a constructor without parameters, if every field has an initial value.
 - There are no destructors (**decided**).
@@ -1388,7 +1405,8 @@ modifier      = "public" | "internal" | "protected" | "private" | "static" | "ab
               | "virtual" | "override" | "sealed" | "weak" | "readonly" | "co" ;
 
 function      = "fn" ( name | "this" ) [ typeParams ] parameters [ "yields" type ] [ "->" type ]
-                { where } [ block | "=>" expression ] ;
+                { where } [ block | arrowBody ] ;
+arrowBody     = "=>" ( expression | assignment ) ;
 parameters    = "(" [ parameter { "," parameter } ] ")" ;
 parameter     = { attributes } [ "ref" | "in" | "out" | "params" ] name ":" type [ "=" expression ] ;
 typeParams    = "<" typeParam { "," typeParam } ">" ;
@@ -1400,9 +1418,9 @@ constant      = "const" name [ ":" type ] "=" expression ;
 alias         = "type" name [ typeParams ] "=" type ;
 variable      = ( "let" | "var" ) name [ ":" type ] [ "=" expression ] ;
 property      = "prop" ( name | "this" "[" parameter { "," parameter } "]" ) ":" type
-                ( accessors [ "=" expression ] | "=>" expression ) ;
+                ( accessors [ "=" expression ] | arrowBody ) ;
 accessors     = "{" accessor { accessor } "}" ;
-accessor      = [ modifier ] ( "get" | "set" ) [ block | "=>" expression ] ;
+accessor      = [ modifier ] ( "get" | "set" ) [ block | arrowBody ] ;
 
 struct        = "struct" name [ typeParams ] [ bases ] { where } "{" { member } "}" ;
 class         = "class" name [ typeParams ] [ bases ] { where } "{" { member } "}" ;
@@ -1411,9 +1429,9 @@ extension     = "extend" type "{" { member } "}" ;
 bases         = ":" type { "," type } ;
 member        = declaration | constructor | operator ;
 constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ]
-                [ ":" initializer { "," initializer } ] ( block | ";" ) ;
+                [ ":" initializer { "," initializer } ] ( block | arrowBody | ";" ) ;
 initializer   = ( "super" | "this" ) arguments | name "=" expression ;
-operator      = { modifier } "operator" [ "prefix" | "postfix" ] op parameters "->" type ( block | "=>" expression ) ;
+operator      = { modifier } "operator" [ "prefix" | "postfix" ] op parameters "->" type ( block | arrowBody ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
 enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
