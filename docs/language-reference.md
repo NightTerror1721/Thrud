@@ -97,7 +97,7 @@ Names of types such as `int`, `string` or `List` are predefined names, not keywo
 |---|---|---|
 | Which | Numbers, `bool`, `char`, structs, enums, tuples, `T[N]`, `Span`, game objects, function values | Classes, `T[]`, `List`, `Map`, `Set`, `string`, interfaces, `any` |
 | Assigning | Copies the value | Copies the reference |
-| `==` | Contents | Identity, unless the type defines it (as `string` does) |
+| `==` | Contents | Identity, unless the type replaces `equals` (as `string` does) |
 
 ### Members of numbers
 

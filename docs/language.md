@@ -411,7 +411,7 @@ From highest to lowest precedence:
   - **Protection:** an assignment that is the whole condition of `if`, `while`, `do … while` or a `case … if`, or an operand of `&&` or `||`, is an error unless it is in parentheses: `if a = b` does not compile, `while (line = read()) != null` does. This keeps `=` written for `==` from compiling.
   - A warning when the value of an assignment is used in an expression that also reads or writes the same variable: `a = (a = 1) + a`. The result is defined (left to right), but hard to read.
 - **Increment and decrement** (**decided 17 December 2026**, Marc): prefix and postfix are different and both are expressions. `++x` adds 1 and gives the new value; `x++` adds 1 and gives the value before. The same with `--`. The operand is a modifiable place (a `var`, a `var` field, an element, a property or indexer with `get` and `set`, a `ref`), evaluated once; never a `let` or a `readonly` value. For integers, floating point, `char` and types that define them. Integers wrap, or throw inside `checked`. Evaluation stays left to right, so `items[i++] = next()` uses the old `i` and then calls `next()`; using the same variable twice in an expression that increments it is a warning.
-- `==` compares values: numbers, strings, structs field by field, enums. Classes compare identity unless they define `==`. `===` always compares identity and only accepts references.
+- `==` compares values: numbers, strings, structs field by field, enums. Classes compare identity unless they replace `equals`. `===` always compares identity and only accepts references.
 - Evaluation order is left to right, always.
 - There is no power operator: `x.pow(2.0)`.
 
