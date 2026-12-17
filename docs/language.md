@@ -820,7 +820,30 @@ struct Version {
   - `prefix` and `postfix` are words only here. Defining `++` does not define `+=` or the other way round.
 - `!=` comes from `==`, and `+=` from `+`. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
 - Defining `==` requires defining `hash()`.
-- `&&`, `||`, `??`, `=`, `===` and the conversions cannot be defined. A conversion is written as a constructor.
+- `&&`, `||`, `??`, `=` and `===` cannot be defined.
+- **Explicit conversions** (**decided 17 December 2026**, Marc): users cannot define implicit conversions. Explicit ones are written `T(x)`, like `i32(x)`, and come from a constructor of `T` or from a conversion operator, which lets a type that is not `T` define conversions in both directions:
+
+```thrud
+struct Vector4 {
+    …
+    operator Color(v: Vector4) => Color(v.x, v.y, v.z, v.w)       // Vector4 to Color
+    operator Vector4(c: Color) => Vector4(c.r, c.g, c.b, c.a)      // Color to Vector4
+}
+
+extend godot.Vector2 {                                            // between two types of others
+    operator thrud.Vector2(v: godot.Vector2) => thrud.Vector2(v.x, v.y)
+    operator godot.Vector2(v: thrud.Vector2) => godot.Vector2(v.x, v.y)
+}
+
+let c = Color(myVector)
+```
+
+  - `operator T(x: S)` converts `S` to `T`; its result is `T`, so it is not written. It is static, like every operator.
+  - It can be declared in `S`, in `T`, or in an extension of either, which is the only operator an extension can add. An extension's conversion is seen where the extension is imported.
+  - `T(x)` looks at the constructors of `T` with one parameter and the conversion operators from the type of `x` to `T` that are visible. The type of `x` must be exactly `S` (or a subclass, for classes); there are no chains `S` to `U` to `T`. Two candidates are an ambiguity error at the call; a constructor and a conversion with the same parameter type in the same module are an error at the declaration.
+  - It cannot redefine a conversion the language already has: between numbers, to a parent or an interface, to `T?`, `any` or `Span`.
+  - It can be generic, `operator List<T>(s: Set<T>)`, and can throw if the value does not fit.
+  - `as` and `as!` never use them: they check, they do not convert.
 
 **Extensions** add methods and computed properties to types from other modules. They are used where they are imported:
 
@@ -831,7 +854,7 @@ extend Creature {
 }
 ```
 
-They cannot add fields, events, operators, constructors, interfaces or virtual methods, and do not replace existing members. They are normal functions, with the cost of a direct call.
+They cannot add fields, events, operators other than conversions, constructors, interfaces or virtual methods, and do not replace existing members. They are normal functions, with the cost of a direct call.
 
 ## Generics
 
@@ -1448,7 +1471,8 @@ member        = declaration | constructor | operator ;
 constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ]
                 [ ":" initializer { "," initializer } ] ( block | arrowBody | ";" ) ;
 initializer   = ( "super" | "this" ) arguments | name "=" expression ;
-operator      = { modifier } "operator" [ "prefix" | "postfix" ] op parameters "->" type ( block | arrowBody ) ;
+operator      = { modifier } "operator" ( [ "prefix" | "postfix" ] op parameters "->" type | type parameters )
+                ( block | arrowBody ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;
 enumCase      = { attributes } name [ parameters ] [ "=" expression ] ;
