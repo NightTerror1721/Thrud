@@ -1,6 +1,6 @@
 # Thrud language reference
 
-Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L29` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
+Draft, last updated 17 December 2026. The detailed rules of every construct. [language.md](language.md) has the design, the reasons, the [open questions](language.md#open-questions) `L1` to `L30` and the grammar; this document adds what each construct accepts, gives and rejects. Everything is a **proposal** unless marked **decided** there. The text follows the recommended option of each open question.
 
 A version in Spanish, with examples for every entry, is in the interactive artifact. If they disagree, this document wins.
 

@@ -1,6 +1,6 @@
 # Thrud language
 
-Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L29`; the text and the examples use the recommended option of each one.
+Draft, last updated 17 December 2026. Design of the syntax and of every construct of the language, written before the compiler (roadmap step 3). Everything is a **proposal** unless marked **decided**. The choices that most need Marc's opinion are the [open questions](#open-questions) `L1` to `L30`; the text and the examples use the recommended option of each one.
 
 The detailed rules of each construct, member by member, are in [language-reference.md](language-reference.md). This document gives the design, its reasons, the open questions and the grammar.
 
@@ -842,7 +842,23 @@ for ref s in middle { s *= 2 }           // changes the original list
 let copy = middle.toArray()
 ```
 
-A `Span` lives only on the stack, as `Span<T>` does in C#:
+A `Span` lives only on the stack, as `Span<T>` does in C#.
+
+**Stack-only types** (L30): `Span<T>` is not a special case but a kind of type that the user can declare too, a value type that can only live on the stack. Marc does not want C#'s name, `ref struct`; the recommended name is `stack struct`.
+
+```thrud
+stack struct Window<T> {
+    let items: Span<T>
+    var pos: i32
+    mut fn next() -> T? { … }
+}
+```
+
+- It has every rule of a struct, plus those of a span below: only in locals, parameters and results; never in the heap, a closure, a generic argument, `any`, an interface, or across a wait.
+- It is the only kind of type whose fields can be spans or other stack-only types, or `ref` fields.
+- It can implement no interface, since it could never be converted to one.
+
+Rules of `Span` and of every stack-only type:
 
 - **Representation:** two registers, a borrowed pointer to the first element and the length. It owns nothing and costs no refcounting. It is what `ViewPtr` takes.
 - **Where it can be:** locals, parameters, `params`, and results. It cannot be stored in fields (not even of structs), globals, arrays, collections or closures, be a generic argument, be converted to `any` or an interface, or be alive across a wait in a `co fn`.
@@ -1205,6 +1221,7 @@ The first option is the recommended one and the one used in this document.
 | L27 | Can variance convert a class argument to an interface? `Source<Orc>` as `Source<Damageable>` | **A** no · **B** yes | A keeps variance free. B needs interface values to be a single pointer, with a method search on each call, as in .NET: every interface call would be slower |
 | L28 | How does a type accept collection literals? | **A** special constructors `constructor[]` and `constructor[:]` · **B** a normal constructor marked `[ListLiteral]` or `[MapLiteral]`, like C#'s `CollectionBuilder` | The form of the literal is visible in the declaration. B adds no syntax
 | L29 | Literal with names `{ name: value }`, as in JavaScript | **A** yes · **B** no: `["name": value]` or the constructor with names | Convenient for settings and mod data, and it doubles as a constructor call with names. B is one form less
+| L30 | Name of the stack-only value types (C#'s `ref struct`), which Marc does not want to call `ref struct` | **A** `stack struct` · **B** `scoped struct` · **C** `local struct` · **D** `frame struct` · **E** `view struct` | A says where it lives, so the rule explains itself. B matches the word for values that cannot leave their scope. C says it only goes in locals, though it can also be a parameter. D uses the VM's word. E fits `Span` but not other uses |
 
 ## Grammar
 
