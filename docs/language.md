@@ -1603,6 +1603,41 @@ match const Build.target {
 - The compiler still warns about a discarded branch that does not parse, and the formatter formats it.
 - Combined with constant parameters and generics it replaces specialization: one function with a fast path for each case, decided before running.
 
+### Conditional compilation: `if const` and `match const` outside functions
+
+**Decided 17 December 2026** (Marc): `if const` and `match const` also go at the level of the module and inside the body of a type, around declarations. A declaration in a discarded branch does not exist in that build.
+
+```thrud
+if const Build.debug {
+    fn checkInvariants(w: World) { … }        // only exists in debug builds
+}
+
+if const Build.has("physics") {
+    import host.physics.{Body}
+    extend Creature { fn push(force: Vector3) { … } }
+} else {
+    extend Creature { fn push(force: Vector3) { } }
+}
+
+match const Build.target {
+    case .Desktop => const DrawDistance = 500.0
+    case .Mobile => const DrawDistance = 150.0
+}
+
+class Enemy {
+    if const Edition == .Full {
+        var lootTable: const LootTable
+    }
+}
+```
+
+- **What a branch can hold:** at module level, declarations of any kind, `import` and `extend`; inside a type, members. Branches can nest. A single declaration can use `=>`: `if const Build.debug => fn trace(msg: string) { … }`.
+- **What the condition can use:** only constants that do not depend on anything declared inside a conditional branch: `Build`, the host's `extern const`, constants of imported modules imported outside conditional branches, and constants of the module declared outside them. The compiler decides every branch before resolving anything else, so there are no cycles. A condition that breaks this rule is an error that names the constant.
+- **The discarded branch** is parsed but not type-checked, as inside functions, so it can name things that do not exist in this build.
+- **Alternative implementations:** both branches can declare the same name, with the same or different bodies. A `public` declaration that exists in some branches and not in others gives a warning, because what other mods see would depend on the build; giving every branch the same public declarations avoids it.
+- **`match const`** works the same way: only the matching case exists. Its cases must be exhaustive, or end with `case _`, so that every build has a defined set of declarations.
+- **Serialization and the module's metadata** describe what was compiled. A saved game records the build constants that changed its types, and loading it in a build where they differ uses the usual rules for added and removed fields ([serialization.md](serialization.md)).
+
 ### Unrolled loops: `const for`
 
 `const for` repeats its body once for each element of a constant collection or range, when compiling. In each copy the loop variable is a constant.
@@ -1841,7 +1876,10 @@ The first option is the recommended one and the one used in this document.
 Summary in EBNF. `{ x }` is repetition, `[ x ]` optional, `NL` the end of a statement: a line end, according to the rules above, or `;`. The newlines between members are not shown everywhere.
 
 ```ebnf
-file          = [ "module" path NL ] { import NL } { declaration NL } ;
+file          = [ "module" path NL ] { import NL } { ( declaration | conditional ) NL } ;   (* a conditional can also hold imports *)
+conditional   = "if" "const" expression ( "{" { ( import | declaration | conditional ) NL } "}" | "=>" declaration )
+                [ "else" ( conditional | "{" { ( import | declaration | conditional ) NL } "}" ) ]
+              | "match" "const" expression "{" { "case" pattern "=>" ( declaration | "{" { declaration NL } "}" ) NL } "}" ;
 import        = [ "public" ] "import" path [ "as" name | "." "{" importName { "," importName } "}" ] ;
 importName    = name [ "as" name ] ;
 path          = name { "." name } ;
@@ -1877,7 +1915,7 @@ class         = "class" name [ typeParams ] [ bases ] { where } "{" { member } "
 interface     = "interface" name [ typeParams ] [ bases ] { where } "{" { member } "}" ;
 extension     = "extend" type "{" { member } "}" ;
 bases         = ":" type { "," type } ;
-member        = declaration | constructor | operator ;
+member        = declaration | constructor | operator | conditional ;
 constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ]
                 [ ":" initializer { "," initializer } ] ( block | arrowBody | ";" ) ;
 initializer   = ( "super" | "this" ) arguments | name "=" expression ;
