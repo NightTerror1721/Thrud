@@ -272,7 +272,10 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `{ get }` is assigned only while constructing. One accessor can be less visible than the property, never more. There are no write-only properties.
 - `value` is read-only. `x.hp -= 5` calls `get` and then `set`. If no accessor mentions `field`, there is no hidden storage.
 - The initial value does not call `set`. In a constructor, assigning a property with a written `set` does, so it is only allowed after `super(…)`.
-- An overridden property keeps the same accessors.
+- `virtual`, `abstract`, `override` and `sealed` go only on the declaration of the property or indexer, never on `get` or `set`: the property is overridden as a whole. Accessors only take a visibility, and only one more restricted than the property's.
+- An `abstract` property lists the accessors it requires without bodies: `abstract prop icon: string { get }`. A `virtual` one has bodies, or is automatic.
+- An `override` writes only the accessors it changes; the others are inherited from the parent. It cannot add an accessor the parent lacks or change the visibility of one. `super.cost` reads the parent's version; `super.cost = x` calls the parent's `set`.
+- `sealed override` stops further overriding. The same rules hold for indexers (`override prop this[i: i32]: Item { get => … }`) and callers.
 - Indexers take one or more parameters of any type, can be overloaded, and cannot be `static` or automatic.
 - Callers, `fn this(…)`, are methods without a name: rules in [language.md](language.md#callers-fn-this).
 
