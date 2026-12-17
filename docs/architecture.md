@@ -114,6 +114,7 @@ This is a minimal loop with only 8 opcodes, no instruction limit and no memory a
 
 1. **Generated bindings.** For each exposed function, a source generator creates a static adapter that reads its arguments directly from the register frame. No reflection and no `object[]`.
 2. **Resolved at load time.** Each import is bound once by name and signature. After that, a call is a jump through an indexed function pointer. If a function is missing, the script does not load.
+   Host modules are declared in `.d.thrud` files and implemented in C#; each call counts its declared cost against the instruction budget ([language.md](language.md#host-interoperability), decided 17 December 2026).
 3. **Batches.** The API will offer operations on memory views (`positions[i] += velocities[i] * dt`), with a single crossing for many objects.
 4. **Batched entry.** The host calls once per frame and script type, not once per object.
 

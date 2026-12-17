@@ -15,6 +15,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 - A module is the unit of compilation and loading: one script, a mod's library, a game library. It has a name made of dotted parts (`game.items`, `mymod.ai`).
 - Everything is private to its module unless marked `public` (syntax to be settled).
 - The host's API is also a set of modules (`game.api`…), provided by the host. A script imports them the same way; their functions are the module's imports resolved to host functions.
+- **Host modules** (**decided 17 December 2026**, Marc) are registered by the host when it creates the runtime. Only they can contain `extern` declarations. Their declarations are distributed as `.d.thrud` files, generated from the host's C# code or written by hand, and checked against the registered metadata ([language.md](language.md#host-interoperability)).
 
 ## Imports
 

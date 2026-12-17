@@ -33,7 +33,7 @@ A version in Spanish, with examples for every entry, is in the interactive artif
 25. [Memory](#memory)
 26. [Modules](#modules)
 27. [Attributes, reflection and saving](#attributes-reflection-and-saving)
-28. [The game's side](#the-games-side)
+28. [Host interoperability](#host-interoperability)
 29. [Basic library](#basic-library)
 30. [Warnings](#warnings)
 
@@ -45,7 +45,7 @@ When things run:
 
 1. Compiling: constants are computed and types checked.
 2. Loading: globals and `static` members are initialized in order of dependency, then static constructors run. Imported modules go first.
-3. Playing: the game calls handlers, events are raised, coroutines continue.
+3. Playing: the host raises events that `on` answers, calls functions, and coroutines continue.
 4. Closing: all memory is freed at once, without running script code.
 
 ## Lexical details
@@ -80,6 +80,8 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `this` | Current object; call to another constructor, in the header; name of an indexer; name of the caller, `fn this(…)` |
 | `super` | Call to the parent's constructor; the parent's version of a member |
 | `try` | Statement; `try?` expression |
+| `extern` | Contextual. Implemented by the host; only in host modules |
+| `on` | Contextual. Answers an event: `on entered(who) { … }`, `co on …` |
 | `typeof`, `nameof`, `sizeof`, `alignof` | Operators: the `Type` of a type or value, a name as text, size and alignment in bytes. Only `typeof` of a value runs when playing |
 | `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
 | `checked` | Expression `checked(…)`; block `checked { … }` |
@@ -265,7 +267,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `: this(…)` goes alone in the header. Constructors that call each other in a circle are an error.
 - `super(…)` goes in the header, once, first unless the parent's constructor is open: rules in [language.md](language.md#order-of-construction). If omitted, the parent's constructor without parameters is called. Constructors are not inherited.
 - **Static** members have one value per instance of the script, and one per combination of type arguments in a generic class. They are reached through the type, not through an object. `static constructor { }` is single, without parameters, and runs after the initial values of the static fields.
-- **Inheritance:** the parent goes first after `:`. Classes visible from the module can be inherited, also `public` ones of other mods; `extern` types cannot.
+- **Inheritance:** the parent goes first after `:`. Classes visible from the module can be inherited, also `public` ones of other mods; an `extern class` cannot.
 - `override` needs the same parameters, result and visibility. Redeclaring a visible member of the parent without `override` is an error. `private` and `static` members cannot be `virtual`.
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
@@ -437,7 +439,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - `Coroutine<R>`: `isRunning`, `isFinished`, `isCancelled`, `result` (`R?`), `exception` (`Exception?`), `cancel()`, and `bindTo(object)`, which cancels it when that game object disappears.
 - **Cancelling** (L19) runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
 - An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the game.
-- If a `[Handler] co fn` is called again before it ends, there are two at once.
+- If the event of a `co on` is raised again before it ends, there are two at once.
 - **Generators:** `start` does not run them until the first value is requested. `next()` gives `T?`. Leaving a `for` with `break` cancels it. They end with `return` without a value, cannot have `->`, and have the common operations of collections that do not need the length.
 - The instruction limit applies to each stretch.
 
@@ -470,16 +472,21 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | `[Test]` | Marks a test; `assert` decides whether it passes |
 | `[Suppress("name")]` | Silences a warning |
 
-The others are in [language.md](language.md#attributes-and-reflection). A value that the host sets in a field, such as one edited in its tools, replaces the initial one before the first handler.
+The others are in [language.md](language.md#attributes-and-reflection). A value that the host sets in a field, such as one edited in its tools, replaces the initial one before the first `on` runs.
 
 - **`Type`:** `name`, `fullName`, `module`, `parent`, `interfaces`, `fields`, `properties`, `methods`, `cases`, `attributes`, `attribute<A>()`, `isSubtypeOf(t)`. `f.read(object)` gives a field's value as `any`. Reflection cannot write, call or create.
 - **Saving:** `serialize(x)` gives `u8[]` and `deserialize<T>(bytes)` the object. A type that cannot be saved is a compile error, or an exception if it is only known when running. Loading runs no constructor. Damaged data throws `FormatException`. See [serialization.md](serialization.md).
 
-## The game's side
+## Host interoperability
 
-- Handlers: at most one of each per module, all optional. Parameter names can differ from the game's; types cannot. `co fn` only if the game expects no result.
+- `extern` only in host modules, registered by the host; `.d.thrud` files hold only declarations, with `extern` implied, and only the host provides them.
+- Kinds: `extern fn`, `extern co fn`, `extern class` (handles, no fields, scripts cannot inherit), `extern struct` (same layout, checked at registration), `extern enum`, `extern interface` (scripts implement, the host calls), module-level `extern prop` and `extern event`, `extern const`. No `extern` variables.
+- `on event(params) { … }` answers a module-level or `static` event; `co on` starts a coroutine each time. Several are allowed; they run in declaration order. Parameter types can be omitted.
+- Each host call costs `[Cost(n)]` instructions (1 by default). Up to 100 nested entries from the host.
+- Other .NET exceptions arrive as `HostException`, with a generic message.
+- Permissions: granted modules, and `[Capability("name")]` inside them. `[module: Requires(…)]` and `[module: Api("game.api", "1.2")]` in mods; `Host.has("path")` and `Host.version` are constants.
 - Snippets cannot declare types or globals, or import.
-- Batches: the game gives a `Span` of structs with the same layout on both sides, and the script changes them in place.
+- Batches: the host gives a `Span` of `extern struct`s with the same layout on both sides, and the script changes them in place.
 - A script cannot know whether it runs in the VM, as IL or as generated C#.
 
 ## Basic library
