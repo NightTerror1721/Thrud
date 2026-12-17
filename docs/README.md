@@ -7,6 +7,7 @@ This folder is the source of truth for the project. Read it before changing the 
 | [architecture.md](architecture.md) | Components, host requirements, memory, VM, security, decisions and roadmap |
 | [language.md](language.md) | Language design: syntax, every construct and grammar |
 | [language-reference.md](language-reference.md) | Detailed rules of every type, keyword, operator and construct, and the members of the basic types |
+| [compiler.md](compiler.md) | Compiler design: pipeline, front end, semantic model, lowering, bytecode emitter, tests, and the plan in phases |
 | [vm.md](vm.md) | VM and bytecode design: cells, instruction set, frames, calls, objects, errors, limits, module format, IL translation |
 | [opcodes.md](opcodes.md) | Every opcode: ID, name, format, operands, semantics and traps |
 | [assembly.md](assembly.md) | Text syntax used to write bytecode in tests and benchmarks |

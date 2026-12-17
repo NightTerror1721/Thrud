@@ -27,7 +27,7 @@ typed bytecode ─────► VM (every platform)
 
 `Thrud.Runtime` depends on nothing else. A host program can ship only the runtime if it does not need to compile scripts on the user's machine. Integrations with particular engines or programs will be separate extensions, outside the core, built only on the public host API and on the language's own mechanisms, and usable by any other program in the same way.
 
-As of this draft, `Thrud.Compiler` and `Thrud.Jit` are empty and `Thrud.Runtime` contains only `NativeArena`.
+`Thrud.Runtime` contains the VM ([vm.md](vm.md)). `Thrud.Compiler` contains only the bytecode assembler for now; its plan is in [compiler.md](compiler.md). `Thrud.Jit` is empty.
 
 ## Platforms
 
@@ -172,7 +172,7 @@ struct Mover {
 
 1. Design the VM: bytecode, instruction set, internal structure.
 2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#. **Done 16 December 2026**; results in [vm.md](vm.md#measured-results).
-3. Design the language ([language.md](language.md), **in progress**), then compile a first part of it (integers, floats, booleans, structs, functions and control flow) down to the VM.
+3. Design the language ([language.md](language.md)), **done 17 December 2026**. Then build the whole compiler in phases, as planned in [compiler.md](compiler.md#phases) (**decided 17 December 2026**); the phases also cover the language parts of steps 7 and 8, and say where steps 4 to 6 fit between them.
 4. **Prototype host:** a plain .NET program, with no engine, where the same script moves thousands of host objects through bindings and batches, on CoreCLR and NativeAOT. Measure the cost of crossing the boundary and correct the design before growing the language.
 5. Add IL and the tests that compare backends.
 6. Bindings generator.
