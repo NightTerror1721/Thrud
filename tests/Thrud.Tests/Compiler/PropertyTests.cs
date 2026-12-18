@@ -161,6 +161,8 @@ public sealed class PropertyTests(ITestOutputHelper output)
     [InlineData("TH2108", "class A { prop x: int { get => 1 } = 3 }")]
     [InlineData("TH2109", "class A { }\nfn f(a: A) -> int => a[0]")]
     [InlineData("TH2110", "class A { prop this[i: int]: int => i }\nfn f(a: A) -> int => a[0, 1]")]
+    // A setter is a method of this: before the fields have their values, it could read one that has none.
+    [InlineData("TH3001", "class B { var v = 1 }\nclass A { var b: B; prop p: int { get => b.v set { b.v = value } }; constructor() { p = 1; b = B() } }")]
     [InlineData("TH2111", "class A { static constructor { }; static constructor { } }")]
     [InlineData("TH2112", "class A { static constructor(x: int) { } }")]
     public void Rejected(string code, string source) => Assert.Contains(code, CompiledScript.Codes(source));
