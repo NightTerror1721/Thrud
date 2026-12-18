@@ -24,6 +24,14 @@ internal sealed class CompiledScript : IDisposable
     public static CompileResult Compile(string source) =>
         Compilation.Create(SourceText.From("module test\n" + source, "test.thrud")).Emit();
 
+    /// <summary>The listing of the module a source compiles to.</summary>
+    public static string Disassemble(string source)
+    {
+        CompileResult result = Compile(source);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        return Disassembler.Disassemble(ThrudModule.Load(result.Modules[0].File));
+    }
+
     /// <summary>The codes of the diagnostics of a source, in order.</summary>
     public static string[] Codes(string source) => [.. Compile(source).Diagnostics.Select(d => d.Code)];
 

@@ -118,6 +118,24 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2056 | error | This branch needs a value: end its block with an expression. |
 | TH2057 | error | '{0}' already has a member named '{1}'. |
 | TH2058 | error | Only a tuple can be destructured, not {0}. |
+| TH2059 | error | The match does not cover {0}. |
+| TH2060 | error | The match on {0} does not cover every value: end it with 'case _'. |
+| TH2061 | error | This case can never be reached: the cases before it cover all its values. |
+| TH2062 | error | This pattern cannot match a value of type {0}. |
+| TH2063 | error | '{0}' has no case named '{1}'. |
+| TH2064 | error | The case '{0}' has {1} values, but the pattern gives {2}. |
+| TH2065 | error | The case '{0}' has no data. |
+| TH2066 | error | Both sides of '\|' must give the same names with the same types, and '{0}' is not on every side or has another type. |
+| TH2067 | error | The name '{0}' is given twice in this pattern. |
+| TH2068 | error | The case '{0}' has the number {1}, like '{2}'. |
+| TH2069 | error | '{0}' has no number written, and the one after the case before it does not fit in {1}, the type of the enum. |
+| TH2070 | error | The type of an enum is an integer type, not {0}. |
+| TH2071 | error | An enum with data has no numbers and no integer type. |
+| TH2072 | error | An enum cannot have {0}. |
+| TH2073 | error | The case '{0}' has data: give its values, as in {0}(…). |
+| TH2074 | error | '{0}' combines the cases of an enum marked [Flags], and {1} is not. |
+| TH2075 | error | '.{0}' takes its type from where it is used, and here there is none: write the type, as in Type.{0}. |
+| TH2076 | error | A [Flags] enum cannot have data. |
 
 ## Flow
 

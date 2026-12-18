@@ -1055,9 +1055,10 @@ public sealed class LiteralPatternSyntax(ExpressionSyntax value) : PatternSyntax
 }
 
 /// <summary><c>1..10</c> or <c>'a'..='z'</c>.</summary>
-public sealed class RangePatternSyntax(ExpressionSyntax low, SyntaxToken op, ExpressionSyntax high) : PatternSyntax(SyntaxKind.RangePattern, low, op, high)
+public sealed class RangePatternSyntax(ExpressionSyntax? low, SyntaxToken op, ExpressionSyntax high) : PatternSyntax(SyntaxKind.RangePattern, low, op, high)
 {
-    public ExpressionSyntax Low { get; } = low;
+    /// <summary>Null in <c>..high</c>: no lower limit.</summary>
+    public ExpressionSyntax? Low { get; } = low;
 
     public SyntaxToken Operator { get; } = op;
 

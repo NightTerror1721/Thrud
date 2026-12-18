@@ -17,7 +17,11 @@ internal static class ModuleEmitter
         var types = new TypeTable(builder);
         foreach (StructSymbol structure in module.Structs)
         {
-            types.IndexOf(structure.Type);
+            // An enum without data is an integer: it has no definition.
+            if (structure.Type.IsAggregate)
+            {
+                types.IndexOf(structure.Type);
+            }
         }
 
         foreach (GlobalSymbol global in module.Globals)
@@ -123,7 +127,7 @@ internal static class ModuleEmitter
             if (!_indexes.TryGetValue(type, out int index))
             {
                 string[] names = type.Struct is { } structure
-                    ? [.. structure.Fields.Select(f => f.Name)]
+                    ? [.. Enumerable.Range(0, type.Members.Count).Select(structure.PartName)]
                     : [.. type.ElementNames.Select((n, i) => n ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
                 index = builder.DefineType(Definition(type, type.Struct?.Name ?? type.Name, names));
                 _indexes.Add(type, index);
@@ -168,6 +172,7 @@ internal static class ModuleEmitter
         IrKind.Instruction => OpCodeInfo.Get(ir.Op).HasExtension ? 2 : 1,
         IrKind.Jump when expanded => HasImmediate(ir.Op) ? 3 : 2,
         IrKind.Jump => 1,
+        IrKind.Switch => 1,
         _ => 0,
     };
 
@@ -178,7 +183,7 @@ internal static class ModuleEmitter
     private static void Assemble(ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code)
     {
         List<Ir> ir = code.Code;
-        (int[] slots, int count) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels);
+        (int[] slots, int count) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables);
 
         // Jumps too far for their 16-bit offset, found by repeating the layout; almost always none.
         HashSet<int>? expanded = null;
@@ -268,6 +273,18 @@ internal static class ModuleEmitter
                 case IrKind.Jump:
                     function.EmitJump(instruction.Op, labels[instruction.Label], A, B);
                     break;
+                case IrKind.Switch:
+                {
+                    int[] table = code.Tables[(int)instruction.Wide];
+                    var targets = new Label[table.Length - 1];
+                    for (int t = 1; t < table.Length; t++)
+                    {
+                        targets[t - 1] = labels[table[t]];
+                    }
+
+                    function.EmitSwitch(A, targets, labels[table[0]]);
+                    break;
+                }
                 default:
                     switch (OpCodeInfo.Get(instruction.Op).Format)
                     {

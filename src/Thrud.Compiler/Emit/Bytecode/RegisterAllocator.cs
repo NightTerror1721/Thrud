@@ -53,7 +53,8 @@ internal static class RegisterAllocator
         : (Registers.IsRead(operand) ? Access.Read : Access.None) | (Registers.IsWrite(operand) ? Access.Write : Access.None);
 
     /// <returns>The slot of each virtual register, and how many slots there are.</returns>
-    public static (int[] Slots, int Count) Allocate(List<Ir> code, int virtuals, int labels)
+    /// <param name="tables">The labels of each switch, the default first.</param>
+    public static (int[] Slots, int Count) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables)
     {
         if (virtuals == 0)
         {
@@ -120,6 +121,13 @@ internal static class RegisterAllocator
                     jumps[b] = labelBlock[last.Label];
                 }
 
+                if (last.Kind == IrKind.Switch)
+                {
+                    // Several targets: -2 - the table, whose labels are read while solving.
+                    jumps[b] = -2 - (int)last.Wide;
+                    falls[b] = -1;
+                }
+
                 if ((last.Kind == IrKind.Jump && last.Op == OpCode.Jmp) || (last.Kind == IrKind.Instruction && Registers.EndsBlock(last.Op)))
                 {
                     falls[b] = -1;
@@ -136,7 +144,7 @@ internal static class RegisterAllocator
                 for (int i = starts[b]; i < ends[b]; i++)
                 {
                     Ir instruction = ir[i];
-                    if (instruction.Kind is IrKind.Instruction or IrKind.Jump)
+                    if (instruction.Kind is IrKind.Instruction or IrKind.Jump or IrKind.Switch)
                     {
                         int index = (int)instruction.Op * 3;
                         UseDef(instruction.B, s_access[index + 1], use, def);
@@ -159,6 +167,14 @@ internal static class RegisterAllocator
                     for (int w = 0; w < words; w++)
                     {
                         ulong o = (jumps[b] >= 0 ? Set(all, words, jumps[b], 2)[w] : 0) | (falls[b] >= 0 ? Set(all, words, falls[b], 2)[w] : 0);
+                        if (jumps[b] <= -2)
+                        {
+                            foreach (int label in tables[-2 - jumps[b]])
+                            {
+                                o |= Set(all, words, labelBlock[label], 2)[w];
+                            }
+                        }
+
                         ulong n = use[w] | (o & ~def[w]);
                         if (o != output[w] || n != input[w])
                         {
@@ -176,7 +192,7 @@ internal static class RegisterAllocator
             for (int i = 0; i < ir.Length; i++)
             {
                 Ir instruction = ir[i];
-                if (instruction.Kind is IrKind.Instruction or IrKind.Jump)
+                if (instruction.Kind is IrKind.Instruction or IrKind.Jump or IrKind.Switch)
                 {
                     int index = (int)instruction.Op * 3;
                     Touch(instruction.A, s_access[index], i, start, end);
@@ -246,7 +262,7 @@ internal static class RegisterAllocator
     }
 
     private static bool EndsBlock(Ir ir) =>
-        ir.Kind == IrKind.Jump || (ir.Kind == IrKind.Instruction && Registers.EndsBlock(ir.Op));
+        ir.Kind is IrKind.Jump or IrKind.Switch || (ir.Kind == IrKind.Instruction && Registers.EndsBlock(ir.Op));
 
     /// <summary>Set <paramref name="which"/> of a block: 0 use, 1 def, 2 live in, 3 live out.</summary>
     private static Span<ulong> Set(Span<ulong> all, int words, int block, int which) =>

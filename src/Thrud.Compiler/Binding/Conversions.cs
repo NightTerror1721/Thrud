@@ -37,9 +37,10 @@ public static class Conversions
         || (from == TypeSymbol.F32 && to == TypeSymbol.F64)
         || (from.IsInteger && from.Bits <= 32 && to.IsFloat);
 
-    /// <summary>Any other between numbers, and between char and integers.</summary>
+    /// <summary>Any other between numbers, between char and integers, and an enum without data to a number.</summary>
     public static bool IsExplicit(TypeSymbol from, TypeSymbol to) =>
         (from.IsNumeric && to.IsNumeric)
+        || (from.IsSimpleEnum && to.IsNumeric)
         || (from == TypeSymbol.Char && to.IsInteger)
         || (from.IsInteger && to == TypeSymbol.Char);
 

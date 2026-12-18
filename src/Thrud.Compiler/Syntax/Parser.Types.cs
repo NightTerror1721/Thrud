@@ -267,6 +267,12 @@ internal sealed partial class Parser
                 return new TypePatternSyntax(isKeyword, type, name);
             }
 
+            case SyntaxKind.DotDot or SyntaxKind.DotDotEquals:
+            {
+                SyntaxToken op = Take();
+                return new RangePatternSyntax(null, op, ParseLiteralValue());
+            }
+
             case SyntaxKind.Dot when PeekKind(1) == SyntaxKind.Identifier:
                 return ParseCasePattern(null);
             case SyntaxKind.OpenParen:
@@ -374,7 +380,7 @@ internal sealed partial class Parser
     /// </summary>
     private PatternSyntax ParseIsPattern()
     {
-        if (Kind is SyntaxKind.Underscore or SyntaxKind.Dot or SyntaxKind.OpenParen or SyntaxKind.OpenBrace or SyntaxKind.Less
+        if (Kind is SyntaxKind.Underscore or SyntaxKind.Dot or SyntaxKind.DotDot or SyntaxKind.DotDotEquals or SyntaxKind.OpenParen or SyntaxKind.OpenBrace or SyntaxKind.Less
             or SyntaxKind.LessEquals or SyntaxKind.Greater or SyntaxKind.EqualsEquals or SyntaxKind.BangEquals || IsLiteralPatternStart())
         {
             return ParseSinglePattern();

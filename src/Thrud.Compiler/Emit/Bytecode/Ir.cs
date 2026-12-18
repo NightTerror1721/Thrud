@@ -14,6 +14,12 @@ internal enum IrKind : byte
 
     /// <summary>The next instruction comes from the source line in <see cref="Ir.A"/>.</summary>
     Line,
+
+    /// <summary>
+    /// A <c>Switch</c> on the register in <see cref="Ir.A"/>, with the labels of table <see cref="Ir.Wide"/> of
+    /// the function: the default first, then one per index.
+    /// </summary>
+    Switch,
 }
 
 /// <summary>

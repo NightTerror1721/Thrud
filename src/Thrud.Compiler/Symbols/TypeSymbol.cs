@@ -23,11 +23,17 @@ public enum SpecialType : byte
     F32,
     F64,
 
+    /// <summary>An enum without data: an integer of <see cref="StructSymbol.EnumBase"/>, with its own type.</summary>
+    Enum,
+
     /// <summary>A struct declared in the module: <see cref="TypeSymbol.Struct"/> says which.</summary>
     Struct,
 
     /// <summary>A tuple: <see cref="TypeSymbol.Elements"/> and <see cref="TypeSymbol.ElementNames"/>.</summary>
     Tuple,
+
+    /// <summary>An enum with data: a tag and the data of every case, flattened like a struct.</summary>
+    DataEnum,
 }
 
 /// <summary>
@@ -74,9 +80,9 @@ public sealed class TypeSymbol
 
     private TypeSymbol(SpecialType special) => Special = special;
 
-    internal TypeSymbol(StructSymbol structure)
+    internal TypeSymbol(StructSymbol structure, SpecialType special)
     {
-        Special = SpecialType.Struct;
+        Special = special;
         Struct = structure;
     }
 
@@ -119,7 +125,7 @@ public sealed class TypeSymbol
 
     public SpecialType Special { get; }
 
-    /// <summary>The struct, for a struct type.</summary>
+    /// <summary>The struct, for a struct type; the enum, for an enum type.</summary>
     public StructSymbol? Struct { get; }
 
     /// <summary>The types of the elements of a tuple; empty for other types.</summary>
@@ -132,6 +138,16 @@ public sealed class TypeSymbol
 
     public bool IsTuple => Special == SpecialType.Tuple;
 
+    public bool IsEnum => Special is SpecialType.Enum or SpecialType.DataEnum;
+
+    /// <summary>An enum without data, held as its integer.</summary>
+    public bool IsSimpleEnum => Special == SpecialType.Enum;
+
+    public bool IsDataEnum => Special == SpecialType.DataEnum;
+
+    /// <summary>The type the VM sees: the integer of an enum without data, otherwise the type itself.</summary>
+    public TypeSymbol Scalar => Special == SpecialType.Enum ? Struct!.EnumBase : this;
+
     /// <summary>A struct or a tuple: a value made of several registers, flattened.</summary>
     public bool IsAggregate => Special >= SpecialType.Struct;
 
@@ -141,7 +157,7 @@ public sealed class TypeSymbol
         SpecialType.Error => "?",
         SpecialType.I32 => "int",
         SpecialType.F32 => "float",
-        SpecialType.Struct => Struct!.Name,
+        SpecialType.Struct or SpecialType.Enum or SpecialType.DataEnum => Struct!.Name,
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         _ => Special.ToString().ToLowerInvariant(),
     };
@@ -230,11 +246,16 @@ public sealed class TypeSymbol
             _size = scalar;
             _alignment = Math.Max(scalar, 1);
             _members = [];
-            _leaves = HasValue ? [new Leaf(0, 0, this)] : [];
+            _leaves = HasValue ? [new Leaf(0, 0, Scalar)] : [];
             return;
         }
 
-        IEnumerable<TypeSymbol> parts = IsStruct ? Struct!.Fields.Select(f => f.Type) : Elements;
+        IEnumerable<TypeSymbol> parts = Special switch
+        {
+            SpecialType.Struct => Struct!.Fields.Select(f => f.Type),
+            SpecialType.DataEnum => Struct!.EnumParts.Select(p => p.Type),
+            _ => Elements,
+        };
         var members = new List<Member>();
         var leaves = new List<Leaf>();
         int offset = 0, alignment = 1;
@@ -284,6 +305,7 @@ public sealed class TypeSymbol
     /// <summary>Bits of an integer or floating-point type; 32 for bool and char, which use the 32-bit opcodes.</summary>
     public int Bits => Special switch
     {
+        SpecialType.Enum => Struct!.EnumBase.Bits,
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
         SpecialType.I64 or SpecialType.U64 or SpecialType.F64 => 64,
@@ -321,6 +343,7 @@ public sealed class TypeSymbol
     /// <summary>The name of the type in a signature of the module file.</summary>
     public string SignatureName => Special switch
     {
+        SpecialType.Enum => Struct!.EnumBase.SignatureName,
         SpecialType.Bool => "bool",
         SpecialType.Char => "char",
         _ => Special.ToString().ToLowerInvariant(),
@@ -329,7 +352,8 @@ public sealed class TypeSymbol
     /// <summary>How a global or field of this type is stored.</summary>
     public FieldKind FieldKind => Special switch
     {
-        SpecialType.Struct or SpecialType.Tuple => FieldKind.Struct,
+        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum => FieldKind.Struct,
+        SpecialType.Enum => Struct!.EnumBase.FieldKind,
         SpecialType.Bool => FieldKind.Bool,
         SpecialType.Char => FieldKind.Char,
         SpecialType.I8 => FieldKind.I8,
@@ -366,6 +390,7 @@ public sealed class TypeSymbol
 
     private int ScalarSize => Special switch
     {
+        SpecialType.Enum => Struct!.EnumBase.ScalarSize,
         SpecialType.Bool or SpecialType.I8 or SpecialType.U8 => 1,
         SpecialType.I16 or SpecialType.U16 => 2,
         _ => Bits / 8,

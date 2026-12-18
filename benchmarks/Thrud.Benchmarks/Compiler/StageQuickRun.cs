@@ -15,10 +15,15 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="values">Measure the file of structs, tuples and references instead of the one of phase 2.</param>
-    public static void Run(bool values = false)
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns; else the one of phase 2.</param>
+    public static void Run(string? kind = null)
     {
-        string text = values ? CompileSource.GenerateValues(10_000) : CompileSource.Generate(10_000);
+        string text = kind switch
+        {
+            "values" => CompileSource.GenerateValues(10_000),
+            "match" => CompileSource.GenerateMatch(10_000),
+            _ => CompileSource.Generate(10_000),
+        };
         var source = SourceText.From(text, "generated.thrud");
         int lines = source.LineStarts.Length;
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");
@@ -104,7 +109,7 @@ internal static class StageQuickRun
         {
             foreach (FunctionCode function in code)
             {
-                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels);
+                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels, function.Tables);
             }
 
             return 0;

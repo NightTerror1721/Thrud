@@ -10,10 +10,11 @@ if (args is ["--parse", ..])
     return;
 }
 
-// "--stages" measures each stage of the compiler; "--stages values" does it on a file of structs and tuples.
+// "--stages" measures each stage of the compiler; "--stages values" does it on a file of structs and tuples, and
+// "--stages match" on one of enums and patterns.
 if (args is ["--stages", ..])
 {
-    StageQuickRun.Run(values: args is [_, "values", ..]);
+    StageQuickRun.Run(args.Length > 1 ? args[1] : null);
     return;
 }
 

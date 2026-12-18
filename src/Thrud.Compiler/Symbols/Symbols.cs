@@ -13,6 +13,7 @@ public enum SymbolKind : byte
     Constant,
     Struct,
     Field,
+    EnumCase,
 }
 
 /// <summary>How a parameter receives its argument.</summary>
@@ -169,6 +170,9 @@ public enum FunctionKind : byte
 
     /// <summary>The constructor a struct has when none is written. It is not a function in the module: its call is the fields' values.</summary>
     AutomaticConstructor,
+
+    /// <summary>A case of an enum with data, called with its values. Like the automatic constructor, its call is a value, not a call.</summary>
+    EnumCase,
 }
 
 public sealed class FunctionSymbol(string name, SourceText source, TextSpan location, DeclarationSyntax? declaration, bool isPublic)
@@ -181,8 +185,11 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     public FunctionKind FunctionKind { get; internal set; }
 
-    /// <summary>The struct of a method, a static function or a constructor.</summary>
+    /// <summary>The struct or enum of a method, a static function or a constructor.</summary>
     public StructSymbol? Owner { get; internal set; }
+
+    /// <summary>The case an <see cref="FunctionKind.EnumCase"/> builds.</summary>
+    public EnumCaseSymbol? Case { get; internal set; }
 
     /// <summary>A <c>private</c> member: visible only inside its struct.</summary>
     public bool IsPrivate { get; internal set; }
@@ -231,25 +238,50 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>The parameters as text, for messages: <c>fib(n: int) -&gt; int</c>.</summary>
     public string Display => $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}("
         + string.Join(", ", Parameters.Select(p => $"{(p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ")}{p.Name}: {p.Type}")) + ")"
-        + (ReturnType.IsVoid || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : $" -> {ReturnType}");
+        + (ReturnType.IsVoid || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor or FunctionKind.EnumCase ? "" : $" -> {ReturnType}");
 }
 
-/// <summary>A struct declared in the module, with its members.</summary>
-public sealed class StructSymbol(string name, SourceText source, TextSpan location, TypeDeclarationSyntax declaration, bool isPublic)
+/// <summary>A struct or an enum declared in the module, with its members.</summary>
+public sealed class StructSymbol(string name, SourceText source, TextSpan location, DeclarationSyntax declaration, bool isPublic)
     : Symbol(name, source, location)
 {
     private readonly Dictionary<string, List<Symbol>> _members = new(StringComparer.Ordinal);
 
     public override SymbolKind Kind => SymbolKind.Struct;
 
-    public TypeDeclarationSyntax Declaration { get; } = declaration;
+    /// <summary>A <see cref="TypeDeclarationSyntax"/>, or an <see cref="EnumDeclarationSyntax"/> for an enum.</summary>
+    public DeclarationSyntax Declaration { get; } = declaration;
 
     public bool IsPublic { get; } = isPublic;
 
     /// <summary>A <c>readonly struct</c>: its fields are <c>let</c> and its methods <c>readonly</c>.</summary>
     public bool IsReadonly { get; internal set; }
 
-    public TypeSymbol Type => field ??= new TypeSymbol(this);
+    /// <summary>An enum: it has cases instead of fields. Set before its type is made.</summary>
+    public bool IsEnum { get; internal set; }
+
+    /// <summary>An enum with a case that has data: a value with the case and its data, not an integer.</summary>
+    public bool HasData { get; internal set; }
+
+    /// <summary><c>[Flags]</c>: its cases are bits that <c>|</c>, <c>&amp;</c> and <c>~</c> combine.</summary>
+    public bool IsFlags { get; internal set; }
+
+    /// <summary>The integer type of an enum without data: <c>int</c> unless written.</summary>
+    public TypeSymbol EnumBase { get; internal set; } = TypeSymbol.I32;
+
+    /// <summary>The cases of an enum, in order: their tags for an enum with data.</summary>
+    public List<EnumCaseSymbol> Cases { get; } = [];
+
+    /// <summary>
+    /// The parts of an enum with data, as a struct would have fields: the tag, then the data of each case in
+    /// order, apart so that no two cases share a register.
+    /// </summary>
+    public List<(string Name, TypeSymbol Type)> EnumParts { get; } = [];
+
+    public TypeSymbol Type => field ??= new TypeSymbol(this, !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
+
+    /// <summary>The name of a part, for messages and the module file: a field, or <c>Case.field</c> in an enum.</summary>
+    public string PartName(int index) => IsEnum ? EnumParts[index].Name : Fields[index].Name;
 
     /// <summary>The instance fields, in the order of the declaration, which is their order in memory.</summary>
     public List<FieldSymbol> Fields { get; } = [];
@@ -316,4 +348,30 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
 
     /// <summary>Where it is inside its struct.</summary>
     public Member Member => Owner.Type.Members[Ordinal];
+}
+
+/// <summary>A case of an enum: a number for an enum without data, a tag and its values for one with data.</summary>
+public sealed class EnumCaseSymbol(string name, SourceText source, TextSpan location, StructSymbol owner, int ordinal, EnumCaseSyntax? declaration)
+    : Symbol(name, source, location)
+{
+    public override SymbolKind Kind => SymbolKind.EnumCase;
+
+    public StructSymbol Owner { get; } = owner;
+
+    /// <summary>Null for the <c>None</c> a <c>[Flags]</c> enum always has.</summary>
+    public EnumCaseSyntax? Declaration { get; } = declaration;
+
+    /// <summary>Its position among the cases, which is the tag of an enum with data.</summary>
+    public int Ordinal { get; } = ordinal;
+
+    /// <summary>The value of a case of an enum without data, of the enum's type.</summary>
+    public ConstantValue Value { get; internal set; }
+
+    /// <summary>The data, as parts of the enum value: each one's name, type and index among the parts.</summary>
+    public List<(string Name, TypeSymbol Type, int Part)> Fields { get; } = [];
+
+    /// <summary>What a call to the case checks its arguments with, when it has data.</summary>
+    public FunctionSymbol? Constructor { get; internal set; }
+
+    public bool HasData => Fields.Count > 0;
 }
