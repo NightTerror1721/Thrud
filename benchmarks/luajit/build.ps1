@@ -18,7 +18,10 @@ git -C $source fetch --quiet origin
 git -C $source checkout --quiet $Commit
 git -C $source clean -fdxq
 
-$vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+$installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
+$vswhere = Join-Path $installer "vswhere.exe"
+# vcvars64.bat looks for vswhere on the PATH, where outside a developer prompt it usually is not.
+$env:PATH = "$installer;$env:PATH"
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) {
     throw "The Visual Studio C++ tools were not found."
