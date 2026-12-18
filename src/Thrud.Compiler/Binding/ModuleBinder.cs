@@ -486,8 +486,9 @@ internal sealed partial class ModuleBinder
     {
         foreach (Symbol other in structure.LookupOwn(member.Name))
         {
-            if (member is FunctionSymbol && other is FunctionSymbol)
+            if ((member is FunctionSymbol && other is FunctionSymbol) || (member is PropertySymbol { IsIndexer: true } && other is PropertySymbol { IsIndexer: true }))
             {
+                // Overloads, indexers among them: their parameter types tell them apart.
                 continue;
             }
 

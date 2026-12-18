@@ -1285,6 +1285,15 @@ internal sealed partial class FunctionEmitter
             case BoundBinary binary when Binder.IsComparisonOperator(binary.Operator):
                 EmitCompareJump(binary, label, jumpIfTrue);
                 return;
+            case BoundSequence sequence:
+                // Its effects, then a jump on its value.
+                foreach (BoundExpression effect in sequence.SideEffects)
+                {
+                    EmitExpression(effect, null);
+                }
+
+                EmitConditionalJump(sequence.Value, label, jumpIfTrue);
+                return;
         }
 
         int value = EmitExpression(condition, null);
@@ -1429,6 +1438,21 @@ internal sealed partial class FunctionEmitter
 
     private int EmitConversion(BoundConversion conversion, int? destination)
     {
+        if (conversion.Operand.Type.IsValueNullable)
+        {
+            // x!: the flag checked, then the value after it.
+            int whole = EmitExpression(conversion.Operand, null);
+            Instruction(OpCode.CheckNotNull, whole);
+            int value = whole + conversion.Operand.Type.Members[1].Slot;
+            if (destination is { } d)
+            {
+                Copy(d, value, conversion.Type);
+                return d;
+            }
+
+            return value;
+        }
+
         TypeSymbol from = conversion.Operand.Type.Scalar, to = conversion.Type.Scalar;
         if (from == TypeSymbol.Char)
         {

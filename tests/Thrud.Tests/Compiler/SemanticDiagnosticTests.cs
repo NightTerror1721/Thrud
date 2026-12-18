@@ -126,6 +126,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2112", "class A { static constructor(x: int) { } }")]
     [InlineData("TH2113", "fn f() { let t = (null, 1) }")]
     [InlineData("TH2114", "class N { }\nfn f(ref n: N?) { }\nfn g() { weak var w: N? = null; f(ref w) }")]
+    [InlineData("TH2115", "class A { }\nclass B : A { fn f() { let s = super } }")]
     [InlineData("TH3001", "fn f(c: bool) -> int { var a: int; if c { a = 1 }; return a }")]
     [InlineData("TH3002", "fn f(c: bool) { let a: int; if c { a = 1 }; a = 2 }")]
     [InlineData("TH3003", "fn f(c: bool) -> int { if c { return 1 } }")]

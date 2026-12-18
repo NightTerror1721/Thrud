@@ -30,6 +30,12 @@ internal sealed partial class Binder
             return null;
         }
 
+        if (target.IsValueNullable)
+        {
+            // Rarity? expects a Rarity, or null.
+            target = target.Underlying!;
+        }
+
         if (target.Struct is { IsEnum: true } enumeration)
         {
             if (enumeration.Lookup(name) is [EnumCaseSymbol enumCase])

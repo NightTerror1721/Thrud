@@ -158,7 +158,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2096 | error | The constructor of '{0}' is open ({1}): give '{2}' its value in the header, before super(…). |
 | TH2097 | error | '{0}' has no constructor without parameters: call super(…) in the header. |
 | TH2098 | error | A {0} is never a {1}. |
-| TH2099 | error | '{0}' is abstract in '{1}', so super.{0}(…) has nothing to call. |
+| TH2099 | error | '{0}' is abstract in '{1}', so super.{0} has nothing to reach. |
 | TH2100 | error | '{0}' returns {1} in '{2}', and an override must return the same. |
 | TH2101 | error | '{0}' works on references to objects, and {1} is not one. |
 | TH2102 | error | super(…) appears once in the header. |
@@ -174,6 +174,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2112 | error | A static constructor runs when the module is loaded, with nothing to receive: it cannot have {0}. |
 | TH2113 | error | null alone gives no type to an element of a tuple: give the tuple its type, as in 'let t: (Node?, int) = (null, 1)'. |
 | TH2114 | error | '{0}' is weak: a pointer to it would read and store strong references, so it cannot be passed as {1}. |
+| TH2115 | error | 'super' reaches a member of the parent, as in 'super.name': it is not a value of its own. |
 
 ## Flow
 

@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, `--stages inheritance` one of its inheritance and interfaces, `--stages properties` one of its properties, indexers and weak fields, and `--stages valuerefs` one of its values that hold references. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, `--stages inheritance` one of its inheritance and interfaces, `--stages properties` one of its properties, indexers and weak fields, `--stages valuerefs` one of its values that hold references, and `--stages nullables` one of its nullable value types. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -221,7 +221,7 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 5 | **Data** | Arrays, `List`, `Map`, `Set`, collection literals, spans and views, fixed arrays, `stack struct`, strings, `char`, interpolation, `std` basics (`print`, `assert`…) | The collection and string benchmarks match their bytecode versions, and so does `nbody` over an array of structs |
 | 6 | **Functions as values** | Function types, lambdas, closures, bound methods, `fn this` callers, events with `+=` and `-=` | Plain functions as values allocate nothing |
 | 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([What the VM still needs](language.md#what-the-vm-still-needs)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
-| 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
+| 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance; structs that implement interfaces, with boxing and `readonly fn` in interfaces (moved from phase 4) | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
 | 9 | **Type operators** | Operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
 | 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
 | 11 | **Modules** | Several modules and files, imports, visibility, cycle groups, initialization order, metadata section, attributes, reflection, exported constants and generic definitions | Modules compiled apart link and run; changing a public layout forces recompiling dependents |
@@ -470,7 +470,30 @@ Decided while building it (18 Dec 2026):
 | Flow analysis | 1.4 ms | 72 bytes |
 | Emit | 4.6 ms | 408 bytes |
 
-**The last part of phase 4** builds nullable value types, `??=` on a property, overloaded indexers, `super.p` for a property, and `readonly fn` in interfaces with the structs that implement them. Generic classes and interfaces go with the generics of phase 8.
+**Fifth part done (18 Dec 2026):** nullable value types (`int?`, `Vec?`, an enum or a struct with references made nullable) in locals, parameters, results, fields of objects and structs, globals, and through `ref` and `out`, with `null`, `!`, `??`, `?.`, `==` and `!=`, `if let`, `while let`, `let … else` and narrowing; `??=` on a property and an indexer; `super.p` and `super[i]`; and overloaded indexers. Each new diagnostic (TH2115) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (18 Dec 2026):
+
+- **A nullable value is a pair.** `T?` of a value type is an aggregate of two parts, a `bool` flag and the value, laid out like a tuple of the two: in registers the flag is the first register, in memory its byte comes first and the value follows with its own alignment (vm.md, "Nullable types"). Everything that works on aggregates (copies, stores, fields, the memory area, references inside) works on it unchanged. `null` is a value of zeros, so a field or a global without a value needs no code.
+- **The binder keeps the forms of nullable references, lowering makes them parts.** A comparison with `null` stays a comparison and a narrowed read stays a conversion while binding, so narrowing and its checks are the same code for both kinds. Lowering turns `x != null` into a read of the flag, a narrowed read into a read of the value, and `null` into zeros; `x!` is `CheckNotNull` on the flag, then the value. A narrowed local costs nothing: its value is already in its own register.
+- **`==` with a nullable value.** With `null` it tests the flag. Otherwise `null` equals only `null` and two values compare as their type does: `a == b` is `a.has == b.has && (!a.has || a.value == b.value)`, and with a value that is not nullable, `a.has && a.value == b`. Only numbers, `bool`, `char` and enums without data can be compared; structs wait for `==` on structs (phase 9). A side that is read twice goes to a temporary unless it is a local or a parameter; a constant never does.
+- **`a?.b ?? c` is one test.** When `c` is not nullable, the access and the default share the test of `a`, with no nullable value in between. As a statement, `a ??= b` and `a?.m()` only test and run their branch, with no value and no jump over an empty `else`.
+- **`??=` on a property** calls `get` once and `set` only when `get` gave null. The receiver and the indexes are evaluated again for `set`, so they must have no effects, as for a field.
+- **`super.p`** calls the parent's own accessors, never ones that override them, like `super.m()`; on an automatic property of the parent it is its field. `super` alone is not a value (TH2115).
+- **Overloaded indexers** are chosen like overloads: the one whose index types the indexes convert to, and the one they already have when several do. Their accessors get the index types in their exported names, as overloads do.
+- **Structs that implement interfaces move to phase 8.** They need boxing, and `readonly fn` in interfaces only matters for them. Phase 8 compiles code generic over an interface once per value type, with no boxing, so boxing is built there with the case that is left: storing a struct as a value of an interface type. Generic classes and interfaces go there too.
+
+**Measured (18 Dec 2026).** On the files of phase 2, phase 3 and the first four parts of phase 4, the output is byte for byte the same as before this part, except the file of classes: its `root ??= extra` no longer reads `root` again when the assignment does not run, and its module goes from 401,051 to 396,355 bytes. Binding allocates the same 424 bytes per line on the file of phase 2. On a generated file of nullable values (`--stages nullables`: 10,013 lines, 254 KiB, `int?` and a struct `?` in results, locals, fields and a global, with `??`, `?.`, `!`, `==`, `if let` and narrowing, `??=` on a property, `super.p` in an override and two indexers):
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 7.2 ms | 1,941 bytes |
+| Bind | 4.5 ms | 1,155 bytes |
+| Lower | 2.5 ms | 694 bytes |
+| Flow analysis | 4.7 ms | 283 bytes |
+| Emit | 8.4 ms | 504 bytes |
+
+Phase 4 is done with this part, except what moved to phase 8: structs that implement interfaces, `readonly fn` in interfaces, and generic classes and interfaces.
 
 ### Where the rest of the roadmap fits
 
