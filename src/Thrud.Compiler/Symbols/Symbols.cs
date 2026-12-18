@@ -56,6 +56,9 @@ public abstract class VariableSymbol(string name, SourceText? source, TextSpan l
 
     /// <summary><c>var</c>: assigned any number of times. A <c>let</c> is assigned exactly once.</summary>
     public bool IsMutable { get; } = isMutable;
+
+    /// <summary><c>weak</c>: it does not keep its object alive, and reads as null once the object is gone.</summary>
+    public bool IsWeak { get; internal set; }
 }
 
 public sealed class ParameterSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, int ordinal, RefKind refKind = RefKind.None, bool isMutable = false)
@@ -538,6 +541,9 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
 
     /// <summary>Visible inside its class and its subclasses.</summary>
     public bool IsProtected { get; internal set; }
+
+    /// <summary><c>weak</c>: it does not keep its object alive, and reads as null once the object is gone.</summary>
+    public bool IsWeak { get; internal set; }
 
     /// <summary>Where it is inside its struct, or inside the objects of its class, after the fields of the parents.</summary>
     public Member Member => Owner.Body.Members[Owner.FieldBase + Ordinal];

@@ -119,12 +119,29 @@ internal sealed partial class Binder
         }
     }
 
+    /// <summary>
+    /// A weak one never: its object can go at any call. A read gives a strong reference, which a let keeps.
+    /// </summary>
     private static bool CanNarrow(VariableSymbol variable) =>
-        variable is LocalSymbol { IsAddressTaken: false } or ParameterSymbol { IsByReference: false } && variable.Type is { IsNullable: true, IsReference: true };
+        variable is LocalSymbol { IsAddressTaken: false, IsWeak: false } or ParameterSymbol { IsByReference: false } && variable.Type is { IsNullable: true, IsReference: true };
+
+    /// <summary>A new object stored only in a weak place is freed at once: a warning.</summary>
+    private void WarnIfOnlyWeak(BoundExpression value, string name)
+    {
+        while (value is BoundConversion { Check: TypeCheck.None } conversion)
+        {
+            value = conversion.Operand;
+        }
+
+        if (value is BoundCall { IsConstruction: true })
+        {
+            Error(Codes.WeakOfNew, value.Syntax, name);
+        }
+    }
 
     /// <summary>A variable whose class <c>is</c> can narrow: of a class or interface type, nullable or not.</summary>
     private static bool CanNarrowType(VariableSymbol variable) =>
-        variable is LocalSymbol { IsAddressTaken: false } or ParameterSymbol { IsByReference: false } && Conversions.ClassOf(variable.Type) is not null;
+        variable is LocalSymbol { IsAddressTaken: false, IsWeak: false } or ParameterSymbol { IsByReference: false } && Conversions.ClassOf(variable.Type) is not null;
 
     /// <summary>The read of a variable, as the type it is known to have where it is narrowed.</summary>
     private BoundExpression ReadVariable(SyntaxNode syntax, VariableSymbol variable)

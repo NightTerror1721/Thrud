@@ -374,8 +374,15 @@ internal sealed partial class Binder
 
     private BoundStatement BindLocalDeclaration(VariableDeclarationSyntax syntax)
     {
+        bool isWeak = false;
         foreach (SyntaxToken modifier in syntax.Modifiers.Items)
         {
+            if (modifier.Kind == SyntaxKind.WeakKeyword && syntax.Binding is NameBindingSyntax && syntax.ElseBody is null)
+            {
+                isWeak = true;
+                continue;
+            }
+
             Error(Codes.ModifierNotValid, modifier, modifier.Text);
         }
 
@@ -402,6 +409,13 @@ internal sealed partial class Binder
         }
 
         TypeSymbol type = declared ?? initializer?.Type ?? TypeSymbol.Error;
+        if (isWeak && declared is null && type.IsReference && !type.IsNullable && Conversions.ClassOf(type) is not null)
+        {
+            // A weak local becomes null when its object goes: weak let w = node is a Node?.
+            type = type.Nullable;
+            initializer = new BoundConversion(initializer!.Syntax, initializer, type, isExplicit: false, null);
+        }
+
         if (type.Special == SpecialType.Null)
         {
             Error(Codes.NullNeedsType, syntax.Binding, syntax.Binding is NameBindingSyntax named ? named.Name.ValueText : "_");
@@ -417,10 +431,18 @@ internal sealed partial class Binder
                 }
 
                 bool isMutable = syntax.Keyword.Kind == SyntaxKind.VarKeyword;
-                var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable);
+                var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable)
+                {
+                    IsWeak = isWeak && _owner.CanBeWeak(type, name, name.Name.ValueText),
+                };
                 if (!name.Name.IsMissing)
                 {
                     Declare(local, name.Name);
+                }
+
+                if (local.IsWeak && initializer is not null)
+                {
+                    WarnIfOnlyWeak(initializer, name.Name.ValueText);
                 }
 
                 if (initializer is not null)

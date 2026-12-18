@@ -911,6 +911,15 @@ internal sealed partial class Binder
                 Assigned(variable, value is BoundConversion { IsExplicit: false } widened && widened.Type.IsReference ? widened.Operand : value);
             }
 
+            if (place is BoundVariableExpression { Variable: { IsWeak: true } weakVariable })
+            {
+                WarnIfOnlyWeak(value, weakVariable.Name);
+            }
+            else if (place is BoundFieldAccess { Field: { IsWeak: true } weakField })
+            {
+                WarnIfOnlyWeak(value, weakField.Name);
+            }
+
             return place is null ? new BoundErrorExpression(syntax) : new BoundAssignment(syntax, place, value);
         }
 

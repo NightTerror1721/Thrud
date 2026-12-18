@@ -161,6 +161,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor CastNeedsReference = E(2101, "'{0}' works on references to objects, and {1} is not one.");
     public static readonly DiagnosticDescriptor DuplicateSuper = E(2102, "super(…) appears once in the header.");
     public static readonly DiagnosticDescriptor ProtectedMember = E(2103, "'{0}' is protected: only '{1}' and the classes that derive from it can use it.");
+    public static readonly DiagnosticDescriptor WeakNeedsNullableClass = E(2104, "A weak '{0}' must be of a nullable class or interface type, such as 'Node?', since it becomes null when its object is gone: {1} is not one.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -179,6 +180,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "This /// comment is not followed by a declaration.");
     public static readonly DiagnosticDescriptor UnreachableCode = W(9002, "This code is never reached.");
     public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "The value of this expression is not used.");
+    public static readonly DiagnosticDescriptor WeakOfNew = W(9005, "Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null.");
     public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
@@ -211,9 +213,9 @@ public static class Codes
         InvalidBase, InheritanceCycle, NothingToOverride, OverrideSealed, HidesParentMethod, AbstractInConcreteClass,
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
-        ProtectedMember,
+        ProtectedMember, WeakNeedsNullableClass,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,
     ];
 }

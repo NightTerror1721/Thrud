@@ -56,16 +56,17 @@ internal static class RegisterAllocator
         : (Registers.IsRead(operand) ? Access.Read : Access.None) | (Registers.IsWrite(operand) ? Access.Write : Access.None);
 
     /// <returns>
-    /// The slot of each virtual register, and how many slots there are: in the locals area, and in the strong
-    /// area for the owned registers, which have their own slots.
+    /// The slot of each virtual register, and how many slots there are: in the locals area, in the strong area
+    /// for the owned registers, and in the weak area for the owned weak ones, each with slots of its own.
     /// </returns>
     /// <param name="tables">The labels of each switch, the default first.</param>
     /// <param name="owned">The virtual registers, counted from 0, that hold a counted reference.</param>
-    public static (int[] Slots, int Count, int Strong) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned)
+    /// <param name="weak">The virtual registers, counted from 0, that hold a counted weak reference.</param>
+    public static (int[] Slots, int Count, int Strong, int Weak) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned, HashSet<int> weak)
     {
         if (virtuals == 0)
         {
-            return ([], 0, 0);
+            return ([], 0, 0, 0);
         }
 
         int words = (virtuals + 63) >> 6;
@@ -82,7 +83,7 @@ internal static class RegisterAllocator
         }
 
         labels = Math.Max(labels, 1);
-        int[] ints = ArrayPool<int>.Shared.Rent((blockCount * 4) + labels + (virtuals * 6));
+        int[] ints = ArrayPool<int>.Shared.Rent((blockCount * 4) + labels + (virtuals * 7));
         ulong[] bits = ArrayPool<ulong>.Shared.Rent(blockCount * words * 4);
         try
         {
@@ -98,6 +99,7 @@ internal static class RegisterAllocator
             Span<int> keys = Take(ref rest, virtuals);
             Span<int> slotEnd = Take(ref rest, virtuals);
             Span<int> ownedEnd = Take(ref rest, virtuals);
+            Span<int> weakEnd = Take(ref rest, virtuals);
 
             int b = -1;
             for (int i = 0; i < ir.Length; i++)
@@ -238,15 +240,16 @@ internal static class RegisterAllocator
             Span<int> sorted = order[..live];
             keys[..live].Sort(sorted);
             var slots = new int[virtuals];
-            int count = 0, strong = 0;
-            bool anyOwned = owned.Count > 0;
+            int count = 0, strong = 0, weakCount = 0;
+            bool anyOwned = owned.Count > 0, anyWeak = weak.Count > 0;
             foreach (int v in sorted)
             {
                 // The first slot of its area whose value ended before this one starts, or a new one. Writing an
                 // owned slot releases what it held, so its last value needs nothing more.
                 bool isOwned = anyOwned && owned.Contains(v);
-                Span<int> pool = isOwned ? ownedEnd : slotEnd;
-                ref int used = ref isOwned ? ref strong : ref count;
+                bool isWeak = !isOwned && anyWeak && weak.Contains(v);
+                Span<int> pool = isOwned ? ownedEnd : isWeak ? weakEnd : slotEnd;
+                ref int used = ref isOwned ? ref strong : ref isWeak ? ref weakCount : ref count;
                 int chosen = used;
                 for (int s = 0; s < used; s++)
                 {
@@ -266,7 +269,7 @@ internal static class RegisterAllocator
                 pool[chosen] = end[v];
             }
 
-            return (slots, count, strong);
+            return (slots, count, strong, weakCount);
         }
         finally
         {

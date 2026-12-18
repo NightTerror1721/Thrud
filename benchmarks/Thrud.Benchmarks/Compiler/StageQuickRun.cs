@@ -115,7 +115,7 @@ internal static class StageQuickRun
         {
             foreach (FunctionCode function in code)
             {
-                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels, function.Tables, function.Owned);
+                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels, function.Tables, function.Owned, function.Weak);
             }
 
             return 0;

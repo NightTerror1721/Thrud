@@ -163,6 +163,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2101 | error | '{0}' works on references to objects, and {1} is not one. |
 | TH2102 | error | super(…) appears once in the header. |
 | TH2103 | error | '{0}' is protected: only '{1}' and the classes that derive from it can use it. |
+| TH2104 | error | A weak '{0}' must be of a nullable class or interface type, such as 'Node?', since it becomes null when its object is gone: {1} is not one. |
 
 ## Flow
 
@@ -191,3 +192,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9002 | warning | This code is never reached. |
 | TH9003 | warning | The value of this expression is not used. |
 | TH9004 | warning | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |
+| TH9005 | warning | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |

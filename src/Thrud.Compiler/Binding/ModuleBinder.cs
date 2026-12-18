@@ -266,9 +266,9 @@ internal sealed partial class ModuleBinder
     private bool CheckModifiers(DeclarationSyntax declaration) => CheckModifiers(declaration, Modifiers.None).HasFlag(Modifiers.Public);
 
     /// <summary>The old form: visibility, static and readonly.</summary>
-    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false)
+    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false, bool allowWeak = false)
     {
-        Modifiers allowed = (allowStatic ? Modifiers.Static : 0) | (allowReadonly ? Modifiers.Readonly : 0) | (inClass ? Modifiers.Protected : 0);
+        Modifiers allowed = (allowStatic ? Modifiers.Static : 0) | (allowReadonly ? Modifiers.Readonly : 0) | (inClass ? Modifiers.Protected : 0) | (allowWeak ? Modifiers.Weak : 0);
         Modifiers found = CheckModifiers(declaration, allowed, inClass);
         isPrivate = found.HasFlag(Modifiers.Private);
         isStatic = found.HasFlag(Modifiers.Static);
@@ -308,10 +308,6 @@ internal sealed partial class ModuleBinder
             if (flag is Modifiers.Public or Modifiers.Private or Modifiers.Internal || (flag != Modifiers.None && allowed.HasFlag(flag)))
             {
                 found |= flag;
-            }
-            else if (flag == Modifiers.Weak && inClass)
-            {
-                Error(Codes.NotSupportedYet, modifier, "'weak'");
             }
             else
             {
@@ -491,7 +487,8 @@ internal sealed partial class ModuleBinder
 
     private void DeclareStructVariable(StructSymbol structure, VariableDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true, inClass: structure.IsClass);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true, inClass: structure.IsClass, allowWeak: structure.IsClass);
+        bool isWeak = HasModifier(syntax, SyntaxKind.WeakKeyword) && structure.IsClass;
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");
@@ -521,6 +518,7 @@ internal sealed partial class ModuleBinder
             {
                 Owner = structure,
                 IsPrivate = isPrivate,
+                IsWeak = isWeak,
             };
             if (AddMember(structure, global, binding.Name))
             {
@@ -531,7 +529,7 @@ internal sealed partial class ModuleBinder
         }
 
         bool isProtected = HasModifier(syntax, SyntaxKind.ProtectedKeyword);
-        AddMember(structure, new FieldSymbol(name, _module.Tree.Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected }, binding.Name);
+        AddMember(structure, new FieldSymbol(name, _module.Tree.Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected, IsWeak = isWeak }, binding.Name);
     }
 
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
@@ -958,6 +956,11 @@ internal sealed partial class ModuleBinder
                 Error(Codes.NullNeedsType, syntax.Binding, field.Name);
                 field.Type = TypeSymbol.Error;
             }
+
+            if (field.IsWeak && !CanBeWeak(field.Type, syntax.Binding, field.Name))
+            {
+                field.IsWeak = false;
+            }
         }
     }
 
@@ -1113,12 +1116,24 @@ internal sealed partial class ModuleBinder
         }
     }
 
+    /// <summary>Whether a weak variable or field may have this type: a nullable class or interface. Reports it when not.</summary>
+    internal bool CanBeWeak(TypeSymbol type, SyntaxElement at, string name)
+    {
+        if (type.IsError || (type.IsNullable && Conversions.ClassOf(type) is not null))
+        {
+            return !type.IsError;
+        }
+
+        Error(Codes.WeakNeedsNullableClass, at, name, type.Name);
+        return false;
+    }
+
     /// <summary>A value that a new object already has: zero, false or null.</summary>
     internal static bool IsZero(BoundExpression value) => value.Constant is { Bits: 0 } && !value.Type.IsAggregate;
 
     private void DeclareGlobal(VariableDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax);
+        bool isPublic = CheckModifiers(syntax, Modifiers.Weak).HasFlag(Modifiers.Public);
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");
@@ -1136,7 +1151,10 @@ internal sealed partial class ModuleBinder
         }
 
         bool isMutable = syntax.Keyword.Kind == SyntaxKind.VarKeyword;
-        var global = new GlobalSymbol(name, _module.Tree.Source, binding.Name.Span, TypeSymbol.Error, isMutable, isPublic, syntax);
+        var global = new GlobalSymbol(name, _module.Tree.Source, binding.Name.Span, TypeSymbol.Error, isMutable, isPublic, syntax)
+        {
+            IsWeak = HasModifier(syntax, SyntaxKind.WeakKeyword),
+        };
         if (CheckUnique(global, binding.Name))
         {
             _module.Add(global);
@@ -1346,6 +1364,11 @@ internal sealed partial class ModuleBinder
         else
         {
             Error(Codes.VariableNeedsTypeOrValue, global.Declaration.Binding, global.Name);
+        }
+
+        if (global.IsWeak && !CanBeWeak(global.Type, syntax.Binding, global.Name))
+        {
+            global.IsWeak = false;
         }
     }
 

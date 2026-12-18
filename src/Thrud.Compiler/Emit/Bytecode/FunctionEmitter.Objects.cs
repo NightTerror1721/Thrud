@@ -39,6 +39,78 @@ internal sealed partial class FunctionEmitter
 
     private bool IsOwned(int register) => Registers.IsVirtual(register) && _owned.Contains(register - Registers.VirtualBase);
 
+    /// <summary>The virtual registers, counted from 0, that hold a counted weak reference: in the weak area of the frame.</summary>
+    private readonly HashSet<int> _weak = [];
+
+    /// <summary>The temporaries of the statement being emitted that hold the object of a weak read.</summary>
+    private readonly List<int> _upgraded = [];
+
+    private int NewWeak()
+    {
+        int register = NewVirtual();
+        _weak.Add(register - Registers.VirtualBase);
+        return register;
+    }
+
+    private static bool IsWeak(BoundExpression expression) =>
+        expression is BoundVariableExpression { Variable.IsWeak: true } or BoundFieldAccess { Field.IsWeak: true };
+
+    /// <summary>
+    /// A weak variable or field read: its weak reference, then the object counted in an owned register, or
+    /// null once it is gone.
+    /// </summary>
+    private void EmitWeakRead(BoundExpression read, int owned)
+    {
+        int weak;
+        switch (read)
+        {
+            case BoundVariableExpression { Variable: LocalSymbol local }:
+                weak = Local(local);
+                break;
+            case BoundVariableExpression { Variable: GlobalSymbol global }:
+            {
+                weak = NewWeak();
+                int pointer = NewVirtual();
+                Instruction(OpCode.GlobPtr, pointer, wide: global.Offset);
+                Instruction(OpCode.LdIndWeak, weak, pointer, 0);
+                break;
+            }
+
+            default:
+            {
+                var access = (BoundFieldAccess)read;
+                weak = NewWeak();
+                Instruction(OpCode.LdFldWeak, weak, ObjectValue(access.Receiver, borrow: true), access.Member.Offset);
+                break;
+            }
+        }
+
+        Instruction(OpCode.WeakUpgrade, owned, weak);
+    }
+
+    /// <summary>A store to a weak variable or field: a weak reference made from the value.</summary>
+    private void EmitWeakStore(BoundAssignment assignment, int value)
+    {
+        if (assignment.Variable is LocalSymbol local)
+        {
+            Instruction(OpCode.WeakFromRef, Local(local), value);
+            return;
+        }
+
+        int weak = NewWeak();
+        Instruction(OpCode.WeakFromRef, weak, value);
+        if (assignment.Variable is GlobalSymbol global)
+        {
+            int pointer = NewVirtual();
+            Instruction(OpCode.GlobPtr, pointer, wide: global.Offset);
+            Instruction(OpCode.StIndWeak, weak, pointer, 0);
+            return;
+        }
+
+        Place place = PlaceOf(assignment.Target, borrow: true)!.Value;
+        Instruction(OpCode.StFldWeak, weak, place.Register, place.Offset);
+    }
+
     private int Kept(int register)
     {
         if (IsOwned(register) && !_keeps.Contains(register))
@@ -63,9 +135,16 @@ internal sealed partial class FunctionEmitter
             {
                 _code.Add(new Ir { Kind = IrKind.Keep, A = register });
             }
+
+            // What a weak read counted lives no longer than its statement, so that the object can go.
+            foreach (int register in _upgraded)
+            {
+                Instruction(OpCode.RefRelease, register);
+            }
         }
 
         _keeps.Clear();
+        _upgraded.Clear();
     }
 
     private bool EndsWithJumpAway() =>
@@ -142,6 +221,14 @@ internal sealed partial class FunctionEmitter
             int target = into ?? NewVirtual();
             Instruction(OpCode.LoadK32, target, wide: 0);
             return target;
+        }
+
+        if (IsWeak(expression))
+        {
+            int counted = NewOwned();
+            EmitWeakRead(expression, counted);
+            _upgraded.Add(counted);
+            return Deliver(counted, into);
         }
 
         switch (expression)
@@ -242,6 +329,12 @@ internal sealed partial class FunctionEmitter
         if (IsNull(expression))
         {
             Instruction(OpCode.RefRelease, owned);
+            return;
+        }
+
+        if (IsWeak(expression))
+        {
+            EmitWeakRead(expression, owned);
             return;
         }
 
@@ -349,6 +442,11 @@ internal sealed partial class FunctionEmitter
         int value;
         switch (assignment.Variable)
         {
+            case { IsWeak: true }:
+            case null when assignment.Target is BoundFieldAccess { Field.IsWeak: true }:
+                value = ObjectValue(assignment.Value, borrow: true);
+                EmitWeakStore(assignment, value);
+                break;
             case LocalSymbol local:
                 value = Local(local);
                 EmitObjectInto(assignment.Value, value);
@@ -461,20 +559,23 @@ internal sealed partial class FunctionEmitter
     private void EmitObjectCompareJump(BoundBinary binary, int label, bool jumpIfTrue)
     {
         bool jumpIfSame = (binary.Operator == BinaryOperator.Equal) == jumpIfTrue;
-        if (IsNull(binary.Right) || IsNull(binary.Left))
+        bool weak = IsWeak(binary.Left) || IsWeak(binary.Right);
+        if (!weak && (IsNull(binary.Right) || IsNull(binary.Left)))
         {
             BoundExpression other = IsNull(binary.Right) ? binary.Left : binary.Right;
             Jump(jumpIfSame ? OpCode.JmpIfNull : OpCode.JmpIfNotNull, label, ObjectValue(other, borrow: true));
             return;
         }
 
-        int same = EmitObjectEquality(binary);
+        // A weak read is released before the jump, so that its object is not kept on either path.
+        int same = weak ? EmitObjectCompare(binary, null, sameness: true) : EmitObjectEquality(binary);
         Jump(jumpIfSame ? OpCode.JmpIf : OpCode.JmpIfNot, label, same);
     }
 
-    private int EmitObjectCompare(BoundBinary binary, int? destination)
+    private int EmitObjectCompare(BoundBinary binary, int? destination, bool sameness = false)
     {
         int target = destination ?? NewVirtual();
+        int upgraded = _upgraded.Count;
         if (IsNull(binary.Right) || IsNull(binary.Left))
         {
             Instruction(OpCode.IsNull, target, ObjectValue(IsNull(binary.Right) ? binary.Left : binary.Right, borrow: true));
@@ -482,6 +583,18 @@ internal sealed partial class FunctionEmitter
         else
         {
             Instruction(OpCode.Mov, target, EmitObjectEquality(binary));
+        }
+
+        // The objects that weak reads counted are not needed once compared.
+        for (int i = upgraded; i < _upgraded.Count; i++)
+        {
+            Instruction(OpCode.RefRelease, _upgraded[i]);
+        }
+
+        _upgraded.RemoveRange(upgraded, _upgraded.Count - upgraded);
+        if (sameness)
+        {
+            return target;
         }
 
         if (binary.Operator == BinaryOperator.NotEqual)
@@ -546,14 +659,14 @@ internal sealed partial class FunctionEmitter
     /// <summary>A load from a field of an object that keeps its owner, or from a global.</summary>
     private bool IsBorrowedRoot(BoundExpression value) => value switch
     {
-        BoundVariableExpression { Variable: GlobalSymbol } => true,
-        BoundFieldAccess { Receiver: var receiver } when receiver.Type.IsReference => IsOwnerKept(Unchecked(receiver)),
+        BoundVariableExpression { Variable: GlobalSymbol { IsWeak: false } } => true,
+        BoundFieldAccess { Field.IsWeak: false, Receiver: var receiver } when receiver.Type.IsReference => IsOwnerKept(Unchecked(receiver)),
         _ => false,
     };
 
     private bool IsOwnerKept(BoundExpression receiver) => receiver switch
     {
-        BoundVariableExpression { Variable: ParameterSymbol or GlobalSymbol } => true,
+        BoundVariableExpression { Variable: ParameterSymbol or GlobalSymbol { IsWeak: false } } => true,
         BoundVariableExpression { Variable: LocalSymbol local } => _borrowedLocals.Contains(local),
         _ => IsBorrowedRoot(receiver),
     };
@@ -668,7 +781,7 @@ internal sealed partial class FunctionEmitter
     private void EmitObjectArgument(BoundCall call, BoundExpression argument, int index, int window)
     {
         bool released = call.Function.WritesReferences || MayReleaseFrom(call, index);
-        if (argument is BoundVariableExpression { Variable: LocalSymbol local } && AssignsFrom(call, index, local))
+        if (argument is BoundVariableExpression { Variable: LocalSymbol { IsWeak: false } local } && AssignsFrom(call, index, local))
         {
             int copy = NewOwned();
             Instruction(OpCode.RefCopy, copy, Kept(Local(local)));
