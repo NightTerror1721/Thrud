@@ -6,17 +6,27 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# Windows PowerShell turns what a program writes to stderr (git's progress) into errors: run programs with
+# "Continue" and check their exit code instead.
+function Invoke-Tool([scriptblock]$command) {
+    $ErrorActionPreference = "Continue"
+    & $command 2>&1 | ForEach-Object { "$_" }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed: $command"
+    }
+}
 $here = $PSScriptRoot
 $source = Join-Path $here "src"
 $bin = Join-Path $here "bin"
 
 if (-not (Test-Path (Join-Path $source ".git"))) {
-    git clone https://github.com/LuaJIT/LuaJIT.git $source
+    Invoke-Tool { git clone --quiet https://github.com/LuaJIT/LuaJIT.git $source }
 }
 
-git -C $source fetch --quiet origin
-git -C $source checkout --quiet $Commit
-git -C $source clean -fdxq
+Invoke-Tool { git -C $source fetch --quiet origin }
+Invoke-Tool { git -C $source checkout --quiet $Commit }
+Invoke-Tool { git -C $source clean -fdxq }
 
 $installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer"
 $vswhere = Join-Path $installer "vswhere.exe"
@@ -28,10 +38,7 @@ if (-not $vs) {
 }
 
 $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-cmd /c "call `"$vcvars`" >nul && cd /d `"$source\src`" && msvcbuild.bat"
-if ($LASTEXITCODE -ne 0) {
-    throw "msvcbuild failed."
-}
+Invoke-Tool { cmd /c "call `"$vcvars`" >nul && cd /d `"$source\src`" && msvcbuild.bat" }
 
 New-Item -ItemType Directory -Force $bin | Out-Null
 Copy-Item (Join-Path $source "src\lua51.dll") $bin
