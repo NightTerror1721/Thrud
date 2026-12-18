@@ -73,17 +73,22 @@ A compilation holds every module of one cycle group, or more ([modules.md](modul
 
 ### Lexer
 
-- Hand-written, one pass over the UTF-8 text, no regular expressions. Tokens are small structs with a kind, a position and a length; their text is read from the source when needed, so lexing allocates almost nothing.
-- Comments, spaces and line ends are trivia attached to tokens. The parser decides whether a line end ends a statement, following [End of statement](language.md#end-of-statement), from a flag on the token that says a line end came before it.
-- String interpolation is lexed into parts (text, then the expression inside `{…}` as its own tokens, then the format), so the parser sees ordinary expressions.
-- Literals are checked here: digits, suffixes, ranges of values, escapes, valid UTF-8.
+- Hand-written, one pass over the text, no regular expressions. **Decided (18 Dec 2026):** the text is a .NET `string` and positions are UTF-16 code units, not UTF-8 bytes. Editors and the .NET tools count positions the same way, and C# compares and slices strings without decoding them. `SourceText.FromUtf8` decodes a file once and reports invalid UTF-8 there.
+- Tokens are classes with their kind, the start of their leading trivia, their start and end, and flags (a line end before it, missing, doc comment, escaped name). Their text is read from the source when needed. A token that cannot be used is kept as skipped trivia of the next token, so no character of the file is ever dropped.
+- Comments, spaces and line ends are trivia that come before a token. The parser decides whether a line end ends a statement, following [End of statement](language.md#end-of-statement), from the flag on the token.
+- The lexer always emits a single `>`; the parser joins two or three adjacent ones into `>>`, `>=` and `>>=` where an operator is expected, so `List<List<int>>` needs no special case. `as!` and `try?` are joined the same way.
+- String interpolation is lexed into parts, with a stack of modes for nested strings: the start, text, `{`, the expression inside as ordinary tokens, the `:format`, `}`, and the end. The parser sees ordinary expressions.
+- Literals are checked here: digits, separators, suffixes, escapes, characters of byte literals and the indentation of `"""` strings. Whether an integer with a suffix fits its type is left to the binder, because `-128i8` fits only once the sign is applied; only integers beyond `u64` are rejected here.
 
 ### Parser
 
 - Recursive descent, with precedence climbing for binary operators, following the [grammar](language.md#grammar). No parser generator: the grammar needs context (line ends, `const (` at the start of a statement, `<` as a comparison or type arguments), and a hand-written parser gives better messages and recovery.
-- **Recovery:** a missing token is inserted as a "missing" node with a diagnostic; an unexpected token is skipped up to the next line end, `}` or keyword that can start a declaration. The tree is always complete, so the later phases run on files with errors.
-- **Syntax nodes** are immutable classes with their tokens and children. Every token of the file is in the tree, so its text can be rebuilt exactly; a formatter and an editor service need that.
-- `<` after a name is read as type arguments when what follows closes with `>` and is followed by a token that cannot continue a comparison (`(`, `.`, `)`, `,`, a line end…), as C# does.
+- **Permissive about where items go.** **Decided (18 Dec 2026):** declarations are statements in the tree, and the parser accepts any declaration or statement in a file, a block or a type. The binder says what may not go where ("a `return` outside a function", "a constructor in an enum"), with the meaning in mind. Only the order of `module` and `import` lines is checked while parsing.
+- **Recovery:** a missing token is inserted as a missing token, of zero width, with a diagnostic; an unexpected item is skipped to the end of its statement (a line end, `;` or `}` outside any bracket), and its tokens are kept as skipped trivia. One error is reported per position, so that one mistake does not give a cascade. The tree is always complete, so the later phases run on files with errors.
+- **Syntax nodes** are immutable classes with their tokens and children in text order. Every token of the file is in the tree, so its text can be rebuilt exactly; a formatter and an editor service need that. A test walks the tokens of every tree it parses and checks that they cover the text with no gap.
+- `<` after a name is read as type arguments when what follows closes with `>` and is followed by a token that cannot continue a comparison (`(`, `.`, `)`, `,`, a line end…), as C# does. It is tried speculatively and undone if it does not fit.
+- Inside `(` and `[` line ends do not end statements; a block inside them makes them count again. In the condition of `if`, `while`, `for`, `match`, a guard or a `catch` filter, `{` starts the body, not a literal, and a lambda needs parentheses.
+- Nesting deeper than 200 levels stops with a diagnostic instead of overflowing the stack.
 
 ### Diagnostics
 
@@ -187,6 +192,19 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 14 | **Optimizer** | Inlining, removing bounds checks that are proven, propagating constants and copies, removing dead code, more counting removal | Each optimization has a benchmark that justifies it |
 | 15 | **C# backend** | C# generation from lowered trees | Every end-to-end case gives the same result on the VM, IL and C# |
 | 16 | **Tools** | Formatter, editor service, debug information for the debugger, `serialize` and `deserialize` | – |
+
+### Phase 1: front end
+
+**Done (18 Dec 2026).** Every example of language.md and language-reference.md parses; the only errors are on lines that leave code out with `…` or that the example marks as an error. The text of every tree rebuilds exactly. Each code of the lexer and parser has a test that triggers it. Fuzzing with random pieces and mutated examples runs in every test run (6,000 inputs and every prefix of the longest example), and a longer run of 400,000 found nothing after the fixes it led to.
+
+**Measured (18 Dec 2026)**, `Thrud.Benchmarks --parse`, CoreCLR 10, a generated file of 10,006 lines (297 KiB), median:
+
+| Step | Time | Lines per second | Allocated per line |
+|---|---|---|---|
+| Lexing | 1.43 ms | 7.0 million | 805 bytes |
+| Lexing and parsing | 4.01 ms | 2.5 million | 1,861 bytes |
+
+The front end is far from being the cost of a compilation. Allocation comes mostly from one object per token and per node; if editor services need less, the tree can be split into a shared immutable part and a part with positions, as Roslyn does.
 
 ### Where the rest of the roadmap fits
 
