@@ -104,9 +104,12 @@ public sealed class SyntaxToken : SyntaxElement
     /// <summary>The leading trivia as written.</summary>
     public ReadOnlySpan<char> LeadingTrivia => Source.Text.AsSpan(FullStart, Start - FullStart);
 
-    /// <summary>The name of an identifier, without backticks.</summary>
-    public string ValueText => (Flags & TokenFlags.EscapedName) != 0 && End - Start >= 2
-        ? Source.Text.Substring(Start + 1, End - Start - 2)
+    /// <summary>
+    /// The name of an identifier, without backticks. The lexer gives every identifier of a file with the same
+    /// name the same string, so reading it allocates nothing.
+    /// </summary>
+    public string ValueText => Kind == SyntaxKind.Identifier && _string is not null ? _string
+        : (Flags & TokenFlags.EscapedName) != 0 && End - Start >= 2 ? Source.Text.Substring(Start + 1, End - Start - 2)
         : Text;
 
     /// <summary>The value of an integer, character or byte literal, as an unsigned 64-bit number.</summary>
@@ -116,7 +119,20 @@ public sealed class SyntaxToken : SyntaxElement
     public double FloatValue { get; internal set; }
 
     /// <summary>The decoded text of a string literal or of a part of an interpolated string.</summary>
-    public string? StringValue { get; internal set; }
+    public string? StringValue
+    {
+        get => Kind == SyntaxKind.Identifier ? null : _string;
+        internal set => _string = value;
+    }
+
+    /// <summary>The interned name of an identifier.</summary>
+    internal string Name
+    {
+        set => _string = value;
+    }
+
+    // The decoded text of a string, or the interned name of an identifier: a token is never both.
+    private string? _string;
 
     public NumberSuffix Suffix { get; internal set; }
 
@@ -138,7 +154,7 @@ public sealed class SyntaxToken : SyntaxElement
         {
             IntegerValue = IntegerValue,
             FloatValue = FloatValue,
-            StringValue = StringValue,
+            _string = _string,
             Suffix = Suffix,
             IsPrefixedNumber = IsPrefixedNumber,
             SkippedTokens = skipped,

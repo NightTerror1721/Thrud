@@ -28,10 +28,15 @@ internal struct Ir
     public int B;
     public int C;
 
-    /// <summary>Bx for the wide formats, or the extension word.</summary>
+    /// <summary>Bx for the wide formats, the extension word, or the label of a jump or a mark.</summary>
     public long Wide;
 
-    public int Label;
+    /// <summary>The label of a jump or of a mark, kept in <see cref="Wide"/> so that an instruction takes 24 bytes.</summary>
+    public int Label
+    {
+        readonly get => (int)Wide;
+        set => Wide = value;
+    }
 }
 
 /// <summary>

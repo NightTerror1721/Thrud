@@ -16,7 +16,6 @@ internal sealed partial class Binder
     private readonly FunctionSymbol? _function;
     private readonly List<LoopContext> _loops = [];
     private Scope? _scope;
-    private int _locals;
 
     public Binder(ModuleBinder owner, FunctionSymbol? function)
     {
@@ -305,7 +304,7 @@ internal sealed partial class Binder
                 }
 
                 bool isMutable = syntax.Keyword.Kind == SyntaxKind.VarKeyword;
-                var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable) { Index = _locals++ };
+                var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable);
                 if (!name.Name.IsMissing)
                 {
                     Declare(local, name.Name);
@@ -413,7 +412,7 @@ internal sealed partial class Binder
             Error(Codes.DuplicateLoopLabel, label!.Name, name);
         }
 
-        var context = new LoopContext(name, new LabelSymbol($"break{_loops.Count}"), new LabelSymbol($"continue{_loops.Count}"));
+        var context = new LoopContext(name, new LabelSymbol("break", _loops.Count), new LabelSymbol("continue", _loops.Count));
         _loops.Add(context);
         return context;
     }
@@ -473,7 +472,7 @@ internal sealed partial class Binder
         switch (syntax.Binding)
         {
             case NameBindingSyntax name:
-                variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable: false) { Index = _locals++ };
+                variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable: false);
                 if (!name.Name.IsMissing)
                 {
                     Declare(variable, name.Name);
@@ -486,7 +485,7 @@ internal sealed partial class Binder
                     Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
                 }
 
-                variable = new LocalSymbol("_", Source, syntax.Binding.Span, type, isMutable: false) { Index = _locals++ };
+                variable = new LocalSymbol("_", Source, syntax.Binding.Span, type, isMutable: false);
                 break;
         }
 

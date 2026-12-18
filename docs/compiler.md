@@ -7,7 +7,7 @@ The design of the compiler and the plan for building it. It is not implemented y
 ## Goals
 
 1. **The code it produces is fast.** Static types pick specialized instructions, and the compiled code of a benchmark must run as fast as the same benchmark written by hand in bytecode. The benchmarks in `benchmarks/Thrud.Benchmarks/Vm` are the reference.
-2. **It compiles fast.** Mods and level scripts are compiled from source when they are loaded, often on the player's machine, so compilation time is part of loading time. It is measured from the first phase.
+2. **It compiles fast and light.** Mods and level scripts are compiled from source when they are loaded, often on the player's machine, so compilation time is part of loading time, and what the compiler allocates is garbage the game's process has to collect. Time, bytes allocated and collections are measured for each stage from the first phase (see [Compile-time cost](#compile-time-cost)).
 3. **It runs anywhere the runtime runs.** No reflection, no dynamic code, no `System.Linq.Expressions`, so it publishes with NativeAOT and with other ahead-of-time toolchains. It depends only on `Thrud.Runtime`.
 4. **Errors help.** Every mistake in a script is a diagnostic with a code, a position and a message a modder can understand. A user error never throws a .NET exception. One error does not hide the rest: parsing and checking recover and continue.
 5. **One meaning, three outputs.** The typed representation fixes every decision (evaluation order, conversions, overflow, which method is called), so the VM, IL and C# backends only translate it.
@@ -172,6 +172,42 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
   - Speed of the compiler: lines per second and allocations per line, for each phase, on a generated file of 10,000 lines and on the real test cases.
 - **NativeAOT:** `Thrud.AotSmoke` compiles and runs a script, so the compiler is published with NativeAOT in every phase.
 
+## Compile-time cost
+
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical.
+
+**Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
+
+- **The syntax trees keep one object per token and per node**, as phase 1 decided, because tools need them. Everything after the trees allocates as little as it can.
+- **Work sets are rented, not allocated.** Flow analysis and register allocation keep the sets of every block as words in one array from `ArrayPool`, with no `BitArray`, no closures and no LINQ. The emitter reuses its buffers from one function to the next.
+- **Nothing large goes to the large object heap except the module file itself.** Objects above 85 KB are only freed by a full collection. The tokens of a file are kept in chunks of 8,192. The `ModuleBuilder` of the runtime writes the file once, into an array of its final size, and copies the code of each function straight into it.
+- **Text is not copied.** The lexer gives every identifier of a file with the same name the same string. Operator text and label names are only made when a diagnostic or a debugger needs them, and float literals are parsed from the source text without a copy.
+- **An instruction of the IR takes 24 bytes**, with the label of a jump stored in its wide operand.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, the generated file of 10,014 lines, median. The first table is the whole compilation (`--compiled`), before and after these changes:
+
+| | Time | Lines per second | Allocated per line |
+|---|---|---|---|
+| Before | 35.0 ms | 286,000 | 4,679 bytes |
+| After | 9.5 ms | 1,050,000 | 2,276 bytes |
+
+By stage, after (`--stages`):
+
+| Stage | Time | Allocated per line | Allocated in all |
+|---|---|---|---|
+| Parse | 2.8 ms | 1,195 bytes | 11.4 MB |
+| Bind | 1.2 ms | 432 bytes | 4.1 MB |
+| Lower | 0.6 ms | 274 bytes | 2.6 MB |
+| Flow analysis | 1.7 ms | 129 bytes (was 735) | 1.2 MB |
+| Emit | 2.5 ms | 249 bytes (was 1,906) | 2.4 MB |
+| of which register allocation | 0.3 ms | 5 bytes (was 1,196) | 0 |
+
+On the file of phase 1 (`--parse`), lexing went from 805 to 662 bytes per line and parsing from 1,861 to 1,717, at the same speed.
+
+Full collections fell from 2 in 3 compilations to 1 in 14, and almost all that remain come from the module file, which is the output. The loop and fib benchmarks are unchanged: their compiled code is the same.
+
+The syntax tree is now half of what a compilation allocates. To go further, the tree could be split into a shared immutable part and a part with positions, as Roslyn does. That changes the tree design of phase 1, so it waits until an editor service or a measurement asks for it.
+
 ## Phases
 
 Each phase is one pull request or a few, and ends when its cases compile, pass the verifier, run, and its benchmarks are written down in this document. A phase extends the lexer, parser and tests only for what it adds, except phase 1, which parses the whole grammar.
@@ -233,11 +269,7 @@ Decided while building it (18 Dec 2026):
 
 The compiled `fib` and `loop` are the same instructions as the hand-written ones, except one extension of the result of `run` from `int` to `i64`. The difference is noise.
 
-| Step | Time | Lines per second | Allocated per line |
-|---|---|---|---|
-| Whole compilation of a generated file of 10,014 lines (155 KiB) | 35.2 ms | 284,000 | 4,679 bytes |
-
-The compiler as a whole is about 9 times slower than the parser alone. That is fast enough for loading mods: a script of 1,000 lines compiles in under 4 ms. The binder and the register allocator have not been tuned yet. The allocator creates bit sets for every block, which is the first thing to change if larger programs need it.
+Compiling a generated file of 10,014 lines (155 KiB) takes **9.5 ms**, which is **1.05 million lines per second**, with 2,276 bytes allocated per line. See [Compile-time cost](#compile-time-cost) for the measurements of each stage and what changed to get there.
 
 ### Where the rest of the roadmap fits
 

@@ -6,8 +6,11 @@ using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Compiler.Emit.Bytecode;
 
-/// <summary>The code of one function, before its registers are placed.</summary>
-internal sealed class FunctionCode(List<Ir> code, int virtuals, int window, int labels)
+/// <summary>
+/// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
+/// is reused by its next function.
+/// </summary>
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels)
 {
     public List<Ir> Code { get; } = code;
 
@@ -37,14 +40,25 @@ internal sealed class FunctionEmitter
     /// <summary>The first register of the window that a call made now may use; the ones below hold arguments.</summary>
     private int _windowBase;
 
-    private FunctionEmitter(SourceText source) => _source = source;
+    /// <summary>An emitter for the functions of one file. Its buffers are reused from one function to the next.</summary>
+    public FunctionEmitter(SourceText source) => _source = source;
 
     /// <summary>The message operand of a Panic that marks an end the code never reaches; the module gives it its string.</summary>
     public const long UnreachableMessage = -1;
 
-    public static FunctionCode Emit(LoweredFunction function, SourceText source)
+    public static FunctionCode Emit(LoweredFunction function, SourceText source) => new FunctionEmitter(source).Emit(function);
+
+    /// <summary>Emits one function; the result is valid until the next call.</summary>
+    public FunctionCode Emit(LoweredFunction function)
     {
-        var emitter = new FunctionEmitter(source);
+        _code.Clear();
+        _locals.Clear();
+        _labels.Clear();
+        _virtuals = 0;
+        _labelCount = 0;
+        _window = 0;
+        _windowBase = 0;
+        FunctionEmitter emitter = this;
         foreach (BoundStatement statement in function.Statements)
         {
             emitter.EmitStatement(statement);

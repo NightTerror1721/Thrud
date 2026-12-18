@@ -59,7 +59,7 @@ public sealed class Lowerer
         return new LoweredFunction(null, lowerer._output);
     }
 
-    private LabelSymbol NewLabel(string name) => new($"{name}{_labels++}");
+    private LabelSymbol NewLabel(string name) => new(name, _labels++);
 
     /// <summary>
     /// Whether a compare against this constant has a form with the constant in the instruction, so a loop

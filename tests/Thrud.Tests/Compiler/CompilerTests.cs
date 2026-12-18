@@ -156,6 +156,15 @@ public sealed class CompilerTests
         Assert.Equal(expected, Run("public fn run(n: int) -> int { var s = 0; for i in 0..n { s += 2 }; return s }", "run", unchecked((uint)n)));
 
     [Fact]
+    public void ManyLocalsSpanSeveralWordsOfTheFlowSets()
+    {
+        // 150 locals: the sets of the flow analysis and of the register allocator take three words.
+        string body = string.Concat(Enumerable.Range(1, 150).Select(i => $"let v{i} = v{i - 1} + {i}; "));
+        Assert.Equal(150 * 151 / 2, Run($"public fn run() -> int {{ let v0 = 0; {body}return v150 }}"));
+        Assert.Contains("TH3001", CompiledScript.Codes($"fn f(c: bool) -> int {{ let v0 = 0; {body}var late: int; if c {{ late = 1 }}; return late + v150 }}"));
+    }
+
+    [Fact]
     public void LongJumpsAreRelaxed()
     {
         // A body longer than the 16-bit offset of a fused compare-and-jump.

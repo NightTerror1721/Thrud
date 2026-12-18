@@ -55,8 +55,8 @@ public sealed class LocalSymbol(string name, SourceText source, TextSpan locatio
 {
     public override SymbolKind Kind => SymbolKind.Local;
 
-    /// <summary>Its number in its function, for flow analysis.</summary>
-    public int Index { get; internal set; }
+    /// <summary>Its number in its function for flow analysis, or -1 for a temporary of lowering, which it does not track.</summary>
+    public int Index { get; internal set; } = -1;
 }
 
 public sealed class GlobalSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, bool isMutable, bool isPublic, VariableDeclarationSyntax declaration)

@@ -298,9 +298,13 @@ public sealed class BoundLabelStatement(SyntaxNode syntax, LabelSymbol label) : 
 public sealed class BoundStatementStart(SyntaxNode syntax) : BoundStatement(syntax);
 
 /// <summary>A place to jump to. Each loop has two, and lowering makes others.</summary>
-public sealed class LabelSymbol(string name)
+/// <summary>A place to jump to. Its name, such as <c>break3</c>, is only made when something asks for it.</summary>
+public sealed class LabelSymbol(string kind, int number)
 {
-    public string Name { get; } = name;
+    public string Name => $"{kind}{number}";
+
+    /// <summary>The index of the block it starts, set when the control-flow graph of its function is built.</summary>
+    internal int Block { get; set; } = -1;
 
     public override string ToString() => Name;
 }

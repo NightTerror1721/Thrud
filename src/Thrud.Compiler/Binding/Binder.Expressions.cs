@@ -225,13 +225,24 @@ internal sealed partial class Binder
             return negative ? -prefixed : prefixed;
         }
 
-        string text = token.Text.Replace("_", "", StringComparison.Ordinal);
-        if (text.EndsWith("f32", StringComparison.Ordinal) || text.EndsWith("f64", StringComparison.Ordinal))
+        // The digits without separators and suffix, copied to the stack: no string per literal.
+        ReadOnlySpan<char> written = token.TextChars;
+        if (written.EndsWith("f32", StringComparison.Ordinal) || written.EndsWith("f64", StringComparison.Ordinal))
         {
-            text = text[..^3];
+            written = written[..^3];
         }
 
-        _ = float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value);
+        Span<char> digits = written.Length <= 128 ? stackalloc char[written.Length] : new char[written.Length];
+        int length = 0;
+        foreach (char c in written)
+        {
+            if (c != '_')
+            {
+                digits[length++] = c;
+            }
+        }
+
+        _ = float.TryParse(digits[..length], NumberStyles.Float, CultureInfo.InvariantCulture, out float value);
         return negative ? -value : value;
     }
 
@@ -466,7 +477,7 @@ internal sealed partial class Binder
         };
         BoundExpression left = BindValue(syntax.Left, operandTarget);
         BoundExpression right = BindValue(syntax.Right, IsShift(op) ? null : operandTarget);
-        return BindBinaryOperation(syntax, op, syntax.Operator.Text, left, right);
+        return BindBinaryOperation(syntax, op, syntax.Operator, compound: false, left, right);
     }
 
     /// <summary>Finds the type both operands share, converting one of them if needed; null if there is none.</summary>
@@ -539,8 +550,12 @@ internal sealed partial class Binder
         }
     }
 
-    private BoundExpression BindBinaryOperation(SyntaxNode syntax, BinaryOperator op, string opText, BoundExpression left, BoundExpression right)
+    /// <param name="operatorToken">The operator as written; its text is only read for a diagnostic.</param>
+    /// <param name="compound">The operator is a compound assignment such as <c>+=</c>, whose operation is <c>+</c>.</param>
+    private BoundExpression BindBinaryOperation(SyntaxNode syntax, BinaryOperator op, SyntaxToken operatorToken, bool compound, BoundExpression left, BoundExpression right)
     {
+        string opText() => compound ? operatorToken.Text[..^1] : operatorToken.Text;
+
         if (left.Type.IsError || right.Type.IsError)
         {
             return new BoundErrorExpression(syntax);
@@ -551,7 +566,7 @@ internal sealed partial class Binder
         {
             if (!left.Type.IsInteger || !right.Type.IsInteger)
             {
-                Error(Codes.BinaryOperatorTypes, syntax, opText, left.Type.Name, right.Type.Name);
+                Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
                 return new BoundErrorExpression(syntax);
             }
 
@@ -561,7 +576,7 @@ internal sealed partial class Binder
         {
             if (CommonType(ref left, ref right) is not { } common)
             {
-                ReportOperandTypes(syntax, opText, left.Type, right.Type);
+                ReportOperandTypes(syntax, opText(), left.Type, right.Type);
                 return new BoundErrorExpression(syntax);
             }
 
@@ -575,7 +590,7 @@ internal sealed partial class Binder
             };
             if (!accepted)
             {
-                Error(Codes.BinaryOperatorTypes, syntax, opText, left.Type.Name, right.Type.Name);
+                Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
                 return new BoundErrorExpression(syntax);
             }
 
@@ -672,7 +687,7 @@ internal sealed partial class Binder
 
         var current = new BoundVariableExpression(syntax.Target, variable);
         BoundExpression right = BindValue(syntax.Value, IsShift(op) ? null : variable.Type);
-        BoundExpression operation = BindBinaryOperation(syntax, op, syntax.Operator.Text[..^1], current, right);
+        BoundExpression operation = BindBinaryOperation(syntax, op, syntax.Operator, compound: true, current, right);
         if (operation.Type.IsError)
         {
             return new BoundErrorExpression(syntax);

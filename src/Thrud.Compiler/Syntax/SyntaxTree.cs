@@ -36,7 +36,7 @@ public sealed class SyntaxTree
     public static IReadOnlyList<SyntaxToken> Lex(SourceText source, out IReadOnlyList<Diagnostic> diagnostics)
     {
         var bag = new DiagnosticBag();
-        List<SyntaxToken> tokens = Lexer.Lex(source, bag);
+        TokenList tokens = Lexer.Lex(source, bag);
         diagnostics = bag.ToArray();
         return tokens;
     }

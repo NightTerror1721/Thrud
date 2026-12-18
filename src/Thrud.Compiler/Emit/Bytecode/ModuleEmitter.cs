@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using Thrud.Compiler.Binding;
 using Thrud.Compiler.Lowering;
@@ -19,16 +20,17 @@ internal static class ModuleEmitter
             global.Offset = builder.DefineGlobal(global.Name, global.Type.FieldKind, -1, global.IsPublic, initial);
         }
 
+        var emitter = new FunctionEmitter(module.Tree.Source);
         foreach (LoweredFunction function in functions)
         {
             FunctionSymbol symbol = function.Function!;
-            FunctionCode code = FunctionEmitter.Emit(function, module.Tree.Source);
+            FunctionCode code = emitter.Emit(function);
             Assemble(builder, symbol.ExportName, SignatureOf(symbol), symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None, code);
         }
 
         if (initializer is not null)
         {
-            FunctionCode code = FunctionEmitter.Emit(initializer, module.Tree.Source);
+            FunctionCode code = emitter.Emit(initializer);
             builder.Initializer = module.Functions.Count;
             Assemble(builder, "<init>", Signature.Parse("() -> ()"), FunctionFlags.None, code);
         }
@@ -71,11 +73,30 @@ internal static class ModuleEmitter
     private static void Assemble(ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code)
     {
         List<Ir> ir = code.Code;
-        (int[] slots, int count) = RegisterAllocator.Allocate(ir, code.Virtuals);
+        (int[] slots, int count) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels);
 
-        var expanded = new HashSet<int>();
-        var labelPositions = new int[code.Labels];
-        var positions = new int[ir.Count];
+        // Jumps too far for their 16-bit offset, found by repeating the layout; almost always none.
+        HashSet<int>? expanded = null;
+        int[] positionBuffer = ArrayPool<int>.Shared.Rent(ir.Count + code.Labels);
+        Label[] labels = ArrayPool<Label>.Shared.Rent(Math.Max(code.Labels, 1));
+        try
+        {
+            Write(builder, name, signature, flags, code, slots, count, positionBuffer, labels, ref expanded);
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(positionBuffer);
+            ArrayPool<Label>.Shared.Return(labels);
+        }
+    }
+
+    private static void Write(
+        ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code, int[] slots, int count,
+        int[] positionBuffer, Label[] labels, ref HashSet<int>? expanded)
+    {
+        List<Ir> ir = code.Code;
+        Span<int> positions = positionBuffer.AsSpan(0, ir.Count);
+        Span<int> labelPositions = positionBuffer.AsSpan(ir.Count, code.Labels);
         bool changed = true;
         while (changed)
         {
@@ -89,24 +110,24 @@ internal static class ModuleEmitter
                     labelPositions[ir[i].Label] = position;
                 }
 
-                position += SizeOf(ir[i], expanded.Contains(i));
+                position += SizeOf(ir[i], expanded?.Contains(i) == true);
             }
 
             for (int i = 0; i < ir.Count; i++)
             {
-                if (ir[i].Kind == IrKind.Jump && IsCompareJump(ir[i].Op) && !expanded.Contains(i))
+                if (ir[i].Kind == IrKind.Jump && IsCompareJump(ir[i].Op) && expanded?.Contains(i) != true)
                 {
                     int offset = labelPositions[ir[i].Label] - positions[i];
                     if (offset != (short)offset)
                     {
-                        expanded.Add(i);
+                        (expanded ??= []).Add(i);
                         changed = true;
                     }
                 }
             }
         }
 
-        int scratch = expanded.Count > 0 ? 2 : 0;
+        int scratch = expanded is not null ? 2 : 0;
         int shared = Math.Max(signature.Parameters.Length, signature.Results.Length);
         var frame = new FrameLayout(shared, 0, 0, 0, count + scratch, code.Window);
         int Map(int register) =>
@@ -115,8 +136,7 @@ internal static class ModuleEmitter
             : register;
 
         FunctionBuilder function = builder.DefineFunction(name, signature, frame, flags);
-        var labels = new Label[code.Labels];
-        for (int i = 0; i < labels.Length; i++)
+        for (int i = 0; i < code.Labels; i++)
         {
             labels[i] = function.DefineLabel();
         }
@@ -137,7 +157,7 @@ internal static class ModuleEmitter
                 case IrKind.Label:
                     function.Mark(labels[instruction.Label]);
                     break;
-                case IrKind.Jump when expanded.Contains(i):
+                case IrKind.Jump when expanded?.Contains(i) == true:
                     WriteExpanded(function, instruction.Op, A, B, labels[instruction.Label], first, second);
                     break;
                 case IrKind.Jump:

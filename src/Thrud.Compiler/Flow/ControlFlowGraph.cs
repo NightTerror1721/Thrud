@@ -13,9 +13,16 @@ public sealed class BasicBlock(int index, int start)
     /// <summary>One past the last statement.</summary>
     public int End { get; internal set; }
 
-    public List<BasicBlock> Successors { get; } = [];
+    // A block has at most two successors: the target of its jump and the next block.
+    internal BasicBlock? First;
+    internal BasicBlock? Second;
+    private List<BasicBlock>? _predecessors;
 
-    public List<BasicBlock> Predecessors { get; } = [];
+    public IReadOnlyList<BasicBlock> Successors => First is null ? [] : Second is null ? [First] : [First, Second];
+
+    public IReadOnlyList<BasicBlock> Predecessors => _predecessors ?? (IReadOnlyList<BasicBlock>)[];
+
+    internal void AddPredecessor(BasicBlock block) => (_predecessors ??= new List<BasicBlock>(2)).Add(block);
 
     /// <summary>Whether control can leave the end of the function from here, without a return.</summary>
     public bool FallsOffEnd { get; internal set; }
@@ -43,7 +50,6 @@ public sealed class ControlFlowGraph
     public static ControlFlowGraph Build(IReadOnlyList<BoundStatement> statements)
     {
         var blocks = new List<BasicBlock>();
-        var byLabel = new Dictionary<LabelSymbol, BasicBlock>();
         BasicBlock? current = null;
         for (int i = 0; i < statements.Count; i++)
         {
@@ -60,7 +66,7 @@ public sealed class ControlFlowGraph
 
             if (statements[i] is BoundLabelStatement label)
             {
-                byLabel[label.Label] = current;
+                label.Label.Block = current.Index;
             }
 
             if (statements[i] is BoundGoto or BoundConditionalGoto or BoundReturn)
@@ -90,13 +96,13 @@ public sealed class ControlFlowGraph
                 case BoundReturn:
                     break;
                 case BoundGoto jump:
-                    Link(block, byLabel[jump.Label]);
+                    Link(block, blocks[jump.Label.Block]);
                     break;
                 case BoundConditionalGoto conditional:
                     bool? known = conditional.Condition.Constant?.AsBool;
                     if (known is null || known == conditional.JumpIfTrue)
                     {
-                        Link(block, byLabel[conditional.Label]);
+                        Link(block, blocks[conditional.Label.Block]);
                     }
 
                     if (known is null || known != conditional.JumpIfTrue)
@@ -116,14 +122,9 @@ public sealed class ControlFlowGraph
         stack.Push(blocks[0]);
         while (stack.Count > 0)
         {
-            foreach (BasicBlock successor in stack.Pop().Successors)
-            {
-                if (!successor.IsReachable)
-                {
-                    successor.IsReachable = true;
-                    stack.Push(successor);
-                }
-            }
+            BasicBlock block = stack.Pop();
+            Visit(block.First, stack);
+            Visit(block.Second, stack);
         }
 
         return new ControlFlowGraph(statements, blocks);
@@ -141,9 +142,26 @@ public sealed class ControlFlowGraph
         }
     }
 
+    private static void Visit(BasicBlock? block, Stack<BasicBlock> stack)
+    {
+        if (block is { IsReachable: false })
+        {
+            block.IsReachable = true;
+            stack.Push(block);
+        }
+    }
+
     private static void Link(BasicBlock from, BasicBlock to)
     {
-        from.Successors.Add(to);
-        to.Predecessors.Add(from);
+        if (from.First is null)
+        {
+            from.First = to;
+        }
+        else
+        {
+            from.Second = to;
+        }
+
+        to.AddPredecessor(from);
     }
 }
