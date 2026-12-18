@@ -1,6 +1,14 @@
 using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Running;
+using Thrud.Benchmarks.Compiler;
 using Thrud.Benchmarks.Vm;
+
+// "--parse" measures the lexer and the parser in seconds.
+if (args is ["--parse", ..])
+{
+    ParseQuickRun.Run();
+    return;
+}
 
 // "--quick [name]" runs the VM programs in seconds. BenchmarkDotNet does not work inside a NativeAOT program.
 if (args is ["--quick", ..] || !RuntimeFeature.IsDynamicCodeSupported)
