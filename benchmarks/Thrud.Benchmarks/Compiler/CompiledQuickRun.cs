@@ -38,6 +38,22 @@ internal static class CompiledQuickRun
             Console.WriteLine(FormattableString.Invariant($"{workload,-12}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}"));
         }
 
+        // Dispatch: the hand-written programs walk an array, which the compiler cannot build yet; the compiled
+        // ones walk a list of the same objects, which adds a counted load of the next one to each call.
+        foreach (Workload workload in Vm.Dispatch.All)
+        {
+            using var handWritten = new LoadedProgram(Assembler.Assemble("module bench\n" + workload.Bytecode));
+            using var compiled = new LoadedProgram(Compile("module bench\n" + DispatchSource(workload.ToString()), $"{workload}.thrud"));
+            if (handWritten.Run() != compiled.Run())
+            {
+                throw new InvalidOperationException($"{workload}: the bytecode gives {handWritten.Run()} and the compiled program {compiled.Run()}.");
+            }
+
+            double bytecode = Measure(handWritten.Run), thrud = Measure(compiled.Run);
+            Console.WriteLine(FormattableString.Invariant($"{workload + "*",-12}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}"));
+        }
+
+        Console.WriteLine("* The compiled program walks a list instead of an array.");
         Console.WriteLine();
         string text = CompileSource.Generate(10_000);
         var sourceText = SourceText.From(text, "generated.thrud");
@@ -50,6 +66,67 @@ internal static class CompiledQuickRun
 
         Console.WriteLine($"Compiling {lines} lines, {text.Length / 1024} KiB: parse, bind, lower, check the flow and write bytecode.");
         Report(lines, () => Compilation.Create(sourceText).Emit().Modules.Count);
+    }
+
+    /// <summary>The dispatch workloads of <see cref="Vm.Dispatch"/> in Thrud, over a list of 300 shapes.</summary>
+    private static string DispatchSource(string name)
+    {
+        bool isInterface = name.StartsWith("iface", StringComparison.Ordinal);
+        string[] kinds = name.EndsWith('1') ? ["Sq", "Sq", "Sq"] : ["Sq", "Rect", "Tri"];
+        string fill = string.Concat(kinds.Select((kind, j) => $"""
+                    let shape{j} = {kind}()
+                    shape{j}.next = first
+                    first = shape{j}
+
+            """));
+        string call = isInterface ? "sum += (node as! Shape).area()" : "sum += node.area()";
+        return $$"""
+            interface Shape { fn area() -> int }
+
+            abstract class Base : Shape {
+                var next: Base? = null
+                abstract fn area() -> int
+            }
+
+            class Sq : Base {
+                let s = 5
+                override fn area() -> int => s * s
+            }
+
+            class Rect : Base {
+                let w = 3
+                let h = 4
+                override fn area() -> int => w * h
+            }
+
+            class Tri : Base {
+                let b = 4
+                let h = 6
+                override fn area() -> int => b * h >> 1
+            }
+
+            public fn run() -> i64 {
+                var first: Base? = null
+                var i = 0
+                while i < 100 {
+            {{fill}}        i += 1
+                }
+
+                var sum: i64 = 0
+                var round = 0
+                while round < 3334 {
+                    var node = first
+                    while node != null {
+                        {{call}}
+                        node = node.next
+                    }
+
+                    round += 1
+                }
+
+                return sum
+            }
+            """;
     }
 
     private static ThrudModule Compile(string source, string path)

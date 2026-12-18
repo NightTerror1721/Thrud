@@ -181,6 +181,68 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// The second part of phase 4: a class for every few functions, deriving from an abstract one and
+    /// implementing an interface, with overrides, super, is, as and calls through both.
+    /// </summary>
+    public static string GenerateInheritance(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            interface Scored {
+              fn score() -> int
+              fn bonus() -> int => score() / 2
+            }
+
+            abstract class Unit : Scored {
+              var health: int
+              var next: Unit? = null
+              protected var armor = 1
+
+              constructor(health: int) { this.health = health }
+
+              abstract fn speed() -> int
+              virtual fn attack() -> int => armor + 1
+              fn score() -> int => speed() * 10 + attack()
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            if (f % 4 == 0)
+            {
+                text.Append(f % 8 == 0 ? "sealed " : "").Append($"class Kind{f} : Unit {{\n")
+                    .Append($"  var rage = {f % 9}\n")
+                    .Append($"  constructor(health: int) : super(health + {f % 5}) {{ }}\n")
+                    .Append($"  override fn speed() -> int => rage + {f % 3}\n")
+                    .Append("  override fn attack() -> int => super.attack() + rage * armor\n")
+                    .Append("}\n\n");
+            }
+
+            int kind = f / 4 * 4;
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn fight{f}(first: Unit?, other: Scored) -> int {{\n")
+                .Append($"  var total = other.score() + {f % 7}\n")
+                .Append("  var unit = first\n")
+                .Append("  while unit != null {\n")
+                .Append("    total += unit.score() + unit.health\n")
+                .Append($"    if unit is Kind{kind} k {{ total += k.rage }}\n")
+                .Append("    unit = unit.next\n")
+                .Append("  }\n")
+                .Append($"  let made: Unit = Kind{kind}({f % 13})\n")
+                .Append("  made.next = first\n")
+                .Append($"  let known = made as Kind{kind}\n")
+                .Append("  if known != null { total += known.rage }\n")
+                .Append("  let scored: Scored = made\n")
+                .Append(f > 0 && f % 5 == 0 ? $"  total += fight{f - 1}(made.next, scored)\n" : "  total += scored.bonus()\n")
+                .Append("  return total + (made is Scored ? 1 : 0)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     private static int CountLines(StringBuilder text)
     {
         int lines = 0;

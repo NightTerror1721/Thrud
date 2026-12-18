@@ -16,10 +16,31 @@ public sealed class BoundModule(ModuleSymbol module, IReadOnlyDictionary<Functio
 /// Binds one module: collects its declarations, completes their signatures and types, then binds every body.
 /// Constants are computed the first time something needs them, so their order does not matter.
 /// </summary>
-internal sealed class ModuleBinder
+/// <summary>The modifiers a declaration can have.</summary>
+[Flags]
+internal enum Modifiers
+{
+    None = 0,
+    Public = 1,
+    Private = 2,
+    Internal = 4,
+    Protected = 8,
+    Static = 16,
+    Readonly = 32,
+    Abstract = 64,
+    Virtual = 128,
+    Override = 256,
+    Sealed = 512,
+    Weak = 1024,
+}
+
+internal sealed partial class ModuleBinder
 {
     private readonly ModuleSymbol _module;
     private readonly DiagnosticBag _diagnostics;
+
+    /// <summary>The methods without a body: abstract ones, and those of interfaces without a default.</summary>
+    private readonly List<FunctionSymbol> _abstract = [];
 
     private ModuleBinder(ModuleSymbol module, DiagnosticBag diagnostics)
     {
@@ -32,6 +53,25 @@ internal sealed class ModuleBinder
         var module = new ModuleSymbol(ModuleName(tree, defaultName), tree);
         var binder = new ModuleBinder(module, diagnostics);
         binder.CollectDeclarations();
+        bool hasBases = false;
+        foreach (StructSymbol structure in module.Structs)
+        {
+            binder.ResolveBases(structure);
+            hasBases |= structure.Parent is not null || structure.Interfaces.Count > 0;
+        }
+
+        // Parents before their children, for vtables, layouts and constructors.
+        IReadOnlyList<StructSymbol> ordered = module.Structs;
+        if (hasBases)
+        {
+            foreach (StructSymbol structure in module.Structs)
+            {
+                binder.CheckInheritanceCycle(structure);
+            }
+
+            ordered = [.. module.Structs.OrderBy(Depth)];
+        }
+
         foreach (StructSymbol structure in module.Structs)
         {
             if (structure.IsEnum)
@@ -62,9 +102,19 @@ internal sealed class ModuleBinder
             binder.CompleteSignature(function);
         }
 
+        foreach (FunctionSymbol function in binder._abstract)
+        {
+            binder.CompleteSignature(function);
+        }
+
         foreach (StructSymbol structure in module.Structs)
         {
             binder.MakeAutomaticConstructor(structure);
+        }
+
+        foreach (StructSymbol structure in ordered)
+        {
+            binder.BuildVirtuals(structure);
         }
 
         binder.CheckOverloads(module.Functions.Where(f => f.Owner is null));
@@ -94,10 +144,39 @@ internal sealed class ModuleBinder
             binder.BindFieldInitializers(structure);
         }
 
+        foreach (StructSymbol structure in ordered)
+        {
+            FindEmptyConstructor(structure);
+        }
+
+        // The constructors of a class, parents first: a child places super(…) by whether its parent's are open.
+        var bound = new Dictionary<FunctionSymbol, BoundBlock>();
+        if (hasBases)
+        {
+            foreach (StructSymbol structure in ordered)
+            {
+                if (!structure.IsClass || structure.IsInterface)
+                {
+                    continue;
+                }
+
+                foreach (FunctionSymbol constructor in structure.Constructors)
+                {
+                    bound.Add(constructor, new Binder(binder, constructor).BindBody(constructor.Body));
+                }
+
+                binder.ComputeOpen(structure, bound);
+            }
+        }
+
         var bodies = new Dictionary<FunctionSymbol, BoundBlock>();
         foreach (FunctionSymbol function in module.Functions)
         {
-            if (function.Body is { } body || function.FunctionKind == FunctionKind.Constructor)
+            if (bound.TryGetValue(function, out BoundBlock? done))
+            {
+                bodies.Add(function, done);
+            }
+            else if (function.Body is { } body || function.FunctionKind == FunctionKind.Constructor)
             {
                 bodies.Add(function, new Binder(binder, function).BindBody(function.Body));
             }
@@ -153,6 +232,9 @@ internal sealed class ModuleBinder
                 case TypeDeclarationSyntax { Kind: SyntaxKind.ClassDeclaration } type:
                     DeclareStruct(type, isClass: true);
                     break;
+                case TypeDeclarationSyntax { Kind: SyntaxKind.InterfaceDeclaration } type:
+                    DeclareStruct(type, isClass: true, isInterface: true);
+                    break;
                 case EnumDeclarationSyntax enumeration:
                     DeclareEnum(enumeration);
                     break;
@@ -166,50 +248,78 @@ internal sealed class ModuleBinder
         }
     }
 
+    private static bool HasModifier(DeclarationSyntax declaration, SyntaxKind kind)
+    {
+        IReadOnlyList<SyntaxToken> modifiers = declaration.Modifiers.Items;
+        for (int i = 0; i < modifiers.Count; i++)
+        {
+            if (modifiers[i].Kind == kind)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Checks the modifiers of a top-level declaration and says whether it is public.</summary>
-    private bool CheckModifiers(DeclarationSyntax declaration) => CheckModifiers(declaration, out _, out _, out _);
+    private bool CheckModifiers(DeclarationSyntax declaration) => CheckModifiers(declaration, Modifiers.None).HasFlag(Modifiers.Public);
+
+    /// <summary>The old form: visibility, static and readonly.</summary>
+    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false)
+    {
+        Modifiers allowed = (allowStatic ? Modifiers.Static : 0) | (allowReadonly ? Modifiers.Readonly : 0) | (inClass ? Modifiers.Protected : 0);
+        Modifiers found = CheckModifiers(declaration, allowed, inClass);
+        isPrivate = found.HasFlag(Modifiers.Private);
+        isStatic = found.HasFlag(Modifiers.Static);
+        isReadonly = found.HasFlag(Modifiers.Readonly);
+        return found.HasFlag(Modifiers.Public);
+    }
 
     /// <summary>
-    /// The modifiers of a declaration: visibility, and the ones a struct and its members accept. Each one the
-    /// caller does not ask for, by leaving its flag null, is reported as not valid.
+    /// The modifiers of a declaration: visibility always, and those in <paramref name="allowed"/>. Each other
+    /// one is reported as not valid, or as not built yet when a class will take it.
     /// </summary>
-    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false)
+    private Modifiers CheckModifiers(DeclarationSyntax declaration, Modifiers allowed, bool inClass = false)
     {
         if (declaration.Attributes.Count > 0 && declaration is not EnumDeclarationSyntax)
         {
             Error(Codes.NotSupportedYet, declaration.Attributes, "attributes");
         }
 
-        bool isPublic = false;
-        isPrivate = isStatic = isReadonly = false;
+        Modifiers found = Modifiers.None;
         foreach (SyntaxToken modifier in declaration.Modifiers.Items)
         {
-            switch (modifier.Kind)
+            Modifiers flag = modifier.Kind switch
             {
-                case SyntaxKind.PublicKeyword:
-                    isPublic = true;
-                    break;
-                case SyntaxKind.PrivateKeyword:
-                    isPrivate = true;
-                    break;
-                case SyntaxKind.InternalKeyword:
-                    break;
-                case SyntaxKind.StaticKeyword when allowStatic:
-                    isStatic = true;
-                    break;
-                case SyntaxKind.ReadonlyKeyword when allowReadonly:
-                    isReadonly = true;
-                    break;
-                case SyntaxKind.AbstractKeyword or SyntaxKind.VirtualKeyword or SyntaxKind.OverrideKeyword or SyntaxKind.SealedKeyword or SyntaxKind.WeakKeyword when inClass:
-                    Error(Codes.NotSupportedYet, modifier, $"'{modifier.Text}'");
-                    break;
-                default:
-                    Error(Codes.ModifierNotValid, modifier, modifier.Text);
-                    break;
+                SyntaxKind.PublicKeyword => Modifiers.Public,
+                SyntaxKind.PrivateKeyword => Modifiers.Private,
+                SyntaxKind.InternalKeyword => Modifiers.Internal,
+                SyntaxKind.ProtectedKeyword => Modifiers.Protected,
+                SyntaxKind.StaticKeyword => Modifiers.Static,
+                SyntaxKind.ReadonlyKeyword => Modifiers.Readonly,
+                SyntaxKind.AbstractKeyword => Modifiers.Abstract,
+                SyntaxKind.VirtualKeyword => Modifiers.Virtual,
+                SyntaxKind.OverrideKeyword => Modifiers.Override,
+                SyntaxKind.SealedKeyword => Modifiers.Sealed,
+                SyntaxKind.WeakKeyword => Modifiers.Weak,
+                _ => Modifiers.None,
+            };
+            if (flag is Modifiers.Public or Modifiers.Private or Modifiers.Internal || (flag != Modifiers.None && allowed.HasFlag(flag)))
+            {
+                found |= flag;
+            }
+            else if (flag == Modifiers.Weak && inClass)
+            {
+                Error(Codes.NotSupportedYet, modifier, "'weak'");
+            }
+            else
+            {
+                Error(Codes.ModifierNotValid, modifier, modifier.Text);
             }
         }
 
-        return isPublic;
+        return found;
     }
 
     private bool TryName(SyntaxToken name, out string text)
@@ -245,7 +355,7 @@ internal sealed class ModuleBinder
         }
     }
 
-    private FunctionSymbol? NewFunction(FunctionDeclarationSyntax syntax, bool isPublic)
+    private FunctionSymbol? NewFunction(FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody = true)
     {
         if (!TryName(syntax.Name, out string name))
         {
@@ -268,7 +378,7 @@ internal sealed class ModuleBinder
             Error(Codes.NotSupportedYet, syntax.WhereClauses, "generic constraints");
         }
 
-        if (syntax.Body is null)
+        if (syntax.Body is null && needsBody)
         {
             Error(Codes.FunctionNeedsBody, syntax.Name, name);
         }
@@ -278,10 +388,14 @@ internal sealed class ModuleBinder
 
     // Structs.
 
-    /// <summary>A struct, or a class: a struct whose values are references to objects that hold its fields.</summary>
-    private void DeclareStruct(TypeDeclarationSyntax syntax, bool isClass)
+    /// <summary>
+    /// A struct, a class, or an interface: a class whose values are references to objects of the classes that
+    /// implement it.
+    /// </summary>
+    private void DeclareStruct(TypeDeclarationSyntax syntax, bool isClass, bool isInterface = false)
     {
-        bool isPublic = CheckModifiers(syntax, out _, out _, out bool isReadonly, allowReadonly: !isClass, inClass: isClass);
+        Modifiers modifiers = CheckModifiers(syntax, isInterface ? Modifiers.None : isClass ? Modifiers.Abstract | Modifiers.Sealed : Modifiers.Readonly);
+        bool isPublic = modifiers.HasFlag(Modifiers.Public);
         if (!TryName(syntax.Name, out string name))
         {
             return;
@@ -289,12 +403,12 @@ internal sealed class ModuleBinder
 
         if (syntax.TypeParameters is { } typeParameters)
         {
-            Error(Codes.NotSupportedYet, typeParameters, isClass ? "generic classes" : "generic structs");
+            Error(Codes.NotSupportedYet, typeParameters, isInterface ? "generic interfaces" : isClass ? "generic classes" : "generic structs");
         }
 
-        if (syntax.Bases is { } bases)
+        if (syntax.Bases is { } bases && !isClass)
         {
-            Error(Codes.NotSupportedYet, bases, isClass ? "inheritance and interfaces" : "interfaces");
+            Error(Codes.NotSupportedYet, bases, "interfaces of structs");
         }
 
         if (syntax.WhereClauses.Count > 0)
@@ -302,7 +416,20 @@ internal sealed class ModuleBinder
             Error(Codes.NotSupportedYet, syntax.WhereClauses, "generic constraints");
         }
 
-        var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic) { IsReadonly = isReadonly, IsClass = isClass };
+        if (modifiers.HasFlag(Modifiers.Abstract) && modifiers.HasFlag(Modifiers.Sealed))
+        {
+            Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.SealedKeyword), "sealed");
+            modifiers &= ~Modifiers.Sealed;
+        }
+
+        var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
+        {
+            IsReadonly = modifiers.HasFlag(Modifiers.Readonly),
+            IsClass = isClass,
+            IsInterface = isInterface,
+            IsAbstract = modifiers.HasFlag(Modifiers.Abstract) || isInterface,
+            IsSealed = modifiers.HasFlag(Modifiers.Sealed),
+        };
         if (!CheckUnique(structure, syntax.Name))
         {
             return;
@@ -315,6 +442,12 @@ internal sealed class ModuleBinder
             {
                 case SyntaxToken:
                     break;
+                case VariableDeclarationSyntax variable when isInterface:
+                    Error(Codes.InterfaceMember, variable.Binding, "fields");
+                    break;
+                case ConstructorDeclarationSyntax constructor when isInterface:
+                    Error(Codes.InterfaceMember, constructor.ConstructorWord, "constructors");
+                    break;
                 case VariableDeclarationSyntax variable:
                     DeclareStructVariable(structure, variable);
                     break;
@@ -325,7 +458,7 @@ internal sealed class ModuleBinder
                     DeclareConstructor(structure, constructor);
                     break;
                 case DeclarationSyntax declaration:
-                    Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + (isClass ? "s in a class" : "s in a struct"));
+                    Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + (isInterface ? "s in an interface" : isClass ? "s in a class" : "s in a struct"));
                     break;
                 case StatementSyntax statement:
                     Error(Codes.ExpectedMember, statement, Binder.Describe(statement.Kind));
@@ -339,7 +472,7 @@ internal sealed class ModuleBinder
     /// <summary>A member's name must be unique in its struct, except between the overloads of a function.</summary>
     private bool AddMember(StructSymbol structure, Symbol member, SyntaxToken name)
     {
-        foreach (Symbol other in structure.Lookup(member.Name))
+        foreach (Symbol other in structure.LookupOwn(member.Name))
         {
             if (member is FunctionSymbol && other is FunctionSymbol)
             {
@@ -397,36 +530,92 @@ internal sealed class ModuleBinder
             return;
         }
 
-        AddMember(structure, new FieldSymbol(name, _module.Tree.Source, binding.Name.Span, structure, isMutable, isPrivate, syntax), binding.Name);
+        bool isProtected = HasModifier(syntax, SyntaxKind.ProtectedKeyword);
+        AddMember(structure, new FieldSymbol(name, _module.Tree.Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected }, binding.Name);
     }
 
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out bool isReadonly, allowStatic: true, allowReadonly: !structure.IsClass, inClass: structure.IsClass);
+        Modifiers allowed = structure.IsInterface ? Modifiers.Readonly
+            : structure.IsClass ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed
+            : Modifiers.Static | Modifiers.Readonly;
+        Modifiers modifiers = CheckModifiers(syntax, allowed, structure.IsClass);
+        bool isStatic = modifiers.HasFlag(Modifiers.Static), isReadonly = modifiers.HasFlag(Modifiers.Readonly);
+        if (isReadonly && structure.IsInterface)
+        {
+            // It matters once structs implement interfaces.
+            Error(Codes.NotSupportedYet, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.ReadonlyKeyword), "readonly methods of interfaces");
+            isReadonly = false;
+        }
+
+        bool isAbstract = modifiers.HasFlag(Modifiers.Abstract) || (structure.IsInterface && syntax.Body is null);
         if (isStatic && isReadonly)
         {
             Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.ReadonlyKeyword), "readonly");
         }
 
-        if (NewFunction(syntax, isPublic && structure.IsPublic) is not { } function)
+        if (isStatic && (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed)) != 0)
+        {
+            Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind is SyntaxKind.AbstractKeyword or SyntaxKind.VirtualKeyword or SyntaxKind.OverrideKeyword or SyntaxKind.SealedKeyword), "static");
+            modifiers &= ~(Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed);
+            isAbstract = false;
+        }
+
+        // One of virtual, abstract and override; sealed only on an override.
+        foreach (SyntaxToken modifier in syntax.Modifiers.Items)
+        {
+            bool wrong = modifier.Kind switch
+            {
+                SyntaxKind.VirtualKeyword => modifiers.HasFlag(Modifiers.Abstract) || modifiers.HasFlag(Modifiers.Override) || structure.IsSealed,
+                SyntaxKind.SealedKeyword => !modifiers.HasFlag(Modifiers.Override),
+                SyntaxKind.AbstractKeyword => modifiers.HasFlag(Modifiers.Sealed) || syntax.Body is not null,
+                _ => false,
+            };
+            if (wrong)
+            {
+                Error(Codes.ModifierNotValid, modifier, modifier.Text);
+            }
+        }
+
+        if (isAbstract && !structure.IsAbstract && !isStatic)
+        {
+            Error(Codes.AbstractInConcreteClass, syntax.Name, syntax.Name.ValueText, structure.Name);
+        }
+
+        bool isPublic = modifiers.HasFlag(Modifiers.Public) || structure.IsInterface;
+        if (NewFunction(syntax, isPublic && structure.IsPublic, needsBody: !isAbstract) is not { } function)
         {
             return;
         }
 
         function.Owner = structure;
-        function.IsPrivate = isPrivate;
+        function.IsPrivate = modifiers.HasFlag(Modifiers.Private);
+        function.IsProtected = modifiers.HasFlag(Modifiers.Protected);
         function.FunctionKind = isStatic ? FunctionKind.Static : FunctionKind.Method;
         function.IsReadonly = !isStatic && (isReadonly || structure.IsReadonly);
+        function.IsAbstract = isAbstract && !isStatic;
+        function.IsOverride = modifiers.HasFlag(Modifiers.Override);
+        function.IsSealed = modifiers.HasFlag(Modifiers.Sealed);
+        function.IsVirtual = !isStatic && (structure.IsInterface || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override)) != 0);
         function.ExportName = $"{structure.Name}.{function.Name}";
         if (AddMember(structure, function, syntax.Name))
         {
-            _module.AddMember(function);
+            // A method without a body is no function of the module: only a slot to fill.
+            if (function.IsAbstract)
+            {
+                _abstract.Add(function);
+            }
+            else
+            {
+                _module.AddMember(function);
+            }
         }
     }
 
     private void DeclareConstructor(StructSymbol structure, ConstructorDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: structure.IsClass);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: structure.IsClass, inClass: structure.IsClass);
+        bool isProtected = HasModifier(syntax, SyntaxKind.ProtectedKeyword);
         if (isStatic)
         {
             Error(Codes.NotSupportedYet, syntax.ConstructorWord, "static constructors");
@@ -442,6 +631,7 @@ internal sealed class ModuleBinder
         {
             Owner = structure,
             IsPrivate = isPrivate,
+            IsProtected = isProtected,
             FunctionKind = FunctionKind.Constructor,
             ExportName = $"{structure.Name}.constructor",
         };
@@ -825,6 +1015,11 @@ internal sealed class ModuleBinder
             return;
         }
 
+        if (structure.IsInterface)
+        {
+            return;
+        }
+
         if (structure.IsClass)
         {
             MakeAutomaticClassConstructor(structure);
@@ -871,11 +1066,13 @@ internal sealed class ModuleBinder
             }
         }
 
+        // That of an abstract class is for its subclasses only.
         var function = new FunctionSymbol("constructor", _module.Tree.Source, structure.Location, null, structure.IsPublic)
         {
             Owner = structure,
             FunctionKind = FunctionKind.Constructor,
             ExportName = $"{structure.Name}.constructor",
+            IsProtected = structure.IsAbstract,
         };
         function.This = new ParameterSymbol("this", _module.Tree.Source, structure.Location, structure.Type, -1);
         structure.Constructors.Add(function);
@@ -895,12 +1092,6 @@ internal sealed class ModuleBinder
             {
                 field.Initializer = binder.BindConverted(initializer.Value, field.Type);
             }
-        }
-
-        // A new object is zeroed: an automatic constructor that only gives fields zero or null does nothing.
-        if (structure.IsClass && structure.Constructors is [{ Declaration: null } empty])
-        {
-            empty.IsEmptyConstructor = structure.Fields.All(f => f.Initializer is null || IsZero(f.Initializer));
         }
 
         if (structure.AutomaticConstructor is { } automatic)

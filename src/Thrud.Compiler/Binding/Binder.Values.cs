@@ -29,7 +29,34 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (!CanSee(field, field.Owner, field.IsPrivate, field.IsProtected, syntax))
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
         return new BoundFieldAccess(syntax, new BoundVariableExpression(syntax, self), field.Member, field, field.Name);
+    }
+
+    /// <summary>
+    /// Whether the code being bound may use a member: a private one only inside the type that declares it, a
+    /// protected one inside that class and those that derive from it. Reports it when not.
+    /// </summary>
+    private bool CanSee(Symbol member, StructSymbol owner, bool isPrivate, bool isProtected, SyntaxElement at)
+    {
+        string name = member is FunctionSymbol { FunctionKind: FunctionKind.Constructor } ? $"{owner.Name}.constructor" : member.Name;
+        if (isPrivate && owner != _struct)
+        {
+            Error(Codes.PrivateMember, at, name, owner.Name);
+            return false;
+        }
+
+        if (isProtected && (_struct is null || !_struct.DerivesFrom(owner)))
+        {
+            Error(Codes.ProtectedMember, at, name, owner.Name);
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary><c>a?.b</c>. Apart, so that the lambda allocates only here, not on every member bound.</summary>
@@ -95,9 +122,8 @@ internal sealed partial class Binder
             switch (found.Count > 0 ? found[0] : null)
             {
                 case FieldSymbol field:
-                    if (field.IsPrivate && owner != _struct)
+                    if (!CanSee(field, field.Owner, field.IsPrivate, field.IsProtected, nameToken))
                     {
-                        Error(Codes.PrivateMember, nameToken, field.Name, owner.Name);
                         return new BoundErrorExpression(syntax);
                     }
 
@@ -756,6 +782,37 @@ internal sealed partial class Binder
             }
         }
 
+        // The constructor of the parent: where the header calls it, or else first when it is closed and
+        // after the header when it is open, so that the fields it may read through a virtual call have values.
+        StructSymbol? parent = structure.IsClass ? structure.Parent : null;
+        bool parentOpen = false;
+        int superAt = -1;
+        if (parent is not null && !delegates)
+        {
+            parentOpen = parent.Constructors.Any(c => c.IsOpen);
+            if (syntax?.Initializers is { } written)
+            {
+                for (int i = 0; i < written.Count; i++)
+                {
+                    if (written[i].Target.Kind == SyntaxKind.SuperKeyword)
+                    {
+                        superAt = i;
+                        break;
+                    }
+                }
+            }
+
+            if (superAt < 0 && !parentOpen)
+            {
+                if (ImplicitSuper(parent, where, self) is { } first)
+                {
+                    statements.Add(first);
+                }
+            }
+        }
+
+        HashSet<FieldSymbol>? assignedBeforeSuper = parentOpen ? [] : null;
+        bool superSeen = false;
         if (syntax?.Initializers is { } initializers)
         {
             if (delegates && initializers.Count > 1)
@@ -763,11 +820,50 @@ internal sealed partial class Binder
                 Error(Codes.NotSupportedYet, syntax.Colon!, "this(…) with other parts in the header");
             }
 
-            foreach (ConstructorInitializerSyntax initializer in initializers.Items)
+            for (int i = 0; i < initializers.Count; i++)
             {
+                ConstructorInitializerSyntax initializer = initializers[i];
+                if (initializer.Target.Kind == SyntaxKind.SuperKeyword && parent is not null)
+                {
+                    if (superSeen)
+                    {
+                        Error(Codes.DuplicateSuper, initializer.Target);
+                        continue;
+                    }
+
+                    superSeen = true;
+                    if (i > 0 && !parentOpen)
+                    {
+                        Error(Codes.SuperFirst, initializer.Target, parent.Name);
+                    }
+                }
+
                 if (BindConstructorInitializer(initializer, structure, self) is { } statement)
                 {
                     statements.Add(statement);
+                    if (assignedBeforeSuper is not null && !superSeen && statement is BoundExpressionStatement { Expression: BoundAssignment { Target: BoundFieldAccess { Field: { } field } } })
+                    {
+                        assignedBeforeSuper.Add(field);
+                    }
+                }
+            }
+        }
+
+        if (parent is not null && !delegates && parentOpen)
+        {
+            if (superAt < 0 && ImplicitSuper(parent, where, self) is { } last)
+            {
+                statements.Add(last);
+            }
+
+            // What an open parent may read through this must have its value before it runs.
+            FunctionSymbol? open = parent.Constructors.FirstOrDefault(c => c.IsOpen);
+            foreach (FieldSymbol field in structure.Fields)
+            {
+                if (field.Initializer is null && !assignedBeforeSuper!.Contains(field))
+                {
+                    Error(Codes.ParentOpen, syntax is null ? where : superAt >= 0 ? syntax.Initializers![superAt] : syntax.ConstructorWord,
+                        parent.Name, open?.OpenReason ?? "it uses this", field.Name);
                 }
             }
         }
@@ -783,6 +879,21 @@ internal sealed partial class Binder
 
         BoundAssignment Assign(FieldSymbol field, BoundExpression value, SyntaxNode at, bool isInitialization) =>
             new(at, new BoundFieldAccess(at, new BoundVariableExpression(at, self), field.Member, field, field.Name), value, isInitialization);
+    }
+
+    /// <summary>super() when the header does not call it: the constructor of the parent without arguments.</summary>
+    private BoundStatement? ImplicitSuper(StructSymbol parent, SyntaxNode where, VariableSymbol self)
+    {
+        List<FunctionSymbol> candidates = [.. parent.Constructors.Where(c => c.Parameters.All(p => p.Default is not null || p.DefaultExpression is not null))];
+        if (candidates.Count != 1)
+        {
+            Error(Codes.ParentNeedsArguments, where is ConstructorDeclarationSyntax c ? c.ConstructorWord : where is TypeDeclarationSyntax t ? t.Name : where, parent.Name);
+            return null;
+        }
+
+        // Kept when the parent's does nothing, so that flow analysis sees its fields assigned; the emitter drops it.
+        BoundExpression call = BindCall(where, "super", candidates, Inputs([]), new BoundVariableExpression(where, self));
+        return new BoundExpressionStatement(where, call);
     }
 
     private BoundStatement? BindConstructorInitializer(ConstructorInitializerSyntax syntax, StructSymbol structure, VariableSymbol self)
@@ -809,12 +920,24 @@ internal sealed partial class Binder
 
         if (syntax.Target.Kind == SyntaxKind.SuperKeyword)
         {
-            Error(Codes.NotSupportedYet, syntax.Target, structure.IsClass ? "super(…)" : "super(…) in a struct");
-            return null;
+            if (!structure.IsClass || structure.Parent is not { } parent)
+            {
+                Error(structure.IsClass ? Codes.SuperOutsideClass : Codes.NotSupportedYet, syntax.Target, "super(…) in a struct");
+                return null;
+            }
+
+            if (syntax.Arguments is not { } superArguments)
+            {
+                Error(Codes.ExpectedFound, syntax, "'('", "nothing");
+                return null;
+            }
+
+            // The constructor of the parent works on the same object, as this(…) does.
+            return new BoundExpressionStatement(syntax, BindCall(syntax, "super", parent.Constructors, Inputs(superArguments.Arguments.Items), new BoundVariableExpression(syntax, self)));
         }
 
         string name = syntax.Target.ValueText;
-        if (structure.Lookup(name) is not [FieldSymbol field, ..])
+        if (structure.LookupOwn(name) is not [FieldSymbol field, ..])
         {
             if (!syntax.Target.IsMissing)
             {

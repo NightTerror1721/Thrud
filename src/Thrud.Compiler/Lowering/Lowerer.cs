@@ -330,7 +330,9 @@ public sealed partial class Lowerer
             }
 
             case BoundConversion conversion:
-                return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant);
+                return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check);
+            case BoundTypeTest test:
+                return new BoundTypeTest(test.Syntax, LowerExpression(test.Operand, true), test.Tested);
             case BoundAssignment assignment:
                 return assignment.WithValue(LowerExpression(assignment.Value, true));
             case BoundCompoundAssignment compound:
@@ -471,6 +473,7 @@ public sealed partial class Lowerer
         BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
         BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundUnary unary => MayWrite(unary.Operand),
+        BoundTypeTest test => MayWrite(test.Operand),
         BoundBinary binary => MayWrite(binary.Left) || MayWrite(binary.Right),
         BoundConversion conversion => MayWrite(conversion.Operand),
         BoundFieldAccess access => MayWrite(access.Receiver),
@@ -528,7 +531,9 @@ public sealed partial class Lowerer
         }
 
         BoundExpression[] arguments = LowerOperands(call.Arguments, call.EvaluationOrder);
-        return BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver);
+        return call is BoundDirectCall
+            ? new BoundDirectCall(call.Syntax, call.Function, arguments, [], receiver!)
+            : BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver);
     }
 
     private BoundExpression LowerPlace(BoundExpression place) => place switch

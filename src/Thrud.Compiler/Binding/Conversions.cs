@@ -36,7 +36,22 @@ public static class Conversions
         (to.IsNullable && to.IsReference && (from == to.Underlying || from.Special == SpecialType.Null))
         || from.FitsIn(to)
         || (from == TypeSymbol.F32 && to == TypeSymbol.F64)
-        || (from.IsInteger && from.Bits <= 32 && to.IsFloat);
+        || (from.IsInteger && from.Bits <= 32 && to.IsFloat)
+        || IsUpcast(from, to);
+
+    /// <summary>
+    /// A class to a parent or to an interface it implements, and an interface to one it extends: the same
+    /// reference, nothing runs. Into a nullable type from either form; out of a nullable only into one.
+    /// </summary>
+    public static bool IsUpcast(TypeSymbol from, TypeSymbol to)
+    {
+        StructSymbol? source = from.Class ?? (from.IsNullable ? from.Underlying!.Class : null);
+        StructSymbol? target = to.Class ?? (to.IsNullable ? to.Underlying!.Class : null);
+        return source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target);
+    }
+
+    /// <summary>The class of a reference type or of its nullable form; null for other types.</summary>
+    public static StructSymbol? ClassOf(TypeSymbol type) => type.Class ?? (type.IsNullable ? type.Underlying!.Class : null);
 
     /// <summary>Any other between numbers, between char and integers, and an enum without data to a number.</summary>
     public static bool IsExplicit(TypeSymbol from, TypeSymbol to) =>

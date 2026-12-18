@@ -15,7 +15,7 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
         string text = kind switch
@@ -23,6 +23,7 @@ internal static class StageQuickRun
             "values" => CompileSource.GenerateValues(10_000),
             "match" => CompileSource.GenerateMatch(10_000),
             "classes" => CompileSource.GenerateClasses(10_000),
+            "inheritance" => CompileSource.GenerateInheritance(10_000),
             _ => CompileSource.Generate(10_000),
         };
         var source = SourceText.From(text, "generated.thrud");

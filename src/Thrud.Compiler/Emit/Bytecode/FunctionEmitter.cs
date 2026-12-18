@@ -622,6 +622,8 @@ internal sealed partial class FunctionEmitter
                 return EmitBinary(binary, destination);
             case BoundConversion conversion:
                 return EmitConversion(conversion, destination);
+            case BoundTypeTest test:
+                return EmitTypeTest(test, destination);
             case BoundCall call:
                 return EmitCall(call, destination);
             case BoundSequence sequence:
@@ -749,6 +751,7 @@ internal sealed partial class FunctionEmitter
         BoundLiteral or BoundErrorExpression => false,
         BoundVariableExpression read => read.Variable == variable,
         BoundUnary unary => Mentions(unary.Operand, variable),
+        BoundTypeTest test => Mentions(test.Operand, variable),
         BoundBinary binary => Mentions(binary.Left, variable) || Mentions(binary.Right, variable),
         BoundConversion conversion => Mentions(conversion.Operand, variable),
         BoundFieldAccess access => Mentions(access.Receiver, variable),
@@ -891,6 +894,7 @@ internal sealed partial class FunctionEmitter
     {
         BoundCall => true,
         BoundUnary unary => ContainsCall(unary.Operand),
+        BoundTypeTest test => ContainsCall(test.Operand),
         BoundBinary binary => ContainsCall(binary.Left) || ContainsCall(binary.Right),
         BoundConversion conversion => ContainsCall(conversion.Operand),
         BoundAssignment assignment => ContainsCall(assignment.Value),
@@ -1524,6 +1528,11 @@ internal sealed partial class FunctionEmitter
     private int EmitCall(BoundCall call, int? destination, bool raw = false, int self = -1)
     {
         FunctionSymbol function = call.Function;
+        if (function.IsEmptyConstructor && call.Receiver is BoundVariableExpression)
+        {
+            // super() of a parent whose fields all start at zero: the object already is.
+            return Registers.Window(_windowBase);
+        }
         if (function.ReturnType.IsReference && !raw)
         {
             return EmitObject(call, destination);
@@ -1584,7 +1593,7 @@ internal sealed partial class FunctionEmitter
         int slots = function.ReturnType.Slots;
         int changed = function.ChangesThis ? function.Owner!.Type.Slots : 0;
         _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + changed), 1));
-        Instruction(OpCode.Call, Registers.Window(start), wide: function.Index);
+        EmitDispatch(call, Registers.Window(start));
         if (storeBack is { } place)
         {
             Store(place, call.Receiver!.Type, Registers.Window(start + slots));
@@ -1598,6 +1607,39 @@ internal sealed partial class FunctionEmitter
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The call itself: of the function, or through the vtable of the object for a virtual method that a
+    /// subclass may override, or through its interface. A method that no class can override for the type of
+    /// the receiver is called directly, and so is super.m().
+    /// </summary>
+    private void EmitDispatch(BoundCall call, int window)
+    {
+        FunctionSymbol function = call.Function;
+        if (call is not BoundDirectCall && function.IsVirtual && call.Receiver is { } receiver && Conversions.ClassOf(receiver.Type) is { } type)
+        {
+            if (function.IsInterfaceMethod && type.IsInterface)
+            {
+                Instruction(OpCode.CallIface, window, TypeIndexOf(function.Owner!.Body), function.Slot);
+                return;
+            }
+
+            if (!type.IsInterface && (type.IsSealed || function.IsSealed) && type.VTable.Length > function.Slot && function.Slot >= 0)
+            {
+                // Only this class, or none that overrides it: the method its objects run.
+                Instruction(OpCode.Call, window, wide: (type.IsSealed ? type.VTable[function.Slot] : function).Index);
+                return;
+            }
+
+            if (!function.IsInterfaceMethod)
+            {
+                Instruction(OpCode.CallVirt, window, function.Slot);
+                return;
+            }
+        }
+
+        Instruction(OpCode.Call, window, wide: function.Index);
     }
 
     /// <summary>

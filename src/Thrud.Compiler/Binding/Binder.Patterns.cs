@@ -50,13 +50,69 @@ internal sealed partial class Binder
                 return BindStructPattern(structure, type, names);
             case OrPatternSyntax or:
                 return BindOrPattern(or, type, names);
-            case TypePatternSyntax:
-                Error(Codes.NotSupportedYet, syntax, "type patterns");
-                return new BoundDiscardPattern(syntax, type);
+            case TypePatternSyntax typePattern:
+                return BindTypePattern(typePattern, type, names);
             default:
                 Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
                 return new BoundDiscardPattern(syntax, type);
         }
+    }
+
+    /// <summary>
+    /// <c>is Enemy</c> and <c>is Enemy e</c> on a reference: whether the object is of that class, or derives
+    /// from it, or implements it. Never null.
+    /// </summary>
+    private BoundPattern BindTypePattern(TypePatternSyntax syntax, TypeSymbol type, PatternNames names)
+    {
+        TypeSymbol tested = BindValueType(syntax.Type);
+        if (tested.IsError || type.IsError)
+        {
+            return new BoundDiscardPattern(syntax, type);
+        }
+
+        if (CastTarget(type, tested, syntax.Type, "is") is not { } target)
+        {
+            return new BoundDiscardPattern(syntax, type);
+        }
+
+        BoundBindingPattern? binding = null;
+        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Type, names) is BoundBindingPattern named)
+        {
+            binding = named;
+        }
+
+        return new BoundTypePattern(syntax, type, target, binding);
+    }
+
+    /// <summary>
+    /// The class a test or a cast of a reference names, after reporting a value that is not a reference, a type
+    /// that is not a class or an interface, and a test that can never succeed.
+    /// </summary>
+    private StructSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
+    {
+        StructSymbol? source = Conversions.ClassOf(from);
+        if (source is null)
+        {
+            Error(Codes.CastNeedsReference, at, what, from.Name);
+            return null;
+        }
+
+        if (to.Class is not { } target)
+        {
+            Error(Codes.CastNeedsReference, at, what, to.Name);
+            return null;
+        }
+
+        // A subclass may implement an interface that its parent does not: only a sealed class rules it out.
+        bool possible = source.IsSubtypeOf(target) || target.IsSubtypeOf(source)
+            || (source.IsInterface && !target.IsSealed) || (target.IsInterface && !source.IsSealed);
+        if (!possible)
+        {
+            Error(Codes.CastNeverSucceeds, at, source.Name, target.Name);
+            return null;
+        }
+
+        return target;
     }
 
     /// <summary>The case that <c>Enum.Case</c> names, for a path of exactly two names.</summary>

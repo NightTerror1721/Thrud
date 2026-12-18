@@ -194,6 +194,48 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>A <c>private</c> member: visible only inside its struct.</summary>
     public bool IsPrivate { get; internal set; }
 
+    /// <summary>A <c>protected</c> member of a class: visible inside it and its subclasses.</summary>
+    public bool IsProtected { get; internal set; }
+
+    /// <summary>
+    /// A method called through the vtable of its class, or through the interface it belongs to: <c>virtual</c>,
+    /// <c>abstract</c>, <c>override</c>, or a method of an interface.
+    /// </summary>
+    public bool IsVirtual { get; internal set; }
+
+    /// <summary>A method without a body that subclasses or implementations give: <c>abstract</c>, or of an interface without a default.</summary>
+    public bool IsAbstract { get; internal set; }
+
+    /// <summary><c>override</c>: it replaces <see cref="Overridden"/> in the vtable.</summary>
+    public bool IsOverride { get; internal set; }
+
+    /// <summary><c>sealed override</c>: no subclass replaces it, so a call to it needs no vtable.</summary>
+    public bool IsSealed { get; internal set; }
+
+    /// <summary>Its slot in the vtable of its class, or its position among the methods of its interface; -1 for none.</summary>
+    public int Slot { get; internal set; } = -1;
+
+    /// <summary>
+    /// The methods that a call to this one may run instead: its overrides, and the implementations of an
+    /// interface method. Null when there are none.
+    /// </summary>
+    public List<FunctionSymbol>? Dispatched { get; internal set; }
+
+    /// <summary>A method of an interface: called with CallIface.</summary>
+    public bool IsInterfaceMethod => Owner is { IsInterface: true } && FunctionKind == FunctionKind.Method;
+
+    /// <summary>Whether a call on a value of its owner's type must look up the method at run time.</summary>
+    public bool NeedsDispatch => IsVirtual && !IsSealed && Owner is { IsSealed: false };
+
+    /// <summary>
+    /// For a constructor of a class: whether it calls methods of the new object, or uses it other than to
+    /// give its own fields their values, so that a subclass must assign its fields before calling it.
+    /// </summary>
+    public bool IsOpen => OpenReason is not null;
+
+    /// <summary>Why a constructor is open, in words, such as "it calls describe()"; null when it is closed.</summary>
+    public string? OpenReason { get; internal set; }
+
     /// <summary>
     /// <c>this</c> of a method: passed in registers before the parameters. A method that is not
     /// <c>readonly</c> also returns it after its result, and the caller stores it back.
@@ -292,8 +334,102 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 
     public TypeSymbol Type => field ??= new TypeSymbol(this, IsClass ? SpecialType.Class : !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
 
-    /// <summary>A class: its values are references to objects on the heap, which hold its fields.</summary>
+    /// <summary>A class or an interface: its values are references to objects on the heap, which hold its fields.</summary>
     public bool IsClass { get; internal set; }
+
+    /// <summary>An interface: a class with methods and no fields or objects of its own.</summary>
+    public bool IsInterface { get; internal set; }
+
+    /// <summary>An <c>abstract class</c>: it has no objects of its own, and can have abstract methods.</summary>
+    public bool IsAbstract { get; internal set; }
+
+    /// <summary>A <c>sealed class</c>: no class derives from it.</summary>
+    public bool IsSealed { get; internal set; }
+
+    /// <summary>The class it derives from, or null.</summary>
+    public StructSymbol? Parent { get; internal set; }
+
+    /// <summary>The interfaces written in its declaration: those a class implements, or those an interface extends.</summary>
+    public List<StructSymbol> Interfaces { get; } = [];
+
+    /// <summary>Slots of its vtable: those of the parent, then one for each new virtual method.</summary>
+    public int VTableLength => VTable.Length;
+
+    /// <summary>The method each slot of its vtable calls in this class; an abstract one where none is given.</summary>
+    public FunctionSymbol[] VTable { get; internal set; } = [];
+
+    /// <summary>For a class: the method that implements each method of its interfaces, a default of the interface where it gives none.</summary>
+    public Dictionary<FunctionSymbol, FunctionSymbol> Implementations { get; } = [];
+
+    /// <summary>The number of fields its parents give an object before its own.</summary>
+    public int FieldBase => Parent is null ? 0 : Parent.FieldBase + Parent.Fields.Count;
+
+    /// <summary>
+    /// Every interface it implements or extends: its own, theirs and those of its parents, each once, in
+    /// order.
+    /// </summary>
+    public IReadOnlyList<StructSymbol> AllInterfaces
+    {
+        get
+        {
+            if (field is null)
+            {
+                var all = new List<StructSymbol>();
+                if (Parent is not null)
+                {
+                    all.AddRange(Parent.AllInterfaces);
+                }
+
+                foreach (StructSymbol direct in Interfaces)
+                {
+                    if (!all.Contains(direct))
+                    {
+                        all.Add(direct);
+                    }
+
+                    foreach (StructSymbol inherited in direct.AllInterfaces)
+                    {
+                        if (!all.Contains(inherited))
+                        {
+                            all.Add(inherited);
+                        }
+                    }
+                }
+
+                field = all;
+            }
+
+            return field;
+        }
+    }
+
+    /// <summary>Whether a value of this type is also one of <paramref name="other"/>: itself, a parent, or an interface it has.</summary>
+    public bool IsSubtypeOf(StructSymbol other)
+    {
+        for (StructSymbol? type = this; type is not null; type = type.Parent)
+        {
+            if (type == other)
+            {
+                return true;
+            }
+        }
+
+        return other.IsInterface && AllInterfaces.Contains(other);
+    }
+
+    /// <summary>Whether it derives from <paramref name="other"/>, or is it.</summary>
+    public bool DerivesFrom(StructSymbol other)
+    {
+        for (StructSymbol? type = this; type is not null; type = type.Parent)
+        {
+            if (type == other)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// The fields of a class as one value, laid out as the data of its objects; the type itself for a struct.
@@ -302,7 +438,10 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     public TypeSymbol Body => IsClass ? field ??= new TypeSymbol(this, SpecialType.Struct) : Type;
 
     /// <summary>The name of a part, for messages and the module file: a field, or <c>Case.field</c> in an enum.</summary>
-    public string PartName(int index) => IsEnum ? EnumParts[index].Name : Fields[index].Name;
+    public string PartName(int index) => IsEnum ? EnumParts[index].Name : FieldAt(index).Name;
+
+    /// <summary>A field of an object by its position among all its fields, those of its parents first.</summary>
+    public FieldSymbol FieldAt(int index) => index >= FieldBase ? Fields[index - FieldBase] : Parent!.FieldAt(index);
 
     /// <summary>The instance fields, in the order of the declaration, which is their order in memory.</summary>
     public List<FieldSymbol> Fields { get; } = [];
@@ -319,8 +458,38 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>Whether its fields are being given their layout: a struct that contains itself.</summary>
     internal bool IsBeingLaidOut { get; set; }
 
-    /// <summary>The fields, methods and static members with this name.</summary>
-    public IReadOnlyList<Symbol> Lookup(string name) => _members.TryGetValue(name, out List<Symbol>? found) ? found : [];
+    /// <summary>The fields, methods and static members with this name declared in this type.</summary>
+    public IReadOnlyList<Symbol> LookupOwn(string name) => _members.TryGetValue(name, out List<Symbol>? found) ? found : [];
+
+    /// <summary>
+    /// The members with this name: its own, or else those of the nearest parent that has some; for an
+    /// interface, else those of the interfaces it extends.
+    /// </summary>
+    public IReadOnlyList<Symbol> Lookup(string name)
+    {
+        if (_members.TryGetValue(name, out List<Symbol>? found))
+        {
+            return found;
+        }
+
+        if (Parent is not null)
+        {
+            return Parent.Lookup(name);
+        }
+
+        if (IsInterface)
+        {
+            foreach (StructSymbol extended in Interfaces)
+            {
+                if (extended.Lookup(name) is { Count: > 0 } inherited)
+                {
+                    return inherited;
+                }
+            }
+        }
+
+        return [];
+    }
 
     internal void Add(Symbol symbol)
     {
@@ -367,8 +536,11 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
     /// <summary>The initial value, which constructors assign first; null when there is none.</summary>
     public BoundExpression? Initializer { get; internal set; }
 
-    /// <summary>Where it is inside its struct.</summary>
-    public Member Member => Owner.Body.Members[Ordinal];
+    /// <summary>Visible inside its class and its subclasses.</summary>
+    public bool IsProtected { get; internal set; }
+
+    /// <summary>Where it is inside its struct, or inside the objects of its class, after the fields of the parents.</summary>
+    public Member Member => Owner.Body.Members[Owner.FieldBase + Ordinal];
 }
 
 /// <summary>A case of an enum: a number for an enum without data, a tag and its values for one with data.</summary>

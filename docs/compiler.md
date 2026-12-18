@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, and `--stages classes` one of the classes and null safety of phase 4. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, and `--stages inheritance` one of its inheritance and interfaces. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -382,6 +382,41 @@ Compile cost. On the files of phase 2 and phase 3 (`--stages`, `--stages values`
 | Emit | 5.8 ms | 314 bytes |
 
 The tree is still the largest part, as in the earlier phases.
+
+**Second part done (18 Dec 2026):** inheritance with one parent; `virtual`, `override`, `abstract` and `sealed` on methods, and `abstract` and `sealed` on classes; `protected`; `super(…)` in the header and `super.m()`; the order of construction with open and closed parents; interfaces with methods, default implementations and interfaces that extend others; the conversion of a class to its parents and interfaces; `is T` and `is T x` as patterns, in conditions and in `match`; `as` and `as!`; and narrowing by type after `is`. Each new diagnostic (TH2084 to TH2103) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (18 Dec 2026):
+
+- **An object of a subclass starts with the data of its parent.** The layout of a class is that of its parent, whole, then its own fields from the parent's size, so a field keeps its offset in every subclass and a method of the parent reads it with the same instruction. The type definition lists only the own fields, with those offsets, and the index of the parent.
+- **vtables.** A class takes the slots of its parent and adds one for each `virtual` or `abstract` method. An `override` fills the slot of the method it replaces, which must have the same parameters and result. A method of the parent with the same parameters must be overridden, not hidden. The definition lists the slots that the class fills; the runtime copies the rest from the parent. An abstract method has a slot and no function, so it is not a function of the module.
+- **Interfaces.** An interface is a type definition of kind `Interface` with the signature of each method, without the receiver. A class lists every interface it has, those of its parents and those that its interfaces extend, because the runtime knows no interface parents. For each method of the interface it gives a function, or `~slot` when the method that implements it is virtual, so that a subclass that overrides it changes the interface too. A method that the class does not implement takes the default of the interface.
+- **Which call.** A method that is not virtual is `Call`. A virtual one is `CallVirt` with its slot, except when no subclass can change it for the type of the receiver: the method is `sealed`, or the class of the receiver is, and then it is `Call` to the method that the class runs. `super.m()` is always `Call`. On a value of interface type, a method of the interface is `CallIface`.
+- **Which functions a call may run.** A virtual or interface call may run any override or implementation. `WritesReferences` follows those too, so a virtual call that may store a reference keeps its receiver counted.
+- **Construction.** The parent's constructor is a call with the object as `this`, like `this(…)`. Without `super(…)` in the header, the compiler calls the parent's constructor without arguments. A constructor is open when it calls a method of `this`, uses `this` other than to reach a field, or calls an open constructor. With a closed parent, `super(…)` goes first in the header and the implicit one goes before the header; with an open parent, the implicit one goes after the header, and every own field without an initial value must be assigned in the header before `super(…)`. A parent whose fields all start at zero has a constructor that does nothing: `super()` is then left out of the code, but not of flow analysis, which counts the parent's fields as assigned by it.
+- **Conversions.** A class converts to a parent or an interface it has, and an interface to one that it extends, with no instruction. `x as T` is a `T?`: `IsType` (or `IsIface`), and `null` when it fails. `x as! T` keeps the nullability of `x` and is `CheckType`, which lets `null` through and throws `InvalidCastException` when the object is of another class. Neither uses a conversion that the program defines. A cast that can never succeed is an error; one that always succeeds is only the conversion.
+- **Type tests.** `x is T` is `IsType` or `IsIface`, false for `null`. `x is T e` gives `e` the same reference, as a `T`, with no instruction. After `is T` on a local or a parameter, it reads as `T` where the test holds, as with null narrowing, until it is assigned. A type pattern never covers its type in a `match`.
+- **Not built yet** gives TH2001: `readonly fn` in interfaces and structs that implement interfaces (they need boxing), `weak`, properties, generic classes and interfaces, and recording in the module whether a constructor is open, which matters once a class can derive from one in another module.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, median. The dispatch programs call `area()` a million times, on 300 objects of one class or of three, through an abstract class or an interface. Their hand-written versions keep the objects in an array, which the compiler cannot build until phase 5, so the compiled ones walk a list of the same objects, which adds a counted load of the next object to every call:
+
+| Program | Hand-written bytecode | Compiled from Thrud | Ratio |
+|---|---|---|---|
+| `virtual1` | 7,868 µs | 10,001 µs | 1.27 |
+| `virtual3` | 9,458 µs | 10,306 µs | 1.09 |
+| `iface1` | 7,211 µs | 7,882 µs | 1.09 |
+| `iface3` | 10,832 µs | 11,491 µs | 1.06 |
+
+The loop of the compiled version is the call, its window and the load of the next object, the same instructions as the hand-written one except for that load. Against the other languages, on the hand-written `virtual1` (`--quick virtual1`): C# 356 µs, Lua 25,186 µs, Thrud 8,026 µs, so Thrud is 3.1 times as fast as Lua. The other programs keep their ratio: `loop` 1.00, `fib` 1.01, `nbody-local` 0.97, `trees` 1.07, `states` 1.00.
+
+Compile cost. On the files of phase 2, phase 3 and the first part of phase 4, the output is byte for byte the same as before this part (same SHA-256). Binding allocates 423 bytes per line on the file of phase 2, against 421, and 869 on the file of classes, against 861: the symbols carry the slot, the flags of a method and the functions it may dispatch to. The narrowing by type is kept apart from null narrowing, so code without `is` copies no more than before, and a class with no parent, interface or virtual method gets no vtable. On a generated file of inheritance (`--stages inheritance`: 10,019 lines, 266 KiB, an abstract class with an interface, a subclass every four functions with `super(…)`, overrides and `super.m()`, and functions with `is`, `as`, virtual and interface calls):
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 5.3 ms | 1,738 bytes |
+| Bind | 4.0 ms | 855 bytes |
+| Lower | 1.4 ms | 365 bytes |
+| Flow analysis | 2.7 ms | 150 bytes |
+| Emit | 6.0 ms | 399 bytes |
 
 ### Where the rest of the roadmap fits
 
