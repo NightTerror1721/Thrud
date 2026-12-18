@@ -15,9 +15,13 @@ internal sealed class Lexer
     private readonly SourceText _source;
     private readonly string _text;
     private readonly DiagnosticBag _diagnostics;
-    private readonly List<SyntaxToken> _tokens = [];
+    private readonly TokenList _tokens = new();
     private readonly Stack<Mode> _modes = new();
     private readonly StringBuilder _value = new();
+
+    // One string per distinct name of the file, so that identifiers share it.
+    private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> _nameLookup;
     private int _pos;
 
     private Lexer(SourceText source, DiagnosticBag diagnostics)
@@ -25,9 +29,21 @@ internal sealed class Lexer
         _source = source;
         _text = source.Text;
         _diagnostics = diagnostics;
+        _nameLookup = _names.GetAlternateLookup<ReadOnlySpan<char>>();
     }
 
-    public static List<SyntaxToken> Lex(SourceText source, DiagnosticBag diagnostics)
+    private string Intern(ReadOnlySpan<char> name)
+    {
+        if (!_nameLookup.TryGetValue(name, out string? interned))
+        {
+            interned = name.ToString();
+            _names.Add(interned, interned);
+        }
+
+        return interned;
+    }
+
+    public static TokenList Lex(SourceText source, DiagnosticBag diagnostics)
     {
         var lexer = new Lexer(source, diagnostics);
         lexer.Run();
@@ -372,7 +388,12 @@ internal sealed class Lexer
         _pos = ScanIdentifier(_pos);
         ReadOnlySpan<char> text = _text.AsSpan(start, _pos - start);
         SyntaxKind kind = text is "_" ? SyntaxKind.Underscore : SyntaxFacts.KeywordKind(text);
-        Add(kind, fullStart, start, flags);
+        SyntaxToken token = Add(kind, fullStart, start, flags);
+        if (kind == SyntaxKind.Identifier)
+        {
+            token.Name = Intern(text);
+        }
+
         return true;
     }
 
@@ -401,7 +422,11 @@ internal sealed class Lexer
             }
         }
 
-        Add(SyntaxKind.Identifier, fullStart, start, flags | TokenFlags.EscapedName);
+        SyntaxToken escaped = Add(SyntaxKind.Identifier, fullStart, start, flags | TokenFlags.EscapedName);
+        if (_pos - start >= 2 && _text[_pos - 1] == '`')
+        {
+            escaped.Name = Intern(_text.AsSpan(start + 1, _pos - start - 2));
+        }
     }
 
     // Numbers.
@@ -409,8 +434,8 @@ internal sealed class Lexer
     private void LexNumber(int fullStart, int start, TokenFlags flags)
     {
         // After '.' a number is a tuple index: t.0.1 is two members, not 0.1.
-        bool tupleIndex = _tokens.Count > 0 && _tokens[^1].Kind is SyntaxKind.Dot or SyntaxKind.QuestionDot
-            && _tokens[^1].End == start;
+        bool tupleIndex = _tokens.Count > 0 && _tokens.Last.Kind is SyntaxKind.Dot or SyntaxKind.QuestionDot
+            && _tokens.Last.End == start;
         int radix = 10;
         if (Current == '0' && Peek(1) is 'x' or 'b' or 'o' or 'X' or 'B' or 'O')
         {
@@ -1129,7 +1154,7 @@ internal sealed class Lexer
         _modes.Pop();
     }
 
-    private int PreviousEnd => _tokens.Count > 0 ? _tokens[^1].End : 0;
+    private int PreviousEnd => _tokens.Count > 0 ? _tokens.Last.End : 0;
 
     /// <summary>Adds the text part read since <paramref name="start"/>. Its token also covers what lies between
     /// the previous token and it, such as the rest of the opening line of a raw string.</summary>

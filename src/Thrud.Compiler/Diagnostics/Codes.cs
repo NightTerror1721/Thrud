@@ -57,8 +57,63 @@ public static class Codes
     public static readonly DiagnosticDescriptor ImportAfterDeclaration = E(1014, "Imports go before the declarations.");
     public static readonly DiagnosticDescriptor UnderscoreAsName = E(1015, "'_' alone is not a name.");
 
+    // Names and types.
+    public static readonly DiagnosticDescriptor NotSupportedYet = E(2001, "{0} is not supported by the compiler yet.");
+    public static readonly DiagnosticDescriptor LooseStatement = E(2002, "A file holds only declarations: statements go inside functions.");
+    public static readonly DiagnosticDescriptor UndefinedName = E(2003, "'{0}' does not exist here.");
+    public static readonly DiagnosticDescriptor DuplicateDeclaration = E(2004, "'{0}' is already declared in this module.");
+    public static readonly DiagnosticDescriptor DuplicateOverload = E(2005, "'{0}' already has an overload with these parameter types.");
+    public static readonly DiagnosticDescriptor LocalHidesLocal = E(2006, "'{0}' is already a local or a parameter here, and a local cannot hide another.");
+    public static readonly DiagnosticDescriptor NotAType = E(2007, "'{0}' is not a type.");
+    public static readonly DiagnosticDescriptor CannotConvert = E(2008, "A value of type {0} cannot be used as {1}.");
+    public static readonly DiagnosticDescriptor NoExplicitConversion = E(2009, "There is no conversion from {0} to {1}.");
+    public static readonly DiagnosticDescriptor BinaryOperatorTypes = E(2010, "'{0}' cannot be applied to {1} and {2}.");
+    public static readonly DiagnosticDescriptor MixedIntegerTypes = E(2011, "'{0}' cannot mix {1} and {2}: convert one of them, as in {3}(x).");
+    public static readonly DiagnosticDescriptor UnaryOperatorType = E(2012, "'{0}' cannot be applied to {1}.");
+    public static readonly DiagnosticDescriptor ConditionNotBool = E(2013, "A condition is a bool, not {0}.");
+    public static readonly DiagnosticDescriptor NumberDoesNotFit = E(2014, "{0} does not fit in {1}.");
+    public static readonly DiagnosticDescriptor NotAssignable = E(2015, "This expression cannot be assigned: only variables can.");
+    public static readonly DiagnosticDescriptor AssignToConstant = E(2016, "'{0}' is a constant and cannot be assigned.");
+    public static readonly DiagnosticDescriptor AssignToParameter = E(2017, "'{0}' is a parameter, and parameters cannot be assigned.");
+    public static readonly DiagnosticDescriptor AssignToLetGlobal = E(2018, "'{0}' is a let global: only its declaration gives it a value.");
+    public static readonly DiagnosticDescriptor NotAFunction = E(2019, "'{0}' is not a function.");
+    public static readonly DiagnosticDescriptor ArgumentCount = E(2020, "'{0}' takes {1} arguments, not {2}.");
+    public static readonly DiagnosticDescriptor NoMatchingOverload = E(2021, "No overload of '{0}' takes ({1}).");
+    public static readonly DiagnosticDescriptor AmbiguousCall = E(2022, "The call is ambiguous between {0} and {1}.");
+    public static readonly DiagnosticDescriptor UnknownNamedArgument = E(2023, "'{0}' has no parameter named '{1}'.");
+    public static readonly DiagnosticDescriptor ArgumentGivenTwice = E(2024, "The parameter '{0}' is given twice.");
+    public static readonly DiagnosticDescriptor MissingArgument = E(2025, "No value is given for the parameter '{0}' of '{1}'.");
+    public static readonly DiagnosticDescriptor PositionalAfterNamed = E(2026, "Positional arguments go before the named ones.");
+    public static readonly DiagnosticDescriptor ReturnValueInVoid = E(2027, "'{0}' returns nothing, so this return cannot have a value.");
+    public static readonly DiagnosticDescriptor ReturnNeedsValue = E(2028, "'{0}' returns {1}, so this return needs a value.");
+    public static readonly DiagnosticDescriptor JumpOutsideLoop = E(2029, "'{0}' is only valid inside a loop.");
+    public static readonly DiagnosticDescriptor UnknownLoopLabel = E(2030, "No loop around this one is labeled '{0}'.");
+    public static readonly DiagnosticDescriptor DuplicateLoopLabel = E(2031, "A loop around this one is already labeled '{0}'.");
+    public static readonly DiagnosticDescriptor GlobalNeedsType = E(2032, "The type of a global can only be left out when its value is a literal: write ': type'.");
+    public static readonly DiagnosticDescriptor VariableNeedsTypeOrValue = E(2033, "'{0}' needs a type or an initial value.");
+    public static readonly DiagnosticDescriptor ExpressionHasNoValue = E(2034, "This expression gives no value.");
+    public static readonly DiagnosticDescriptor ModifierNotValid = E(2035, "'{0}' cannot be used on this declaration.");
+    public static readonly DiagnosticDescriptor FunctionNeedsBody = E(2036, "'{0}' needs a body.");
+    public static readonly DiagnosticDescriptor DuplicateParameter = E(2037, "There is already a parameter named '{0}'.");
+    public static readonly DiagnosticDescriptor RangeEndsType = E(2038, "The ends of a range are integers, not {0}.");
+    public static readonly DiagnosticDescriptor TypeNotValid = E(2039, "{0} cannot be the type of a value.");
+    public static readonly DiagnosticDescriptor IncrementLet = E(2040, "'{0}' is a let, so it cannot be incremented or decremented.");
+
+    // Flow.
+    public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
+    public static readonly DiagnosticDescriptor LetAssignedTwice = E(3002, "'{0}' is a let and may already have a value here.");
+    public static readonly DiagnosticDescriptor MissingReturn = E(3003, "Not every path of '{0}' returns a value.");
+
+    // Constants.
+    public static readonly DiagnosticDescriptor NotConstant = E(4001, "The value of a constant must be known while compiling.");
+    public static readonly DiagnosticDescriptor ConstantCycle = E(4002, "The value of '{0}' depends on itself.");
+    public static readonly DiagnosticDescriptor ConstantDivisionByZero = E(4003, "This division by zero would throw when it runs.");
+    public static readonly DiagnosticDescriptor ConstantOverflow = E(4004, "This division overflows {0}, and would throw when it runs.");
+
     // Warnings.
     public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "This /// comment is not followed by a declaration.");
+    public static readonly DiagnosticDescriptor UnreachableCode = W(9002, "This code is never reached.");
+    public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "The value of this expression is not used.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
     public static IReadOnlyList<DiagnosticDescriptor> All { get; } =
@@ -72,6 +127,16 @@ public static class Codes
         ExpectedFound, ExpectedEndOfStatement, ExpectedExpression, ExpectedType, ExpectedDeclaration,
         ChainedComparison, AssignmentAsCondition, NestingTooDeep, ExpectedPattern, IfExpressionNeedsElse,
         ArrowBodyOnNextLine, ExpectedMember, ModuleNotFirst, ImportAfterDeclaration, UnderscoreAsName,
-        DocCommentWithoutDeclaration,
+        NotSupportedYet, LooseStatement, UndefinedName, DuplicateDeclaration, DuplicateOverload, LocalHidesLocal,
+        NotAType, CannotConvert, NoExplicitConversion, BinaryOperatorTypes, MixedIntegerTypes, UnaryOperatorType,
+        ConditionNotBool, NumberDoesNotFit, NotAssignable, AssignToConstant, AssignToParameter, AssignToLetGlobal,
+        NotAFunction, ArgumentCount, NoMatchingOverload, AmbiguousCall, UnknownNamedArgument, ArgumentGivenTwice,
+        MissingArgument, PositionalAfterNamed, ReturnValueInVoid, ReturnNeedsValue, JumpOutsideLoop,
+        UnknownLoopLabel, DuplicateLoopLabel, GlobalNeedsType, VariableNeedsTypeOrValue, ExpressionHasNoValue,
+        ModifierNotValid, FunctionNeedsBody, DuplicateParameter, RangeEndsType, TypeNotValid,
+        IncrementLet,
+        ReadBeforeAssigned, LetAssignedTwice, MissingReturn,
+        NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed,
     ];
 }

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -147,47 +148,72 @@ public sealed class ModuleBuilder
             throw new InvalidOperationException("A declared type was never completed.");
         }
 
-        // Functions first: finishing them can still add constants.
-        var code = new List<Instruction>();
+        // Functions first: finishing them can still add constants. The file is written once, into an array of
+        // its final size, and the code of each function is copied straight into it, so that a large module does
+        // not copy its code through growing buffers.
         var functions = new ByteWriter();
         functions.Int32(_functions.Count);
+        int instructions = 0;
         foreach (FunctionBuilder function in _functions)
         {
-            WriteFunction(functions, function, code.Count);
-            code.AddRange(function.Code);
-            PatchImports(code, code.Count - function.Code.Count);
+            WriteFunction(functions, function, instructions);
+            instructions += function.Code.Count;
         }
 
         var header = new ByteWriter();
         header.String(Name);
         header.Int32(Initializer);
+        byte[] headerBytes = header.ToArray();
 
+        const int CodeSection = 3;
         byte[][] sections =
         [
-            WriteTypes(), WriteConstants(), functions.ToArray(), MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(code)).ToArray(),
+            WriteTypes(), WriteConstants(), functions.ToArray(), [],
             WriteImports(), WriteGlobals(), IncludeDebugInfo ? WriteDebug() : [],
         ];
+        int codeLength = instructions * Unsafe.SizeOf<Instruction>();
+        int SectionLength(int index) => index == CodeSection ? codeLength : sections[index].Length;
 
-        var file = new ByteWriter();
-        file.Int32((int)ThrudModule.Magic);
-        file.UInt16(ThrudModule.FormatVersion);
-        file.UInt16(0);
-        int offset = AlignUp(8 + (sections.Length * 8) + header.Length, 8);
-        foreach (byte[] section in sections)
+        int first = AlignUp(8 + (sections.Length * 8) + headerBytes.Length, 8);
+        int total = first;
+        for (int i = 0; i < sections.Length; i++)
         {
-            file.Int32(offset);
-            file.Int32(section.Length);
-            offset = AlignUp(offset + section.Length, 8);
+            total = AlignUp(total, 8) + SectionLength(i);
         }
 
-        file.Bytes(header.ToArray());
-        foreach (byte[] section in sections)
+        var file = new byte[total];
+        Span<byte> span = file;
+        BinaryPrimitives.WriteInt32LittleEndian(span, (int)ThrudModule.Magic);
+        BinaryPrimitives.WriteUInt16LittleEndian(span[4..], ThrudModule.FormatVersion);
+        int offset = first;
+        int position = 8;
+        for (int i = 0; i < sections.Length; i++)
         {
-            file.Align(8);
-            file.Bytes(section);
+            BinaryPrimitives.WriteInt32LittleEndian(span[position..], offset);
+            BinaryPrimitives.WriteInt32LittleEndian(span[(position + 4)..], SectionLength(i));
+            position += 8;
+            if (i == CodeSection)
+            {
+                Span<Instruction> code = MemoryMarshal.Cast<byte, Instruction>(span.Slice(offset, codeLength));
+                int start = 0;
+                foreach (FunctionBuilder function in _functions)
+                {
+                    Span<Instruction> part = code.Slice(start, function.Code.Count);
+                    CollectionsMarshal.AsSpan(function.Code).CopyTo(part);
+                    PatchImports(part);
+                    start += part.Length;
+                }
+            }
+            else
+            {
+                sections[i].CopyTo(span[offset..]);
+            }
+
+            offset = AlignUp(offset + SectionLength(i), 8);
         }
 
-        return file.ToArray();
+        headerBytes.CopyTo(span[position..]);
+        return file;
     }
 
     internal int AddConstant(Func<byte[]> contents)
@@ -224,9 +250,9 @@ public sealed class ModuleBuilder
     private int FinalFunction(int index) =>
         index >= 0 && (index & ImportedFunction) != 0 ? _functions.Count + (index & ~ImportedFunction) : index;
 
-    private void PatchImports(List<Instruction> code, int start)
+    private void PatchImports(Span<Instruction> code)
     {
-        for (int i = start; i < code.Count; i++)
+        for (int i = 0; i < code.Length; i++)
         {
             Instruction ins = code[i];
             OpCodeInfo info = OpCodeInfo.Get(ins.Op);

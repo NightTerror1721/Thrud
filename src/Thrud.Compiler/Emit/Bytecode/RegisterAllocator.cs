@@ -1,0 +1,299 @@
+using System.Buffers;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Compiler.Emit.Bytecode;
+
+/// <summary>
+/// Gives each virtual register a slot of the locals area: liveness over the basic blocks of the IR, one
+/// interval per register from its first to its last live point, then a linear scan that reuses the slots of
+/// registers whose values are dead.
+/// </summary>
+/// <remarks>
+/// Compilation time is load time for mods, so this allocates almost nothing: the sets of every block live in
+/// one rented array of words, the operands of each opcode come from a table, and the scan sorts in place.
+/// Only the result array is new.
+/// </remarks>
+internal static class RegisterAllocator
+{
+    [Flags]
+    private enum Access : byte
+    {
+        None = 0,
+        Read = 1,
+        Write = 2,
+    }
+
+    /// <summary>For each opcode, how it uses A, B and C when they hold registers.</summary>
+    private static readonly Access[] s_access = BuildAccessTable();
+
+    private static Access[] BuildAccessTable()
+    {
+        int max = 0;
+        foreach (OpCode op in Enum.GetValues<OpCode>())
+        {
+            max = Math.Max(max, (int)op);
+        }
+
+        var table = new Access[(max + 1) * 3];
+        foreach (OpCode op in Enum.GetValues<OpCode>())
+        {
+            (Operand a, Operand b, Operand c) = Registers.Operands(op);
+            table[(int)op * 3] = AccessOf(a);
+            table[((int)op * 3) + 1] = AccessOf(b);
+            table[((int)op * 3) + 2] = AccessOf(c);
+        }
+
+        return table;
+    }
+
+    private static Access AccessOf(Operand operand) =>
+        !Registers.IsRegister(operand) ? Access.None
+        : (Registers.IsRead(operand) ? Access.Read : Access.None) | (Registers.IsWrite(operand) ? Access.Write : Access.None);
+
+    /// <returns>The slot of each virtual register, and how many slots there are.</returns>
+    public static (int[] Slots, int Count) Allocate(List<Ir> code, int virtuals, int labels)
+    {
+        if (virtuals == 0)
+        {
+            return ([], 0);
+        }
+
+        int words = (virtuals + 63) >> 6;
+        ReadOnlySpan<Ir> ir = CollectionsMarshal.AsSpan(code);
+
+        // Blocks: start at a label or after a jump or a return.
+        int blockCount = 0;
+        for (int i = 0; i < ir.Length; i++)
+        {
+            if (i == 0 || ir[i].Kind == IrKind.Label || EndsBlock(ir[i - 1]))
+            {
+                blockCount++;
+            }
+        }
+
+        labels = Math.Max(labels, 1);
+        int[] ints = ArrayPool<int>.Shared.Rent((blockCount * 4) + labels + (virtuals * 5));
+        ulong[] bits = ArrayPool<ulong>.Shared.Rent(blockCount * words * 4);
+        try
+        {
+            Span<int> rest = ints;
+            Span<int> starts = Take(ref rest, blockCount);
+            Span<int> ends = Take(ref rest, blockCount);
+            Span<int> jumps = Take(ref rest, blockCount);
+            Span<int> falls = Take(ref rest, blockCount);
+            Span<int> labelBlock = Take(ref rest, labels);
+            Span<int> start = Take(ref rest, virtuals);
+            Span<int> end = Take(ref rest, virtuals);
+            Span<int> order = Take(ref rest, virtuals);
+            Span<int> keys = Take(ref rest, virtuals);
+            Span<int> slotEnd = Take(ref rest, virtuals);
+
+            int b = -1;
+            for (int i = 0; i < ir.Length; i++)
+            {
+                if (i == 0 || ir[i].Kind == IrKind.Label || EndsBlock(ir[i - 1]))
+                {
+                    if (b >= 0)
+                    {
+                        ends[b] = i;
+                    }
+
+                    starts[++b] = i;
+                }
+
+                if (ir[i].Kind == IrKind.Label)
+                {
+                    labelBlock[ir[i].Label] = b;
+                }
+            }
+
+            ends[b] = ir.Length;
+            for (b = 0; b < blockCount; b++)
+            {
+                jumps[b] = -1;
+                falls[b] = b + 1 < blockCount ? b + 1 : -1;
+                Ir last = ir[ends[b] - 1];
+                if (last.Kind == IrKind.Jump)
+                {
+                    jumps[b] = labelBlock[last.Label];
+                }
+
+                if ((last.Kind == IrKind.Jump && last.Op == OpCode.Jmp) || (last.Kind == IrKind.Instruction && Registers.EndsBlock(last.Op)))
+                {
+                    falls[b] = -1;
+                }
+            }
+
+            // Use and def of each block, then liveness to the fixed point, blocks in reverse order.
+            Span<ulong> all = bits.AsSpan(0, blockCount * words * 4);
+            all.Clear();
+            for (b = 0; b < blockCount; b++)
+            {
+                Span<ulong> use = Set(all, words, b, 0);
+                Span<ulong> def = Set(all, words, b, 1);
+                for (int i = starts[b]; i < ends[b]; i++)
+                {
+                    Ir instruction = ir[i];
+                    if (instruction.Kind is IrKind.Instruction or IrKind.Jump)
+                    {
+                        int index = (int)instruction.Op * 3;
+                        UseDef(instruction.B, s_access[index + 1], use, def);
+                        UseDef(instruction.C, s_access[index + 2], use, def);
+                        UseDef(instruction.A, s_access[index], use, def);
+                    }
+                }
+            }
+
+            bool changed = true;
+            while (changed)
+            {
+                changed = false;
+                for (b = blockCount - 1; b >= 0; b--)
+                {
+                    Span<ulong> use = Set(all, words, b, 0);
+                    Span<ulong> def = Set(all, words, b, 1);
+                    Span<ulong> input = Set(all, words, b, 2);
+                    Span<ulong> output = Set(all, words, b, 3);
+                    for (int w = 0; w < words; w++)
+                    {
+                        ulong o = (jumps[b] >= 0 ? Set(all, words, jumps[b], 2)[w] : 0) | (falls[b] >= 0 ? Set(all, words, falls[b], 2)[w] : 0);
+                        ulong n = use[w] | (o & ~def[w]);
+                        if (o != output[w] || n != input[w])
+                        {
+                            output[w] = o;
+                            input[w] = n;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            // Intervals: every position where the register appears, widened to the blocks where it is live.
+            start.Fill(int.MaxValue);
+            end.Fill(-1);
+            for (int i = 0; i < ir.Length; i++)
+            {
+                Ir instruction = ir[i];
+                if (instruction.Kind is IrKind.Instruction or IrKind.Jump)
+                {
+                    int index = (int)instruction.Op * 3;
+                    Touch(instruction.A, s_access[index], i, start, end);
+                    Touch(instruction.B, s_access[index + 1], i, start, end);
+                    Touch(instruction.C, s_access[index + 2], i, start, end);
+                }
+            }
+
+            for (b = 0; b < blockCount; b++)
+            {
+                Widen(Set(all, words, b, 2), starts[b], starts[b], start, end);
+                Widen(Set(all, words, b, 3), starts[b], ends[b], start, end);
+            }
+
+            // Linear scan in order of start. An interval ending where another starts does not share its slot, so
+            // an instruction never writes a register that another of its operands still needs.
+            int live = 0;
+            for (int v = 0; v < virtuals; v++)
+            {
+                if (end[v] >= 0)
+                {
+                    keys[live] = start[v];
+                    order[live++] = v;
+                }
+            }
+
+            Span<int> sorted = order[..live];
+            keys[..live].Sort(sorted);
+            var slots = new int[virtuals];
+            int count = 0;
+            foreach (int v in sorted)
+            {
+                // The first slot whose value ended before this one starts, or a new one.
+                int chosen = count;
+                for (int s = 0; s < count; s++)
+                {
+                    if (slotEnd[s] < start[v])
+                    {
+                        chosen = s;
+                        break;
+                    }
+                }
+
+                if (chosen == count)
+                {
+                    count++;
+                }
+
+                slots[v] = chosen;
+                slotEnd[chosen] = end[v];
+            }
+
+            return (slots, count);
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(ints);
+            ArrayPool<ulong>.Shared.Return(bits);
+        }
+    }
+
+    private static Span<int> Take(ref Span<int> rest, int length)
+    {
+        Span<int> part = rest[..length];
+        rest = rest[length..];
+        return part;
+    }
+
+    private static bool EndsBlock(Ir ir) =>
+        ir.Kind == IrKind.Jump || (ir.Kind == IrKind.Instruction && Registers.EndsBlock(ir.Op));
+
+    /// <summary>Set <paramref name="which"/> of a block: 0 use, 1 def, 2 live in, 3 live out.</summary>
+    private static Span<ulong> Set(Span<ulong> all, int words, int block, int which) =>
+        all.Slice(((block * 4) + which) * words, words);
+
+    private static void UseDef(int register, Access access, Span<ulong> use, Span<ulong> def)
+    {
+        if (access == Access.None || !Registers.IsVirtual(register))
+        {
+            return;
+        }
+
+        int v = register - Registers.VirtualBase;
+        ulong bit = 1UL << v;
+        if ((access & Access.Read) != 0 && (def[v >> 6] & bit) == 0)
+        {
+            use[v >> 6] |= bit;
+        }
+
+        if ((access & Access.Write) != 0)
+        {
+            def[v >> 6] |= bit;
+        }
+    }
+
+    private static void Touch(int register, Access access, int position, Span<int> start, Span<int> end)
+    {
+        if (access != Access.None && Registers.IsVirtual(register))
+        {
+            int v = register - Registers.VirtualBase;
+            start[v] = Math.Min(start[v], position);
+            end[v] = Math.Max(end[v], position);
+        }
+    }
+
+    private static void Widen(ReadOnlySpan<ulong> set, int from, int to, Span<int> start, Span<int> end)
+    {
+        for (int w = 0; w < set.Length; w++)
+        {
+            ulong word = set[w];
+            while (word != 0)
+            {
+                int v = (w << 6) + BitOperations.TrailingZeroCount(word);
+                word &= word - 1;
+                start[v] = Math.Min(start[v], from);
+                end[v] = Math.Max(end[v], to);
+            }
+        }
+    }
+}

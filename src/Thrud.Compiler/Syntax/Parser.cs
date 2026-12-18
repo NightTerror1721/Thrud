@@ -14,7 +14,7 @@ internal sealed partial class Parser
     private const int MaxDepth = 200;
 
     private readonly SourceText _source;
-    private readonly List<SyntaxToken> _tokens;
+    private readonly TokenList _tokens;
     private readonly DiagnosticBag _diagnostics;
     private readonly List<SyntaxToken> _skipped = [];
     private int _pos;
@@ -27,7 +27,7 @@ internal sealed partial class Parser
     private bool _ignoreNewlines;
     private bool _inCondition;
 
-    private Parser(SourceText source, List<SyntaxToken> tokens, DiagnosticBag diagnostics)
+    private Parser(SourceText source, TokenList tokens, DiagnosticBag diagnostics)
     {
         _source = source;
         _tokens = tokens;
@@ -36,7 +36,7 @@ internal sealed partial class Parser
 
     public static CompilationUnitSyntax ParseFile(SourceText source, DiagnosticBag diagnostics)
     {
-        List<SyntaxToken> tokens = Lexer.Lex(source, diagnostics);
+        TokenList tokens = Lexer.Lex(source, diagnostics);
         return new Parser(source, tokens, diagnostics).ParseCompilationUnit();
     }
 

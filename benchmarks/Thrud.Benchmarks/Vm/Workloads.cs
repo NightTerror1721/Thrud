@@ -49,7 +49,18 @@ internal static class Workloads
               JmpLtS64 i, n, loop
               Ret1 sum
             }
-            """),
+            """)
+        {
+            Source = """
+                public fn run() -> i64 {
+                  var sum: i64 = 1
+                  for i in 0..1_000_000i64 {
+                    sum = (sum * 31 + i) ^ i64(u64(sum) >> 7)
+                  }
+                  return sum
+                }
+                """,
+        },
 
         new("fib", () => Fib(27),
             """
@@ -78,7 +89,16 @@ internal static class Workloads
               Call w0, fib
               Ret1 w0
             }
-            """),
+            """)
+        {
+            Source = """
+                fn fib(n: int) -> int {
+                  if n < 2 { return n }
+                  return fib(n - 1) + fib(n - 2)
+                }
+                public fn run() -> i64 => fib(27)
+                """,
+        },
 
         new("nbody", NBody, NBodyInLua(), NBodyInThrud()) { IsFloat = true },
 

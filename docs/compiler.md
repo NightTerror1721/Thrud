@@ -7,7 +7,7 @@ The design of the compiler and the plan for building it. It is not implemented y
 ## Goals
 
 1. **The code it produces is fast.** Static types pick specialized instructions, and the compiled code of a benchmark must run as fast as the same benchmark written by hand in bytecode. The benchmarks in `benchmarks/Thrud.Benchmarks/Vm` are the reference.
-2. **It compiles fast.** Mods and level scripts are compiled from source when they are loaded, often on the player's machine, so compilation time is part of loading time. It is measured from the first phase.
+2. **It compiles fast and light.** Mods and level scripts are compiled from source when they are loaded, often on the player's machine, so compilation time is part of loading time, and what the compiler allocates is garbage the game's process has to collect. Time, bytes allocated and collections are measured for each stage from the first phase (see [Compile-time cost](#compile-time-cost)).
 3. **It runs anywhere the runtime runs.** No reflection, no dynamic code, no `System.Linq.Expressions`, so it publishes with NativeAOT and with other ahead-of-time toolchains. It depends only on `Thrud.Runtime`.
 4. **Errors help.** Every mistake in a script is a diagnostic with a code, a position and a message a modder can understand. A user error never throws a .NET exception. One error does not hide the rest: parsing and checking recover and continue.
 5. **One meaning, three outputs.** The typed representation fixes every decision (evaluation order, conversions, overflow, which method is called), so the VM, IL and C# backends only translate it.
@@ -66,6 +66,8 @@ var compilation = Compilation.Create(
 
 CompileResult result = compilation.Emit();     // diagnostics, and one module file per module
 ```
+
+**Built so far (18 Dec 2026):** `Compilation.Create(params SourceText[])` and `Emit()`, which gives a `CompileResult` with the diagnostics of every file, sorted by position, and one `CompiledModule` (name and module file bytes) per file when there are no errors. References and options arrive with phase 11. A file without a `module` line is named after its relative path, so `ai/boss.thrud` is `ai.boss`. With an absolute path, only the file name is used.
 
 A compilation holds every module of one cycle group, or more ([modules.md](modules.md#cycles)). It is immutable: changing a file makes a new compilation that reuses the syntax trees of the files that did not change, which is what an editor service needs.
 
@@ -163,12 +165,48 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 - **Lexer and parser:** tests of the tree and of the diagnostics for each construct of the grammar, and a test that rebuilds the exact text of every file from its tree.
 - **Diagnostics:** each code has at least one test that triggers it.
-- **End to end:** `.thrud` files in `tests/Thrud.Tests/Compiler/Cases`, each with its expected output, exceptions included, in comments. Every case is compiled, verified and run. When the IL and C# backends exist, every case runs on all three and the results are compared.
+- **End to end:** small programs in `tests/Thrud.Tests/Compiler/CompilerTests.cs`, each with the result or the exception it must give. Every case is compiled, verified when it is loaded, and run. **Decided (18 Dec 2026):** the cases are written inline, as test data, while they are short; longer programs, from phase 3 on, go in `.thrud` files in `tests/Thrud.Tests/Compiler/Cases` with the expected output in comments. When the IL and C# backends exist, every case runs on all three and the results are compared.
 - **Fuzzing** of the lexer and parser with random and mutated files: they must never throw, loop or overflow the stack.
 - **Benchmarks:**
   - Speed of the compiled code: each VM benchmark is rewritten in Thrud and compared with its hand-written bytecode version, against Lua and C#.
   - Speed of the compiler: lines per second and allocations per line, for each phase, on a generated file of 10,000 lines and on the real test cases.
 - **NativeAOT:** `Thrud.AotSmoke` compiles and runs a script, so the compiler is published with NativeAOT in every phase.
+
+## Compile-time cost
+
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical.
+
+**Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
+
+- **The syntax trees keep one object per token and per node**, as phase 1 decided, because tools need them. Everything after the trees allocates as little as it can.
+- **Work sets are rented, not allocated.** Flow analysis and register allocation keep the sets of every block as words in one array from `ArrayPool`, with no `BitArray`, no closures and no LINQ. The emitter reuses its buffers from one function to the next.
+- **Nothing large goes to the large object heap except the module file itself.** Objects above 85 KB are only freed by a full collection. The tokens of a file are kept in chunks of 8,192. The `ModuleBuilder` of the runtime writes the file once, into an array of its final size, and copies the code of each function straight into it.
+- **Text is not copied.** The lexer gives every identifier of a file with the same name the same string. Operator text and label names are only made when a diagnostic or a debugger needs them, and float literals are parsed from the source text without a copy.
+- **An instruction of the IR takes 24 bytes**, with the label of a jump stored in its wide operand.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, the generated file of 10,014 lines, median. The first table is the whole compilation (`--compiled`), before and after these changes:
+
+| | Time | Lines per second | Allocated per line |
+|---|---|---|---|
+| Before | 35.0 ms | 286,000 | 4,679 bytes |
+| After | 9.5 ms | 1,050,000 | 2,276 bytes |
+
+By stage, after (`--stages`):
+
+| Stage | Time | Allocated per line | Allocated in all |
+|---|---|---|---|
+| Parse | 2.8 ms | 1,195 bytes | 11.4 MB |
+| Bind | 1.2 ms | 432 bytes | 4.1 MB |
+| Lower | 0.6 ms | 274 bytes | 2.6 MB |
+| Flow analysis | 1.7 ms | 129 bytes (was 735) | 1.2 MB |
+| Emit | 2.5 ms | 249 bytes (was 1,906) | 2.4 MB |
+| of which register allocation | 0.3 ms | 5 bytes (was 1,196) | 0 |
+
+On the file of phase 1 (`--parse`), lexing went from 805 to 662 bytes per line and parsing from 1,861 to 1,717, at the same speed.
+
+Full collections fell from 2 in 3 compilations to 1 in 14, and almost all that remain come from the module file, which is the output. The loop and fib benchmarks are unchanged: their compiled code is the same.
+
+The syntax tree is now half of what a compilation allocates. To go further, the tree could be split into a shared immutable part and a part with positions, as Roslyn does. That changes the tree design of phase 1, so it waits until an editor service or a measurement asks for it.
 
 ## Phases
 
@@ -205,6 +243,33 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | Lexing and parsing | 4.01 ms | 2.5 million | 1,861 bytes |
 
 The front end is far from being the cost of a compilation. Allocation comes mostly from one object per token and per node; if editor services need less, the tree can be split into a shared immutable part and a part with positions, as Roslyn does.
+
+### Phase 2: first subset
+
+**Done (18 Dec 2026).** The pipeline runs from source to a module that the VM verifies and runs: binder, lowering, flow analysis and bytecode emitter, for primitive types, locals, operators, `if`, `while`, `do`, `for` over ranges, labeled `break` and `continue`, functions with overloads, named arguments and defaults, recursion, globals and constants. Each new diagnostic has a test that triggers it, and the NativeAOT smoke test compiles and runs a script.
+
+Decided while building it (18 Dec 2026):
+
+- **What is not built yet** gives TH2001 with the name of the construct, so every program parses and the message says what is missing. That covers imports, types other than the primitives, strings, `char` with `++` and `--`, functions as values, `let` in conditions, `??=` and nested functions.
+- **Globals.** A global whose value is a constant gets it as the initial bytes of the module, so it costs nothing at load. The others are set by a module initializer, `<init>`, in the order of the file. Ordering them by their dependencies comes with phase 11, together with the order between modules.
+- **Constants** are computed when first used, so their order does not matter, and a cycle is TH4002. A division by zero or an overflow in a constant expression is an error (TH4003, TH4004), because running it would always throw.
+- **Overloads.** An exact type beats a conversion, and a conversion to a narrower type beats one to a wider type. A public function with overloads is exported as `name(int,float)`, so each one keeps its own name for the host; one without overloads keeps its name.
+- **Loops** are rotated: the test is at the bottom, so each iteration runs one compare-and-jump. `while` jumps to the test first; a `for` over a range tests once before the loop. Its end is evaluated once: a constant stays in the instruction when it fits the 16 bits of `JmpLtSK32` and its relatives, and anything else goes into a hidden local.
+- **Flow analysis** takes constant conditions as fixed: after `while true` without `break`, the code is unreachable and needs no return. Unreachable code is reported once, at the first statement of each unreachable run.
+- **Registers.** Each local and each temporary is a virtual register. Liveness and a linear scan place them in the locals area, and two values share a register only when one is dead before the other is written. Parameters stay in their own registers, and arguments are evaluated directly into the outgoing window, where the result of the call also lands. A value that is in the window and must survive a later call in the same expression is moved out first.
+- **Jumps out of range.** A compare-and-jump has a 16-bit offset. When its target is farther away, the emitter writes the comparison into a scratch register and a `JmpIf`, and repeats the layout until every jump fits.
+- **The end of a function** that the code never reaches gets a `Panic`, so the verifier sees no path that falls off the end.
+
+**Measured (18 Dec 2026)**, `Thrud.Benchmarks --compiled`, CoreCLR 10, median:
+
+| Program | Hand-written bytecode | Compiled from Thrud | Ratio |
+|---|---|---|---|
+| `loop` | 4,964 µs | 4,881 µs | 0.98 |
+| `fib` | 3,111 µs | 3,114 µs | 1.00 |
+
+The compiled `fib` and `loop` are the same instructions as the hand-written ones, except one extension of the result of `run` from `int` to `i64`. The difference is noise.
+
+Compiling a generated file of 10,014 lines (155 KiB) takes **9.5 ms**, which is **1.05 million lines per second**, with 2,276 bytes allocated per line. See [Compile-time cost](#compile-time-cost) for the measurements of each stage and what changed to get there.
 
 ### Where the rest of the roadmap fits
 

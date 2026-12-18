@@ -6,6 +6,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Thrud.Benchmarks" />
+    <InternalsVisibleTo Include="Thrud.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Thrud.Runtime\Thrud.Runtime.csproj" />
   </ItemGroup>
 

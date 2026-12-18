@@ -56,8 +56,72 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH1014 | error | Imports go before the declarations. |
 | TH1015 | error | '_' alone is not a name. |
 
+## Names and types
+
+| Code | Severity | Message |
+|---|---|---|
+| TH2001 | error | {0} is not supported by the compiler yet. |
+| TH2002 | error | A file holds only declarations: statements go inside functions. |
+| TH2003 | error | '{0}' does not exist here. |
+| TH2004 | error | '{0}' is already declared in this module. |
+| TH2005 | error | '{0}' already has an overload with these parameter types. |
+| TH2006 | error | '{0}' is already a local or a parameter here, and a local cannot hide another. |
+| TH2007 | error | '{0}' is not a type. |
+| TH2008 | error | A value of type {0} cannot be used as {1}. |
+| TH2009 | error | There is no conversion from {0} to {1}. |
+| TH2010 | error | '{0}' cannot be applied to {1} and {2}. |
+| TH2011 | error | '{0}' cannot mix {1} and {2}: convert one of them, as in {3}(x). |
+| TH2012 | error | '{0}' cannot be applied to {1}. |
+| TH2013 | error | A condition is a bool, not {0}. |
+| TH2014 | error | {0} does not fit in {1}. |
+| TH2015 | error | This expression cannot be assigned: only variables can. |
+| TH2016 | error | '{0}' is a constant and cannot be assigned. |
+| TH2017 | error | '{0}' is a parameter, and parameters cannot be assigned. |
+| TH2018 | error | '{0}' is a let global: only its declaration gives it a value. |
+| TH2019 | error | '{0}' is not a function. |
+| TH2020 | error | '{0}' takes {1} arguments, not {2}. |
+| TH2021 | error | No overload of '{0}' takes ({1}). |
+| TH2022 | error | The call is ambiguous between {0} and {1}. |
+| TH2023 | error | '{0}' has no parameter named '{1}'. |
+| TH2024 | error | The parameter '{0}' is given twice. |
+| TH2025 | error | No value is given for the parameter '{0}' of '{1}'. |
+| TH2026 | error | Positional arguments go before the named ones. |
+| TH2027 | error | '{0}' returns nothing, so this return cannot have a value. |
+| TH2028 | error | '{0}' returns {1}, so this return needs a value. |
+| TH2029 | error | '{0}' is only valid inside a loop. |
+| TH2030 | error | No loop around this one is labeled '{0}'. |
+| TH2031 | error | A loop around this one is already labeled '{0}'. |
+| TH2032 | error | The type of a global can only be left out when its value is a literal: write ': type'. |
+| TH2033 | error | '{0}' needs a type or an initial value. |
+| TH2034 | error | This expression gives no value. |
+| TH2035 | error | '{0}' cannot be used on this declaration. |
+| TH2036 | error | '{0}' needs a body. |
+| TH2037 | error | There is already a parameter named '{0}'. |
+| TH2038 | error | The ends of a range are integers, not {0}. |
+| TH2039 | error | {0} cannot be the type of a value. |
+| TH2040 | error | '{0}' is a let, so it cannot be incremented or decremented. |
+
+## Flow
+
+| Code | Severity | Message |
+|---|---|---|
+| TH3001 | error | '{0}' is read before it has a value on some path. |
+| TH3002 | error | '{0}' is a let and may already have a value here. |
+| TH3003 | error | Not every path of '{0}' returns a value. |
+
+## Constants
+
+| Code | Severity | Message |
+|---|---|---|
+| TH4001 | error | The value of a constant must be known while compiling. |
+| TH4002 | error | The value of '{0}' depends on itself. |
+| TH4003 | error | This division by zero would throw when it runs. |
+| TH4004 | error | This division overflows {0}, and would throw when it runs. |
+
 ## Warnings
 
 | Code | Severity | Message |
 |---|---|---|
 | TH9001 | warning | This /// comment is not followed by a declaration. |
+| TH9002 | warning | This code is never reached. |
+| TH9003 | warning | The value of this expression is not used. |

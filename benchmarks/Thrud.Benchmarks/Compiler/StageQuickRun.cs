@@ -1,0 +1,136 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Thrud.Compiler.Binding;
+using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Emit.Bytecode;
+using Thrud.Compiler.Flow;
+using Thrud.Compiler.Lowering;
+using Thrud.Compiler.Symbols;
+using Thrud.Compiler.Syntax;
+using Thrud.Compiler.Text;
+
+namespace Thrud.Benchmarks.Compiler;
+
+/// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
+internal static class StageQuickRun
+{
+    public static void Run()
+    {
+        string text = CompileSource.Generate(10_000);
+        var source = SourceText.From(text, "generated.thrud");
+        int lines = source.LineStarts.Length;
+        Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");
+        Console.WriteLine($"{"Stage",-10}{"ms",9}{"lines/s",14}{"bytes/line",12}{"total MB",10}");
+
+        if (Environment.GetEnvironmentVariable("THRUD_HASH") is not null)
+        {
+            byte[] file = Thrud.Compiler.Compilation.Create(source).Emit().Modules[0].File;
+            Console.WriteLine($"Module {file.Length} bytes, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))}");
+            return;
+        }
+
+        using var reasons = new GcReasons();
+        var samples = new Dictionary<string, List<(double Ms, long Bytes)>>();
+        var total = Stopwatch.StartNew();
+        int runs = 0;
+        while (total.ElapsedMilliseconds < 5000 || runs < 10)
+        {
+            Once(source, samples);
+            runs++;
+        }
+
+        foreach ((string stage, List<(double Ms, long Bytes)> list) in samples)
+        {
+            list.RemoveRange(0, list.Count / 2);
+            double ms = list.Select(s => s.Ms).Order().ElementAt(list.Count / 2);
+            long bytes = list.Select(s => s.Bytes).Order().ElementAt(list.Count / 2);
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{stage,-10}{ms,9:F2}{lines / ms * 1000,14:N0}{bytes / (double)lines,12:F0}{bytes / 1048576.0,10:F1}"));
+        }
+
+        Console.WriteLine($"GC collections over {runs} runs: gen0 {GC.CollectionCount(0)}, gen1 {GC.CollectionCount(1)}, gen2 {GC.CollectionCount(2)}.");
+        Thread.Sleep(200);
+        Console.WriteLine("Collections by reason: " + string.Join(", ", reasons.Counts.OrderBy(p => p.Key).Select(p => $"{p.Key} {p.Value}")) + ".");
+        if (GcReasons.Sample)
+        {
+
+            foreach ((string key, int count) in reasons.Allocations.OrderByDescending(p => p.Value).Take(40))
+            {
+                Console.WriteLine($"{count,6}  {key}");
+            }
+        }
+
+        Console.WriteLine("Gen2 collections during each stage: " + string.Join(", ", s_gen2.Select(p => $"{p.Key.Trim()} {p.Value}")) + ".");
+    }
+
+    private static readonly Dictionary<string, int> s_gen2 = [];
+
+    private static void Once(SourceText source, Dictionary<string, List<(double, long)>> samples)
+    {
+        SyntaxTree tree = Measure(samples, "Parse", () => SyntaxTree.Parse(source));
+        var bag = new DiagnosticBag();
+        BoundModule module = Measure(samples, "Bind", () => ModuleBinder.Bind(tree, "generated", bag));
+        List<LoweredFunction> functions = Measure(samples, "Lower", () =>
+            module.Module.Functions.Select(f => Lowerer.Lower(f, module.Bodies[f])).ToList());
+        Measure(samples, "Flow", () =>
+        {
+            foreach (LoweredFunction function in functions)
+            {
+                FlowAnalysis.Analyze(function, bag, source);
+            }
+
+            return 0;
+        });
+        GlobalSymbol[] initialized = [.. module.Module.Globals.Where(g => g.Initializer is { Constant: null })];
+        LoweredFunction? initializer = initialized.Length > 0 ? Lowerer.LowerInitializer(initialized) : null;
+        Measure(samples, "Emit", () => ModuleEmitter.Emit(module, functions, initializer));
+
+        // The parts of the emitter, apart: instruction choice into IR with one emitter for the file, as the
+        // module emitter does, then register allocation on copies of the IR made outside the measure.
+        Measure(samples, " IR", () =>
+        {
+            var emitter = new FunctionEmitter(source);
+            foreach (LoweredFunction function in functions)
+            {
+                emitter.Emit(function);
+            }
+
+            return 0;
+        });
+        FunctionCode[] code = [.. functions.Select(f => FunctionEmitter.Emit(f, source))];
+        Measure(samples, " Registers", () =>
+        {
+            foreach (FunctionCode function in code)
+            {
+                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels);
+            }
+
+            return 0;
+        });
+
+        if (bag.Items.Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            throw new InvalidOperationException(bag.Items[0].ToString());
+        }
+    }
+
+    private static T Measure<T>(Dictionary<string, List<(double, long)>> samples, string stage, Func<T> action)
+    {
+        GcReasons.Stage = stage;
+        int gen2 = GC.CollectionCount(2);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        T result = action();
+        double ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        if (!samples.TryGetValue(stage, out List<(double, long)>? list))
+        {
+            samples[stage] = list = [];
+        }
+
+        list.Add((ms, bytes));
+        s_gen2[stage] = s_gen2.GetValueOrDefault(stage) + GC.CollectionCount(2) - gen2;
+        return result;
+    }
+}

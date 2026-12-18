@@ -21,6 +21,12 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
 
     public int EventCalls { get; init; }
 
+    /// <summary>The program in Thrud, for the ones the compiler can already build; the bytecode above is its hand-written version.</summary>
+    public string? Source { get; init; }
+
+    /// <summary>The hand-written bytecode, in assembly.</summary>
+    public string Bytecode => thrud;
+
     /// <summary>Whether the result is an f64. All the versions must give exactly the same one.</summary>
     public bool IsFloat { get; init; }
 

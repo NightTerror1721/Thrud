@@ -424,7 +424,12 @@ internal sealed partial class Parser
             }
 
             case SyntaxKind.Underscore:
-                Error(Codes.UnderscoreAsName, Current.Span);
+                // '_ = value' discards a value; anywhere else '_' is not a name.
+                if (PeekKind(1) != SyntaxKind.Equals)
+                {
+                    Error(Codes.UnderscoreAsName, Current.Span);
+                }
+
                 return new NameExpressionSyntax(Take());
         }
 
