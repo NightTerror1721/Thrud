@@ -29,6 +29,12 @@ internal static unsafe class Game
         return 0;
     };
 
+    /// <summary>What get_hp does for LuaJIT, which reaches it through a C function, as Lua does.</summary>
+    public static int HpOf(ulong handle) => Creatures.Get(handle)!.Hp;
+
+    /// <summary>What set_hp does for LuaJIT.</summary>
+    public static void SetHpOf(ulong handle, int hp) => Creatures.Get(handle)!.Hp = hp;
+
     public static Creature Target { get; } = new();
 
     public static ulong Handle { get; } = Creatures.Add(Target);

@@ -424,3 +424,7 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# LuaJIT for the benchmarks, built by benchmarks/luajit/build.ps1
+benchmarks/luajit/src/
+benchmarks/luajit/bin/
