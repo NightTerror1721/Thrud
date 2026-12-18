@@ -12,14 +12,15 @@ namespace Thrud.Benchmarks.Compiler;
 
 /// <summary>
 /// "--compiled": the programs that the compiler can build, compiled from Thrud and compared with their
-/// hand-written bytecode; then the speed of the compiler.
+/// hand-written bytecode and with C#, Lua 5.4 and LuaJIT; then the speed of the compiler. "Ratio" is compiled ÷
+/// bytecode, "/C#" compiled ÷ C#, and "Lua/" and "JIT/" how many times faster than each Lua the compiled program is.
 /// </summary>
 internal static class CompiledQuickRun
 {
     public static void Run()
     {
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. Microseconds, median.");
-        Console.WriteLine($"{"Program",-12}{"Bytecode",10}{"Compiled",10}{"Ratio",8}");
+        Console.WriteLine($"{"Program",-12}{"C#",10}{"Lua",10}{"LuaJIT",10}{"Bytecode",10}{"Compiled",10}{"Ratio",8}{"/C#",8}{"Lua/",8}{"JIT/",8}");
         foreach (Workload workload in Workloads.All)
         {
             if (workload.Source is not { } source)
@@ -34,8 +35,13 @@ internal static class CompiledQuickRun
                 throw new InvalidOperationException($"{workload}: the bytecode gives {handWritten.Run()} and the compiled program {compiled.Run()}.");
             }
 
+            workload.Prepare();
+            double csharp = Measure(workload.RunCSharp), lua = Measure(workload.RunLua);
+            double luaJit = workload.HasLuaJit ? Measure(workload.RunLuaJit) : double.NaN;
+            workload.Close();
             double bytecode = Measure(handWritten.Run), thrud = Measure(compiled.Run);
-            Console.WriteLine(FormattableString.Invariant($"{workload,-12}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}"));
+            Console.WriteLine(FormattableString.Invariant(
+                $"{workload,-12}{csharp,10:F1}{lua,10:F1}{QuickRun.Cell(luaJit, 10, "F1")}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}{thrud / csharp,8:F1}{lua / thrud,8:F2}{QuickRun.Cell(luaJit / thrud, 8, "F2")}"));
         }
 
         Console.WriteLine();

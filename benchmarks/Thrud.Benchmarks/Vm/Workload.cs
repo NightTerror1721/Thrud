@@ -6,7 +6,7 @@ using Thrud.Runtime.Bytecode;
 namespace Thrud.Benchmarks.Vm;
 
 /// <summary>
-/// The same program in C#, Lua and bytecode. Each version has a function <c>run</c>, without parameters, that
+/// The same program in C#, Lua, LuaJIT and bytecode. Each version has a function <c>run</c>, without parameters, that
 /// gives the same number; or, if <see cref="EventCalls"/> is not 0, one that the host calls that many times with a
 /// creature and an amount.
 /// </summary>
@@ -15,6 +15,7 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
     private static readonly ulong[] s_results = new ulong[1];
 
     private Lua? _lua;
+    private LuaJit? _luaJit;
     private int _luaRun;
     private Instance? _instance;
     private FunctionHandle _run;
@@ -26,6 +27,9 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
 
     /// <summary>The hand-written bytecode, in assembly.</summary>
     public string Bytecode => thrud;
+
+    /// <summary>The program in Lua 5.4.</summary>
+    public string LuaSource => lua;
 
     /// <summary>Whether the result is an f64. All the versions must give exactly the same one.</summary>
     public bool IsFloat { get; init; }
@@ -54,10 +58,17 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         Check(_instance.Load(module));
         _run = _instance.GetFunction("bench", "run");
 
-        long expected = RunCSharp();
-        if (RunLua() != expected || RunThrud() != expected || RunThrud() != RunCSharp())
+        if (LuaJit.IsAvailable)
         {
-            throw new InvalidOperationException($"{name}: C# gives {expected}, Lua {RunLua()} and Thrud {RunThrud()}.");
+            _luaJit = new LuaJit(LuaJitPrograms.For(this));
+        }
+
+        long expected = RunCSharp();
+        if (RunLua() != expected || RunThrud() != expected || RunThrud() != RunCSharp()
+            || (_luaJit is not null && (RunLuaJit() != expected || RunLuaJit() != expected)))
+        {
+            throw new InvalidOperationException(
+                $"{name}: C# gives {expected}, Lua {RunLua()}, LuaJIT {(_luaJit is null ? "-" : RunLuaJit())} and Thrud {RunThrud()}.");
         }
     }
 
@@ -65,6 +76,8 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
     {
         _instance?.Dispose();
         _lua?.Dispose();
+        _luaJit?.Dispose();
+        _luaJit = null;
     }
 
     public long RunCSharp()
@@ -90,6 +103,27 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
             lua.PushInteger((long)Game.Handle);
             lua.PushInteger(i & 15);
             sum += CallLua(lua, 2);
+        }
+
+        return sum;
+    }
+
+    /// <summary>Whether LuaJIT runs this program: only if <c>lua51.dll</c> was found.</summary>
+    public bool HasLuaJit => _luaJit is not null;
+
+    public long RunLuaJit()
+    {
+        LuaJit luaJit = _luaJit ?? throw new InvalidOperationException("LuaJIT is not built: run benchmarks/luajit/build.ps1.");
+        Game.Target.Hp = 100;
+        if (EventCalls == 0)
+        {
+            return luaJit.Run(IsFloat);
+        }
+
+        long sum = 0;
+        for (int i = 0; i < EventCalls; i++)
+        {
+            sum += luaJit.Run((long)Game.Handle, i & 15);
         }
 
         return sum;

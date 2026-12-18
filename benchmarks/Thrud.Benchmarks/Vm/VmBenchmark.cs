@@ -2,7 +2,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace Thrud.Benchmarks.Vm;
 
-/// <summary>The VM against C# compiled by the JIT and the official Lua interpreter.</summary>
+/// <summary>The VM against C# compiled by the JIT, the official Lua interpreter and LuaJIT (when it is built).</summary>
 [MemoryDiagnoser]
 public class VmBenchmark
 {
@@ -22,6 +22,9 @@ public class VmBenchmark
 
     [Benchmark]
     public long InLua() => Program.RunLua();
+
+    [Benchmark]
+    public long InLuaJit() => Program.RunLuaJit();
 
     [Benchmark]
     public long InThrud() => Program.RunThrud();

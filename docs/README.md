@@ -14,6 +14,7 @@ This folder is the source of truth for the project. Read it before changing the 
 | [assembly.md](assembly.md) | Text syntax used to write bytecode in tests and benchmarks |
 | [modules.md](modules.md) | Modules, imports, linking, attributes and metadata |
 | [serialization.md](serialization.md) | Saving and loading script state |
+| [benchmarks.md](benchmarks.md) | Benchmark harness, the languages Thrud is compared with (C#, Lua 5.4, LuaJIT) and the latest comparison |
 
 ## Rules
 

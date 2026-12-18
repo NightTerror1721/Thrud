@@ -1,0 +1,82 @@
+# Benchmarks
+
+Every performance decision is justified with a measurement (see [architecture.md](architecture.md)). This document describes the benchmark harness, the languages Thrud is compared with, how to run it, and the latest comparison of all of them. Results of specific design questions stay in the document of the part they decided: [vm.md](vm.md#measured-results) for the VM, [compiler.md](compiler.md) for the compiler.
+
+## Languages compared
+
+**Decided 18 December 2026** (Marc): compare with as many references as possible, so that Thrud can be placed between them.
+
+| Column | What it is | Why |
+|---|---|---|
+| C# | The same program in C# 14, .NET 10, Release, run by the host process (RyuJIT on CoreCLR, or NativeAOT) | The ceiling: what the C# backend aims at |
+| Lua | Lua 5.4, the official interpreter, in-process through KeraLua | The interpreter Thrud replaces |
+| LuaJIT | LuaJIT 2.1, in-process through its Lua 5.1 C API (`lua51.dll`) | The fastest dynamic scripting language in games: a target for the IL backend, and the bar for the interpreter |
+| Thrud | The Thrud VM, from hand-written bytecode (`--quick`) or from the compiler (`--compiled`) | — |
+
+All of them run in the same process and call the same host functions (`get_hp`, `set_hp`) the same way: Lua and LuaJIT through C functions, Thrud through `CallHost`. Before measuring, the harness checks that every language gives exactly the same result, so no language skips work.
+
+### The LuaJIT programs
+
+LuaJIT speaks Lua 5.1. Most Lua 5.4 programs run on it unchanged; three need the way LuaJIT code writes what Lua 5.3 added (`benchmarks/Thrud.Benchmarks/Vm/LuaJitPrograms.cs`):
+
+- `loop` overflows 64-bit integers on purpose. Lua 5.1 numbers are doubles, so it uses FFI 64-bit integers (`1LL`), which wrap as in C#, and the `bit` library for `^` and `>>>`. It returns the number as text (`-123LL`), because the C API can only give a double.
+- `states` uses `bit.band` instead of `&`.
+- The dispatch programs use `math.floor(a / 2)` instead of `a // 2`.
+
+### Building LuaJIT
+
+LuaJIT is not in the repository. `benchmarks/luajit/build.ps1` clones the official repository at a fixed commit (so every machine measures the same LuaJIT), builds it with the Visual Studio C++ tools (`msvcbuild.bat`) and leaves `lua51.dll` in `benchmarks/luajit/bin`, which git ignores. The benchmark project copies the library next to the program when it exists. Without it, the LuaJIT columns show `-`. The environment variable `THRUD_LUAJIT` can point to another `lua51.dll`.
+
+## Running
+
+From the repository root, Release:
+
+| Command | What it measures |
+|---|---|
+| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
+| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed |
+| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
+| `--parse`, `--stages [values\|match\|classes]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+
+The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
+
+## Comparison
+
+**Measured 18 December 2026** on a Ryzen 7 9800X3D, Windows 11, .NET 10.0.16, CoreCLR, LuaJIT 2.1 at commit `b82d612`. Each cell is the median of three runs of `--quick`, each run itself a median; µs, lower is better. "Thrud ÷ C#" is how many times slower than C# Thrud is; "Lua ÷ Thrud" and "LuaJIT ÷ Thrud" are how many times faster than each Lua Thrud is (below 1 means slower). Runs differ by up to about 30 % in some programs (`loop` and `dictionary` most), so read the ratios to one significant figure.
+
+| Program | C# | Lua | LuaJIT | Thrud | Thrud ÷ C# | Lua ÷ Thrud | LuaJIT ÷ Thrud |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| loop | 773.2 | 6,409.7 | 960.9 | 3,423.1 | 4.4 | 1.87 | 0.28 |
+| fib | 1,101.3 | 7,515.3 | 748.6 | 3,007.8 | 2.7 | 2.50 | 0.25 |
+| nbody | 38.8 | 1,156.8 | 70.2 | 668.9 | 17.2 | 1.73 | 0.10 |
+| nbody-local | 38.8 | 1,174.2 | 84.5 | 630.5 | 16.3 | 1.86 | 0.13 |
+| events | 45.8 | 949.9 | 600.9 | 240.5 | 5.3 | 3.95 | 2.50 |
+| host | 152.6 | 2,539.5 | 1,770.7 | 628.0 | 4.1 | 4.04 | 2.82 |
+| strings | 113.2 | 2,058.9 | 535.6 | 961.3 | 8.5 | 2.14 | 0.56 |
+| dictionary | 466.5 | 1,871.5 | 323.8 | 4,978.6 | 10.7 | 0.38 | 0.07 |
+| sieve | 115.6 | 2,640.0 | 540.4 | 951.4 | 8.2 | 2.77 | 0.57 |
+| trees | 119.2 | 4,681.2 | 1,195.4 | 989.8 | 8.3 | 4.73 | 1.21 |
+| virtual1 | 344.5 | 24,300.4 | 2,127.6 | 7,934.6 | 23.0 | 3.06 | 0.27 |
+| virtual3 | 1,113.5 | 29,166.8 | 6,118.2 | 9,640.9 | 8.7 | 3.03 | 0.63 |
+| iface1 | 1,588.3 | 24,976.5 | 2,126.0 | 7,186.4 | 4.5 | 3.48 | 0.30 |
+| iface3 | 1,770.2 | 26,147.1 | 5,980.4 | 11,152.1 | 6.3 | 2.34 | 0.54 |
+| states | 480.0 | 11,743.8 | 428.0 | 6,805.9 | 14.2 | 1.73 | 0.06 |
+
+Compiled programs (`--compiled`, same machine, median of three runs). "Compiled ÷ bytecode" compares the compiler's output with the hand-written bytecode; each column's median is taken on its own, so in `loop` and `nbody-local` that ratio shows mostly the noise between runs (the single runs gave 0.72 to 1.22).
+
+| Program | C# | Lua | LuaJIT | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled | LuaJIT ÷ compiled |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| loop | 772.4 | 7,769.8 | 967.3 | 6,775.9 | 5,049.4 | 0.75 | 6.5 | 1.54 | 0.19 |
+| fib | 1,101.1 | 7,063.3 | 753.6 | 3,317.5 | 3,258.0 | 0.98 | 3.0 | 2.17 | 0.23 |
+| nbody-local | 39.4 | 1,202.6 | 70.3 | 654.9 | 790.5 | 1.21 | 20.1 | 1.52 | 0.09 |
+| trees | 163.4 | 6,885.4 | 1,419.1 | 1,354.2 | 1,396.8 | 1.03 | 8.5 | 4.93 | 1.02 |
+| states | 781.3 | 13,027.0 | 432.4 | 8,813.9 | 8,775.3 | 1.00 | 11.2 | 1.48 | 0.05 |
+
+### Reading the results
+
+The four languages fall in this order: C#, then LuaJIT, then Thrud, then Lua 5.4.
+
+- **Against Lua 5.4**, Thrud's interpreter is 1.7 to 4.7 times as fast in every program but `dictionary`, whose hash table is written in bytecode while Lua's is C; the standard library's `Map` will be native (see [vm.md](vm.md#measured-results)).
+- **Against LuaJIT**, the interpreter is faster only where the work crosses into the host or allocates: `host` (2.8×), `events` (2.5×) and `trees` (1.2×). Those are the cases the design optimizes, and the ones LuaJIT's trace compiler does not compile: calls to C functions through the Lua API run interpreted. Everywhere else LuaJIT is 1.6 to 16 times faster than the interpreter: `states` 16×, `dictionary` 14×, `nbody` 10×, `fib` 4×, `loop` 3.6×.
+- **LuaJIT against C#**: LuaJIT takes 0.7 to 1.3 times C#'s time in `fib`, `dictionary`, `states`, `loop` and `iface1`, and 2 to 13 times elsewhere, most in host calls (`events` 13×, `host` 12×) and allocation (`trees` 10×). So LuaJIT's speed is reachable only by compiling to machine code: the IL backend and the C# backend are what can match or pass it, as an interpreter cannot. The interpreter's target stays Lua 5.4 and the host crossings.
+- C# is 3 to 23 times faster than the interpreter. That gap is what the IL and C# backends exist for.

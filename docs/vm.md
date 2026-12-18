@@ -548,7 +548,7 @@ Roadmap step 2 implements this design with programs written directly in bytecode
 | Binary trees | Allocation and reference counting |
 | Host call loop | Cost of `CallHost` |
 
-Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCLR and NativeAOT.
+Each is compared with plain C# and with Lua 5.4 (see open question 6), on CoreCLR and NativeAOT. Since 18 December 2026 they are also compared with LuaJIT; the harness and the latest comparison of every language are in [benchmarks.md](benchmarks.md).
 
 ### Measured results
 
