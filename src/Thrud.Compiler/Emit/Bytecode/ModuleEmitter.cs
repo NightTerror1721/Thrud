@@ -115,25 +115,18 @@ internal static class ModuleEmitter
     /// <summary>The type definitions of the structs and tuples that the module's memory holds, made on first use.</summary>
     private sealed class TypeTable(ModuleBuilder builder)
     {
-        private readonly Dictionary<TypeSymbol, int> _tuples = [];
+        /// <summary>Kept here, not in the symbols, so that writing a module twice gives each file its own indexes.</summary>
+        private readonly Dictionary<TypeSymbol, int> _indexes = [];
 
         public int IndexOf(TypeSymbol type)
         {
-            if (type.Struct is { } structure)
+            if (!_indexes.TryGetValue(type, out int index))
             {
-                if (structure.TypeIndex < 0)
-                {
-                    structure.TypeIndex = builder.DefineType(Definition(type, structure.Name, structure.Fields.Select(f => f.Name).ToArray()));
-                }
-
-                return structure.TypeIndex;
-            }
-
-            if (!_tuples.TryGetValue(type, out int index))
-            {
-                string[] names = [.. type.ElementNames.Select((n, i) => n ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
-                index = builder.DefineType(Definition(type, type.Name, names));
-                _tuples.Add(type, index);
+                string[] names = type.Struct is { } structure
+                    ? [.. structure.Fields.Select(f => f.Name)]
+                    : [.. type.ElementNames.Select((n, i) => n ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+                index = builder.DefineType(Definition(type, type.Struct?.Name ?? type.Name, names));
+                _indexes.Add(type, index);
             }
 
             return index;

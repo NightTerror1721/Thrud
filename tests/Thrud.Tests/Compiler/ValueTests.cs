@@ -87,6 +87,8 @@ public sealed class ValueTests
     [InlineData("var g = Vec(1, 2)\npublic fn run() -> int { g.x += 5; g.scale(2); return g.sum() }", 16)]
     [InlineData("struct S { static var count = 3 }\npublic fn run() -> int { S.count += 1; return S.count }", 4)]
     [InlineData("var t: (int, int) = (1, 2)\npublic fn run() -> int { t.1 = 7; return t.0 + t.1 }", 8)]
+    [InlineData("struct W { var x: int; static let Zero = W(5) }\npublic fn run() -> int => W.Zero.x", 5)]
+    [InlineData("struct W { var x: int = if 2 > 1 => 3 else => 4 }\nfn pick(c: bool) -> int => if c => 1 else => 2\npublic fn run() -> int { let w = W(); return w.x * 10 + pick(false) }", 32)]
     public void Globals(string source, long expected) => Assert.Equal(expected, Run(Vec + source));
 
     [Theory]

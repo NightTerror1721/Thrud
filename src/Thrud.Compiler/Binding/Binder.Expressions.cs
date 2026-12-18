@@ -1080,6 +1080,10 @@ internal sealed partial class Binder
         foreach (FieldSymbol field in structure.Fields)
         {
             parts[field.Ordinal] = field.Initializer ?? new BoundErrorExpression(syntax);
+            if (field.Initializer?.HasBranches == true)
+            {
+                MarkValueBranches();
+            }
         }
 
         var order = new List<int>();

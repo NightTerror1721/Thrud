@@ -263,9 +263,6 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>Methods, static functions and static fields.</summary>
     public List<Symbol> Members { get; } = [];
 
-    /// <summary>Its index among the types of the module file, once it is written there; -1 before.</summary>
-    internal int TypeIndex { get; set; } = -1;
-
     /// <summary>Whether its fields are being given their layout: a struct that contains itself.</summary>
     internal bool IsBeingLaidOut { get; set; }
 

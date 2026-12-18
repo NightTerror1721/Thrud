@@ -610,6 +610,11 @@ internal sealed partial class Binder
             {
                 if (field.Initializer is { } initial)
                 {
+                    if (initial.HasBranches)
+                    {
+                        MarkValueBranches();
+                    }
+
                     statements.Add(new BoundExpressionStatement(field.Declaration, Assign(field, initial, field.Declaration)));
                 }
             }
