@@ -13,12 +13,13 @@ public sealed class BasicBlock(int index, int start)
     /// <summary>One past the last statement.</summary>
     public int End { get; internal set; }
 
-    // A block has at most two successors: the target of its jump and the next block.
+    // Most blocks have at most two successors, the target of their jump and the next block; a switch has more.
     internal BasicBlock? First;
     internal BasicBlock? Second;
+    internal List<BasicBlock>? More;
     private List<BasicBlock>? _predecessors;
 
-    public IReadOnlyList<BasicBlock> Successors => First is null ? [] : Second is null ? [First] : [First, Second];
+    public IReadOnlyList<BasicBlock> Successors => First is null ? [] : Second is null ? [First] : More is null ? [First, Second] : [First, Second, .. More];
 
     public IReadOnlyList<BasicBlock> Predecessors => _predecessors ?? (IReadOnlyList<BasicBlock>)[];
 
@@ -69,7 +70,7 @@ public sealed class ControlFlowGraph
                 label.Label.Block = current.Index;
             }
 
-            if (statements[i] is BoundGoto or BoundConditionalGoto or BoundReturn)
+            if (statements[i] is BoundGoto or BoundConditionalGoto or BoundReturn or BoundSwitch or BoundUnreachable)
             {
                 current.End = i + 1;
                 current = null;
@@ -93,8 +94,27 @@ public sealed class ControlFlowGraph
             BoundStatement? last = block.End > block.Start ? statements[block.End - 1] : null;
             switch (last)
             {
-                case BoundReturn:
+                case BoundReturn or BoundUnreachable:
                     break;
+                case BoundSwitch table:
+                {
+                    var targets = new HashSet<int>();
+                    foreach (LabelSymbol target in table.Targets)
+                    {
+                        if (targets.Add(target.Block))
+                        {
+                            Link(block, blocks[target.Block]);
+                        }
+                    }
+
+                    if (targets.Add(table.Otherwise.Block))
+                    {
+                        Link(block, blocks[table.Otherwise.Block]);
+                    }
+
+                    break;
+                }
+
                 case BoundGoto jump:
                     Link(block, blocks[jump.Label.Block]);
                     break;
@@ -125,6 +145,13 @@ public sealed class ControlFlowGraph
             BasicBlock block = stack.Pop();
             Visit(block.First, stack);
             Visit(block.Second, stack);
+            if (block.More is { } more)
+            {
+                foreach (BasicBlock successor in more)
+                {
+                    Visit(successor, stack);
+                }
+            }
         }
 
         return new ControlFlowGraph(statements, blocks);
@@ -157,9 +184,13 @@ public sealed class ControlFlowGraph
         {
             from.First = to;
         }
-        else
+        else if (from.Second is null)
         {
             from.Second = to;
+        }
+        else
+        {
+            (from.More ??= []).Add(to);
         }
 
         to.AddPredecessor(from);

@@ -140,6 +140,8 @@ internal sealed partial class Binder
             case FieldSymbol field:
                 Error(Codes.InstanceThroughType, syntax.Name, field.Name, structure.Name);
                 return new BoundErrorExpression(syntax);
+            case EnumCaseSymbol enumCase:
+                return CaseValue(syntax, enumCase);
             case FunctionSymbol:
                 Error(Codes.NotSupportedYet, syntax, "functions as values");
                 return new BoundErrorExpression(syntax);
@@ -190,7 +192,7 @@ internal sealed partial class Binder
     private BoundExpression BindStructLiteral(StructLiteralSyntax syntax, TypeSymbol? target)
     {
         IReadOnlyList<FieldInitializerSyntax> fields = syntax.Fields.Items;
-        if (target?.Struct is { } structure)
+        if (target?.Struct is { IsEnum: false } structure)
         {
             return BindConstruction(syntax, structure, new ArgumentInputs(fields));
         }

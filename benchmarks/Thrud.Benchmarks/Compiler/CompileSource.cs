@@ -78,6 +78,55 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>A long file of the enums and patterns of phase 3: enums with and without data, match, guards, ranges and is.</summary>
+    public static string GenerateMatch(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec { var x: int; var y: int }
+
+            enum Rarity { Common, Rare, Epic, Legendary }
+
+            [Flags]
+            enum Layer: u8 { Ground, Water, Air }
+
+            enum Effect {
+              None
+              Damage(amount: int, kind: Rarity = .Common)
+              Heal(amount: int)
+              Push(by: Vec)
+
+              readonly fn isHarmful() -> bool => this is .Damage
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn apply{f}(e: Effect, hp: int, layers: Layer) -> (int, Rarity) {{\n")
+                .Append("  var rarity: Rarity = .Common\n")
+                .Append("  let next = match e {\n")
+                .Append($"    case .Damage(a, .Legendary) if a > {f % 11} => hp - a * 2\n")
+                .Append("    case .Damage(a, k) => { rarity = k; hp - a }\n")
+                .Append("    case .Heal(a) | .Push({ x: a, y: _ }) => hp + a\n")
+                .Append("    case .None => hp\n")
+                .Append("  }\n")
+                .Append("  match next {\n")
+                .Append("    case < 0 => rarity = .Epic\n")
+                .Append($"    case 0..={f % 50 + 10} => rarity = .Rare\n")
+                .Append("    case 100 | 200 => rarity = .Legendary\n")
+                .Append("    case _ => { }\n")
+                .Append("  }\n")
+                .Append("  if layers.has(.Water) && e is .Push(v) { return (next + v.y, rarity) }\n")
+                .Append(f > 0 && f % 5 == 0 ? $"  let (inner, _) = apply{f - 1}(.Heal(1), next, .Ground | .Air)\n" : "  let inner = 0\n")
+                .Append("  return (inner + (e.isHarmful() ? 1 : 0), rarity)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     private static int CountLines(StringBuilder text)
     {
         int lines = 0;

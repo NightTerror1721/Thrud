@@ -10,9 +10,12 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables)
 {
     public List<Ir> Code { get; } = code;
+
+    /// <summary>The labels of each <see cref="IrKind.Switch"/>: the default first, then one per index.</summary>
+    public List<int[]> Tables { get; } = tables;
 
     /// <summary>Bytes of the memory area of the frame: the locals whose address is taken, and temporaries for calls.</summary>
     public int MemoryBytes { get; } = memoryBytes;
@@ -38,6 +41,7 @@ internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, i
 internal sealed class FunctionEmitter
 {
     private readonly List<Ir> _code = [];
+    private readonly List<int[]> _tables = [];
     private readonly Dictionary<LocalSymbol, int> _locals = [];
     private readonly Dictionary<LocalSymbol, int> _memory = [];
     private readonly Dictionary<ParameterSymbol, int> _parameters = [];
@@ -67,6 +71,7 @@ internal sealed class FunctionEmitter
     public FunctionCode Emit(LoweredFunction function)
     {
         _code.Clear();
+        _tables.Clear();
         _locals.Clear();
         _memory.Clear();
         _parameters.Clear();
@@ -111,7 +116,7 @@ internal sealed class FunctionEmitter
             _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
         }
 
-        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes);
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables);
     }
 
     private bool MayFallThrough()
@@ -127,6 +132,8 @@ internal sealed class FunctionEmitter
                     return true;
                 case IrKind.Jump:
                     return ir.Op != OpCode.Jmp;
+                case IrKind.Switch:
+                    return false;
                 default:
                     return !Registers.EndsBlock(ir.Op);
             }
@@ -417,6 +424,24 @@ internal sealed class FunctionEmitter
                 break;
             case BoundReturn returnStatement:
                 EmitReturn(returnStatement.Value);
+                break;
+            case BoundSwitch table:
+            {
+                int index = EmitExpression(table.Index, null);
+                var labels = new int[table.Targets.Count + 1];
+                labels[0] = LabelOf(table.Otherwise);
+                for (int i = 0; i < table.Targets.Count; i++)
+                {
+                    labels[i + 1] = LabelOf(table.Targets[i]);
+                }
+
+                _code.Add(new Ir { Kind = IrKind.Switch, Op = OpCode.Switch, A = index, Wide = _tables.Count });
+                _tables.Add(labels);
+                break;
+            }
+
+            case BoundUnreachable:
+                Instruction(OpCode.Panic, 0, 0, 0, UnreachableMessage);
                 break;
             default:
                 throw new InvalidOperationException($"Cannot emit {statement.GetType().Name}.");
@@ -1247,7 +1272,7 @@ internal sealed class FunctionEmitter
 
     private int EmitConversion(BoundConversion conversion, int? destination)
     {
-        TypeSymbol from = conversion.Operand.Type, to = conversion.Type;
+        TypeSymbol from = conversion.Operand.Type.Scalar, to = conversion.Type.Scalar;
         if (from == TypeSymbol.Char)
         {
             from = TypeSymbol.U32;

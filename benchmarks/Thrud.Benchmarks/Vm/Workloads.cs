@@ -475,6 +475,92 @@ internal static class Workloads
             }
             """),
         .. Dispatch.All,
+        // A state machine: a match on an enum, which the compiler turns into a Switch.
+        new("states", States,
+            """
+            function run()
+              local state, score = 0, 0
+              for i = 0, 999999 do
+                if state == 0 then
+                  score = score + 1
+                  state = 1
+                elseif state == 1 then
+                  score = score + 2
+                  if i & 1 == 0 then state = 2 else state = 3 end
+                elseif state == 2 then
+                  score = score + 3
+                  state = 3
+                elseif state == 3 then
+                  score = score + (i & 7)
+                  state = 4
+                else
+                  score = score - 1
+                  state = 0
+                end
+              end
+              return score
+            end
+            """,
+            """
+            public fn run() -> (i64) {
+              var state, score, i, n, t, u
+              LoadK32 state, 0
+              LoadK64 score, 0
+              LoadK32 i, 0
+              LoadK32 n, 1000000
+            loop:
+              Switch state, fall, idle, walk, running, jump, fall
+            idle:
+              AddK64 score, score, 1
+              LoadK32 state, 1
+              Jmp next
+            walk:
+              AddK64 score, score, 2
+              AndK32 t, i, 1
+              JmpNeK32 t, 0, odd
+              LoadK32 state, 2
+              Jmp next
+            odd:
+              LoadK32 state, 3
+              Jmp next
+            running:
+              AddK64 score, score, 3
+              LoadK32 state, 3
+              Jmp next
+            jump:
+              AndK32 t, i, 7
+              ExtS32To64 u, t
+              Add64 score, score, u
+              LoadK32 state, 4
+              Jmp next
+            fall:
+              AddK64 score, score, -1
+              LoadK32 state, 0
+            next:
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              Ret1 score
+            }
+            """)
+        {
+            Source = """
+                enum State { Idle, Walk, Run, Jump, Fall }
+                public fn run() -> i64 {
+                  var state = State.Idle
+                  var score: i64 = 0
+                  for i in 0..1_000_000 {
+                    match state {
+                      case .Idle => { score += 1; state = .Walk }
+                      case .Walk => { score += 2; state = (i & 1) == 0 ? State.Run : State.Jump }
+                      case .Run => { score += 3; state = .Jump }
+                      case .Jump => { score += i64(i & 7); state = .Fall }
+                      case .Fall => { score -= 1; state = .Idle }
+                    }
+                  }
+                  return score
+                }
+                """,
+        },
     ];
 
     private static readonly string[] s_keys = [.. Enumerable.Range(0, 100).Select(i => "item " + i)];
@@ -489,6 +575,40 @@ internal static class Workloads
         }
 
         return sum;
+    }
+
+    private static long States()
+    {
+        long score = 0;
+        int state = 0;
+        for (int i = 0; i < 1_000_000; i++)
+        {
+            switch (state)
+            {
+                case 0:
+                    score += 1;
+                    state = 1;
+                    break;
+                case 1:
+                    score += 2;
+                    state = (i & 1) == 0 ? 2 : 3;
+                    break;
+                case 2:
+                    score += 3;
+                    state = 3;
+                    break;
+                case 3:
+                    score += i & 7;
+                    state = 4;
+                    break;
+                default:
+                    score -= 1;
+                    state = 0;
+                    break;
+            }
+        }
+
+        return score;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

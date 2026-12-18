@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the values of phase 3 instead.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, and `--stages match` one of its enums and patterns.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -273,7 +273,7 @@ Compiling a generated file of 10,014 lines (155 KiB) takes **9.5 ms**, which is 
 
 ### Phase 3: values
 
-The phase has two pull requests. The first, done, builds structs, tuples, destructuring, `ref`, `in` and `out`, `if` as an expression and the ternary. The second builds enums, `match` and the patterns.
+**Done (18 Dec 2026)**, in two pull requests. The first builds structs, tuples, destructuring, `ref`, `in` and `out`, `if` as an expression and the ternary. The second builds enums, `match` and the patterns.
 
 **First part done (18 Dec 2026).** Structs with fields, initial values, `let` and `var` fields, private fields, `readonly struct`, methods, `readonly fn`, static functions and fields, written constructors with a header (`: field = value` or `: this(…)`) and the automatic constructor; struct literals `{ x: 1 }` where a struct is expected; `with`; tuples with and without names, `.0` and names to read them, destructuring in `let` and in assignment, nested and with `_`; several results; `ref`, `in` and `out` parameters, with `out let x` and `out _`; struct and tuple globals; `if` as an expression, with `=>` or a block ending in its value, and `? :`. Each new diagnostic has a test that triggers it, and 42 programs run on the VM.
 
@@ -310,6 +310,40 @@ Compile cost. On the file of phase 2, the output is byte for byte the same as be
 | Emit | 10.5 ms | 501 bytes |
 
 The tree is still the largest part, as in phase 2.
+
+**Second part done (18 Dec 2026).** Enums without data, with a base type and numbers, and `[Flags]` enums with `|`, `&`, `^`, `~`, `has` and `.None`; enums with data, built by position or by name with default values; methods of enums, with `this`; `.Case` where the type is known; `match` as a statement and as an expression, with guards; every pattern of this phase: `_`, names, constants, ranges with or without a low end, comparisons, enum cases with their data by position or by name, tuples, fields, and `|` with names; `is` with a pattern in conditions, with `&&`, in `while` and as a value. Each new diagnostic (TH2059 to TH2076) has a test that triggers it, and 83 programs run on the VM.
+
+Decided while building it (18 Dec 2026):
+
+- **An enum without data is its base type** in registers and in memory: one register, and no instruction to convert it to its number with `int(r)`. Its operations are those of the integer, so comparing or switching on it costs the same as on an `int`.
+- **An enum with data is flattened like a struct**: the tag first, as an `i32`, then the fields of every case one after the other. The cases do not share registers yet: sharing would need the allocator to know that only one case is alive at a time, and it waits for a measurement that shows the cost. Building a case writes its tag and its data, and zero in the fields of the other cases, so the value is always fully assigned for the flow analysis and for copies.
+- **Exhaustiveness** uses the usefulness algorithm of Maranget, over the cases of enums, `bool`, tuples and the fields of structs. Ranges, comparisons and other numbers are not split into intervals: on numbers, a match needs `case _` unless a name or `_` covers the rest. A case with a guard does not count. When something is missing, the message gives an example of a value no case matches, such as `.Damage(_, _)` or `(false, _)`. A case that the cases before it already cover is an error.
+- **`match` becomes jumps.** Each case tests its pattern on the value, which is evaluated once and kept in a temporary only when it could change or is not a variable; then its guard, then its body. The last case without a guard is never tested, because exhaustiveness already proves it matches. A match that is an expression writes the target of its value directly, or returns each value, like `if` as an expression.
+- **`Switch`** is used for a match on an enum, an integer or a `char` whose cases name at least 3 numbers and whose numbers are dense: the span from the smallest to the largest at most 3 times their count, and at most 1,024 entries. 64-bit values are not switched on. Each number named gets a group with the cases that can match it, in order, and the other numbers share one group. A body that only one group reaches is written in that group, so a match on an enum with one case per value is one `Switch` and the bodies, with no jump in between. On an enum without `[Flags]`, the entries of numbers that no case can have go to one of the groups, since the value cannot hold them.
+- **The names of a pattern** are new `let` locals, seen in the guard and the body of their case, or in the branch of the `if` or the body of the `while` whose condition gives them. A name for a part of a value that cannot change during the case is not a copy: its reads read the part. Names given by `|` are copies, since each side gives them from different parts.
+- **`is` in a condition** splits `&&`, `||` and `!` into jumps when a pattern gives names, so the names have a value exactly where the condition is true. As a value, it is the comparisons and nothing else when it gives no names.
+- **A match that every value matches** still ends in a `Panic` when it has a guard on its last case or a `Switch` whose table can go outside the cases, so that the verifier never sees a path that falls through. Exhaustiveness proves it is never reached.
+- **Not built yet** gives TH2001 with the name of the construct, or a missing member: generic enums, enums that implement interfaces, `r.name`, `toString()`, `Rarity.all`, `from`, `parse` and `tryParse`, a number converted to an enum, `const match`, `has` with an argument that is not a constant or a variable, type patterns `is Enemy` (phase 4), string patterns (phase 5) and `null` patterns. An enum with large cases stays in registers: keeping them in memory comes with a measurement that needs it.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, median. `states` is a state machine of five states, a match on an enum in a loop of a million iterations. Its hand-written version uses `Switch` as a simple compiler would:
+
+| Program | Hand-written bytecode | Compiled from Thrud | Ratio |
+|---|---|---|---|
+| `states` | 9,387 µs | 9,299 µs | 0.99 |
+
+The compiled loop is the same instructions as the hand-written one. Against the other languages (`--quick states`): C# 880 µs, Lua 14,145 µs, Thrud 9,301 µs, so Thrud is 1.52 times as fast as Lua here. All the programs of earlier phases keep their ratio: `loop` 0.98, `fib` 0.99, `nbody-local` 1.02.
+
+Compile cost. On the file of phase 2, the output is byte for byte the same as before (same SHA-256). The binder now opens a scope around the condition of each `if` and `while`, for the names of patterns; to keep that free, a scope makes its table of names only when it gets its first one. With that, a compilation allocates 2,279 bytes per line against 2,287 before this part, and takes 15.2 ms in both on the same machine that day (slower than the day of phase 2). On the file of phase 3 values, the cost is the same within noise. On a generated file of enums and patterns (`--stages match`: 10,013 lines, 307 KiB, enums with data, matches with guards, ranges, `|` with names, `is` and `has`):
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 8.4 ms | 2,170 bytes |
+| Bind | 7.5 ms | 1,375 bytes |
+| Lower | 3.1 ms | 683 bytes |
+| Flow analysis | 4.3 ms | 275 bytes |
+| Emit | 6.0 ms | 377 bytes |
+
+Binding costs more per line than for structs because of exhaustiveness, which builds its matrix of patterns for each match, and lowering because a match writes its tests and bodies as new trees. Neither is near the cost of the tree.
 
 ### Where the rest of the roadmap fits
 

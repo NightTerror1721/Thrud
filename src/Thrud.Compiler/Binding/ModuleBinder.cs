@@ -34,7 +34,22 @@ internal sealed class ModuleBinder
         binder.CollectDeclarations();
         foreach (StructSymbol structure in module.Structs)
         {
-            binder.CompleteFieldTypes(structure);
+            if (structure.IsEnum)
+            {
+                binder.NumberCases(structure);
+            }
+        }
+
+        foreach (StructSymbol structure in module.Structs)
+        {
+            if (structure.IsEnum)
+            {
+                binder.CompleteCaseData(structure);
+            }
+            else
+            {
+                binder.CompleteFieldTypes(structure);
+            }
         }
 
         foreach (StructSymbol structure in module.Structs)
@@ -135,6 +150,9 @@ internal sealed class ModuleBinder
                 case TypeDeclarationSyntax { Kind: SyntaxKind.StructDeclaration } structure:
                     DeclareStruct(structure);
                     break;
+                case EnumDeclarationSyntax enumeration:
+                    DeclareEnum(enumeration);
+                    break;
                 case DeclarationSyntax declaration:
                     Error(Codes.NotSupportedYet, declaration, Binder.Describe(declaration.Kind));
                     break;
@@ -154,7 +172,7 @@ internal sealed class ModuleBinder
     /// </summary>
     private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false)
     {
-        if (declaration.Attributes.Count > 0)
+        if (declaration.Attributes.Count > 0 && declaration is not EnumDeclarationSyntax)
         {
             Error(Codes.NotSupportedYet, declaration.Attributes, "attributes");
         }
@@ -418,6 +436,286 @@ internal sealed class ModuleBinder
         _module.AddMember(function);
     }
 
+    // Enums.
+
+    private void DeclareEnum(EnumDeclarationSyntax syntax)
+    {
+        bool isFlags = false;
+        foreach (AttributeListSyntax list in syntax.Attributes.Items)
+        {
+            foreach (AttributeSyntax attribute in list.Attributes.Items)
+            {
+                if (list.Target is null && attribute.Arguments is null && attribute.Name.Names.Count == 1 && attribute.Name.Names[0].ValueText == "Flags")
+                {
+                    isFlags = true;
+                }
+                else
+                {
+                    Error(Codes.NotSupportedYet, attribute, "attributes other than [Flags]");
+                }
+            }
+        }
+
+        bool isPublic = CheckModifiers(syntax);
+        if (!TryName(syntax.Name, out string name))
+        {
+            return;
+        }
+
+        if (syntax.TypeParameters is { } typeParameters)
+        {
+            Error(Codes.NotSupportedYet, typeParameters, "generic enums");
+        }
+
+        bool hasData = false;
+        foreach (EnumCaseSyntax caseSyntax in syntax.Cases)
+        {
+            hasData |= caseSyntax.Fields is { Parameters.Count: > 0 };
+        }
+
+        if (isFlags && hasData)
+        {
+            Error(Codes.FlagsWithData, syntax.Name);
+            hasData = false;
+        }
+
+        var enumeration = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
+        {
+            IsEnum = true,
+            HasData = hasData,
+            IsFlags = isFlags,
+        };
+        if (!CheckUnique(enumeration, syntax.Name))
+        {
+            return;
+        }
+
+        _module.Add(enumeration);
+        foreach (SyntaxElement item in syntax.Members.Items)
+        {
+            switch (item)
+            {
+                case SyntaxToken:
+                    break;
+                case EnumCaseSyntax caseSyntax:
+                    if (TryName(caseSyntax.Name, out string caseName))
+                    {
+                        var enumCase = new EnumCaseSymbol(caseName, _module.Tree.Source, caseSyntax.Name.Span, enumeration, enumeration.Cases.Count, caseSyntax);
+                        if (AddMember(enumeration, enumCase, caseSyntax.Name))
+                        {
+                            enumeration.Cases.Add(enumCase);
+                        }
+                    }
+
+                    if (caseSyntax.Attributes.Count > 0)
+                    {
+                        Error(Codes.NotSupportedYet, caseSyntax.Attributes, "attributes");
+                    }
+
+                    break;
+                case FunctionDeclarationSyntax function:
+                    DeclareMethod(enumeration, function);
+                    break;
+                case VariableDeclarationSyntax variable when variable.Modifiers.Items.Any(m => m.Kind == SyntaxKind.StaticKeyword):
+                    DeclareStructVariable(enumeration, variable);
+                    break;
+                case VariableDeclarationSyntax variable:
+                    Error(Codes.EnumMember, variable.Binding, "fields: its data goes in its cases");
+                    break;
+                case ConstructorDeclarationSyntax constructor:
+                    Error(Codes.EnumMember, constructor.ConstructorWord, "constructors");
+                    break;
+                case DeclarationSyntax declaration:
+                    Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + "s in an enum");
+                    break;
+                case StatementSyntax statement:
+                    Error(Codes.ExpectedMember, statement, Binder.Describe(statement.Kind));
+                    break;
+            }
+        }
+
+        if (isFlags && enumeration.Lookup("None").Count == 0)
+        {
+            // A [Flags] enum always has None, with no bit set.
+            var none = new EnumCaseSymbol("None", _module.Tree.Source, syntax.Name.Span, enumeration, enumeration.Cases.Count, null);
+            enumeration.Add(none);
+            enumeration.Cases.Add(none);
+        }
+    }
+
+    /// <summary>
+    /// The integer type and the number of each case of an enum without data. A case without a number is the
+    /// previous one plus 1; in a <c>[Flags]</c> enum, the next bit above every number before it.
+    /// </summary>
+    private void NumberCases(StructSymbol enumeration)
+    {
+        var syntax = (EnumDeclarationSyntax)enumeration.Declaration;
+        var binder = new Binder(this, function: null, enumeration);
+        if (syntax.Bases is { } bases)
+        {
+            for (int i = 0; i < bases.Types.Count; i++)
+            {
+                TypeSyntax baseSyntax = bases.Types[i];
+                TypeSymbol? type = baseSyntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [var only] } ? TypeSymbol.FromName(only.ValueText) : null;
+                if (i > 0 || type is null)
+                {
+                    Error(Codes.NotSupportedYet, baseSyntax, "interfaces");
+                }
+                else if (enumeration.HasData)
+                {
+                    Error(Codes.EnumDataNumbers, baseSyntax);
+                }
+                else if (!type.IsInteger)
+                {
+                    Error(Codes.EnumBaseType, baseSyntax, type.Name);
+                }
+                else
+                {
+                    enumeration.EnumBase = type;
+                }
+            }
+        }
+
+        if (enumeration.HasData)
+        {
+            return;
+        }
+
+        TypeSymbol integer = enumeration.EnumBase;
+        var seen = new Dictionary<ulong, EnumCaseSymbol>();
+        ulong next = enumeration.IsFlags ? 1UL : 0UL, highest = 0;
+        bool overflowed = false;
+        foreach (EnumCaseSymbol enumCase in enumeration.Cases)
+        {
+            ulong number;
+            if (enumCase.Declaration is null)
+            {
+                number = 0;
+            }
+            else if (enumCase.Declaration.Value is { } written)
+            {
+                if (binder.BindConstantValue(written.Value, integer) is not { } constant)
+                {
+                    continue;
+                }
+
+                number = constant.AsExtended;
+                overflowed = false;
+            }
+            else if (overflowed || (enumeration.IsFlags ? next == 0 : !ConstantValue.Fits(integer, next, integer.IsSigned)))
+            {
+                Error(Codes.EnumValueRange, enumCase.Declaration.Name, enumCase.Name, integer.Name);
+                continue;
+            }
+            else
+            {
+                number = next;
+            }
+
+            if (enumeration.IsFlags)
+            {
+                highest |= number;
+                next = highest == 0 ? 1 : 1UL << (64 - System.Numerics.BitOperations.LeadingZeroCount(highest));
+                overflowed = next == 0 || !ConstantValue.Fits(integer, next, signed: false);
+            }
+            else
+            {
+                next = number + 1;
+                overflowed = integer.IsSigned ? (long)number == long.MaxValue : number == ulong.MaxValue;
+            }
+
+            ulong bits = ConstantValue.Normalize(integer, number);
+            if (seen.TryGetValue(bits, out EnumCaseSymbol? other))
+            {
+                Error(Codes.DuplicateEnumValue, (SyntaxElement?)enumCase.Declaration?.Name ?? syntax.Name, enumCase.Name, new ConstantValue(integer, bits), other.Name);
+            }
+            else
+            {
+                seen.Add(bits, enumCase);
+            }
+
+            enumCase.Value = new ConstantValue(enumeration.Type, bits);
+        }
+    }
+
+    /// <summary>
+    /// The data of each case of an enum with data, as parts after the tag, and the function its calls are
+    /// checked with: its data are parameters, by position or by name, with default values.
+    /// </summary>
+    private void CompleteCaseData(StructSymbol enumeration)
+    {
+        var binder = new Binder(this, function: null, enumeration);
+        if (!enumeration.HasData)
+        {
+            foreach (EnumCaseSymbol enumCase in enumeration.Cases)
+            {
+                if (enumCase.Declaration?.Fields is { } empty)
+                {
+                    Error(Codes.CaseHasNoData, empty, enumCase.Name);
+                }
+            }
+
+            return;
+        }
+
+        enumeration.EnumParts.Add(("tag", TypeSymbol.I32));
+        foreach (EnumCaseSymbol enumCase in enumeration.Cases)
+        {
+            EnumCaseSyntax syntax = enumCase.Declaration!;
+            if (syntax.Value is { } number)
+            {
+                Error(Codes.EnumDataNumbers, number);
+            }
+
+            if (syntax.Fields is not { Parameters.Count: > 0 } list)
+            {
+                continue;
+            }
+
+            var parameters = new List<ParameterSymbol>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ParameterSyntax parameter in list.Parameters.Items)
+            {
+                if (parameter.Modifier is { } modifier)
+                {
+                    Error(Codes.ModifierNotValid, modifier, modifier.Text);
+                }
+
+                if (parameter.Attributes.Count > 0)
+                {
+                    Error(Codes.NotSupportedYet, parameter.Attributes, "attributes");
+                }
+
+                string name = parameter.Name.ValueText;
+                TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type);
+                if (!names.Add(name) && !parameter.Name.IsMissing)
+                {
+                    Error(Codes.DuplicateParameter, parameter.Name, name);
+                }
+
+                int part = enumeration.EnumParts.Count;
+                enumeration.EnumParts.Add(($"{enumCase.Name}.{name}", type));
+                enumCase.Fields.Add((name, type, part));
+                var symbol = new ParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, type, parameters.Count);
+                if (parameter.Default is { } defaultValue)
+                {
+                    symbol.Default = binder.BindConstantValue(defaultValue.Value, type);
+                }
+
+                parameters.Add(symbol);
+            }
+
+            enumCase.Constructor = new FunctionSymbol(enumCase.Name, _module.Tree.Source, enumCase.Location, null, enumeration.IsPublic)
+            {
+                Owner = enumeration,
+                Case = enumCase,
+                FunctionKind = FunctionKind.EnumCase,
+                ReturnType = enumeration.Type,
+                Parameters = parameters,
+            };
+        }
+    }
+
     private void CompleteFieldTypes(StructSymbol structure)
     {
         var binder = new Binder(this, function: null, structure);
@@ -432,9 +730,9 @@ internal sealed class ModuleBinder
             {
                 field.Type = binder.BindExpression(initializer.Value, target: null).Type;
             }
-            else if (syntax.Initializer is { } construction && ConstructedStruct(construction.Value) is { } built)
+            else if (syntax.Initializer is { } construction && ConstructedType(construction.Value) is { } built)
             {
-                field.Type = built.Type;
+                field.Type = built;
             }
             else
             {
@@ -455,6 +753,20 @@ internal sealed class ModuleBinder
             }
         }
 
+        foreach (EnumCaseSymbol enumCase in structure.Cases)
+        {
+            for (int i = 0; i < enumCase.Fields.Count; i++)
+            {
+                (string name, TypeSymbol type, int part) = enumCase.Fields[i];
+                if (Contains(type, structure, []))
+                {
+                    Error(Codes.StructContainsItself, enumCase.Declaration!.Fields!.Parameters[i].Name, structure.Name, $"{enumCase.Name}.{name}");
+                    enumCase.Fields[i] = (name, TypeSymbol.Error, part);
+                    structure.EnumParts[part] = (structure.EnumParts[part].Name, TypeSymbol.Error);
+                }
+            }
+        }
+
         static bool Contains(TypeSymbol type, StructSymbol target, HashSet<StructSymbol> seen)
         {
             if (type.IsTuple)
@@ -467,7 +779,8 @@ internal sealed class ModuleBinder
                 return false;
             }
 
-            return inner == target || (seen.Add(inner) && inner.Fields.Any(f => Contains(f.Type, target, seen)));
+            return inner == target || (seen.Add(inner)
+                && (inner.Fields.Any(f => Contains(f.Type, target, seen)) || inner.EnumParts.Any(p => Contains(p.Type, target, seen))));
         }
     }
 
@@ -477,7 +790,7 @@ internal sealed class ModuleBinder
     /// </summary>
     private void MakeAutomaticConstructor(StructSymbol structure)
     {
-        if (structure.Constructors.Count > 0)
+        if (structure.Constructors.Count > 0 || structure.IsEnum)
         {
             return;
         }
@@ -706,12 +1019,28 @@ internal sealed class ModuleBinder
         }
     }
 
-    /// <summary>The struct that <c>S(…)</c> builds, which gives a field or a global its type without binding the value.</summary>
-    private StructSymbol? ConstructedStruct(ExpressionSyntax value) =>
-        Binder.Unparenthesize(value) is InvocationSyntax { Target: NameExpressionSyntax { Name: { IsMissing: false } name } }
-            && _module.Lookup(name.ValueText) is [StructSymbol structure]
-            ? structure
+    /// <summary>
+    /// The type that <c>S(…)</c>, <c>E.Case</c> or <c>E.Case(…)</c> gives, which gives a field or a global its
+    /// type without binding the value.
+    /// </summary>
+    private TypeSymbol? ConstructedType(ExpressionSyntax value)
+    {
+        ExpressionSyntax syntax = Binder.Unparenthesize(value);
+        if (syntax is InvocationSyntax invocation)
+        {
+            syntax = invocation.Target;
+            if (syntax is NameExpressionSyntax { Name: { IsMissing: false } name } && _module.Lookup(name.ValueText) is [StructSymbol { IsEnum: false } structure])
+            {
+                return structure.Type;
+            }
+        }
+
+        return syntax is MemberAccessSyntax { Target: NameExpressionSyntax { Name: { IsMissing: false } type }, Name: { IsMissing: false } member }
+            && _module.Lookup(type.ValueText) is [StructSymbol { IsEnum: true } enumeration]
+            && enumeration.Lookup(member.ValueText) is [EnumCaseSymbol]
+            ? enumeration.Type
             : null;
+    }
 
     private void CompleteGlobalType(GlobalSymbol global)
     {
@@ -727,9 +1056,9 @@ internal sealed class ModuleBinder
             {
                 global.Type = binder.BindExpression(initializer.Value, target: null).Type;
             }
-            else if (ConstructedStruct(initializer.Value) is { } built)
+            else if (ConstructedType(initializer.Value) is { } built)
             {
-                global.Type = built.Type;
+                global.Type = built;
             }
             else
             {

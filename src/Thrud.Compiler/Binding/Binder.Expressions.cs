@@ -135,6 +135,12 @@ internal sealed partial class Binder
                 return BindConditional(conditional, target);
             case KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression } thisExpression:
                 return BindThis(thisExpression);
+            case ImplicitMemberExpressionSyntax implicitMember:
+                return BindImplicitMember(implicitMember, target);
+            case IsExpressionSyntax isExpression:
+                return BindIs(isExpression);
+            case MatchExpressionSyntax match:
+                return BindMatchExpression(match, target);
             case MissingExpressionSyntax:
                 return new BoundErrorExpression(syntax);
             default:
@@ -371,7 +377,7 @@ internal sealed partial class Binder
         ConversionKind kind = Conversions.Classify(expression.Type, type);
         if (kind == ConversionKind.Implicit || (isExplicit && kind == ConversionKind.Explicit))
         {
-            ConstantValue? constant = expression.Constant is { } value ? ConstantFolding.Convert(value, type, out _) : null;
+            ConstantValue? constant = expression.Constant is { } value ? ConstantFolding.Convert(value.Scalar, type, out _) : null;
             return new BoundConversion(syntax, expression, type, isExplicit, constant);
         }
 
@@ -436,6 +442,8 @@ internal sealed partial class Binder
                 return target is not null && Adapt(literal, target) is { } adapted ? adapted : literal;
             case FieldSymbol field:
                 return BindImplicitThisField(syntax, field);
+            case EnumCaseSymbol enumCase:
+                return CaseValue(syntax, enumCase);
             case IReadOnlyList<Symbol>:
                 Error(Codes.NotSupportedYet, syntax, "functions as values");
                 return new BoundErrorExpression(syntax);
@@ -467,7 +475,17 @@ internal sealed partial class Binder
             case SyntaxKind.Bang:
                 return BindUnary(syntax, UnaryOperator.LogicalNot, BindValue(syntax.Operand, TypeSymbol.Bool), t => t == TypeSymbol.Bool);
             case SyntaxKind.Tilde:
-                return BindUnary(syntax, UnaryOperator.BitwiseNot, BindValue(syntax.Operand, target), t => t.IsInteger);
+            {
+                BoundExpression operand = BindValue(syntax.Operand, target);
+                if (operand.Type.IsSimpleEnum && operand.Type.Struct!.IsFlags)
+                {
+                    // On the bits of the integer, then back to the enum.
+                    BoundExpression flipped = BindUnary(syntax, UnaryOperator.BitwiseNot, AsScalar(operand), t => t.IsInteger);
+                    return AsEnum(flipped, operand.Type);
+                }
+
+                return BindUnary(syntax, UnaryOperator.BitwiseNot, operand, t => t.IsInteger);
+            }
             case SyntaxKind.Minus:
                 return BindUnary(syntax, UnaryOperator.Negate, BindValue(syntax.Operand, target), t => t.IsSigned || t.IsFloat);
             default:
@@ -536,8 +554,20 @@ internal sealed partial class Binder
             _ when IsComparison(op) => null,
             _ => target,
         };
-        BoundExpression left = BindValue(syntax.Left, operandTarget);
-        BoundExpression right = BindValue(syntax.Right, IsShift(op) ? null : operandTarget);
+        BoundExpression left, right;
+        if (operandTarget is null && IsTargetTyped(syntax.Left) && !IsTargetTyped(syntax.Right) && !IsShift(op))
+        {
+            // .Epic == r: the other side gives the case its type. Binding order is not evaluation order.
+            right = BindValue(syntax.Right, null);
+            left = BindValue(syntax.Left, right.Type.IsError ? null : right.Type);
+        }
+        else
+        {
+            left = BindValue(syntax.Left, operandTarget);
+            TypeSymbol? rightTarget = IsShift(op) ? null : operandTarget ?? (IsTargetTyped(syntax.Right) && !left.Type.IsError ? left.Type : null);
+            right = BindValue(syntax.Right, rightTarget);
+        }
+
         return BindBinaryOperation(syntax, op, syntax.Operator, compound: false, left, right);
     }
 
@@ -648,8 +678,13 @@ internal sealed partial class Binder
 
             if (common.IsAggregate)
             {
-                Error(Codes.NotSupportedYet, syntax, op is BinaryOperator.Equal or BinaryOperator.NotEqual ? "'==' and '!=' on structs and tuples" : $"'{opText()}' on structs and tuples");
+                Error(Codes.NotSupportedYet, syntax, op is BinaryOperator.Equal or BinaryOperator.NotEqual ? "'==' and '!=' on structs, tuples and enums with data" : $"'{opText()}' on structs, tuples and enums with data");
                 return new BoundErrorExpression(syntax);
+            }
+
+            if (common.IsSimpleEnum)
+            {
+                return BindEnumOperation(syntax, op, opText(), left, right, common);
             }
 
             bool accepted = op switch
@@ -903,11 +938,26 @@ internal sealed partial class Binder
                 break;
             }
 
+            case ImplicitMemberExpressionSyntax implicitMember when !implicitMember.Name.IsMissing:
+            {
+                if (ImplicitCase(implicitMember, target) is { } enumCase)
+                {
+                    return BindCaseCall(syntax, enumCase, arguments);
+                }
+
+                break;
+            }
+
             case MemberAccessSyntax member when member.Dot.Kind == SyntaxKind.Dot && member.TypeArguments is null && !member.Name.IsMissing:
             {
                 string name = member.Name.ValueText;
                 if (StaticTarget(member.Target) is { } structure)
                 {
+                    if (structure.Lookup(name) is [EnumCaseSymbol enumCase])
+                    {
+                        return BindCaseCall(syntax, enumCase, arguments);
+                    }
+
                     List<FunctionSymbol> functions = [.. structure.Lookup(name).OfType<FunctionSymbol>()];
                     if (functions.Count > 0)
                     {
@@ -937,6 +987,11 @@ internal sealed partial class Binder
                         Error(Codes.NotAFunction, member.Name, $"{owner.Name}.{name}");
                         break;
                     }
+                }
+
+                if (receiver.Type is { IsSimpleEnum: true, Struct.IsFlags: true } && name == "has" && arguments.Count == 1)
+                {
+                    return BindHas(syntax, receiver, arguments[0]);
                 }
 
                 if (receiver.Type.IsFloat && name == "sqrt" && arguments.Count == 0)
@@ -1059,6 +1114,12 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindConstruction(SyntaxNode syntax, StructSymbol structure, ArgumentInputs arguments)
     {
+        if (structure.IsEnum)
+        {
+            Error(Codes.NotSupportedYet, syntax, $"making a {structure.Name} from a number");
+            return new BoundErrorExpression(syntax);
+        }
+
         if (structure.Constructors.Count > 0)
         {
             return BindCall(syntax, structure.Name, structure.Constructors, arguments, receiver: null);

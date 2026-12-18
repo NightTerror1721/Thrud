@@ -517,3 +517,156 @@ public sealed class LabelSymbol(string kind, int number)
 
     public override string ToString() => Name;
 }
+
+// Patterns.
+
+/// <summary>A pattern, checked against a value of <see cref="Type"/>.</summary>
+public abstract class BoundPattern(SyntaxNode syntax, TypeSymbol type) : BoundNode(syntax)
+{
+    /// <summary>The type of the value it matches.</summary>
+    public TypeSymbol Type { get; } = type;
+
+    /// <summary>Whether it gives a name to a part of the value.</summary>
+    public abstract bool HasBindings { get; }
+}
+
+/// <summary><c>_</c>: anything.</summary>
+public sealed class BoundDiscardPattern(SyntaxNode syntax, TypeSymbol type) : BoundPattern(syntax, type)
+{
+    public override bool HasBindings => false;
+}
+
+/// <summary>A name: anything, and the value becomes a new local.</summary>
+public sealed class BoundBindingPattern(SyntaxNode syntax, LocalSymbol local) : BoundPattern(syntax, local.Type)
+{
+    public LocalSymbol Local { get; } = local;
+
+    public override bool HasBindings => true;
+}
+
+/// <summary>A literal, or a case of an enum without data: that value.</summary>
+public sealed class BoundConstantPattern(SyntaxNode syntax, TypeSymbol type, ConstantValue value) : BoundPattern(syntax, type)
+{
+    public ConstantValue Value { get; } = value;
+
+    public override bool HasBindings => false;
+}
+
+/// <summary><c>1..10</c>, <c>'a'..='z'</c>, <c>..0</c>: the ends are constants of the type; no low end is no limit.</summary>
+public sealed class BoundRangePattern(SyntaxNode syntax, TypeSymbol type, ConstantValue? low, ConstantValue high, bool isInclusive)
+    : BoundPattern(syntax, type)
+{
+    public ConstantValue? Low { get; } = low;
+
+    public ConstantValue High { get; } = high;
+
+    public bool IsInclusive { get; } = isInclusive;
+
+    public override bool HasBindings => false;
+}
+
+/// <summary><c>&lt; 10</c>, <c>== limit</c>: a comparison of the value with another, which can be a variable.</summary>
+public sealed class BoundRelationalPattern(SyntaxNode syntax, TypeSymbol type, BinaryOperator op, BoundExpression value)
+    : BoundPattern(syntax, type)
+{
+    public BinaryOperator Operator { get; } = op;
+
+    public BoundExpression Value { get; } = value;
+
+    public override bool HasBindings => false;
+}
+
+/// <summary><c>.Damage(amount, _)</c>: a case of an enum with data and a pattern for each of its values, null where none is given.</summary>
+public sealed class BoundCasePattern(SyntaxNode syntax, TypeSymbol type, EnumCaseSymbol enumCase, IReadOnlyList<BoundPattern?> fields)
+    : BoundPattern(syntax, type)
+{
+    public EnumCaseSymbol Case { get; } = enumCase;
+
+    /// <summary>One per value of the case, in order.</summary>
+    public IReadOnlyList<BoundPattern?> Fields { get; } = fields;
+
+    public override bool HasBindings => Fields.Any(f => f?.HasBindings == true);
+}
+
+/// <summary><c>(0, y)</c> on a tuple, or <c>{ hp: 0, name }</c> on a struct: a pattern for some of its parts, null where none is given.</summary>
+public sealed class BoundPartsPattern(SyntaxNode syntax, TypeSymbol type, IReadOnlyList<BoundPattern?> parts) : BoundPattern(syntax, type)
+{
+    /// <summary>One per member of the type, in order.</summary>
+    public IReadOnlyList<BoundPattern?> Parts { get; } = parts;
+
+    public override bool HasBindings => Parts.Any(p => p?.HasBindings == true);
+}
+
+/// <summary><c>a | b</c>: either one. Every alternative gives the same locals.</summary>
+public sealed class BoundOrPattern(SyntaxNode syntax, TypeSymbol type, IReadOnlyList<BoundPattern> alternatives) : BoundPattern(syntax, type)
+{
+    public IReadOnlyList<BoundPattern> Alternatives { get; } = alternatives;
+
+    public override bool HasBindings => Alternatives[0].HasBindings;
+}
+
+/// <summary><c>value is pattern</c>.</summary>
+public sealed class BoundIsPattern(SyntaxNode syntax, BoundExpression value, BoundPattern pattern) : BoundExpression(syntax, TypeSymbol.Bool)
+{
+    public BoundExpression Value { get; } = value;
+
+    public BoundPattern Pattern { get; } = pattern;
+
+    /// <summary>
+    /// A pattern that names nothing, on a variable, is a plain condition; otherwise lowering makes statements
+    /// for it: the value goes to a temporary and the names are assigned between the tests.
+    /// </summary>
+    protected override bool ComputeHasBranches() => Pattern.HasBindings || !IsStable(Value);
+
+    /// <summary>A read that gives the same value each time and costs nothing to repeat: a variable or a part of one.</summary>
+    public static bool IsStable(BoundExpression value) => value switch
+    {
+        BoundVariableExpression or BoundLiteral => true,
+        BoundFieldAccess access => IsStable(access.Receiver),
+        _ => false,
+    };
+}
+
+/// <summary>A case of a <c>match</c>: its pattern, its condition after <c>if</c>, and its body, a statement or a value.</summary>
+public sealed class BoundMatchCase(SyntaxNode syntax, BoundPattern pattern, BoundExpression? guard, BoundNode body) : BoundNode(syntax)
+{
+    public BoundPattern Pattern { get; } = pattern;
+
+    public BoundExpression? Guard { get; } = guard;
+
+    /// <summary>A <see cref="BoundStatement"/> in a match statement, a <see cref="BoundExpression"/> in a match expression.</summary>
+    public BoundNode Body { get; } = body;
+}
+
+public sealed class BoundMatchStatement(SyntaxNode syntax, BoundExpression subject, IReadOnlyList<BoundMatchCase> cases) : BoundStatement(syntax)
+{
+    public BoundExpression Subject { get; } = subject;
+
+    public IReadOnlyList<BoundMatchCase> Cases { get; } = cases;
+}
+
+public sealed class BoundMatchExpression(SyntaxNode syntax, BoundExpression subject, IReadOnlyList<BoundMatchCase> cases, TypeSymbol type)
+    : BoundExpression(syntax, type)
+{
+    public BoundExpression Subject { get; } = subject;
+
+    public IReadOnlyList<BoundMatchCase> Cases { get; } = cases;
+
+    protected override bool ComputeHasBranches() => true;
+}
+
+/// <summary>
+/// After lowering: a jump through a table. <see cref="Index"/> is a 32-bit value; the target at that
+/// position, or <see cref="Otherwise"/> when it is past the end.
+/// </summary>
+public sealed class BoundSwitch(SyntaxNode syntax, BoundExpression index, IReadOnlyList<LabelSymbol> targets, LabelSymbol otherwise) : BoundStatement(syntax)
+{
+    public BoundExpression Index { get; } = index;
+
+    public IReadOnlyList<LabelSymbol> Targets { get; } = targets;
+
+    public LabelSymbol Otherwise { get; } = otherwise;
+}
+
+/// <summary>After lowering: a place that no value can reach, such as the end of a match that covers every value.</summary>
+public sealed class BoundUnreachable(SyntaxNode syntax) : BoundStatement(syntax);

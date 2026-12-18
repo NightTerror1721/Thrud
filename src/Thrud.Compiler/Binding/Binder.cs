@@ -151,17 +151,18 @@ internal sealed partial class Binder
 
     private sealed class Scope(Scope? parent)
     {
-        private readonly Dictionary<string, Symbol> _symbols = new(StringComparer.Ordinal);
+        // Made at the first name: most scopes, such as the one around a condition, never get one.
+        private Dictionary<string, Symbol>? _symbols;
 
         public Scope? Parent { get; } = parent;
 
-        public bool TryAdd(Symbol symbol) => _symbols.TryAdd(symbol.Name, symbol);
+        public bool TryAdd(Symbol symbol) => (_symbols ??= new(StringComparer.Ordinal)).TryAdd(symbol.Name, symbol);
 
         public Symbol? Find(string name)
         {
             for (Scope? scope = this; scope is not null; scope = scope.Parent)
             {
-                if (scope._symbols.TryGetValue(name, out Symbol? symbol))
+                if (scope._symbols is { } symbols && symbols.TryGetValue(name, out Symbol? symbol))
                 {
                     return symbol;
                 }
@@ -308,6 +309,8 @@ internal sealed partial class Binder
                 return BindReturn(returnStatement);
             case LoopJumpStatementSyntax jump:
                 return BindLoopJump(jump);
+            case MatchStatementSyntax match:
+                return BindMatchStatement(match);
             case FunctionDeclarationSyntax function:
                 Error(Codes.NotSupportedYet, function.Name, "nested functions");
                 return new BoundBlock(syntax, []);
@@ -462,9 +465,13 @@ internal sealed partial class Binder
             Error(Codes.NotSupportedYet, constKeyword, "const if");
         }
 
+        // The names a pattern of the condition gives are seen in the branches, and no further.
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
         BoundExpression condition = BindCondition(syntax.Condition, syntax);
         BoundStatement then = BindEmbedded(syntax.Body);
         BoundStatement? otherwise = syntax.Else is { } elseClause ? BindEmbedded(elseClause.Body) : null;
+        _scope = saved;
         return new BoundIf(syntax, condition, then, otherwise);
     }
 
@@ -485,10 +492,13 @@ internal sealed partial class Binder
 
     private BoundStatement BindWhile(WhileStatementSyntax syntax)
     {
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
         BoundExpression condition = BindCondition(syntax.Condition, syntax);
         LoopContext loop = EnterLoop(syntax.Label);
         BoundStatement body = BindEmbedded(syntax.Body);
         LeaveLoop();
+        _scope = saved;
         return new BoundWhile(syntax, condition, body, loop.Break, loop.Continue);
     }
 

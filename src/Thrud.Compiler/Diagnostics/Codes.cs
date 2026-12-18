@@ -116,6 +116,24 @@ public static class Codes
     public static readonly DiagnosticDescriptor BranchNeedsValue = E(2056, "This branch needs a value: end its block with an expression.");
     public static readonly DiagnosticDescriptor DuplicateMember = E(2057, "'{0}' already has a member named '{1}'.");
     public static readonly DiagnosticDescriptor NotDestructurable = E(2058, "Only a tuple can be destructured, not {0}.");
+    public static readonly DiagnosticDescriptor MatchNotExhaustive = E(2059, "The match does not cover {0}.");
+    public static readonly DiagnosticDescriptor MatchNeedsWildcard = E(2060, "The match on {0} does not cover every value: end it with 'case _'.");
+    public static readonly DiagnosticDescriptor UnreachableCase = E(2061, "This case can never be reached: the cases before it cover all its values.");
+    public static readonly DiagnosticDescriptor PatternType = E(2062, "This pattern cannot match a value of type {0}.");
+    public static readonly DiagnosticDescriptor UnknownCase = E(2063, "'{0}' has no case named '{1}'.");
+    public static readonly DiagnosticDescriptor CaseDataCount = E(2064, "The case '{0}' has {1} values, but the pattern gives {2}.");
+    public static readonly DiagnosticDescriptor CaseHasNoData = E(2065, "The case '{0}' has no data.");
+    public static readonly DiagnosticDescriptor OrPatternNames = E(2066, "Both sides of '|' must give the same names with the same types, and '{0}' is not on every side or has another type.");
+    public static readonly DiagnosticDescriptor PatternNameTwice = E(2067, "The name '{0}' is given twice in this pattern.");
+    public static readonly DiagnosticDescriptor DuplicateEnumValue = E(2068, "The case '{0}' has the number {1}, like '{2}'.");
+    public static readonly DiagnosticDescriptor EnumValueRange = E(2069, "'{0}' has no number written, and the one after the case before it does not fit in {1}, the type of the enum.");
+    public static readonly DiagnosticDescriptor EnumBaseType = E(2070, "The type of an enum is an integer type, not {0}.");
+    public static readonly DiagnosticDescriptor EnumDataNumbers = E(2071, "An enum with data has no numbers and no integer type.");
+    public static readonly DiagnosticDescriptor EnumMember = E(2072, "An enum cannot have {0}.");
+    public static readonly DiagnosticDescriptor CaseNeedsData = E(2073, "The case '{0}' has data: give its values, as in {0}(…).");
+    public static readonly DiagnosticDescriptor FlagsOnly = E(2074, "'{0}' combines the cases of an enum marked [Flags], and {1} is not.");
+    public static readonly DiagnosticDescriptor ImplicitMemberNeedsType = E(2075, "'.{0}' takes its type from where it is used, and here there is none: write the type, as in Type.{0}.");
+    public static readonly DiagnosticDescriptor FlagsWithData = E(2076, "A [Flags] enum cannot have data.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -157,7 +175,10 @@ public static class Codes
         IncrementLet, StructContainsItself, NoMember, PrivateMember, AssignToLetField, ChangeReadonlyValue,
         PrivateFieldNeedsConstructor, TupleLength, ArgumentModifier, NotAPlace, ThisOutsideMember, WithNeedsStruct,
         WithLetField, StaticThroughValue, InstanceThroughType, BranchTypes, BranchNeedsValue,
-        DuplicateMember, NotDestructurable,
+        DuplicateMember, NotDestructurable, MatchNotExhaustive, MatchNeedsWildcard, UnreachableCase, PatternType,
+        UnknownCase, CaseDataCount, CaseHasNoData, OrPatternNames, PatternNameTwice, DuplicateEnumValue,
+        EnumValueRange, EnumBaseType, EnumDataNumbers, EnumMember, CaseNeedsData, FlagsOnly,
+        ImplicitMemberNeedsType, FlagsWithData,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed,

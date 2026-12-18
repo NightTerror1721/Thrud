@@ -21,7 +21,7 @@ public sealed class LoweredFunction(FunctionSymbol? function, IReadOnlyList<Boun
 /// range becomes a counter, and compound assignments, increments and reordered arguments become plain
 /// assignments to temporaries, each part evaluated once.
 /// </summary>
-public sealed class Lowerer
+public sealed partial class Lowerer
 {
     private readonly List<BoundStatement> _output = [];
     private readonly FunctionSymbol? _function;
@@ -29,6 +29,9 @@ public sealed class Lowerer
     /// <summary>Whether the code may have expressions that become statements; the initializer of a module may.</summary>
     private readonly bool _mayBranch;
     private int _labels;
+
+    /// <summary>The names of patterns that read a part of a value that cannot change, in place of a copy.</summary>
+    private Dictionary<LocalSymbol, BoundExpression>? _aliases;
 
     private Lowerer(FunctionSymbol? function)
     {
@@ -100,10 +103,10 @@ public sealed class Lowerer
             case BoundExpressionStatement expression:
                 LowerExpressionStatement(expression);
                 break;
-            case BoundLocalDeclaration { Initializer: BoundConditional conditional } declaration:
+            case BoundLocalDeclaration { Initializer: { } branching } declaration when IsValueBranch(branching):
                 // Each branch writes the local itself.
                 _output.Add(new BoundLocalDeclaration(declaration.Syntax, declaration.Local, null));
-                LowerConditional(conditional, new BoundVariableExpression(declaration.Syntax, declaration.Local), isInitialization: true);
+                LowerValueBranch(branching, new BoundVariableExpression(declaration.Syntax, declaration.Local), isInitialization: true);
                 break;
             case BoundLocalDeclaration declaration:
             {
@@ -126,9 +129,12 @@ public sealed class Lowerer
             case BoundReturn { Value: null } when _function?.ConstructorThis is { } self:
                 _output.Add(new BoundReturn(statement.Syntax, new BoundVariableExpression(statement.Syntax, self)));
                 break;
-            case BoundReturn { Value: BoundConditional conditional }:
+            case BoundReturn { Value: { } branching } when IsValueBranch(branching):
                 // Each branch returns its own value: no temporary.
-                LowerConditional(conditional, target: null, isInitialization: false);
+                LowerValueBranch(branching, target: null, isInitialization: false);
+                break;
+            case BoundMatchStatement match:
+                LowerMatchStatement(match);
                 break;
             case BoundReturn returnStatement:
             {
@@ -147,16 +153,16 @@ public sealed class Lowerer
     private void LowerExpressionStatement(BoundExpressionStatement statement)
     {
         BoundExpression expression = statement.Expression is BoundDiscard discard ? discard.Value : statement.Expression;
-        if (expression is BoundAssignment { Value: BoundConditional conditional, Target: var target } && IsSimpleTarget(target))
+        if (expression is BoundAssignment { Value: var branching, Target: var target } && IsValueBranch(branching) && IsSimpleTarget(target))
         {
             // Each branch writes the target itself.
-            LowerConditional(conditional, target, isInitialization: false);
+            LowerValueBranch(branching, target, isInitialization: false);
             return;
         }
 
-        if (expression is BoundConditional statementConditional)
+        if (IsValueBranch(expression))
         {
-            LowerConditional(statementConditional, target: null, isInitialization: false, discard: true);
+            LowerValueBranch(expression, target: null, isInitialization: false, discard: true);
             return;
         }
 
@@ -173,16 +179,15 @@ public sealed class Lowerer
     private void LowerIf(BoundIf statement)
     {
         LabelSymbol end = NewLabel("endif");
-        BoundExpression condition = LowerExpression(statement.Condition, used: true);
         if (statement.Else is null)
         {
-            _output.Add(new BoundConditionalGoto(statement.Syntax, condition, end, jumpIfTrue: false));
+            LowerBranch(statement.Syntax, statement.Condition, end, jumpIfTrue: false);
             LowerStatement(statement.Then);
         }
         else
         {
             LabelSymbol otherwise = NewLabel("else");
-            _output.Add(new BoundConditionalGoto(statement.Syntax, condition, otherwise, jumpIfTrue: false));
+            LowerBranch(statement.Syntax, statement.Condition, otherwise, jumpIfTrue: false);
             LowerStatement(statement.Then);
             _output.Add(new BoundGoto(statement.Syntax, end));
             _output.Add(new BoundLabelStatement(statement.Syntax, otherwise));
@@ -200,7 +205,7 @@ public sealed class Lowerer
         _output.Add(new BoundLabelStatement(loop.Syntax, top));
         LowerStatement(loop.Body);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.ContinueLabel));
-        _output.Add(new BoundConditionalGoto(loop.Condition.Syntax, LowerExpression(loop.Condition, used: true), top, jumpIfTrue: true));
+        LowerBranch(loop.Condition.Syntax, loop.Condition, top, jumpIfTrue: true);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.BreakLabel));
     }
 
@@ -210,7 +215,7 @@ public sealed class Lowerer
         _output.Add(new BoundLabelStatement(loop.Syntax, top));
         LowerStatement(loop.Body);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.ContinueLabel));
-        _output.Add(new BoundConditionalGoto(loop.Condition.Syntax, LowerExpression(loop.Condition, used: true), top, jumpIfTrue: true));
+        LowerBranch(loop.Condition.Syntax, loop.Condition, top, jumpIfTrue: true);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.BreakLabel));
     }
 
@@ -297,10 +302,15 @@ public sealed class Lowerer
 
         switch (expression)
         {
+            case BoundVariableExpression { Variable: LocalSymbol local } when _aliases is not null && _aliases.TryGetValue(local, out BoundExpression? part):
+                return part;
             case BoundLiteral or BoundVariableExpression or BoundErrorExpression:
                 return expression;
             case BoundUnary unary:
                 return new BoundUnary(unary.Syntax, unary.Operator, LowerExpression(unary.Operand, true), unary.Constant);
+            case BoundBinary { Operator: BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr } logical when Branches(logical.Left):
+                // The left side has statements, such as the names of a pattern: jumps, and the result written on each path.
+                return LowerBoolean(logical);
             case BoundBinary { Operator: BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr } logical when Branches(logical.Right):
             {
                 // The right side runs only when needed, so its statements go in a branch: a && b is a ? b : false.
@@ -339,6 +349,10 @@ public sealed class Lowerer
                 return LowerWith(with);
             case BoundConditional conditional:
                 return LowerConditional(conditional, target: null, isInitialization: false, used: true)!;
+            case BoundMatchExpression match:
+                return LowerMatchExpression(match, target: null, isInitialization: false, used: true, discard: false)!;
+            case BoundIsPattern isPattern:
+                return LowerIs(isPattern);
             case BoundBlockExpression block:
                 foreach (BoundStatement statement in block.Statements)
                 {
@@ -461,6 +475,7 @@ public sealed class Lowerer
         BoundConversion conversion => MayWrite(conversion.Operand),
         BoundFieldAccess access => MayWrite(access.Receiver),
         BoundAggregate aggregate => aggregate.Parts.Any(MayWrite),
+        BoundIsPattern isPattern => isPattern.Pattern.HasBindings || MayWrite(isPattern.Value) || PatternMayWrite(isPattern.Pattern),
         _ => true,
     };
 
@@ -554,8 +569,7 @@ public sealed class Lowerer
         }
 
         LabelSymbol otherwise = NewLabel("else"), end = NewLabel("endif");
-        BoundExpression condition = LowerExpression(conditional.Condition, used: true);
-        _output.Add(new BoundConditionalGoto(syntax, condition, otherwise, jumpIfTrue: false));
+        LowerBranch(syntax, conditional.Condition, otherwise, jumpIfTrue: false);
         Branch(conditional.WhenTrue);
         if (!returns)
         {
@@ -577,9 +591,9 @@ public sealed class Lowerer
             {
                 LowerExpressionStatement(new BoundExpressionStatement(value.Syntax, value));
             }
-            else if (value is BoundConditional nested)
+            else if (IsValueBranch(value))
             {
-                LowerConditional(nested, target, isInitialization);
+                LowerValueBranch(value, target, isInitialization);
             }
             else
             {

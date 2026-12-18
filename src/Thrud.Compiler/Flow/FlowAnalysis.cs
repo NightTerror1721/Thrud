@@ -285,6 +285,9 @@ public sealed class FlowAnalysis
                 case BoundConditionalGoto conditional:
                     Visit(conditional.Condition, state);
                     break;
+                case BoundSwitch table:
+                    Visit(table.Index, state);
+                    break;
                 case BoundReturn returnStatement:
                     Return(returnStatement, state);
                     break;
@@ -458,7 +461,7 @@ public sealed class FlowAnalysis
                 i--;
             }
 
-            string name = type.Struct is { } structure ? structure.Fields[i].Name : type.ElementNames[i] ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string name = type.Struct is { } structure ? structure.PartName(i) : type.ElementNames[i] ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture);
             path += "." + name;
             slot -= members[i].Slot;
             type = members[i].Type;
