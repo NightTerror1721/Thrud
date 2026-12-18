@@ -15,7 +15,7 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
         string text = kind switch
@@ -24,6 +24,7 @@ internal static class StageQuickRun
             "match" => CompileSource.GenerateMatch(10_000),
             "classes" => CompileSource.GenerateClasses(10_000),
             "inheritance" => CompileSource.GenerateInheritance(10_000),
+            "properties" => CompileSource.GenerateProperties(10_000),
             _ => CompileSource.Generate(10_000),
         };
         var source = SourceText.From(text, "generated.thrud");
@@ -94,8 +95,7 @@ internal static class StageQuickRun
 
             return 0;
         });
-        GlobalSymbol[] initialized = [.. module.Module.Globals.Where(g => g.Initializer is { Constant: null })];
-        LoweredFunction? initializer = initialized.Length > 0 ? Lowerer.LowerInitializer(initialized) : null;
+        LoweredFunction? initializer = Lowerer.LowerInitializer(module.Module);
         Measure(samples, "Emit", () => ModuleEmitter.Emit(module, functions, initializer));
 
         // The parts of the emitter, apart: instruction choice into IR with one emitter for the file, as the

@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, and `--stages inheritance` one of its inheritance and interfaces. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, `--stages inheritance` one of its inheritance and interfaces, and `--stages properties` one of its properties, indexers and weak fields. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -417,6 +417,36 @@ Compile cost. On the files of phase 2, phase 3 and the first part of phase 4, th
 | Lower | 1.4 ms | 365 bytes |
 | Flow analysis | 2.7 ms | 150 bytes |
 | Emit | 6.0 ms | 399 bytes |
+
+**Third part done (18 Dec 2026):** `weak` fields, globals and locals; properties, automatic, computed with `=>`, and with `get` and `set` that use `field` and `value`, with an initial value, restricted accessors (`private set`), `static`, `virtual`, `abstract`, `override` and `sealed`, and in interfaces, where a field or a property of the class implements them; indexers, `prop this[…]`; and static constructors. Each new diagnostic (TH2104 to TH2112, TH9005) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive. `CountingTests` counts the counting instructions that typical calls emit, so a change that adds one fails a test.
+
+Decided while building it (18 Dec 2026):
+
+- **A weak reference is read through a counted temporary.** Reading a weak field is `LdFldWeak`, a weak global `GlobPtr` and `LdIndWeak`, then `WeakUpgrade` into a counted register, which is null when the object is gone. The temporary is released at the end of the statement, or before the jump of a test against `null`, so a weak read never keeps its object alive past its use. A store is `WeakFromRef` into a weak register, then `StFldWeak` or `StIndWeak`. Weak locals live in the weak area of the frame, after the counted one.
+- **Weak values are never narrowed.** The object can go between two reads, so `if w != null` does not make `w` non-null: `if let x = w` gives a counted reference instead. A weak local without a type that is given a non-null object takes the nullable type. A weak variable must be of a nullable class or interface type (TH2104). Storing a new object, which nothing else refers to, in a weak place is a warning (TH9005): it is freed at once.
+- **Accessors are methods.** A property is a member of its type with a getter and a setter, `hp.get` and `hp.set`, which are methods or static functions with the rest of the rules of methods: vtable slots, overrides, interface slots. The setter takes `value` after the indexes. A struct's setter changes `this` and returns it, as a method that is not `readonly`.
+- **Storage.** A property that has an automatic accessor, or whose accessors use `field`, has a hidden field, or a hidden global when it is static, named only through `field`. Its initial value goes to the storage the way a field's does, without calling `set`, and the rules of fields without a value apply to it. An indexer has no storage. `get => field` and `set => field = value` count as automatic.
+- **Automatic accessors cost a field.** An automatic accessor that nothing overrides is no function of the module: a read is the field or the global itself, and an assignment a store. It becomes a function only when an interface needs it. A virtual one is a function, so overrides can replace it.
+- **Assignments.** A read of a property is bound as the call of its getter. As the target of an assignment, a property is a place that lowering turns into a setter call; a compound assignment or an increment evaluates the receiver and the indexes once, into temporaries when they are not locals or parameters, then calls the getter and the setter. A struct receiver stays the place, which the setter changes. `??=` on a property is not built yet.
+- **Interfaces.** A property of an interface asks for its accessors. A class gives them with a property of the same name, or with a field of the same name and type that is not private, for which the compiler makes the accessor that the interface calls; a `let` field gives only a getter.
+- **Constructors.** A constructor that uses a property whose accessors are functions is open, as one that calls a method of `this`; an automatic property is its field, and assigning it counts as assigning the field.
+- **Static constructors.** `static constructor { … }` is a static function without parameters. The initializer of the module calls them after giving the globals their values, in the order the types are written. A type has at most one (TH2111), with no parameters and no `this(…)` or `super(…)` (TH2112).
+- **Which functions may write references.** The fixed point that computes `WritesReferences` now keeps one entry per method called through a vtable or an interface, instead of adding every override to the callees of every caller: a virtual method with an override in every class, called from every function, made it quadratic.
+- **Not built yet** gives TH2001: references in structs, tuples and enums; `ref`, `in` and `out` parameters of reference types; nullable value types; `??=` on a property; overloaded indexers; `super.p` for a property; generic classes and interfaces; and `readonly fn` in interfaces. These are the last part of the phase.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, median. An automatic property compiles to the same instructions as a field (`PropertyTests.AutomaticCostsAField`), so its cost is that of the field. Borrowed references through automatic properties cost no counting instruction; a virtual getter that returns a reference costs one `RefMove`, and a weak read one `WeakUpgrade`.
+
+Compile cost. On the files of phase 2, phase 3 and the first two parts of phase 4, the output is byte for byte the same as before this part (same SHA-256), and each module loads and passes the verifier. Binding allocates 424 bytes per line on the file of phase 2, against 423, and lowering 290 against 289. What only accessors need lives in an object of their own, so other functions do not grow, and lowering looks at the target of an assignment without making a node for a whole variable. With the change to `WritesReferences`, emitting the file of inheritance allocates 396 bytes per line, against 399. On a generated file of properties (`--stages properties`: 10,013 lines, 235 KiB, a class with every kind of property, an indexer, a weak field and a static constructor, a subclass every four functions that overrides a virtual property, and functions that read, assign, increment and index them):
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.8 ms | 1,672 bytes |
+| Bind | 3.2 ms | 725 bytes |
+| Lower | 1.1 ms | 369 bytes |
+| Flow analysis | 1.9 ms | 95 bytes |
+| Emit | 5.2 ms | 442 bytes |
+
+Before the change to `WritesReferences`, emitting that file took 9.6 ms and 665 bytes per line.
 
 ### Where the rest of the roadmap fits
 

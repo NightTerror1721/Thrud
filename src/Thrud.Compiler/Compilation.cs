@@ -63,8 +63,7 @@ public sealed class Compilation
                 }
             }
 
-            GlobalSymbol[] initialized = [.. module.Module.Globals.Where(g => g.Initializer is { Constant: null })];
-            LoweredFunction? initializer = initialized.Length > 0 ? Lowerer.LowerInitializer(initialized) : null;
+            LoweredFunction? initializer = Lowerer.LowerInitializer(module.Module);
             diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
             modules.Add((module, functions, initializer));
         }

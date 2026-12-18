@@ -1,0 +1,129 @@
+using Thrud.Compiler.Binding;
+using Thrud.Compiler.Symbols;
+using Thrud.Compiler.Syntax;
+
+namespace Thrud.Compiler.Lowering;
+
+/// <summary>
+/// Assignments of properties and indexers: calls of their accessors, or their storage when they are automatic.
+/// A compound assignment or an increment evaluates the receiver and the indexes once.
+/// </summary>
+public sealed partial class Lowerer
+{
+    /// <summary>The place of a compound assignment being lowered, and its parts already evaluated: its reads in the operation use them.</summary>
+    private Compound? _compound;
+
+    /// <summary>A class, so that a lowerer carries one reference for it, null in functions without compound assignments of properties.</summary>
+    private sealed record Compound(BoundPropertyAccess Place, BoundPropertyAccess Prepared);
+
+    private BoundExpression LowerPropertyAssignment(BoundAssignment assignment, BoundPropertyAccess place, bool used)
+    {
+        if (!used)
+        {
+            // The parts in their order, then the value: the order of the arguments of the setter.
+            BoundPropertyAccess parts = Prepare(place, effects: null);
+            return Set(parts, LowerExpression(assignment.Value, true));
+        }
+
+        var effects = new List<BoundExpression>();
+        BoundPropertyAccess prepared = Prepare(place, effects);
+        return Store(assignment.Syntax, prepared, LowerExpression(assignment.Value, true), effects);
+    }
+
+    private BoundExpression LowerPropertyCompound(BoundCompoundAssignment compound, BoundPropertyAccess place, bool used)
+    {
+        var effects = new List<BoundExpression>();
+        BoundPropertyAccess prepared = Prepare(place, effects);
+        Compound? saved = _compound;
+        _compound = new Compound(place, prepared);
+        BoundExpression value = LowerExpression(compound.Operation, true);
+        _compound = saved;
+        return used ? Store(compound.Syntax, prepared, value, effects) : Sequence(compound.Syntax, effects, Set(prepared, value));
+    }
+
+    private BoundExpression LowerPropertyIncrement(BoundIncrement increment, BoundPropertyAccess place, bool used)
+    {
+        SyntaxNode syntax = increment.Syntax;
+        var effects = new List<BoundExpression>();
+        BoundPropertyAccess prepared = Prepare(place, effects);
+        BinaryOperator op = increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract;
+        BoundExpression read = Get(prepared);
+        if (!used || increment.IsPrefix)
+        {
+            BoundExpression updated = Arithmetic(syntax, op, read, One(syntax, place.Type));
+            return used ? Store(syntax, prepared, updated, effects) : Sequence(syntax, effects, Set(prepared, updated));
+        }
+
+        // p.x++ as a value: the old value, kept in a temporary.
+        var old = new LocalSymbol("<old>", syntax.FirstToken!.Source, syntax.Span, place.Type, isMutable: false);
+        var oldValue = new BoundVariableExpression(syntax, old);
+        effects.Add(new BoundAssignment(syntax, old, read, isInitialization: true));
+        effects.Add(Set(prepared, Arithmetic(syntax, op, oldValue, One(syntax, place.Type))));
+        return new BoundSequence(syntax, effects, oldValue);
+    }
+
+    /// <summary>A read of the place of the compound assignment being lowered: the getter, on the parts evaluated once.</summary>
+    private BoundExpression LowerPropertyRead(BoundPropertyAccess place)
+    {
+        if (_compound is { } compound && compound.Place == place)
+        {
+            return Get(compound.Prepared);
+        }
+
+        BoundPropertyAccess parts = Prepare(place, effects: null);
+        return Get(parts);
+    }
+
+    /// <summary>
+    /// The place with its receiver and indexes lowered. With <paramref name="effects"/>, each part that more than
+    /// one use would evaluate again goes to a temporary that they assign; a struct stays the place itself, which
+    /// its setter changes.
+    /// </summary>
+    private BoundPropertyAccess Prepare(BoundPropertyAccess place, List<BoundExpression>? effects)
+    {
+        BoundExpression? receiver = place.Receiver;
+        if (receiver is not null)
+        {
+            receiver = receiver.Type.IsClass ? Keep(LowerExpression(receiver, true), effects) : LowerPlace(receiver);
+        }
+
+        var arguments = new BoundExpression[place.Arguments.Count];
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            arguments[i] = Keep(LowerExpression(place.Arguments[i], true), effects);
+        }
+
+        return new BoundPropertyAccess(place.Syntax, receiver, place.Property, arguments);
+    }
+
+    private static BoundExpression Keep(BoundExpression value, List<BoundExpression>? effects)
+    {
+        if (effects is null || value is BoundLiteral or BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol })
+        {
+            return value;
+        }
+
+        var temporary = new LocalSymbol("<part>", value.Syntax.FirstToken!.Source, value.Syntax.Span, value.Type, isMutable: false);
+        effects.Add(new BoundAssignment(value.Syntax, temporary, value, isInitialization: true));
+        return new BoundVariableExpression(value.Syntax, temporary);
+    }
+
+    /// <summary>An assignment whose value is used: the value goes to a temporary, the setter receives it, and the temporary is the result.</summary>
+    private BoundExpression Store(SyntaxNode syntax, BoundPropertyAccess prepared, BoundExpression value, List<BoundExpression> effects)
+    {
+        var temporary = new LocalSymbol("<value>", syntax.FirstToken!.Source, syntax.Span, prepared.Type, isMutable: false);
+        var read = new BoundVariableExpression(syntax, temporary);
+        effects.Add(new BoundAssignment(syntax, temporary, value, isInitialization: true));
+        effects.Add(Set(prepared, read));
+        return new BoundSequence(syntax, effects, read);
+    }
+
+    private static BoundExpression Sequence(SyntaxNode syntax, List<BoundExpression> effects, BoundExpression value) =>
+        effects.Count == 0 ? value : new BoundSequence(syntax, effects, value);
+
+    private static BoundExpression Get(BoundPropertyAccess place) =>
+        Binder.Get(place.Syntax, place.Receiver, place.Property.Getter!, place.Arguments);
+
+    private static BoundExpression Set(BoundPropertyAccess place, BoundExpression value) =>
+        Binder.Set(place.Syntax, place.Receiver, place.Property.Setter!, place.Arguments, value);
+}

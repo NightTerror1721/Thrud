@@ -125,6 +125,8 @@ internal sealed partial class Binder
                 return BindInvocation(invocation, target);
             case MemberAccessSyntax member:
                 return BindMemberAccess(member);
+            case ElementAccessSyntax element:
+                return BindElementAccess(element);
             case TupleExpressionSyntax tuple:
                 return BindTuple(tuple, target);
             case StructLiteralSyntax literal:
@@ -451,6 +453,8 @@ internal sealed partial class Binder
                 return target is not null && Adapt(literal, target) is { } adapted ? adapted : literal;
             case FieldSymbol field:
                 return BindImplicitThisField(syntax, field);
+            case PropertySymbol property:
+                return BindImplicitProperty(syntax, property);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
             case IReadOnlyList<Symbol>:
@@ -802,6 +806,14 @@ internal sealed partial class Binder
                     return new BoundVariableExpression(target, variable);
                 case FieldSymbol field:
                     return CheckMutablePlace(BindImplicitThisField((NameExpressionSyntax)target, field), isIncrement);
+                case PropertySymbol property:
+                {
+                    _placeSyntax = target;
+                    BoundExpression place = BindImplicitProperty((NameExpressionSyntax)target, property);
+                    _placeSyntax = null;
+                    return place.Type.IsError ? null : CheckMutablePlace(place, isIncrement);
+                }
+
                 case ConstantSymbol constant:
                     Error(Codes.AssignToConstant, target, constant.Name);
                     return null;
@@ -814,9 +826,13 @@ internal sealed partial class Binder
             }
         }
 
-        if (target is MemberAccessSyntax or KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression })
+        if (target is MemberAccessSyntax or ElementAccessSyntax or KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression })
         {
+            // A property there is the place itself; inside the receiver, a read.
+            ExpressionSyntax? saved = _placeSyntax;
+            _placeSyntax = target;
             BoundExpression place = BindExpression(target, null);
+            _placeSyntax = saved;
             return place.Type.IsError ? null : CheckMutablePlace(place, isIncrement);
         }
 
@@ -874,6 +890,8 @@ internal sealed partial class Binder
 
                 // The fields of an object change through any reference to it.
                 return access.Receiver.Type.IsClass || CanChange(access.Receiver, wholeVariable: false, action);
+            case BoundPropertyAccess property:
+                return CanAssign(property, action);
             default:
                 Error(Codes.ChangeReadonlyValue, place.Syntax, action);
                 return false;
@@ -924,7 +942,7 @@ internal sealed partial class Binder
         }
 
         BinaryOperator op = BinaryOperatorOf(syntax.Operator.Kind)!.Value;
-        if (place is null)
+        if (place is null || !CanRead(place))
         {
             BindValue(syntax.Value, null);
             return new BoundErrorExpression(syntax);
@@ -943,7 +961,7 @@ internal sealed partial class Binder
     private BoundExpression BindIncrement(ExpressionSyntax syntax, ExpressionSyntax operand, SyntaxToken op, bool isPrefix)
     {
         BoundExpression? place = BindAssignablePlace(operand, isIncrement: true);
-        if (place is null)
+        if (place is null || !CanRead(place))
         {
             return new BoundErrorExpression(syntax);
         }

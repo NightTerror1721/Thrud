@@ -219,6 +219,12 @@ internal sealed partial class Binder
             return local;
         }
 
+        if (_function?.Property is { } property && name == "field" && ((Symbol?)property.Field ?? property.Global) is { } storage)
+        {
+            // The storage of the property, in its accessors.
+            return storage;
+        }
+
         if (_struct?.Lookup(name) is { Count: > 0 } own)
         {
             return own.Count == 1 && own[0] is not FunctionSymbol ? own[0] : own;
@@ -260,6 +266,11 @@ internal sealed partial class Binder
         if (function.FunctionKind == FunctionKind.Constructor)
         {
             return BindConstructorBody(function.Declaration as ConstructorDeclarationSyntax, body);
+        }
+
+        if (body is null)
+        {
+            return BindStorageAccessor(function);
         }
 
         if (body is ArrowBodySyntax arrow)

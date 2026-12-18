@@ -178,7 +178,7 @@ internal sealed partial class ModuleBinder
         foreach (FunctionSymbol method in methods)
         {
             FunctionSymbol? inherited = InheritedMethod(structure, method);
-            SyntaxToken name = ((FunctionDeclarationSyntax)method.Declaration!).Name;
+            SyntaxToken name = (SyntaxToken)method.NameToken!;
             if (!method.IsOverride)
             {
                 if (inherited is not null)
@@ -235,6 +235,13 @@ internal sealed partial class ModuleBinder
             foreach (FunctionSymbol required in contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method))
             {
                 FunctionSymbol? found = Implementation(structure, required);
+                if (found is not null && _direct.Remove(found))
+                {
+                    // An automatic accessor that its class reaches as a field: the interface needs it as a function.
+                    _module.AddMember(found);
+                }
+
+                found ??= ImplementWithStorage(structure, required);
                 if (found is null && required.IsAbstract)
                 {
                     Error(Codes.InterfaceNotImplemented, ((TypeDeclarationSyntax)structure.Declaration).Name, structure.Name, required.Display, contract.Name);
@@ -337,8 +344,13 @@ internal sealed partial class ModuleBinder
         }
     }
 
+    /// <summary>Whether using a property calls an accessor, which may read any field; an automatic one that is no function does not.</summary>
+    private bool RunsCode(PropertySymbol property) =>
+        (property.Getter is { } getter && !_direct.Contains(getter)) || (property.Setter is { } setter && !_direct.Contains(setter));
+
     private static string Reason(SyntaxNode because) => because switch
     {
+        NameExpressionSyntax name => $"it uses the property {name.Name.ValueText}",
         InvocationSyntax { Target: NameExpressionSyntax name } => $"it calls {name.Name.ValueText}()",
         MemberAccessSyntax { Name: var name } => $"it calls this.{name.ValueText}",
         KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } => "it uses super",
@@ -349,7 +361,7 @@ internal sealed partial class ModuleBinder
     /// The first place in a constructor that uses this for something other than its fields: this alone, a
     /// method of this, or super.
     /// </summary>
-    private static SyntaxNode? UseOfThis(StructSymbol structure, ConstructorDeclarationSyntax declaration)
+    private SyntaxNode? UseOfThis(StructSymbol structure, ConstructorDeclarationSyntax declaration)
     {
         var stack = new Stack<SyntaxNode>();
         if (declaration.Body is { } body)
@@ -371,7 +383,7 @@ internal sealed partial class ModuleBinder
             switch (node)
             {
                 case MemberAccessSyntax { Target: KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression } } access:
-                    if (structure.Lookup(access.Name.ValueText) is [FieldSymbol, ..])
+                    if (structure.Lookup(access.Name.ValueText) is [FieldSymbol, ..] || (structure.Lookup(access.Name.ValueText) is [PropertySymbol { IsStatic: false } own] && !RunsCode(own)))
                     {
                         continue;
                     }
@@ -382,6 +394,9 @@ internal sealed partial class ModuleBinder
                 case InvocationSyntax { Target: NameExpressionSyntax { Name: var name } } invocation
                     when structure.Lookup(name.ValueText).Any(s => s is FunctionSymbol { FunctionKind: FunctionKind.Method }):
                     return invocation;
+                case NameExpressionSyntax { Name: var name } named when structure.Lookup(name.ValueText) is [PropertySymbol { IsStatic: false } property] && RunsCode(property):
+                    return named;
+
             }
 
             foreach (SyntaxElement child in node.Children)

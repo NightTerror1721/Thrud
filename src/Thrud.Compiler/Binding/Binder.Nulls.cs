@@ -324,6 +324,13 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (place is BoundPropertyAccess)
+        {
+            Error(Codes.NotSupportedYet, syntax.Target, "'??=' on a property");
+            BindValue(syntax.Value, null);
+            return new BoundErrorExpression(syntax);
+        }
+
         if (!IsStable(place))
         {
             Error(Codes.NotSupportedYet, syntax.Target, "'??=' on a place reached through a call");

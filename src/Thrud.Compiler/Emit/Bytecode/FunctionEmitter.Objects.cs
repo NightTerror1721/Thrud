@@ -801,11 +801,14 @@ internal static class ReferenceWrites
 {
     public static void Compute(IReadOnlyList<Lowering.LoweredFunction> functions)
     {
-        var calls = new Dictionary<FunctionSymbol, List<FunctionSymbol>>();
+        var calls = new Dictionary<FunctionSymbol, List<(FunctionSymbol Callee, bool Virtual)>>();
+
+        // The methods called through a vtable or an interface: such a call writes when what it may run does.
+        var dispatch = new Dictionary<FunctionSymbol, bool>();
         foreach (Lowering.LoweredFunction lowered in functions)
         {
             FunctionSymbol function = lowered.Function!;
-            var callees = new List<FunctionSymbol>();
+            var callees = new List<(FunctionSymbol Callee, bool Virtual)>();
             bool writes = false;
             foreach (BoundStatement statement in lowered.Statements)
             {
@@ -826,41 +829,80 @@ internal static class ReferenceWrites
 
             function.WritesReferences = writes;
             calls[function] = callees;
+            foreach ((FunctionSymbol callee, _) in callees)
+            {
+                if (callee.Dispatched is not null)
+                {
+                    // Also when called directly: the emitter asks the method called, whichever way.
+                    AddDispatch(callee, dispatch);
+                }
+            }
         }
 
-        // To the fixed point: a function that calls one that writes, writes.
+        // To the fixed point: a function that calls one that writes, writes. Each call and each override is
+        // looked at once per round, so a method with many overrides called from many places stays linear.
         bool changed = true;
         while (changed)
         {
             changed = false;
-            foreach ((FunctionSymbol function, List<FunctionSymbol> callees) in calls)
+            foreach ((FunctionSymbol method, bool known) in dispatch)
             {
-                if (!function.WritesReferences && callees.Exists(c => c.WritesReferences))
+                if (!known && DispatchWrites(method, dispatch))
                 {
-                    function.WritesReferences = true;
+                    dispatch[method] = true;
                     changed = true;
+                }
+            }
+
+            foreach ((FunctionSymbol function, List<(FunctionSymbol Callee, bool Virtual)> callees) in calls)
+            {
+                if (function.WritesReferences)
+                {
+                    continue;
+                }
+
+                foreach ((FunctionSymbol callee, bool isVirtual) in callees)
+                {
+                    if (callee.WritesReferences || (isVirtual && dispatch[callee]))
+                    {
+                        function.WritesReferences = true;
+                        changed = true;
+                        break;
+                    }
                 }
             }
         }
 
         // A virtual or interface method writes when what it may dispatch to does: the emitter asks the method called.
-        foreach (List<FunctionSymbol> callees in calls.Values)
+        foreach ((FunctionSymbol method, bool writes) in dispatch)
         {
-            foreach (FunctionSymbol callee in callees)
+            method.WritesReferences |= writes;
+        }
+    }
+
+    /// <summary>The method and, through their overrides and implementations, every method a call of it may run.</summary>
+    private static void AddDispatch(FunctionSymbol method, Dictionary<FunctionSymbol, bool> dispatch)
+    {
+        if (!dispatch.TryAdd(method, false))
+        {
+            return;
+        }
+
+        foreach (FunctionSymbol target in method.Dispatched!)
+        {
+            if (target.Dispatched is not null)
             {
-                if (callee.Dispatched is not null && !callee.WritesReferences && DispatchWrites(callee))
-                {
-                    callee.WritesReferences = true;
-                }
+                AddDispatch(target, dispatch);
             }
         }
     }
 
-    private static bool DispatchWrites(FunctionSymbol function)
+    /// <summary>Whether a call of the method may run one that writes, as far as this round knows.</summary>
+    private static bool DispatchWrites(FunctionSymbol method, Dictionary<FunctionSymbol, bool> dispatch)
     {
-        foreach (FunctionSymbol target in function.Dispatched!)
+        foreach (FunctionSymbol target in method.Dispatched!)
         {
-            if (target.WritesReferences || (target.Dispatched is not null && DispatchWrites(target)))
+            if (target.WritesReferences || (target.Dispatched is not null && dispatch[target]))
             {
                 return true;
             }
@@ -869,23 +911,8 @@ internal static class ReferenceWrites
         return false;
     }
 
-    private static void AddDispatched(FunctionSymbol function, List<FunctionSymbol> callees)
-    {
-        foreach (FunctionSymbol target in function.Dispatched!)
-        {
-            if (!callees.Contains(target))
-            {
-                callees.Add(target);
-                if (target.Dispatched is not null)
-                {
-                    AddDispatched(target, callees);
-                }
-            }
-        }
-    }
-
     /// <summary>Whether the expression stores a reference itself; adds the functions it calls.</summary>
-    private static bool Visit(BoundExpression expression, FunctionSymbol function, List<FunctionSymbol> callees)
+    private static bool Visit(BoundExpression expression, FunctionSymbol function, List<(FunctionSymbol Callee, bool Virtual)> callees)
     {
         switch (expression)
         {
@@ -904,13 +931,8 @@ internal static class ReferenceWrites
             {
                 if (!(call.IsConstruction && call.Function.IsEmptyConstructor))
                 {
-                    callees.Add(call.Function);
-                }
-
-                // A virtual call may run any override, and an interface call any implementation.
-                if (call is not BoundDirectCall && call.Function.Dispatched is not null)
-                {
-                    AddDispatched(call.Function, callees);
+                    // A virtual call may run any override, and an interface call any implementation.
+                    callees.Add((call.Function, call is not BoundDirectCall && call.Function.Dispatched is not null));
                 }
 
                 bool writes = call.Receiver is { } receiver && Visit(receiver, function, callees);

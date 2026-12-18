@@ -57,17 +57,39 @@ public sealed partial class Lowerer
         return new LoweredFunction(function, lowerer._output);
     }
 
-    /// <summary>The initializer of a module: assigns the globals whose values are not constants, in order.</summary>
-    public static LoweredFunction LowerInitializer(IEnumerable<GlobalSymbol> globals)
+    /// <summary>
+    /// The initializer of a module: assigns the globals whose values are not constants, in order, then calls the
+    /// static constructors of its types, in order. Null when it has nothing to do.
+    /// </summary>
+    public static LoweredFunction? LowerInitializer(ModuleSymbol module)
+    {
+        GlobalSymbol[] initialized = [.. module.Globals.Where(g => g.Initializer is { Constant: null })];
+        if (initialized.Length == 0 && module.StaticConstructors.Count == 0)
+        {
+            return null;
+        }
+
+        return LowerInitializer(initialized, module.StaticConstructors);
+    }
+
+    private static LoweredFunction LowerInitializer(IEnumerable<GlobalSymbol> globals, IReadOnlyList<FunctionSymbol> statics)
     {
         var lowerer = new Lowerer(null);
         SyntaxNode? last = null;
         foreach (GlobalSymbol global in globals)
         {
             BoundExpression value = global.Initializer!;
-            lowerer._output.Add(new BoundStatementStart(global.Declaration));
-            lowerer._output.Add(new BoundExpressionStatement(global.Declaration, new BoundAssignment(global.Declaration, global, lowerer.LowerExpression(value, used: true), isInitialization: true)));
-            last = global.Declaration;
+            lowerer._output.Add(new BoundStatementStart(global.Syntax));
+            lowerer._output.Add(new BoundExpressionStatement(global.Syntax, new BoundAssignment(global.Syntax, global, lowerer.LowerExpression(value, used: true), isInitialization: true)));
+            last = global.Syntax;
+        }
+
+        foreach (FunctionSymbol constructor in statics)
+        {
+            SyntaxNode syntax = constructor.Declaration!;
+            lowerer._output.Add(new BoundStatementStart(syntax));
+            lowerer._output.Add(new BoundExpressionStatement(syntax, BoundCall.Create(syntax, constructor, [], [], null)));
+            last = syntax;
         }
 
         lowerer._output.Add(new BoundReturn(last!, null));
@@ -333,12 +355,20 @@ public sealed partial class Lowerer
                 return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check);
             case BoundTypeTest test:
                 return new BoundTypeTest(test.Syntax, LowerExpression(test.Operand, true), test.Tested);
+            case BoundAssignment { Property: { } property } assignment:
+                return LowerPropertyAssignment(assignment, property, used);
             case BoundAssignment assignment:
                 return assignment.WithValue(LowerExpression(assignment.Value, true));
+            case BoundCompoundAssignment { Target: BoundPropertyAccess property } compound:
+                return LowerPropertyCompound(compound, property, used);
             case BoundCompoundAssignment compound:
                 return new BoundAssignment(compound.Syntax, compound.Target, LowerExpression(compound.Operation, true));
+            case BoundIncrement { Target: BoundPropertyAccess property } increment:
+                return LowerPropertyIncrement(increment, property, used);
             case BoundIncrement increment:
                 return LowerIncrement(increment, used);
+            case BoundPropertyAccess property:
+                return LowerPropertyRead(property);
             case BoundCall call:
                 return LowerCall(call);
             case BoundSequence sequence:

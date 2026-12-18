@@ -162,6 +162,14 @@ public static class Codes
     public static readonly DiagnosticDescriptor DuplicateSuper = E(2102, "super(…) appears once in the header.");
     public static readonly DiagnosticDescriptor ProtectedMember = E(2103, "'{0}' is protected: only '{1}' and the classes that derive from it can use it.");
     public static readonly DiagnosticDescriptor WeakNeedsNullableClass = E(2104, "A weak '{0}' must be of a nullable class or interface type, such as 'Node?', since it becomes null when its object is gone: {1} is not one.");
+    public static readonly DiagnosticDescriptor PropertyWithoutGet = E(2105, "'{0}' has no get, so it cannot be read.");
+    public static readonly DiagnosticDescriptor PropertyWithoutSet = E(2106, "'{0}' has no set, so it cannot be assigned.");
+    public static readonly DiagnosticDescriptor IndexerNeedsBodies = E(2107, "An indexer has no storage of its own, so its get and set need bodies and cannot use 'field'.");
+    public static readonly DiagnosticDescriptor PropertyValueNeedsStorage = E(2108, "'{0}' has nowhere to keep an initial value: only an automatic property, or one whose accessors use 'field', has storage.");
+    public static readonly DiagnosticDescriptor NoIndexer = E(2109, "{0} has no indexer.");
+    public static readonly DiagnosticDescriptor IndexCount = E(2110, "The indexer of {0} takes {1} index(es), not {2}.");
+    public static readonly DiagnosticDescriptor StaticConstructorTwice = E(2111, "'{0}' already has a static constructor.");
+    public static readonly DiagnosticDescriptor StaticConstructorShape = E(2112, "A static constructor runs when the module is loaded, with nothing to receive: it cannot have {0}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -213,7 +221,8 @@ public static class Codes
         InvalidBase, InheritanceCycle, NothingToOverride, OverrideSealed, HidesParentMethod, AbstractInConcreteClass,
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
-        ProtectedMember, WeakNeedsNullableClass,
+        ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

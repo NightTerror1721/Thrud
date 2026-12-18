@@ -773,7 +773,7 @@ let orc = Orc("Grom")
 - **Several constructors** are allowed. One that calls another does it in its header, `: this(…)`, alone, and leaves the assignment of fields to it.
 - A class that does not write one has a constructor without parameters, if every field has an initial value.
 - Methods are not virtual unless they say so: `virtual` to allow changing them, `override` to change them, `abstract` to require it, and `sealed` to stop it, on a method or a class.
-- `static` members belong to the type. A `static constructor { }` block, or `static constructor => …`, runs once, when the module is loaded.
+- `static` members belong to the type. A `static constructor { }` block, or `static constructor => …`, runs once, when the module is loaded: after the globals of the module get their initial values, in the order the types are written.
 - There are no destructors.
 
 ### Order of construction

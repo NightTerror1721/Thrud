@@ -164,6 +164,14 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2102 | error | super(…) appears once in the header. |
 | TH2103 | error | '{0}' is protected: only '{1}' and the classes that derive from it can use it. |
 | TH2104 | error | A weak '{0}' must be of a nullable class or interface type, such as 'Node?', since it becomes null when its object is gone: {1} is not one. |
+| TH2105 | error | '{0}' has no get, so it cannot be read. |
+| TH2106 | error | '{0}' has no set, so it cannot be assigned. |
+| TH2107 | error | An indexer has no storage of its own, so its get and set need bodies and cannot use 'field'. |
+| TH2108 | error | '{0}' has nowhere to keep an initial value: only an automatic property, or one whose accessors use 'field', has storage. |
+| TH2109 | error | {0} has no indexer. |
+| TH2110 | error | The indexer of {0} takes {1} index(es), not {2}. |
+| TH2111 | error | '{0}' already has a static constructor. |
+| TH2112 | error | A static constructor runs when the module is loaded, with nothing to receive: it cannot have {0}. |
 
 ## Flow
 

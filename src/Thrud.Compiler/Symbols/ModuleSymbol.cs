@@ -15,6 +15,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
 
     public List<GlobalSymbol> Globals { get; } = [];
 
+    /// <summary>The static constructors of its types, in order: the initializer calls them after giving the globals their values.</summary>
+    public List<FunctionSymbol> StaticConstructors { get; } = [];
+
     public List<ConstantSymbol> Constants { get; } = [];
 
     public List<StructSymbol> Structs { get; } = [];
