@@ -55,11 +55,11 @@ internal static class Registers
     public static bool IsVirtual(int register) => register >= VirtualBase;
 
     public static bool IsRegister(Operand operand) =>
-        operand is Operand.Dst or Operand.Src or Operand.SrcDst or Operand.Any or Operand.DstAny or Operand.Window;
+        operand is Operand.Dst or Operand.Src or Operand.SrcDst or Operand.Any or Operand.DstAny or Operand.Window or Operand.Ptr or Operand.DstPtr;
 
-    public static bool IsWrite(Operand operand) => operand is Operand.Dst or Operand.DstAny or Operand.SrcDst;
+    public static bool IsWrite(Operand operand) => operand is Operand.Dst or Operand.DstAny or Operand.SrcDst or Operand.DstPtr;
 
-    public static bool IsRead(Operand operand) => operand is Operand.Src or Operand.Any or Operand.SrcDst or Operand.Window;
+    public static bool IsRead(Operand operand) => operand is Operand.Src or Operand.Any or Operand.SrcDst or Operand.Window or Operand.Ptr;
 
     /// <summary>The register operands of an instruction: in A, B and C, the ones that hold registers.</summary>
     public static (Operand A, Operand B, Operand C) Operands(OpCode op)

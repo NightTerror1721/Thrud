@@ -3,7 +3,7 @@ using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Compiler.Symbols;
 
-/// <summary>The types the compiler knows. Later phases add structs, classes and the type constructors.</summary>
+/// <summary>The kinds of types the compiler knows. Later phases add enums, classes and the type constructors.</summary>
 public enum SpecialType : byte
 {
     /// <summary>The type of an expression that already has an error: it converts to anything, silently.</summary>
@@ -22,13 +22,34 @@ public enum SpecialType : byte
     U64,
     F32,
     F64,
+
+    /// <summary>A struct declared in the module: <see cref="TypeSymbol.Struct"/> says which.</summary>
+    Struct,
+
+    /// <summary>A tuple: <see cref="TypeSymbol.Elements"/> and <see cref="TypeSymbol.ElementNames"/>.</summary>
+    Tuple,
 }
 
 /// <summary>
-/// A type. Types are interned, so two types are the same exactly when they are the same object.
+/// A scalar inside a value: its register among the flattened registers of the value, its byte offset in the
+/// packed memory form, and its type, which is never a struct or a tuple.
+/// </summary>
+public readonly record struct Leaf(int Slot, int Offset, TypeSymbol Type);
+
+/// <summary>A part of a value: a field of a struct or an element of a tuple, where it starts and what it is.</summary>
+public readonly record struct Member(TypeSymbol Type, int Slot, int Offset);
+
+/// <summary>
+/// A type. Types are interned, so two types are the same exactly when they are the same object, except tuples,
+/// whose element names do not count: <see cref="IsSameAs"/> compares them by their elements.
 /// </summary>
 public sealed class TypeSymbol
 {
+    private Leaf[]? _leaves;
+    private Member[]? _members;
+    private int _size = -1;
+    private int _alignment;
+
     private static readonly TypeSymbol[] s_special = [.. Enum.GetValues<SpecialType>().Select(t => new TypeSymbol(t))];
 
     private static readonly FrozenDictionary<string, TypeSymbol> s_byName = new Dictionary<string, TypeSymbol>
@@ -52,6 +73,19 @@ public sealed class TypeSymbol
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private TypeSymbol(SpecialType special) => Special = special;
+
+    internal TypeSymbol(StructSymbol structure)
+    {
+        Special = SpecialType.Struct;
+        Struct = structure;
+    }
+
+    internal TypeSymbol(TypeSymbol[] elements, string?[] names)
+    {
+        Special = SpecialType.Tuple;
+        Elements = elements;
+        ElementNames = names;
+    }
 
     public static TypeSymbol Error => s_special[(int)SpecialType.Error];
 
@@ -85,14 +119,150 @@ public sealed class TypeSymbol
 
     public SpecialType Special { get; }
 
+    /// <summary>The struct, for a struct type.</summary>
+    public StructSymbol? Struct { get; }
+
+    /// <summary>The types of the elements of a tuple; empty for other types.</summary>
+    public IReadOnlyList<TypeSymbol> Elements { get; } = [];
+
+    /// <summary>The names of the elements of a tuple, null where there is none.</summary>
+    public IReadOnlyList<string?> ElementNames { get; } = [];
+
+    public bool IsStruct => Special == SpecialType.Struct;
+
+    public bool IsTuple => Special == SpecialType.Tuple;
+
+    /// <summary>A struct or a tuple: a value made of several registers, flattened.</summary>
+    public bool IsAggregate => Special >= SpecialType.Struct;
+
     /// <summary>The name used in messages: <c>int</c> and <c>float</c>, never <c>i32</c> and <c>f32</c>.</summary>
     public string Name => Special switch
     {
         SpecialType.Error => "?",
         SpecialType.I32 => "int",
         SpecialType.F32 => "float",
+        SpecialType.Struct => Struct!.Name,
+        SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         _ => Special.ToString().ToLowerInvariant(),
     };
+
+    /// <summary>The same type, or tuples whose elements are the same types in order, whatever their names.</summary>
+    public bool IsSameAs(TypeSymbol other)
+    {
+        if (ReferenceEquals(this, other))
+        {
+            return true;
+        }
+
+        if (!IsTuple || !other.IsTuple || Elements.Count != other.Elements.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Elements.Count; i++)
+        {
+            if (!Elements[i].IsSameAs(other.Elements[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The parts of a struct or a tuple, in order, with where each one starts; empty for a scalar. A struct's
+    /// fields must have their types first.
+    /// </summary>
+    public IReadOnlyList<Member> Members
+    {
+        get
+        {
+            if (_members is null)
+            {
+                ComputeLayout();
+            }
+
+            return _members!;
+        }
+    }
+
+    /// <summary>The scalars of the value in order: one for a scalar, one per flattened register for an aggregate.</summary>
+    public IReadOnlyList<Leaf> Leaves
+    {
+        get
+        {
+            if (_leaves is null)
+            {
+                ComputeLayout();
+            }
+
+            return _leaves!;
+        }
+    }
+
+    /// <summary>Registers the value takes: one for a scalar, the sum of its parts for an aggregate.</summary>
+    public int Slots => IsAggregate ? Leaves.Count : HasValue ? 1 : 0;
+
+    /// <summary>The alignment in memory: that of its largest part, or its size for a scalar.</summary>
+    public int Alignment
+    {
+        get
+        {
+            if (_size < 0)
+            {
+                ComputeLayout();
+            }
+
+            return _alignment;
+        }
+    }
+
+    /// <summary>
+    /// The packed layout of the VM: parts in order, each aligned to its own alignment, the whole rounded up
+    /// to the largest. The same rule as <c>ModuleBuilder.Layout</c>.
+    /// </summary>
+    private void ComputeLayout()
+    {
+        if (!IsAggregate)
+        {
+            int scalar = HasValue ? ScalarSize : 0;
+            _size = scalar;
+            _alignment = Math.Max(scalar, 1);
+            _members = [];
+            _leaves = HasValue ? [new Leaf(0, 0, this)] : [];
+            return;
+        }
+
+        IEnumerable<TypeSymbol> parts = IsStruct ? Struct!.Fields.Select(f => f.Type) : Elements;
+        var members = new List<Member>();
+        var leaves = new List<Leaf>();
+        int offset = 0, alignment = 1;
+        foreach (TypeSymbol part in parts)
+        {
+            if (!part.HasValue)
+            {
+                // An error already reported: the part takes no space.
+                members.Add(new Member(part, leaves.Count, offset));
+                continue;
+            }
+
+            offset = (offset + part.Alignment - 1) / part.Alignment * part.Alignment;
+            members.Add(new Member(part, leaves.Count, offset));
+            foreach (Leaf leaf in part.Leaves)
+            {
+                leaves.Add(new Leaf(members[^1].Slot + leaf.Slot, offset + leaf.Offset, leaf.Type));
+            }
+
+            offset += part.Size;
+            alignment = Math.Max(alignment, part.Alignment);
+        }
+
+        _members = [.. members];
+        _leaves = [.. leaves];
+        _alignment = alignment;
+        _size = (offset + alignment - 1) / alignment * alignment;
+    }
 
     public bool IsError => Special == SpecialType.Error;
 
@@ -159,6 +329,7 @@ public sealed class TypeSymbol
     /// <summary>How a global or field of this type is stored.</summary>
     public FieldKind FieldKind => Special switch
     {
+        SpecialType.Struct or SpecialType.Tuple => FieldKind.Struct,
         SpecialType.Bool => FieldKind.Bool,
         SpecialType.Char => FieldKind.Char,
         SpecialType.I8 => FieldKind.I8,
@@ -174,8 +345,26 @@ public sealed class TypeSymbol
         _ => throw new InvalidOperationException($"{Name} has no storage."),
     };
 
-    /// <summary>Bytes in memory.</summary>
-    public int Size => Special switch
+    /// <summary>Bytes in memory, packed.</summary>
+    public int Size
+    {
+        get
+        {
+            if (!IsAggregate)
+            {
+                return ScalarSize;
+            }
+
+            if (_size < 0)
+            {
+                ComputeLayout();
+            }
+
+            return _size;
+        }
+    }
+
+    private int ScalarSize => Special switch
     {
         SpecialType.Bool or SpecialType.I8 or SpecialType.U8 => 1,
         SpecialType.I16 or SpecialType.U16 => 2,

@@ -74,7 +74,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2012 | error | '{0}' cannot be applied to {1}. |
 | TH2013 | error | A condition is a bool, not {0}. |
 | TH2014 | error | {0} does not fit in {1}. |
-| TH2015 | error | This expression cannot be assigned: only variables can. |
+| TH2015 | error | This expression cannot be assigned: only variables, fields and tuples of them can. |
 | TH2016 | error | '{0}' is a constant and cannot be assigned. |
 | TH2017 | error | '{0}' is a parameter, and parameters cannot be assigned. |
 | TH2018 | error | '{0}' is a let global: only its declaration gives it a value. |
@@ -100,6 +100,24 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2038 | error | The ends of a range are integers, not {0}. |
 | TH2039 | error | {0} cannot be the type of a value. |
 | TH2040 | error | '{0}' is a let, so it cannot be incremented or decremented. |
+| TH2041 | error | '{0}' contains itself through '{1}', so its size would have no end. |
+| TH2042 | error | {0} has no member named '{1}'. |
+| TH2043 | error | '{0}' is private to '{1}'. |
+| TH2044 | error | '{0}' is a let field: only a constructor of '{1}' gives it a value. |
+| TH2045 | error | This value cannot change: it is a let, a parameter, a temporary or read-only, so {0}. |
+| TH2046 | error | '{0}' is private and has no initial value, so '{1}' needs a written constructor. |
+| TH2047 | error | This tuple has {0} elements, and {1} are expected. |
+| TH2048 | error | The parameter '{0}' is {1}, so its argument is written {2}. |
+| TH2049 | error | A {0} argument is a variable or a field that can change. |
+| TH2050 | error | 'this' only exists inside the methods and constructors of a struct. |
+| TH2051 | error | 'with' copies a struct or a tuple with names, not {0}. |
+| TH2052 | error | '{0}' is a let field and '{1}' has a written constructor, so 'with' cannot change it. |
+| TH2053 | error | '{0}' is static: reach it through the type, as in {1}.{0}. |
+| TH2054 | error | '{0}' belongs to a value of '{1}', not to the type. |
+| TH2055 | error | The branches give {0} and {1}, which have no common type. |
+| TH2056 | error | This branch needs a value: end its block with an expression. |
+| TH2057 | error | '{0}' already has a member named '{1}'. |
+| TH2058 | error | Only a tuple can be destructured, not {0}. |
 
 ## Flow
 
@@ -108,6 +126,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH3001 | error | '{0}' is read before it has a value on some path. |
 | TH3002 | error | '{0}' is a let and may already have a value here. |
 | TH3003 | error | Not every path of '{0}' returns a value. |
+| TH3004 | error | The out parameter '{0}' may have no value where '{1}' returns. |
+| TH3005 | error | A constructor of '{0}' may end without a value for '{1}'. |
 
 ## Constants
 

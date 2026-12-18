@@ -8,25 +8,30 @@ using Thrud.Compiler.Text;
 namespace Thrud.Compiler.Flow;
 
 /// <summary>
-/// Checks a lowered function on its control-flow graph: locals are read only after they have a value on every
-/// path, a <c>let</c> gets its value once, every path of a function with a result returns, and code that can
-/// never run is reported.
+/// Checks a lowered function on its control-flow graph: locals and <c>out</c> parameters are read only after
+/// they have a value on every path, a <c>let</c> gets its value once, every path of a function with a result
+/// returns, <c>out</c> parameters and the fields of a constructor have values when it returns, and code that
+/// can never run is reported. A struct or a tuple has one bit per register, so its fields are tracked apart.
 /// </summary>
 public sealed class FlowAnalysis
 {
     private readonly ControlFlowGraph _graph;
     private readonly DiagnosticBag _diagnostics;
     private readonly SourceText _source;
+    private readonly FunctionSymbol? _function;
     private readonly List<LocalSymbol> _locals = [];
-    private HashSet<LocalSymbol>? _reported;
+    private readonly List<ParameterSymbol> _outs = [];
+    private HashSet<object>? _reported;
+    private int _bits;
     private int _words;
     private bool _report;
 
-    private FlowAnalysis(ControlFlowGraph graph, DiagnosticBag diagnostics, SourceText source)
+    private FlowAnalysis(ControlFlowGraph graph, DiagnosticBag diagnostics, SourceText source, FunctionSymbol? function)
     {
         _graph = graph;
         _diagnostics = diagnostics;
         _source = source;
+        _function = function;
     }
 
     /// <summary>
@@ -41,6 +46,41 @@ public sealed class FlowAnalysis
         public bool IsAssigned(int index) => (Assigned[index >> 6] & (1UL << index)) != 0;
 
         public bool IsMaybe(int index) => (Maybe[index >> 6] & (1UL << index)) != 0;
+
+        /// <summary>The first bit of the range that may have no value, or -1 if all have one.</summary>
+        public int FirstUnassigned(int start, int count)
+        {
+            for (int i = start; i < start + count; i++)
+            {
+                if (!IsAssigned(i))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        public bool AnyMaybe(int start, int count)
+        {
+            for (int i = start; i < start + count; i++)
+            {
+                if (IsMaybe(i))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public void SetRange(int start, int count, bool value)
+        {
+            for (int i = start; i < start + count; i++)
+            {
+                Set(i, value);
+            }
+        }
 
         public void Set(int index, bool value)
         {
@@ -61,7 +101,7 @@ public sealed class FlowAnalysis
     public static void Analyze(LoweredFunction function, DiagnosticBag diagnostics, SourceText source)
     {
         ControlFlowGraph graph = ControlFlowGraph.Build(function.Statements);
-        var analysis = new FlowAnalysis(graph, diagnostics, source);
+        var analysis = new FlowAnalysis(graph, diagnostics, source, function.Function);
         analysis.CollectLocals();
         analysis.Run();
         analysis.ReportUnreachable();
@@ -84,19 +124,45 @@ public sealed class FlowAnalysis
         return false;
     }
 
+    /// <summary>The bits a variable takes: one per register. A value without registers is not tracked.</summary>
+    private static int Width(VariableSymbol variable) => variable.Type.Slots;
+
     private void CollectLocals()
     {
+        if (_function is not null)
+        {
+            for (int p = 0; p < _function.Parameters.Count; p++)
+            {
+                ParameterSymbol parameter = _function.Parameters[p];
+                if (parameter.RefKind == RefKind.Out && Width(parameter) > 0)
+                {
+                    parameter.Index = _bits;
+                    _bits += Width(parameter);
+                    _outs.Add(parameter);
+                }
+            }
+        }
+
         foreach (BoundStatement statement in _graph.Statements)
         {
-            if (statement is BoundLocalDeclaration declaration && declaration.Local.Index < 0)
+            if (statement is BoundLocalDeclaration declaration && declaration.Local.Index < 0 && Width(declaration.Local) > 0)
             {
-                declaration.Local.Index = _locals.Count;
+                declaration.Local.Index = _bits;
+                _bits += Width(declaration.Local);
                 _locals.Add(declaration.Local);
             }
         }
 
-        _words = Math.Max(1, (_locals.Count + 63) >> 6);
+        _words = Math.Max(1, (_bits + 63) >> 6);
     }
+
+    /// <summary>The first bit of a tracked variable, or -1.</summary>
+    private static int IndexOf(VariableSymbol variable) => variable switch
+    {
+        LocalSymbol local => local.Index,
+        ParameterSymbol parameter => parameter.Index,
+        _ => -1,
+    };
 
     /// <summary>
     /// Forward dataflow to the fixed point, then a reporting pass over the final states. The states of every
@@ -158,6 +224,11 @@ public sealed class FlowAnalysis
             {
                 local.Index = -1;
             }
+
+            foreach (ParameterSymbol parameter in _outs)
+            {
+                parameter.Index = -1;
+            }
         }
     }
 
@@ -195,13 +266,16 @@ public sealed class FlowAnalysis
                 case BoundLocalDeclaration declaration:
                     if (declaration.Local.Index >= 0)
                     {
-                        state.Set(declaration.Local.Index, false);
+                        state.SetRange(declaration.Local.Index, Width(declaration.Local), false);
                     }
 
                     if (declaration.Initializer is { } value)
                     {
                         Visit(value, state);
-                        Assign(declaration.Local, isInitialization: true, declaration.Syntax.Span, state);
+                        if (declaration.Local.Index >= 0)
+                        {
+                            state.SetRange(declaration.Local.Index, Width(declaration.Local), true);
+                        }
                     }
 
                     break;
@@ -211,8 +285,8 @@ public sealed class FlowAnalysis
                 case BoundConditionalGoto conditional:
                     Visit(conditional.Condition, state);
                     break;
-                case BoundReturn { Value: { } result }:
-                    Visit(result, state);
+                case BoundReturn returnStatement:
+                    Return(returnStatement, state);
                     break;
             }
         }
@@ -220,12 +294,31 @@ public sealed class FlowAnalysis
 
     private void Visit(BoundExpression expression, State state)
     {
+        // The commonest nodes first: a switch on types tests them in order.
         switch (expression)
         {
-            case BoundVariableExpression { Variable: LocalSymbol local } read:
-                if (local.Index >= 0 && _report && !state.IsAssigned(local.Index) && (_reported ??= []).Add(local))
+            case BoundLiteral:
+                break;
+            case BoundVariableExpression { Variable: var variable }:
+                // Reads only matter in the pass that reports.
+                int index = _report ? IndexOf(variable) : -1;
+                if (index >= 0 && (Width(variable) > 1 || !state.IsAssigned(index)))
                 {
-                    _diagnostics.Add(Codes.ReadBeforeAssigned, _source, read.Syntax.Span, local.Name);
+                    Read(expression, variable, index, Width(variable), state);
+                }
+
+                break;
+            case BoundFieldAccess access:
+                if (Root(access, out int start, out int count) is { } root)
+                {
+                    if (_report)
+                    {
+                        Read(access, root, start, count, state);
+                    }
+                }
+                else
+                {
+                    Visit(access.Receiver, state);
                 }
 
                 break;
@@ -256,16 +349,40 @@ public sealed class FlowAnalysis
                 break;
             case BoundAssignment assignment:
                 Visit(assignment.Value, state);
-                if (assignment.Variable is LocalSymbol target)
+                if (assignment.Variable is { } whole)
                 {
-                    Assign(target, assignment.IsInitialization, assignment.Syntax.Span, state);
+                    AssignVariable(whole, assignment.IsInitialization, assignment.Syntax.Span, state);
                 }
-
+                else
+                {
+                    AssignPlace(assignment.Target, assignment.IsInitialization, assignment.Syntax.Span, state);
+                }
                 break;
             case BoundCall call:
-                foreach (BoundExpression argument in call.Arguments)
+                if (call.Receiver is { } receiver)
                 {
-                    Visit(argument, state);
+                    Visit(receiver, state);
+                }
+
+                IReadOnlyList<BoundExpression> arguments = call.Arguments;
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    BoundExpression argument = arguments[i];
+                    if (argument is BoundReference { Kind: RefKind.Out })
+                    {
+                        continue;
+                    }
+
+                    Visit(argument is BoundReference reference ? reference.Place ?? reference.Value! : argument, state);
+                }
+
+                // What the call writes: its out arguments, and its receiver, which is already a place with a value.
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    if (arguments[i] is BoundReference { Kind: RefKind.Out or RefKind.Ref, Place: { } place })
+                    {
+                        AssignPlace(place, isInitialization: false, arguments[i].Syntax.Span, state);
+                    }
                 }
 
                 break;
@@ -277,24 +394,164 @@ public sealed class FlowAnalysis
 
                 Visit(sequence.Value, state);
                 break;
+            case BoundAggregate aggregate:
+                foreach (BoundExpression part in aggregate.Parts)
+                {
+                    Visit(part, state);
+                }
+
+                break;
+            case BoundReference reference:
+                Visit(reference.Place ?? reference.Value!, state);
+                break;
+            case BoundDeconstruction deconstruction:
+                Visit(deconstruction.Value, state);
+                AssignTargets(deconstruction.Target, deconstruction.IsInitialization, state);
+                break;
         }
     }
 
-    private void Assign(LocalSymbol local, bool isInitialization, TextSpan span, State state)
+    /// <summary>
+    /// The tracked variable at the root of a place, with the range of its bits that the place covers; null
+    /// when the root is not a tracked variable.
+    /// </summary>
+    private static VariableSymbol? Root(BoundExpression place, out int start, out int count)
     {
-        int index = local.Index;
-        if (index < 0)
+        start = count = 0;
+        int slot = 0;
+        BoundExpression root = place;
+        while (root is BoundFieldAccess access)
         {
-            // A temporary of lowering: always assigned before it is read.
+            slot += access.Member.Slot;
+            root = access.Receiver;
+        }
+
+        if (root is not BoundVariableExpression { Variable: var variable } || IndexOf(variable) < 0)
+        {
+            return null;
+        }
+
+        start = IndexOf(variable) + slot;
+        count = place.Type.Slots;
+        return variable;
+    }
+
+    private void Read(BoundExpression place, VariableSymbol variable, int start, int count, State state)
+    {
+        int missing = state.FirstUnassigned(start, count);
+        if (missing >= 0 && _report && (_reported ??= []).Add(variable))
+        {
+            _diagnostics.Add(Codes.ReadBeforeAssigned, _source, place.Syntax.Span, variable.Name + PathOf(variable.Type, missing - IndexOf(variable)));
+        }
+    }
+
+    /// <summary>The path to a register of a value, for messages: <c>.position.x</c>; empty for a scalar.</summary>
+    private static string PathOf(TypeSymbol type, int slot)
+    {
+        string path = "";
+        while (type.IsAggregate)
+        {
+            IReadOnlyList<Member> members = type.Members;
+            int i = members.Count - 1;
+            while (i > 0 && members[i].Slot > slot)
+            {
+                i--;
+            }
+
+            string name = type.Struct is { } structure ? structure.Fields[i].Name : type.ElementNames[i] ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            path += "." + name;
+            slot -= members[i].Slot;
+            type = members[i].Type;
+        }
+
+        return path;
+    }
+
+    private void AssignPlace(BoundExpression place, bool isInitialization, TextSpan span, State state)
+    {
+        if (Root(place, out int start, out int count) is not { } variable)
+        {
+            if (place is BoundFieldAccess access)
+            {
+                // A part of something that is not tracked: its receiver is only read.
+                Visit(access.Receiver, state);
+            }
+
             return;
         }
 
-        if (_report && !local.IsMutable && !isInitialization && state.IsMaybe(index))
+        if (_report && !isInitialization && state.AnyMaybe(start, count))
         {
-            _diagnostics.Add(Codes.LetAssignedTwice, _source, span, local.Name);
+            if (place is BoundVariableExpression && !variable.IsMutable)
+            {
+                _diagnostics.Add(Codes.LetAssignedTwice, _source, span, variable.Name);
+            }
+            else if (place is BoundFieldAccess { Field: { IsMutable: false } field })
+            {
+                _diagnostics.Add(Codes.LetAssignedTwice, _source, span, $"{variable.Name}.{field.Name}");
+            }
         }
 
-        state.Set(index, true);
+        state.SetRange(start, count, true);
+    }
+
+    private void AssignVariable(VariableSymbol variable, bool isInitialization, TextSpan span, State state)
+    {
+        int start = IndexOf(variable);
+        if (start < 0)
+        {
+            return;
+        }
+
+        int count = Width(variable);
+        if (_report && !isInitialization && !variable.IsMutable && state.AnyMaybe(start, count))
+        {
+            _diagnostics.Add(Codes.LetAssignedTwice, _source, span, variable.Name);
+        }
+
+        state.SetRange(start, count, true);
+    }
+
+    private void AssignTargets(BoundTupleTarget target, bool isInitialization, State state)
+    {
+        foreach (BoundExpression? element in target.Elements)
+        {
+            switch (element)
+            {
+                case BoundTupleTarget nested:
+                    AssignTargets(nested, isInitialization, state);
+                    break;
+                case { } place:
+                    AssignPlace(place, isInitialization, place.Syntax.Span, state);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>A return: its value is read, every out parameter needs a value, and a constructor every field.</summary>
+    private void Return(BoundReturn statement, State state)
+    {
+        if (statement.Value is BoundVariableExpression { Variable: LocalSymbol self } && self == _function?.ConstructorThis)
+        {
+            int missing = state.FirstUnassigned(self.Index, Width(self));
+            if (missing >= 0 && _report && (_reported ??= []).Add(statement))
+            {
+                string field = PathOf(self.Type, missing - self.Index)[1..];
+                _diagnostics.Add(Codes.FieldNotAssigned, _source, _function.Location, self.Type.Name, field);
+            }
+        }
+        else if (statement.Value is { } value)
+        {
+            Visit(value, state);
+        }
+
+        foreach (ParameterSymbol parameter in _outs)
+        {
+            if (state.FirstUnassigned(parameter.Index, Width(parameter)) >= 0 && _report && (_reported ??= []).Add(parameter))
+            {
+                _diagnostics.Add(Codes.OutNotAssigned, _source, statement.Syntax.Span, parameter.Name, _function!.Name);
+            }
+        }
     }
 
     /// <summary>The first statement of each unreachable run, in source order; the statements after it are not repeated.</summary>

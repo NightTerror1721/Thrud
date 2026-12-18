@@ -72,7 +72,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor UnaryOperatorType = E(2012, "'{0}' cannot be applied to {1}.");
     public static readonly DiagnosticDescriptor ConditionNotBool = E(2013, "A condition is a bool, not {0}.");
     public static readonly DiagnosticDescriptor NumberDoesNotFit = E(2014, "{0} does not fit in {1}.");
-    public static readonly DiagnosticDescriptor NotAssignable = E(2015, "This expression cannot be assigned: only variables can.");
+    public static readonly DiagnosticDescriptor NotAssignable = E(2015, "This expression cannot be assigned: only variables, fields and tuples of them can.");
     public static readonly DiagnosticDescriptor AssignToConstant = E(2016, "'{0}' is a constant and cannot be assigned.");
     public static readonly DiagnosticDescriptor AssignToParameter = E(2017, "'{0}' is a parameter, and parameters cannot be assigned.");
     public static readonly DiagnosticDescriptor AssignToLetGlobal = E(2018, "'{0}' is a let global: only its declaration gives it a value.");
@@ -98,11 +98,31 @@ public static class Codes
     public static readonly DiagnosticDescriptor RangeEndsType = E(2038, "The ends of a range are integers, not {0}.");
     public static readonly DiagnosticDescriptor TypeNotValid = E(2039, "{0} cannot be the type of a value.");
     public static readonly DiagnosticDescriptor IncrementLet = E(2040, "'{0}' is a let, so it cannot be incremented or decremented.");
+    public static readonly DiagnosticDescriptor StructContainsItself = E(2041, "'{0}' contains itself through '{1}', so its size would have no end.");
+    public static readonly DiagnosticDescriptor NoMember = E(2042, "{0} has no member named '{1}'.");
+    public static readonly DiagnosticDescriptor PrivateMember = E(2043, "'{0}' is private to '{1}'.");
+    public static readonly DiagnosticDescriptor AssignToLetField = E(2044, "'{0}' is a let field: only a constructor of '{1}' gives it a value.");
+    public static readonly DiagnosticDescriptor ChangeReadonlyValue = E(2045, "This value cannot change: it is a let, a parameter, a temporary or read-only, so {0}.");
+    public static readonly DiagnosticDescriptor PrivateFieldNeedsConstructor = E(2046, "'{0}' is private and has no initial value, so '{1}' needs a written constructor.");
+    public static readonly DiagnosticDescriptor TupleLength = E(2047, "This tuple has {0} elements, and {1} are expected.");
+    public static readonly DiagnosticDescriptor ArgumentModifier = E(2048, "The parameter '{0}' is {1}, so its argument is written {2}.");
+    public static readonly DiagnosticDescriptor NotAPlace = E(2049, "A {0} argument is a variable or a field that can change.");
+    public static readonly DiagnosticDescriptor ThisOutsideMember = E(2050, "'this' only exists inside the methods and constructors of a struct.");
+    public static readonly DiagnosticDescriptor WithNeedsStruct = E(2051, "'with' copies a struct or a tuple with names, not {0}.");
+    public static readonly DiagnosticDescriptor WithLetField = E(2052, "'{0}' is a let field and '{1}' has a written constructor, so 'with' cannot change it.");
+    public static readonly DiagnosticDescriptor StaticThroughValue = E(2053, "'{0}' is static: reach it through the type, as in {1}.{0}.");
+    public static readonly DiagnosticDescriptor InstanceThroughType = E(2054, "'{0}' belongs to a value of '{1}', not to the type.");
+    public static readonly DiagnosticDescriptor BranchTypes = E(2055, "The branches give {0} and {1}, which have no common type.");
+    public static readonly DiagnosticDescriptor BranchNeedsValue = E(2056, "This branch needs a value: end its block with an expression.");
+    public static readonly DiagnosticDescriptor DuplicateMember = E(2057, "'{0}' already has a member named '{1}'.");
+    public static readonly DiagnosticDescriptor NotDestructurable = E(2058, "Only a tuple can be destructured, not {0}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
     public static readonly DiagnosticDescriptor LetAssignedTwice = E(3002, "'{0}' is a let and may already have a value here.");
     public static readonly DiagnosticDescriptor MissingReturn = E(3003, "Not every path of '{0}' returns a value.");
+    public static readonly DiagnosticDescriptor OutNotAssigned = E(3004, "The out parameter '{0}' may have no value where '{1}' returns.");
+    public static readonly DiagnosticDescriptor FieldNotAssigned = E(3005, "A constructor of '{0}' may end without a value for '{1}'.");
 
     // Constants.
     public static readonly DiagnosticDescriptor NotConstant = E(4001, "The value of a constant must be known while compiling.");
@@ -134,8 +154,11 @@ public static class Codes
         MissingArgument, PositionalAfterNamed, ReturnValueInVoid, ReturnNeedsValue, JumpOutsideLoop,
         UnknownLoopLabel, DuplicateLoopLabel, GlobalNeedsType, VariableNeedsTypeOrValue, ExpressionHasNoValue,
         ModifierNotValid, FunctionNeedsBody, DuplicateParameter, RangeEndsType, TypeNotValid,
-        IncrementLet,
-        ReadBeforeAssigned, LetAssignedTwice, MissingReturn,
+        IncrementLet, StructContainsItself, NoMember, PrivateMember, AssignToLetField, ChangeReadonlyValue,
+        PrivateFieldNeedsConstructor, TupleLength, ArgumentModifier, NotAPlace, ThisOutsideMember, WithNeedsStruct,
+        WithLetField, StaticThroughValue, InstanceThroughType, BranchTypes, BranchNeedsValue,
+        DuplicateMember, NotDestructurable,
+        ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed,
     ];

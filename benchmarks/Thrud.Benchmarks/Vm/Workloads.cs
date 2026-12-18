@@ -102,6 +102,9 @@ internal static class Workloads
 
         new("nbody", NBody, NBodyInLua(), NBodyInThrud()) { IsFloat = true },
 
+        // The same simulation with the bodies in five struct locals, which helpers change through ref.
+        new("nbody-local", NBody, NBodyInLua(), NBodyLocalBytecode()) { IsFloat = true, Source = NBodyLocalSource() },
+
         new("events", Events,
             """
             function run(creature, amount)
@@ -760,6 +763,168 @@ internal static class Workloads
     }
 
     /// <summary>Always with a decimal point, because without one Lua and the assembler read an integer.</summary>
+    /// <summary>Each pair of bodies once, in the order of the loops of <see cref="NBody"/>.</summary>
+    private static IEnumerable<(int A, int B)> Pairs() =>
+        Enumerable.Range(0, 5).SelectMany(i => Enumerable.Range(i + 1, 4 - i).Select(j => (i, j)));
+
+    private static string NBodyLocalSource()
+    {
+        var bodies = new StringBuilder();
+        for (int i = 0; i < s_bodies.Length; i++)
+        {
+            bodies.AppendLine(CultureInfo.InvariantCulture, $"  var b{i} = Body({string.Join(", ", s_bodies[i].Select(Text))})");
+        }
+
+        string pairs = string.Concat(Pairs().Select(p => $"    pair(ref b{p.A}, ref b{p.B})\n"));
+        string moves = string.Concat(Enumerable.Range(0, 5).Select(i => $"    advance(ref b{i})\n"));
+        return $$"""
+            struct Body {
+              var x: f64
+              var y: f64
+              var z: f64
+              var vx: f64
+              var vy: f64
+              var vz: f64
+              let mass: f64
+            }
+
+            fn pair(ref a: Body, ref b: Body) {
+              let dx = a.x - b.x
+              let dy = a.y - b.y
+              let dz = a.z - b.z
+              let square = dx * dx + dy * dy + dz * dz
+              let force = 0.01 / (square * square.sqrt())
+              let fa = b.mass * force
+              let fb = a.mass * force
+              a.vx -= dx * fa
+              a.vy -= dy * fa
+              a.vz -= dz * fa
+              b.vx += dx * fb
+              b.vy += dy * fb
+              b.vz += dz * fb
+            }
+
+            fn advance(ref b: Body) {
+              b.x += 0.01 * b.vx
+              b.y += 0.01 * b.vy
+              b.z += 0.01 * b.vz
+            }
+
+            public fn run() -> f64 {
+            {{bodies}}  for step in 0..1000 {
+            {{pairs}}{{moves}}  }
+              return b0.x + b1.y
+            }
+            """;
+    }
+
+    /// <summary>What a compiler without inlining makes of <see cref="NBodyLocalSource"/>: the bodies in the memory of the frame.</summary>
+    private static string NBodyLocalBytecode()
+    {
+        var setup = new StringBuilder();
+        for (int i = 0; i < s_bodies.Length; i++)
+        {
+            setup.AppendLine(CultureInfo.InvariantCulture, $"  FramePtr p, b{i}");
+            for (int field = 0; field < 7; field++)
+            {
+                setup.AppendLine(CultureInfo.InvariantCulture, $"  LoadK64 x, {Text(s_bodies[i][field])}\n  StInd64 x, p, {field * 8}");
+            }
+        }
+
+        var calls = new StringBuilder();
+        foreach ((int a, int b) in Pairs())
+        {
+            calls.AppendLine(CultureInfo.InvariantCulture, $"  FramePtr w0, b{a}\n  FramePtr w1, b{b}\n  Call w0, pair");
+        }
+
+        for (int i = 0; i < s_bodies.Length; i++)
+        {
+            calls.AppendLine(CultureInfo.InvariantCulture, $"  FramePtr w0, b{i}\n  Call w0, advance");
+        }
+
+        var forces = new StringBuilder();
+        var moves = new StringBuilder();
+        foreach (string axis in (string[])["x", "y", "z"])
+        {
+            forces.AppendLine(CultureInfo.InvariantCulture, $"""
+                  LdInd64 x, a, Body.v{axis}
+                  MulF64 y, d{axis}, fa
+                  SubF64 x, x, y
+                  StInd64 x, a, Body.v{axis}
+                """);
+            forces.AppendLine(CultureInfo.InvariantCulture, $"""
+                  LdInd64 x, b, Body.v{axis}
+                  MulF64 y, d{axis}, fb
+                  AddF64 x, x, y
+                  StInd64 x, b, Body.v{axis}
+                """);
+            moves.AppendLine(CultureInfo.InvariantCulture, $"""
+                  LdInd64 x, b, Body.v{axis}
+                  MulF64 y, step, x
+                  LdInd64 x, b, Body.{axis}
+                  AddF64 x, x, y
+                  StInd64 x, b, Body.{axis}
+                """);
+        }
+
+        return $$"""
+            struct Body {
+              x: f64
+              y: f64
+              z: f64
+              vx: f64
+              vy: f64
+              vz: f64
+              mass: f64
+            }
+            fn pair(a: ptr, b: ptr) {
+              var x, y, dx, dy, dz, square, force, fa, fb
+              LdInd64 x, a, Body.x
+              LdInd64 y, b, Body.x
+              SubF64 dx, x, y
+              LdInd64 x, a, Body.y
+              LdInd64 y, b, Body.y
+              SubF64 dy, x, y
+              LdInd64 x, a, Body.z
+              LdInd64 y, b, Body.z
+              SubF64 dz, x, y
+              MulF64 square, dx, dx
+              MulF64 x, dy, dy
+              AddF64 square, square, x
+              MulF64 x, dz, dz
+              AddF64 square, square, x
+              SqrtF64 x, square
+              MulF64 x, square, x
+              LoadK64 y, 0.01
+              DivF64 force, y, x
+              LdInd64 x, b, Body.mass
+              MulF64 fa, x, force
+              LdInd64 x, a, Body.mass
+              MulF64 fb, x, force
+            {{forces}}  Ret0
+            }
+            fn advance(b: ptr) {
+              var x, y, step
+              LoadK64 step, 0.01
+            {{moves}}  Ret0
+            }
+            public fn run() -> (f64) {
+              var p, x, y, steps
+              memory b0: Body, b1: Body, b2: Body, b3: Body, b4: Body
+            {{setup}}  LoadK32 steps, 0
+            again:
+            {{calls}}  AddK32 steps, steps, 1
+              JmpLtSK32 steps, 1000, again
+              FramePtr p, b0
+              LdInd64 x, p, Body.x
+              FramePtr p, b1
+              LdInd64 y, p, Body.y
+              AddF64 x, x, y
+              Ret1 x
+            }
+            """;
+    }
+
     private static string Text(double value)
     {
         string text = value.ToString("R", CultureInfo.InvariantCulture);

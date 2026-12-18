@@ -424,8 +424,9 @@ internal sealed partial class Parser
             }
 
             case SyntaxKind.Underscore:
-                // '_ = value' discards a value; anywhere else '_' is not a name.
-                if (PeekKind(1) != SyntaxKind.Equals)
+                // '_ = value' discards a value, as does '_' in a tuple that is assigned; anywhere else '_' is not a
+                // name. In a tuple, the binder tells which.
+                if (PeekKind(1) is not (SyntaxKind.Equals or SyntaxKind.Comma or SyntaxKind.CloseParen))
                 {
                     Error(Codes.UnderscoreAsName, Current.Span);
                 }

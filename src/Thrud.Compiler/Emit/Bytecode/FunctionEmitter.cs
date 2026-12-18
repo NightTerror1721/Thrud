@@ -10,9 +10,12 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes)
 {
     public List<Ir> Code { get; } = code;
+
+    /// <summary>Bytes of the memory area of the frame: the locals whose address is taken, and temporaries for calls.</summary>
+    public int MemoryBytes { get; } = memoryBytes;
 
     public int Virtuals { get; } = virtuals;
 
@@ -27,15 +30,27 @@ internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, i
 /// operand where one fits, and arguments evaluated straight into the outgoing window. Each local is a virtual
 /// register; the allocator places them afterwards.
 /// </summary>
+/// <remarks>
+/// A struct or a tuple is flattened: one register per scalar leaf, so a value of n leaves is n consecutive IR
+/// numbers: n virtual registers, n parameters, or n registers of the window. A local whose address is taken
+/// lives in the memory area of the frame instead, read and written through one pointer to that area.
+/// </remarks>
 internal sealed class FunctionEmitter
 {
     private readonly List<Ir> _code = [];
     private readonly Dictionary<LocalSymbol, int> _locals = [];
+    private readonly Dictionary<LocalSymbol, int> _memory = [];
+    private readonly Dictionary<ParameterSymbol, int> _parameters = [];
     private readonly Dictionary<LabelSymbol, int> _labels = [];
     private readonly SourceText _source;
+    private FunctionSymbol? _function;
     private int _virtuals;
     private int _labelCount;
     private int _window;
+    private int _memoryBytes;
+
+    /// <summary>The pointer to the memory area of the frame, or -1 until something needs it.</summary>
+    private int _frame;
 
     /// <summary>The first register of the window that a call made now may use; the ones below hold arguments.</summary>
     private int _windowBase;
@@ -53,24 +68,50 @@ internal sealed class FunctionEmitter
     {
         _code.Clear();
         _locals.Clear();
+        _memory.Clear();
+        _parameters.Clear();
         _labels.Clear();
         _virtuals = 0;
         _labelCount = 0;
         _window = 0;
         _windowBase = 0;
-        FunctionEmitter emitter = this;
+        _memoryBytes = 0;
+        _frame = -1;
+        _function = function.Function;
+        if (_function is { } owner)
+        {
+            // Parameters take consecutive registers: this first, then one per leaf, or one pointer by reference.
+            int register = 0;
+            if (owner.This is { } self)
+            {
+                _parameters.Add(self, register);
+                register += self.Type.Slots;
+            }
+
+            foreach (ParameterSymbol parameter in owner.Parameters)
+            {
+                _parameters.Add(parameter, register);
+                register += parameter.IsByReference ? 1 : parameter.Type.Slots;
+            }
+        }
+
         foreach (BoundStatement statement in function.Statements)
         {
-            emitter.EmitStatement(statement);
+            EmitStatement(statement);
         }
 
         // A function with a result whose end cannot be reached may still have code that seems to fall through it.
-        if (emitter._code.Count == 0 || emitter.MayFallThrough())
+        if (_code.Count == 0 || MayFallThrough())
         {
-            emitter.Instruction(OpCode.Panic, 0, 0, 0, UnreachableMessage);
+            Instruction(OpCode.Panic, 0, 0, 0, UnreachableMessage);
         }
 
-        return new FunctionCode(emitter._code, emitter._virtuals, emitter._window, emitter._labelCount);
+        if (_frame >= 0)
+        {
+            _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
+        }
+
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes);
     }
 
     private bool MayFallThrough()
@@ -98,6 +139,14 @@ internal sealed class FunctionEmitter
 
     private int NewVirtual() => Registers.VirtualBase + _virtuals++;
 
+    /// <summary>Consecutive virtual registers for a value of <paramref name="count"/> leaves.</summary>
+    private int NewVirtuals(int count)
+    {
+        int first = Registers.VirtualBase + _virtuals;
+        _virtuals += count;
+        return first;
+    }
+
     private int NewLabel() => _labelCount++;
 
     private int LabelOf(LabelSymbol label)
@@ -123,11 +172,41 @@ internal sealed class FunctionEmitter
     {
         if (!_locals.TryGetValue(local, out int register))
         {
-            register = NewVirtual();
+            register = NewVirtuals(local.Type.Slots);
             _locals.Add(local, register);
         }
 
         return register;
+    }
+
+    /// <summary>Space in the memory area of the frame, aligned for the type.</summary>
+    private int Allocate(TypeSymbol type)
+    {
+        int alignment = Math.Max(1, type.Alignment);
+        int offset = (_memoryBytes + alignment - 1) / alignment * alignment;
+        _memoryBytes = offset + type.Size;
+        return offset;
+    }
+
+    private int MemoryOf(LocalSymbol local)
+    {
+        if (!_memory.TryGetValue(local, out int offset))
+        {
+            offset = Allocate(local.Type);
+            _memory.Add(local, offset);
+        }
+
+        return offset;
+    }
+
+    private int FrameBase()
+    {
+        if (_frame < 0)
+        {
+            _frame = NewVirtual();
+        }
+
+        return _frame;
     }
 
     private void Move(int destination, int source)
@@ -137,6 +216,169 @@ internal sealed class FunctionEmitter
             Instruction(OpCode.Mov, destination, source);
         }
     }
+
+    /// <summary>Copies a value of <paramref name="count"/> leaves, one register at a time: the registers need not be adjacent once placed.</summary>
+    private void MoveRange(int destination, int source, int count)
+    {
+        if (destination == source)
+        {
+            return;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            Instruction(OpCode.Mov, destination + i, source + i);
+        }
+    }
+
+    // Places.
+
+    private enum PlaceKind : byte
+    {
+        /// <summary>Consecutive IR registers from <see cref="Place.Register"/>.</summary>
+        Registers,
+
+        /// <summary>Memory at <see cref="Place.Offset"/> from the pointer in <see cref="Place.Register"/>, or from the memory area of the frame when it is -1.</summary>
+        Memory,
+
+        /// <summary>The global data at <see cref="Place.Offset"/>.</summary>
+        Global,
+    }
+
+    private readonly record struct Place(PlaceKind Kind, int Register, int Offset)
+    {
+        public Place Field(Member member) => Kind == PlaceKind.Registers
+            ? this with { Register = Register + member.Slot }
+            : this with { Offset = Offset + member.Offset };
+    }
+
+    /// <summary>Where a variable or a field of one is, or null for a value that is no place.</summary>
+    private Place? PlaceOf(BoundExpression expression) => expression switch
+    {
+        BoundVariableExpression { Variable: var variable } => PlaceOfVariable(variable),
+        BoundFieldAccess access when PlaceOf(access.Receiver) is { } receiver => receiver.Field(access.Member),
+        _ => null,
+    };
+
+    private Place PlaceOfVariable(VariableSymbol variable)
+    {
+        switch (variable)
+        {
+            case LocalSymbol local:
+                return local.IsAddressTaken ? new Place(PlaceKind.Memory, -1, MemoryOf(local)) : new Place(PlaceKind.Registers, Local(local), 0);
+            case ParameterSymbol parameter:
+                int register = _parameters[parameter];
+                return parameter.IsByReference ? new Place(PlaceKind.Memory, register, 0) : new Place(PlaceKind.Registers, register, 0);
+            default:
+                return new Place(PlaceKind.Global, -1, ((GlobalSymbol)variable).Offset);
+        }
+    }
+
+    /// <summary>The pointer and the 8-bit offset of the instructions that read and write memory.</summary>
+    private (int Pointer, int Offset) Address(Place place, int offset)
+    {
+        offset += place.Offset;
+        if (place.Register >= 0)
+        {
+            return (place.Register, offset);
+        }
+
+        if (offset < 256)
+        {
+            return (FrameBase(), offset);
+        }
+
+        int pointer = NewVirtual();
+        Instruction(OpCode.FramePtr, pointer, wide: offset);
+        return (pointer, 0);
+    }
+
+    /// <summary>Reads a place into the registers from <paramref name="destination"/>.</summary>
+    private void Load(Place place, TypeSymbol type, int destination)
+    {
+        if (place.Kind == PlaceKind.Registers)
+        {
+            MoveRange(destination, place.Register, type.Slots);
+            return;
+        }
+
+        IReadOnlyList<Leaf> leaves = type.Leaves;
+        for (int i = 0; i < leaves.Count; i++)
+        {
+            Leaf leaf = leaves[i];
+            if (place.Kind == PlaceKind.Global)
+            {
+                Instruction(LoadGlobal(leaf.Type), destination + leaf.Slot, wide: place.Offset + leaf.Offset);
+            }
+            else
+            {
+                (int pointer, int offset) = Address(place, leaf.Offset);
+                Instruction(LoadIndirect(leaf.Type), destination + leaf.Slot, pointer, offset);
+            }
+        }
+    }
+
+    /// <summary>Writes the registers from <paramref name="source"/> to a place.</summary>
+    private void Store(Place place, TypeSymbol type, int source)
+    {
+        if (place.Kind == PlaceKind.Registers)
+        {
+            MoveRange(place.Register, source, type.Slots);
+            return;
+        }
+
+        IReadOnlyList<Leaf> leaves = type.Leaves;
+        for (int i = 0; i < leaves.Count; i++)
+        {
+            Leaf leaf = leaves[i];
+            if (place.Kind == PlaceKind.Global)
+            {
+                Instruction(StoreGlobal(leaf.Type), source + leaf.Slot, wide: place.Offset + leaf.Offset);
+            }
+            else
+            {
+                (int pointer, int offset) = Address(place, leaf.Offset);
+                Instruction(StoreIndirect(leaf.Type), source + leaf.Slot, pointer, offset);
+            }
+        }
+    }
+
+    /// <summary>A pointer to a place, which memory holds, into <paramref name="destination"/>.</summary>
+    private void PointerTo(Place place, int destination)
+    {
+        switch (place.Kind)
+        {
+            case PlaceKind.Global:
+                Instruction(OpCode.GlobPtr, destination, wide: place.Offset);
+                break;
+            case PlaceKind.Memory when place.Register < 0:
+                Instruction(OpCode.FramePtr, destination, wide: place.Offset);
+                break;
+            case PlaceKind.Memory when place.Offset == 0:
+                Move(destination, place.Register);
+                break;
+            default:
+                throw new InvalidOperationException("The binder only lets memory places be passed by reference.");
+        }
+    }
+
+    private static OpCode LoadIndirect(TypeSymbol type) => type.Special switch
+    {
+        SpecialType.Bool or SpecialType.U8 => OpCode.LdInd8U,
+        SpecialType.I8 => OpCode.LdInd8S,
+        SpecialType.I16 => OpCode.LdInd16S,
+        SpecialType.U16 => OpCode.LdInd16U,
+        _ when type.Is64 => OpCode.LdInd64,
+        _ => OpCode.LdInd32,
+    };
+
+    private static OpCode StoreIndirect(TypeSymbol type) => type.Size switch
+    {
+        1 => OpCode.StInd8,
+        2 => OpCode.StInd16,
+        4 => OpCode.StInd32,
+        _ => OpCode.StInd64,
+    };
 
     // Statements.
 
@@ -150,7 +392,14 @@ internal sealed class FunctionEmitter
             case BoundLocalDeclaration declaration:
                 if (declaration.Initializer is { } initializer)
                 {
-                    EmitExpression(initializer, Local(declaration.Local));
+                    if (declaration.Local.IsAddressTaken)
+                    {
+                        Store(PlaceOfVariable(declaration.Local), initializer.Type, EmitExpression(initializer, null));
+                    }
+                    else
+                    {
+                        EmitExpression(initializer, Local(declaration.Local));
+                    }
                 }
 
                 break;
@@ -166,14 +415,70 @@ internal sealed class FunctionEmitter
             case BoundConditionalGoto conditional:
                 EmitConditionalJump(conditional.Condition, LabelOf(conditional.Label), conditional.JumpIfTrue);
                 break;
-            case BoundReturn { Value: { } value }:
-                Instruction(OpCode.Ret1, EmitExpression(value, null));
-                break;
-            case BoundReturn:
-                Instruction(OpCode.Ret0);
+            case BoundReturn returnStatement:
+                EmitReturn(returnStatement.Value);
                 break;
             default:
                 throw new InvalidOperationException($"Cannot emit {statement.GetType().Name}.");
+        }
+    }
+
+    /// <summary>
+    /// A result of one register returns from it; a larger one is built in the window, which is contiguous. A
+    /// method that changes this returns this after its result.
+    /// </summary>
+    private void EmitReturn(BoundExpression? value)
+    {
+        int self = _function?.ChangesThis == true ? _function.Owner!.Type.Slots : 0;
+        int slots = value?.Type.Slots ?? 0;
+        if (self == 0 && slots <= 1)
+        {
+            if (value is null)
+            {
+                Instruction(OpCode.Ret0);
+            }
+            else if (slots == 0)
+            {
+                EmitExpression(value, null);
+                Instruction(OpCode.Ret0);
+            }
+            else
+            {
+                Instruction(OpCode.Ret1, EmitExpression(value, null));
+            }
+
+            return;
+        }
+
+        if (value is null && slots == 0)
+        {
+            // this is already in the first registers.
+            if (self == 1)
+            {
+                Instruction(OpCode.Ret1, 0);
+            }
+            else
+            {
+                Instruction(OpCode.Ret, 0, self);
+            }
+
+            return;
+        }
+
+        if (value is not null)
+        {
+            EmitExpression(value, Registers.Window(0));
+        }
+
+        MoveRange(Registers.Window(slots), 0, self);
+        _window = Math.Max(_window, slots + self);
+        if (slots + self == 1)
+        {
+            Instruction(OpCode.Ret1, Registers.Window(0));
+        }
+        else
+        {
+            Instruction(OpCode.Ret, Registers.Window(0), slots + self);
         }
     }
 
@@ -194,8 +499,27 @@ internal sealed class FunctionEmitter
 
         switch (expression)
         {
-            case BoundVariableExpression variable:
-                return EmitRead(variable.Variable, destination);
+            case BoundVariableExpression or BoundFieldAccess when PlaceOf(expression) is { } place:
+                return EmitRead(place, expression.Type, destination);
+            case BoundFieldAccess access:
+            {
+                // A part of a value that is no place, such as a call result.
+                int whole = EmitExpression(access.Receiver, null);
+                int part = whole + access.Member.Slot;
+                if (destination is { } d)
+                {
+                    MoveRange(d, part, access.Type.Slots);
+                    return d;
+                }
+
+                return part;
+            }
+
+            case BoundAggregate aggregate:
+                return EmitAggregate(aggregate, destination);
+            case BoundDeconstruction deconstruction:
+                EmitDeconstruction(deconstruction);
+                return destination ?? 0;
             case BoundAssignment assignment:
                 return EmitAssignment(assignment, destination);
             case BoundUnary unary:
@@ -242,32 +566,16 @@ internal sealed class FunctionEmitter
         }
     }
 
-    private int EmitRead(VariableSymbol variable, int? destination)
+    private int EmitRead(Place place, TypeSymbol type, int? destination)
     {
-        int source;
-        switch (variable)
+        if (place.Kind == PlaceKind.Registers && destination is null)
         {
-            case ParameterSymbol parameter:
-                source = parameter.Ordinal;
-                break;
-            case LocalSymbol local:
-                source = Local(local);
-                break;
-            case GlobalSymbol global:
-                int target = destination ?? NewVirtual();
-                Instruction(LoadGlobal(global.Type), target, wide: global.Offset);
-                return target;
-            default:
-                throw new InvalidOperationException();
+            return place.Register;
         }
 
-        if (destination is { } d)
-        {
-            Move(d, source);
-            return d;
-        }
-
-        return source;
+        int target = destination ?? NewVirtuals(type.Slots);
+        Load(place, type, target);
+        return target;
     }
 
     private static OpCode LoadGlobal(TypeSymbol type) => type.Special switch
@@ -290,24 +598,138 @@ internal sealed class FunctionEmitter
 
     private int EmitAssignment(BoundAssignment assignment, int? destination)
     {
-        switch (assignment.Variable)
+        TypeSymbol type = assignment.Type;
+        VariableSymbol? whole = assignment.Variable;
+        Place place = whole is not null ? PlaceOfVariable(whole) : PlaceOf(assignment.Target)!.Value;
+        int result;
+        if (place.Kind == PlaceKind.Registers)
         {
-            case LocalSymbol local:
-                int register = Local(local);
-                EmitExpression(assignment.Value, register);
-                if (destination is { } d)
-                {
-                    Move(d, register);
-                    return d;
-                }
+            // A value of several leaves is written one leaf at a time: if it reads the target, it is built apart first.
+            result = place.Register;
+            if (type.Slots > 1 && Mentions(assignment.Value, whole ?? RootOf(assignment.Target)))
+            {
+                MoveRange(result, EmitExpression(assignment.Value, null), type.Slots);
+            }
+            else
+            {
+                EmitExpression(assignment.Value, result);
+            }
+        }
+        else
+        {
+            result = EmitExpression(assignment.Value, destination);
+            Store(place, type, result);
+        }
 
-                return register;
-            case GlobalSymbol global:
-                int value = EmitExpression(assignment.Value, destination);
-                Instruction(StoreGlobal(global.Type), value, wide: global.Offset);
-                return value;
-            default:
-                throw new InvalidOperationException("Parameters are never assigned.");
+        if (destination is { } d && d != result)
+        {
+            MoveRange(d, result, type.Slots);
+            return d;
+        }
+
+        return result;
+    }
+
+    private static VariableSymbol? RootOf(BoundExpression place)
+    {
+        while (place is BoundFieldAccess access)
+        {
+            place = access.Receiver;
+        }
+
+        return (place as BoundVariableExpression)?.Variable;
+    }
+
+    /// <summary>Whether evaluating the expression may read the variable; true when unsure.</summary>
+    private static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
+    {
+        _ when variable is null => true,
+        BoundLiteral or BoundErrorExpression => false,
+        BoundVariableExpression read => read.Variable == variable,
+        BoundUnary unary => Mentions(unary.Operand, variable),
+        BoundBinary binary => Mentions(binary.Left, variable) || Mentions(binary.Right, variable),
+        BoundConversion conversion => Mentions(conversion.Operand, variable),
+        BoundFieldAccess access => Mentions(access.Receiver, variable),
+        BoundAggregate aggregate => aggregate.Parts.Any(p => Mentions(p, variable)),
+        BoundAssignment assignment => assignment.Variable == variable || (assignment.Variable is null && Mentions(assignment.Target, variable)) || Mentions(assignment.Value, variable),
+        BoundCall call => (call.Receiver is { } r && Mentions(r, variable)) || call.Arguments.Any(a => Mentions(a, variable)),
+        BoundReference reference => (reference.Place is { } p && Mentions(p, variable)) || (reference.Value is { } v && Mentions(v, variable)),
+        BoundSequence sequence => sequence.SideEffects.Any(e => Mentions(e, variable)) || Mentions(sequence.Value, variable),
+        _ => true,
+    };
+
+    /// <summary>Each part straight into its registers. Built in the window, a call in a part uses the window after it.</summary>
+    private int EmitAggregate(BoundAggregate aggregate, int? destination)
+    {
+        int target = destination ?? NewVirtuals(aggregate.Type.Slots);
+        IReadOnlyList<Member> members = aggregate.Type.Members;
+        int saved = _windowBase;
+        IReadOnlyList<int> order = aggregate.EvaluationOrder;
+        for (int q = 0; q < aggregate.Parts.Count; q++)
+        {
+            int i = order.Count > 0 ? order[q] : q;
+            int at = target + members[i].Slot;
+            if (Registers.IsWindow(at))
+            {
+                _windowBase = at - Registers.WindowBase;
+            }
+
+            EmitExpression(aggregate.Parts[i], at);
+        }
+
+        _windowBase = saved;
+        return target;
+    }
+
+    /// <summary>
+    /// <c>(a, b) = value</c>: the value, then each target from its leaves. A value that reads a target is built
+    /// apart first, so that no target sees another one already written.
+    /// </summary>
+    private void EmitDeconstruction(BoundDeconstruction deconstruction)
+    {
+        TypeSymbol type = deconstruction.Value.Type;
+        int value;
+        if (TargetsMentioned(deconstruction.Target, deconstruction.Value))
+        {
+            value = NewVirtuals(type.Slots);
+            EmitExpression(deconstruction.Value, value);
+        }
+        else
+        {
+            value = EmitExpression(deconstruction.Value, null);
+        }
+
+        StoreTargets(deconstruction.Target, type, value);
+    }
+
+    private static bool TargetsMentioned(BoundTupleTarget target, BoundExpression value)
+    {
+        foreach (BoundExpression? element in target.Elements)
+        {
+            if (element is BoundTupleTarget nested ? TargetsMentioned(nested, value) : element is not null && Mentions(value, RootOf(element)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void StoreTargets(BoundTupleTarget target, TypeSymbol type, int value)
+    {
+        IReadOnlyList<Member> members = type.Members;
+        for (int i = 0; i < target.Elements.Count; i++)
+        {
+            int part = value + members[i].Slot;
+            switch (target.Elements[i])
+            {
+                case BoundTupleTarget nested:
+                    StoreTargets(nested, members[i].Type, part);
+                    break;
+                case { } element:
+                    Store(PlaceOf(element)!.Value, members[i].Type, part);
+                    break;
+            }
         }
     }
 
@@ -320,6 +742,9 @@ internal sealed class FunctionEmitter
         {
             case UnaryOperator.LogicalNot:
                 Instruction(OpCode.NotB, target, operand);
+                break;
+            case UnaryOperator.SquareRoot:
+                Instruction(type == TypeSymbol.F64 ? OpCode.SqrtF64 : OpCode.SqrtF32, target, operand);
                 break;
             case UnaryOperator.Negate:
                 Instruction(type.Special switch
@@ -368,6 +793,9 @@ internal sealed class FunctionEmitter
         BoundConversion conversion => ContainsCall(conversion.Operand),
         BoundAssignment assignment => ContainsCall(assignment.Value),
         BoundSequence sequence => sequence.SideEffects.Any(ContainsCall) || ContainsCall(sequence.Value),
+        BoundFieldAccess access => ContainsCall(access.Receiver),
+        BoundAggregate aggregate => aggregate.Parts.Any(ContainsCall),
+        BoundDeconstruction deconstruction => ContainsCall(deconstruction.Value),
         _ => false,
     };
 
@@ -973,30 +1401,77 @@ internal sealed class FunctionEmitter
     // Calls.
 
     /// <summary>
-    /// Each argument is computed straight into its register of the window. A call inside argument i uses the
-    /// window from i on, so the arguments before it stay in place.
+    /// Each argument is computed straight into its registers of the window: the receiver first, then one
+    /// register per leaf, or a pointer for a parameter by reference. A call inside an argument uses the window
+    /// after it, so the arguments before it stay in place. A method that changes its receiver returns it after
+    /// its result, and it is stored back.
     /// </summary>
     private int EmitCall(BoundCall call, int? destination)
     {
+        FunctionSymbol function = call.Function;
         int start = _windowBase;
+        int k = 0;
+        if (call.Receiver is { } receiver)
+        {
+            EmitExpression(receiver, Registers.Window(start));
+            k += receiver.Type.Slots;
+        }
+
         IReadOnlyList<BoundExpression> arguments = call.Arguments;
         for (int i = 0; i < arguments.Count; i++)
         {
-            _windowBase = start + i;
-            EmitExpression(arguments[i], Registers.Window(start + i));
+            ParameterSymbol parameter = function.Parameters[i];
+            _windowBase = start + k;
+            if (parameter.IsByReference)
+            {
+                EmitReference((BoundReference)arguments[i], Registers.Window(start + k));
+                k++;
+            }
+            else
+            {
+                EmitExpression(arguments[i], Registers.Window(start + k));
+                k += parameter.Type.Slots;
+            }
         }
 
         _windowBase = start;
-        int size = Math.Max(arguments.Count, call.Function.ReturnType.IsVoid ? 0 : 1);
-        _window = Math.Max(_window, start + Math.Max(size, 1));
-        Instruction(OpCode.Call, Registers.Window(start), wide: call.Function.Index);
-        int result = Registers.Window(start);
-        if (destination is { } d && !call.Function.ReturnType.IsVoid)
+        int slots = function.ReturnType.Slots;
+        int self = function.ChangesThis ? function.Owner!.Type.Slots : 0;
+        _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + self), 1));
+        Instruction(OpCode.Call, Registers.Window(start), wide: function.Index);
+        if (self > 0)
         {
-            Move(d, result);
+            Store(PlaceOf(call.Receiver!)!.Value, call.Receiver!.Type, Registers.Window(start + slots));
+        }
+
+        int result = Registers.Window(start);
+        if (destination is { } d && slots > 0)
+        {
+            MoveRange(d, result, slots);
             return d;
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The pointer for a parameter by reference: to the place, or to a temporary in the memory of the frame for
+    /// an <c>in</c> value or an <c>out _</c>.
+    /// </summary>
+    private void EmitReference(BoundReference reference, int destination)
+    {
+        if (reference.Place is { } place)
+        {
+            PointerTo(PlaceOf(place)!.Value, destination);
+            return;
+        }
+
+        var temporary = new Place(PlaceKind.Memory, -1, Allocate(reference.Type));
+        if (reference.Value is { } value)
+        {
+            Store(temporary, reference.Type, EmitExpression(value, null));
+        }
+
+        PointerTo(temporary, destination);
     }
 }
