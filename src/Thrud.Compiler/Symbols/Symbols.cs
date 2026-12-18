@@ -203,11 +203,23 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>The value a written constructor builds, as a local of its body.</summary>
     public LocalSymbol? ConstructorThis { get; internal set; }
 
+    /// <summary>The automatic constructor of a class whose fields all start at zero or null: New is enough, without a call.</summary>
+    public bool IsEmptyConstructor { get; internal set; }
+
+    /// <summary>
+    /// Whether it may store a reference to a field or a global, itself or through what it calls, which can
+    /// release an object; set by the emitter, for the modules that have references.
+    /// </summary>
+    public bool WritesReferences { get; internal set; }
+
+    /// <summary>A constructor of a class: it receives the new object as <c>this</c> and returns nothing.</summary>
+    public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };
+
     /// <summary>A <c>readonly fn</c> of a struct: it cannot change <c>this</c>.</summary>
     public bool IsReadonly { get; internal set; }
 
     /// <summary>A method that can change <c>this</c>, and so returns it.</summary>
-    public bool ChangesThis => FunctionKind == FunctionKind.Method && !IsReadonly;
+    public bool ChangesThis => FunctionKind == FunctionKind.Method && !IsReadonly && Owner is { IsClass: false };
 
     /// <summary>
     /// Whether the body has an <c>if</c> expression, a conditional or a block expression, which lowering turns
@@ -278,7 +290,16 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// </summary>
     public List<(string Name, TypeSymbol Type)> EnumParts { get; } = [];
 
-    public TypeSymbol Type => field ??= new TypeSymbol(this, !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
+    public TypeSymbol Type => field ??= new TypeSymbol(this, IsClass ? SpecialType.Class : !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
+
+    /// <summary>A class: its values are references to objects on the heap, which hold its fields.</summary>
+    public bool IsClass { get; internal set; }
+
+    /// <summary>
+    /// The fields of a class as one value, laid out as the data of its objects; the type itself for a struct.
+    /// The fields of a class are at these offsets after the object header.
+    /// </summary>
+    public TypeSymbol Body => IsClass ? field ??= new TypeSymbol(this, SpecialType.Struct) : Type;
 
     /// <summary>The name of a part, for messages and the module file: a field, or <c>Case.field</c> in an enum.</summary>
     public string PartName(int index) => IsEnum ? EnumParts[index].Name : Fields[index].Name;
@@ -347,7 +368,7 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
     public BoundExpression? Initializer { get; internal set; }
 
     /// <summary>Where it is inside its struct.</summary>
-    public Member Member => Owner.Type.Members[Ordinal];
+    public Member Member => Owner.Body.Members[Ordinal];
 }
 
 /// <summary>A case of an enum: a number for an enum without data, a tag and its values for one with data.</summary>

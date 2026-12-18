@@ -17,8 +17,12 @@ internal static class ModuleEmitter
         var types = new TypeTable(builder);
         foreach (StructSymbol structure in module.Structs)
         {
-            // An enum without data is an integer: it has no definition.
-            if (structure.Type.IsAggregate)
+            // An enum without data is an integer: it has no definition. A class is defined by the data of its objects.
+            if (structure.IsClass)
+            {
+                types.IndexOf(structure.Body);
+            }
+            else if (structure.Type.IsAggregate)
             {
                 types.IndexOf(structure.Type);
             }
@@ -32,7 +36,12 @@ internal static class ModuleEmitter
             global.Offset = builder.DefineGlobal(name, global.Type.FieldKind, typeIndex, global.IsPublic, initial);
         }
 
-        var emitter = new FunctionEmitter(module.Tree.Source);
+        if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.IsReference))
+        {
+            ReferenceWrites.Compute(functions);
+        }
+
+        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf };
         var signature = new System.Text.StringBuilder();
         foreach (LoweredFunction function in functions)
         {
@@ -155,7 +164,7 @@ internal static class ModuleEmitter
             return new TypeDefinition
             {
                 Name = name,
-                Kind = TypeKind.Struct,
+                Kind = type.Struct is { IsClass: true } ? TypeKind.Class : TypeKind.Struct,
                 Size = type.Size,
                 Alignment = Math.Max(1, type.Alignment),
                 Fields = [.. fields],
@@ -183,7 +192,7 @@ internal static class ModuleEmitter
     private static void Assemble(ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code)
     {
         List<Ir> ir = code.Code;
-        (int[] slots, int count) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables);
+        (int[] slots, int count, int strong) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned);
 
         // Jumps too far for their 16-bit offset, found by repeating the layout; almost always none.
         HashSet<int>? expanded = null;
@@ -191,7 +200,7 @@ internal static class ModuleEmitter
         Label[] labels = ArrayPool<Label>.Shared.Rent(Math.Max(code.Labels, 1));
         try
         {
-            Write(builder, name, signature, flags, code, slots, count, positionBuffer, labels, ref expanded);
+            Write(builder, name, signature, flags, code, slots, count, strong, positionBuffer, labels, ref expanded);
         }
         finally
         {
@@ -201,7 +210,7 @@ internal static class ModuleEmitter
     }
 
     private static void Write(
-        ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code, int[] slots, int count,
+        ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code, int[] slots, int count, int strong,
         int[] positionBuffer, Label[] labels, ref HashSet<int>? expanded)
     {
         List<Ir> ir = code.Code;
@@ -239,9 +248,11 @@ internal static class ModuleEmitter
 
         int scratch = expanded is not null ? 2 : 0;
         int shared = Math.Max(signature.Parameters.Length, signature.Results.Length);
-        var frame = new FrameLayout(shared, 0, 0, code.MemoryBytes, count + scratch, code.Window);
+        var frame = new FrameLayout(shared, strong, 0, code.MemoryBytes, count + scratch, code.Window);
+        HashSet<int> owned = code.Owned;
         int Map(int register) =>
-            Registers.IsVirtual(register) ? frame.FirstLocal + slots[register - Registers.VirtualBase]
+            Registers.IsVirtual(register)
+                ? (owned.Count > 0 && owned.Contains(register - Registers.VirtualBase) ? frame.FirstOwned : frame.FirstLocal) + slots[register - Registers.VirtualBase]
             : Registers.IsWindow(register) ? frame.FirstWindow + register - Registers.WindowBase
             : register;
 
@@ -263,6 +274,8 @@ internal static class ModuleEmitter
             {
                 case IrKind.Line:
                     function.SetLine(instruction.A);
+                    break;
+                case IrKind.Keep:
                     break;
                 case IrKind.Label:
                     function.Mark(labels[instruction.Label]);

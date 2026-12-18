@@ -21,6 +21,9 @@ public sealed class FlowAnalysis
     private readonly FunctionSymbol? _function;
     private readonly List<LocalSymbol> _locals = [];
     private readonly List<ParameterSymbol> _outs = [];
+
+    /// <summary>The <c>this</c> of a class constructor, whose fields are tracked like the parts of a struct.</summary>
+    private readonly ParameterSymbol? _self;
     private HashSet<object>? _reported;
     private int _bits;
     private int _words;
@@ -32,6 +35,7 @@ public sealed class FlowAnalysis
         _diagnostics = diagnostics;
         _source = source;
         _function = function;
+        _self = function is { IsClassConstructor: true } ? function.This : null;
     }
 
     /// <summary>
@@ -125,10 +129,19 @@ public sealed class FlowAnalysis
     }
 
     /// <summary>The bits a variable takes: one per register. A value without registers is not tracked.</summary>
-    private static int Width(VariableSymbol variable) => variable.Type.Slots;
+    private int Width(VariableSymbol variable) => TypeOf(variable).Slots;
+
+    /// <summary>The type whose parts the bits of a variable follow: the fields of the object for this in a class constructor.</summary>
+    private TypeSymbol TypeOf(VariableSymbol variable) => variable == _self ? _self.Type.Class!.Body : variable.Type;
 
     private void CollectLocals()
     {
+        if (_self is not null && Width(_self) > 0)
+        {
+            _self.Index = _bits;
+            _bits += Width(_self);
+        }
+
         if (_function is not null)
         {
             for (int p = 0; p < _function.Parameters.Count; p++)
@@ -362,7 +375,8 @@ public sealed class FlowAnalysis
                 }
                 break;
             case BoundCall call:
-                if (call.Receiver is { } receiver)
+                bool delegates = _self is { Index: >= 0 } && call.Function.IsClassConstructor && call.Receiver is BoundVariableExpression { Variable: var target } && target == _self;
+                if (call.Receiver is { } receiver && !delegates)
                 {
                     Visit(receiver, state);
                 }
@@ -377,6 +391,12 @@ public sealed class FlowAnalysis
                     }
 
                     Visit(argument is BoundReference reference ? reference.Place ?? reference.Value! : argument, state);
+                }
+
+                // this(…) in the header: the other constructor gives every field its value.
+                if (delegates)
+                {
+                    state.SetRange(_self!.Index, Width(_self), true);
                 }
 
                 // What the call writes: its out arguments, and its receiver, which is already a place with a value.
@@ -418,7 +438,7 @@ public sealed class FlowAnalysis
     /// The tracked variable at the root of a place, with the range of its bits that the place covers; null
     /// when the root is not a tracked variable.
     /// </summary>
-    private static VariableSymbol? Root(BoundExpression place, out int start, out int count)
+    private VariableSymbol? Root(BoundExpression place, out int start, out int count)
     {
         start = count = 0;
         int slot = 0;
@@ -427,6 +447,11 @@ public sealed class FlowAnalysis
         {
             slot += access.Member.Slot;
             root = access.Receiver;
+            if (root.Type.IsClass && !(root is BoundVariableExpression { Variable: var self } && self == _self))
+            {
+                // A field of an object: only those of the object being built are tracked.
+                return null;
+            }
         }
 
         if (root is not BoundVariableExpression { Variable: var variable } || IndexOf(variable) < 0)
@@ -444,7 +469,7 @@ public sealed class FlowAnalysis
         int missing = state.FirstUnassigned(start, count);
         if (missing >= 0 && _report && (_reported ??= []).Add(variable))
         {
-            _diagnostics.Add(Codes.ReadBeforeAssigned, _source, place.Syntax.Span, variable.Name + PathOf(variable.Type, missing - IndexOf(variable)));
+            _diagnostics.Add(Codes.ReadBeforeAssigned, _source, place.Syntax.Span, variable.Name + PathOf(TypeOf(variable), missing - IndexOf(variable)));
         }
     }
 
@@ -534,7 +559,15 @@ public sealed class FlowAnalysis
     /// <summary>A return: its value is read, every out parameter needs a value, and a constructor every field.</summary>
     private void Return(BoundReturn statement, State state)
     {
-        if (statement.Value is BoundVariableExpression { Variable: LocalSymbol self } && self == _function?.ConstructorThis)
+        if (_self is { Index: >= 0 } built && statement.Value is null)
+        {
+            int missing = state.FirstUnassigned(built.Index, Width(built));
+            if (missing >= 0 && _report && (_reported ??= []).Add(statement))
+            {
+                _diagnostics.Add(Codes.FieldNotAssigned, _source, _function!.Location, built.Type.Name, PathOf(TypeOf(built), missing - built.Index)[1..]);
+            }
+        }
+        else if (statement.Value is BoundVariableExpression { Variable: LocalSymbol self } && self == _function?.ConstructorThis)
         {
             int missing = state.FirstUnassigned(self.Index, Width(self));
             if (missing >= 0 && _report && (_reported ??= []).Add(statement))

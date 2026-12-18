@@ -10,9 +10,12 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned)
 {
     public List<Ir> Code { get; } = code;
+
+    /// <summary>The virtual registers, counted from 0, that hold counted references: the allocator puts them in the strong area.</summary>
+    public HashSet<int> Owned { get; } = owned;
 
     /// <summary>The labels of each <see cref="IrKind.Switch"/>: the default first, then one per index.</summary>
     public List<int[]> Tables { get; } = tables;
@@ -38,7 +41,7 @@ internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, i
 /// numbers: n virtual registers, n parameters, or n registers of the window. A local whose address is taken
 /// lives in the memory area of the frame instead, read and written through one pointer to that area.
 /// </remarks>
-internal sealed class FunctionEmitter
+internal sealed partial class FunctionEmitter
 {
     private readonly List<Ir> _code = [];
     private readonly List<int[]> _tables = [];
@@ -65,8 +68,6 @@ internal sealed class FunctionEmitter
     /// <summary>The message operand of a Panic that marks an end the code never reaches; the module gives it its string.</summary>
     public const long UnreachableMessage = -1;
 
-    public static FunctionCode Emit(LoweredFunction function, SourceText source) => new FunctionEmitter(source).Emit(function);
-
     /// <summary>Emits one function; the result is valid until the next call.</summary>
     public FunctionCode Emit(LoweredFunction function)
     {
@@ -82,6 +83,9 @@ internal sealed class FunctionEmitter
         _windowBase = 0;
         _memoryBytes = 0;
         _frame = -1;
+        _owned.Clear();
+        _keeps.Clear();
+        _borrowedLocals.Clear();
         _function = function.Function;
         if (_function is { } owner)
         {
@@ -100,6 +104,7 @@ internal sealed class FunctionEmitter
             }
         }
 
+        FindBorrowedLocals(function.Statements);
         foreach (BoundStatement statement in function.Statements)
         {
             EmitStatement(statement);
@@ -116,7 +121,7 @@ internal sealed class FunctionEmitter
             _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
         }
 
-        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables);
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned);
     }
 
     private bool MayFallThrough()
@@ -126,7 +131,7 @@ internal sealed class FunctionEmitter
             Ir ir = _code[i];
             switch (ir.Kind)
             {
-                case IrKind.Line:
+                case IrKind.Line or IrKind.Keep:
                     continue;
                 case IrKind.Label:
                     return true;
@@ -179,7 +184,7 @@ internal sealed class FunctionEmitter
     {
         if (!_locals.TryGetValue(local, out int register))
         {
-            register = NewVirtuals(local.Type.Slots);
+            register = local.Type.IsReference && !_borrowedLocals.Contains(local) ? NewOwned() : NewVirtuals(local.Type.Slots);
             _locals.Add(local, register);
         }
 
@@ -250,6 +255,9 @@ internal sealed class FunctionEmitter
 
         /// <summary>The global data at <see cref="Place.Offset"/>.</summary>
         Global,
+
+        /// <summary>The data of the object that <see cref="Place.Register"/> points to, at <see cref="Place.Offset"/> after its header.</summary>
+        Object,
     }
 
     private readonly record struct Place(PlaceKind Kind, int Register, int Offset)
@@ -259,11 +267,15 @@ internal sealed class FunctionEmitter
             : this with { Offset = Offset + member.Offset };
     }
 
-    /// <summary>Where a variable or a field of one is, or null for a value that is no place.</summary>
-    private Place? PlaceOf(BoundExpression expression) => expression switch
+    /// <summary>
+    /// Where a variable or a field of one is, or null for a value that is no place. A field of an object evaluates
+    /// the reference to it now: borrowed with <paramref name="borrow"/>, so only for an immediate use.
+    /// </summary>
+    private Place? PlaceOf(BoundExpression expression, bool borrow = true) => expression switch
     {
         BoundVariableExpression { Variable: var variable } => PlaceOfVariable(variable),
-        BoundFieldAccess access when PlaceOf(access.Receiver) is { } receiver => receiver.Field(access.Member),
+        BoundFieldAccess access when access.Receiver.Type.IsClass => new Place(PlaceKind.Object, ObjectValue(access.Receiver, borrow), access.Member.Offset),
+        BoundFieldAccess access when PlaceOf(access.Receiver, borrow) is { } receiver => receiver.Field(access.Member),
         _ => null,
     };
 
@@ -317,6 +329,10 @@ internal sealed class FunctionEmitter
             {
                 Instruction(LoadGlobal(leaf.Type), destination + leaf.Slot, wide: place.Offset + leaf.Offset);
             }
+            else if (place.Kind == PlaceKind.Object)
+            {
+                Instruction(LoadField(leaf.Type), destination + leaf.Slot, place.Register, place.Offset + leaf.Offset);
+            }
             else
             {
                 (int pointer, int offset) = Address(place, leaf.Offset);
@@ -342,6 +358,10 @@ internal sealed class FunctionEmitter
             {
                 Instruction(StoreGlobal(leaf.Type), source + leaf.Slot, wide: place.Offset + leaf.Offset);
             }
+            else if (place.Kind == PlaceKind.Object)
+            {
+                Instruction(StoreField(leaf.Type), source + leaf.Slot, place.Register, place.Offset + leaf.Offset);
+            }
             else
             {
                 (int pointer, int offset) = Address(place, leaf.Offset);
@@ -363,6 +383,9 @@ internal sealed class FunctionEmitter
                 break;
             case PlaceKind.Memory when place.Offset == 0:
                 Move(destination, place.Register);
+                break;
+            case PlaceKind.Object:
+                Instruction(OpCode.FldPtr, destination, place.Register, place.Offset);
                 break;
             default:
                 throw new InvalidOperationException("The binder only lets memory places be passed by reference.");
@@ -387,14 +410,42 @@ internal sealed class FunctionEmitter
         _ => OpCode.StInd64,
     };
 
+    private static OpCode LoadField(TypeSymbol type) => type.Special switch
+    {
+        SpecialType.Bool or SpecialType.U8 => OpCode.LdFld8U,
+        SpecialType.I8 => OpCode.LdFld8S,
+        SpecialType.I16 => OpCode.LdFld16S,
+        SpecialType.U16 => OpCode.LdFld16U,
+        _ when type.Is64 => OpCode.LdFld64,
+        _ => OpCode.LdFld32,
+    };
+
+    private static OpCode StoreField(TypeSymbol type) => type.Size switch
+    {
+        1 => OpCode.StFld8,
+        2 => OpCode.StFld16,
+        4 => OpCode.StFld32,
+        _ => OpCode.StFld64,
+    };
+
     // Statements.
 
     private void EmitStatement(BoundStatement statement)
+    {
+        EmitStatementCore(statement);
+        EmitKeeps();
+    }
+
+    private void EmitStatementCore(BoundStatement statement)
     {
         switch (statement)
         {
             case BoundStatementStart start:
                 _code.Add(new Ir { Kind = IrKind.Line, A = _source.GetLinePosition(start.Syntax.Span.Start).Line });
+                break;
+            case BoundLocalDeclaration { Initializer: BoundCall { IsConstruction: true } construction } declaration:
+                // A new local: the object is built in its register, which its own initializer cannot read.
+                EmitConstruction(construction, Local(declaration.Local));
                 break;
             case BoundLocalDeclaration declaration:
                 if (declaration.Initializer is { } initializer)
@@ -409,6 +460,9 @@ internal sealed class FunctionEmitter
                     }
                 }
 
+                break;
+            case BoundExpressionStatement { Expression.Type.IsReference: true } expression:
+                EmitDroppedObject(expression.Expression);
                 break;
             case BoundExpressionStatement expression:
                 EmitExpression(expression.Expression, null);
@@ -454,6 +508,12 @@ internal sealed class FunctionEmitter
     /// </summary>
     private void EmitReturn(BoundExpression? value)
     {
+        if (value is { Type.IsReference: true })
+        {
+            EmitReturnObject(value);
+            return;
+        }
+
         int self = _function?.ChangesThis == true ? _function.Owner!.Type.Slots : 0;
         int slots = value?.Type.Slots ?? 0;
         if (self == 0 && slots <= 1)
@@ -515,6 +575,11 @@ internal sealed class FunctionEmitter
     /// </summary>
     private int EmitExpression(BoundExpression expression, int? destination)
     {
+        if (expression.Type.IsReference)
+        {
+            return EmitObject(expression, destination);
+        }
+
         if (expression.Constant is { } constant && expression is not (BoundAssignment or BoundCall or BoundSequence))
         {
             int target = destination ?? NewVirtual();
@@ -625,7 +690,19 @@ internal sealed class FunctionEmitter
     {
         TypeSymbol type = assignment.Type;
         VariableSymbol? whole = assignment.Variable;
-        Place place = whole is not null ? PlaceOfVariable(whole) : PlaceOf(assignment.Target)!.Value;
+        if (destination is null && IsZeroInitialization(assignment))
+        {
+            // A new object's fields are already zero.
+            return 0;
+        }
+
+        if (type.IsReference)
+        {
+            return EmitObjectAssignment(assignment, destination);
+        }
+
+        // The receiver of a field of an object is evaluated first: borrowed if the value cannot release it.
+        Place place = whole is not null ? PlaceOfVariable(whole) : PlaceOf(assignment.Target, borrow: !MayRelease(assignment.Value))!.Value;
         int result;
         if (place.Kind == PlaceKind.Registers)
         {
@@ -1017,6 +1094,11 @@ internal sealed class FunctionEmitter
     /// <summary>A comparison or a logical operator as a value: compared into a bool, or through jumps.</summary>
     private int EmitBoolean(BoundExpression expression, int? destination)
     {
+        if (expression is BoundBinary { Left.Type.IsReference: true } identity && Binder.IsComparisonOperator(identity.Operator))
+        {
+            return EmitObjectCompare(identity, destination);
+        }
+
         if (expression is BoundBinary binary && Binder.IsComparisonOperator(binary.Operator))
         {
             TypeSymbol type = binary.Left.Type;
@@ -1161,6 +1243,12 @@ internal sealed class FunctionEmitter
 
     private void EmitCompareJump(BoundBinary binary, int label, bool jumpIfTrue)
     {
+        if (binary.Left.Type.IsReference)
+        {
+            EmitObjectCompareJump(binary, label, jumpIfTrue);
+            return;
+        }
+
         TypeSymbol type = binary.Left.Type;
         BoundExpression left = binary.Left, right = binary.Right;
         BinaryOperator op = binary.Operator;
@@ -1431,14 +1519,42 @@ internal sealed class FunctionEmitter
     /// after it, so the arguments before it stay in place. A method that changes its receiver returns it after
     /// its result, and it is stored back.
     /// </summary>
-    private int EmitCall(BoundCall call, int? destination)
+    /// <param name="raw">A reference result stays in the window with its count, which the caller takes at once.</param>
+    /// <param name="self">For a construction: the owned register of the new object, which is this.</param>
+    private int EmitCall(BoundCall call, int? destination, bool raw = false, int self = -1)
     {
         FunctionSymbol function = call.Function;
+        if (function.ReturnType.IsReference && !raw)
+        {
+            return EmitObject(call, destination);
+        }
+
         int start = _windowBase;
         int k = 0;
-        if (call.Receiver is { } receiver)
+        Place? storeBack = null;
+        if (self >= 0)
         {
-            EmitExpression(receiver, Registers.Window(start));
+            Instruction(OpCode.Mov, Registers.Window(start), Kept(self));
+            k++;
+        }
+        else if (call.Receiver is { } receiver)
+        {
+            if (function.ChangesThis)
+            {
+                // The place is found once, for the value and for the store after the call; its object, if any,
+                // is borrowed only if nothing can release it before then.
+                storeBack = PlaceOf(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0))!.Value;
+                EmitRead(storeBack.Value, receiver.Type, Registers.Window(start));
+            }
+            else if (receiver.Type.IsReference)
+            {
+                ObjectValue(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0), Registers.Window(start));
+            }
+            else
+            {
+                EmitExpression(receiver, Registers.Window(start));
+            }
+
             k += receiver.Type.Slots;
         }
 
@@ -1452,6 +1568,11 @@ internal sealed class FunctionEmitter
                 EmitReference((BoundReference)arguments[i], Registers.Window(start + k));
                 k++;
             }
+            else if (parameter.Type.IsReference)
+            {
+                EmitObjectArgument(call, arguments[i], i + 1, Registers.Window(start + k));
+                k++;
+            }
             else
             {
                 EmitExpression(arguments[i], Registers.Window(start + k));
@@ -1461,12 +1582,12 @@ internal sealed class FunctionEmitter
 
         _windowBase = start;
         int slots = function.ReturnType.Slots;
-        int self = function.ChangesThis ? function.Owner!.Type.Slots : 0;
-        _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + self), 1));
+        int changed = function.ChangesThis ? function.Owner!.Type.Slots : 0;
+        _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + changed), 1));
         Instruction(OpCode.Call, Registers.Window(start), wide: function.Index);
-        if (self > 0)
+        if (storeBack is { } place)
         {
-            Store(PlaceOf(call.Receiver!)!.Value, call.Receiver!.Type, Registers.Window(start + slots));
+            Store(place, call.Receiver!.Type, Registers.Window(start + slots));
         }
 
         int result = Registers.Window(start);

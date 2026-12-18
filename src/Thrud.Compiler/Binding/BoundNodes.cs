@@ -369,9 +369,15 @@ public sealed class BoundTupleTarget(SyntaxNode syntax, TypeSymbol type, IReadOn
 /// A call, with one argument per parameter, defaults included, in the order the source evaluates them. A
 /// method has its receiver; a method that changes it stores it back when it returns, so its receiver is a place.
 /// </summary>
-public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order)
-    : BoundExpression(syntax, function.ReturnType)
+public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, TypeSymbol? type = null)
+    : BoundExpression(syntax, type ?? (function.IsClassConstructor ? function.Owner!.Type : function.ReturnType))
 {
+    /// <summary>
+    /// <c>Node(…)</c>: a new object, then its constructor. A constructor called on this, from the header of another,
+    /// is a method call instead.
+    /// </summary>
+    public bool IsConstruction => Function.IsClassConstructor && Receiver is null;
+
     public FunctionSymbol Function { get; } = function;
 
     /// <summary>The struct a method works on, evaluated before the arguments; null for other functions.</summary>
@@ -392,7 +398,7 @@ public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList
 
 /// <summary>A call of a method on a struct.</summary>
 public sealed class BoundMethodCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
-    : BoundCall(syntax, function, arguments, order)
+    : BoundCall(syntax, function, arguments, order, function.ReturnType)
 {
     public override BoundExpression Receiver { get; } = receiver;
 }

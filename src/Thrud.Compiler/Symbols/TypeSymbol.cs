@@ -23,6 +23,15 @@ public enum SpecialType : byte
     F32,
     F64,
 
+    /// <summary>The type of <c>null</c>, which converts to every nullable reference.</summary>
+    Null,
+
+    /// <summary>A class declared in the module: a reference to an object, <see cref="TypeSymbol.Class"/> says which.</summary>
+    Class,
+
+    /// <summary><c>T?</c>: <see cref="TypeSymbol.Underlying"/> or null. For a reference, the same pointer, 0 for null.</summary>
+    Nullable,
+
     /// <summary>An enum without data: an integer of <see cref="StructSymbol.EnumBase"/>, with its own type.</summary>
     Enum,
 
@@ -83,7 +92,20 @@ public sealed class TypeSymbol
     internal TypeSymbol(StructSymbol structure, SpecialType special)
     {
         Special = special;
-        Struct = structure;
+        if (special == SpecialType.Class)
+        {
+            Class = structure;
+        }
+        else
+        {
+            Struct = structure;
+        }
+    }
+
+    private TypeSymbol(TypeSymbol underlying)
+    {
+        Special = SpecialType.Nullable;
+        Underlying = underlying;
     }
 
     internal TypeSymbol(TypeSymbol[] elements, string?[] names)
@@ -123,10 +145,32 @@ public sealed class TypeSymbol
 
     public static TypeSymbol F64 => s_special[(int)SpecialType.F64];
 
+    /// <summary>The type of the literal <c>null</c>.</summary>
+    public static TypeSymbol Null => s_special[(int)SpecialType.Null];
+
     public SpecialType Special { get; }
 
     /// <summary>The struct, for a struct type; the enum, for an enum type.</summary>
     public StructSymbol? Struct { get; }
+
+    /// <summary>The class, for a class type: a reference to one of its objects.</summary>
+    public StructSymbol? Class { get; }
+
+    /// <summary>The type that <c>T?</c> holds when it is not null.</summary>
+    public TypeSymbol? Underlying { get; }
+
+    /// <summary><c>T?</c> of this type, made once. A nullable type is its own nullable.</summary>
+    public TypeSymbol Nullable => Special is SpecialType.Nullable or SpecialType.Null or SpecialType.Error ? this : field ??= new TypeSymbol(this);
+
+    /// <summary>The type without its <c>?</c>.</summary>
+    public TypeSymbol NonNull => Underlying ?? this;
+
+    public bool IsNullable => Special == SpecialType.Nullable;
+
+    public bool IsClass => Special == SpecialType.Class;
+
+    /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
+    public bool IsReference => Special is SpecialType.Class or SpecialType.Null || (Special == SpecialType.Nullable && Underlying!.IsReference);
 
     /// <summary>The types of the elements of a tuple; empty for other types.</summary>
     public IReadOnlyList<TypeSymbol> Elements { get; } = [];
@@ -158,6 +202,8 @@ public sealed class TypeSymbol
         SpecialType.I32 => "int",
         SpecialType.F32 => "float",
         SpecialType.Struct or SpecialType.Enum or SpecialType.DataEnum => Struct!.Name,
+        SpecialType.Class => Class!.Name,
+        SpecialType.Nullable => Underlying!.Name + "?",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         _ => Special.ToString().ToLowerInvariant(),
     };
@@ -308,7 +354,7 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.Bits,
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
-        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 => 64,
+        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.Class or SpecialType.Nullable => 64,
         _ => 32,
     };
 
@@ -346,6 +392,7 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.SignatureName,
         SpecialType.Bool => "bool",
         SpecialType.Char => "char",
+        _ when IsReference => "ref",
         _ => Special.ToString().ToLowerInvariant(),
     };
 
@@ -366,6 +413,7 @@ public sealed class TypeSymbol
         SpecialType.U64 => FieldKind.U64,
         SpecialType.F32 => FieldKind.F32,
         SpecialType.F64 => FieldKind.F64,
+        _ when IsReference => FieldKind.Ref,
         _ => throw new InvalidOperationException($"{Name} has no storage."),
     };
 

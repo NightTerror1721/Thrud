@@ -473,7 +473,28 @@ internal static class Workloads
               Call w0, count
               Ret1 w0
             }
-            """),
+            """)
+        {
+            Source = """
+                class Node {
+                  var left: Node? = null
+                  var right: Node? = null
+                }
+                fn build(depth: int) -> Node {
+                  let node = Node()
+                  if depth > 0 {
+                    node.left = build(depth - 1)
+                    node.right = build(depth - 1)
+                  }
+                  return node
+                }
+                fn count(node: Node) -> int {
+                  let left = node.left else { return 1 }
+                  return count(left) + count(node.right!) + 1
+                }
+                public fn run() -> i64 => i64(count(build(14)))
+                """,
+        },
         .. Dispatch.All,
         // A state machine: a match on an enum, which the compiler turns into a Switch.
         new("states", States,

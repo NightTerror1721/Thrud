@@ -29,11 +29,12 @@ public static class Conversions
     }
 
     /// <summary>
-    /// An integer to a wider integer that holds all its values; <c>float</c> to <c>f64</c>; integers of up to
+    /// A reference, or null, to its nullable type; an integer to a wider integer that holds all its values; <c>float</c> to <c>f64</c>; integers of up to
     /// 32 bits to <c>float</c> or <c>f64</c>.
     /// </summary>
     public static bool IsImplicit(TypeSymbol from, TypeSymbol to) =>
-        from.FitsIn(to)
+        (to.IsNullable && to.IsReference && (from == to.Underlying || from.Special == SpecialType.Null))
+        || from.FitsIn(to)
         || (from == TypeSymbol.F32 && to == TypeSymbol.F64)
         || (from.IsInteger && from.Bits <= 32 && to.IsFloat);
 
