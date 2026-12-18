@@ -1,3 +1,4 @@
+using Thrud.Compiler.Text;
 using Thrud.Runtime;
 using Xunit;
 
@@ -118,6 +119,15 @@ public sealed class CompilerTests
     [InlineData("var flag = false\nvar small: i8 = -3\npublic fn run() -> int { flag = !flag; if flag { return int(small) }; return 0 }", -3)]
     [InlineData("var big: i64 = 0\npublic fn run() -> i64 { big = 1 << 40; big += 1; return big }", (1L << 40) + 1)]
     public void GlobalsAndConstants(string source, long expected) => Assert.Equal(expected, Run(source));
+
+    [Fact]
+    public void ModulesWithoutAModuleLineAreNamedAfterTheirPath()
+    {
+        string Name(string path) => global::Thrud.Compiler.Compilation.Create(SourceText.From("public fn run() -> int => 1", path)).Emit().Modules[0].Name;
+        Assert.Equal("ai.boss", Name("ai/boss.thrud"));
+        Assert.Equal("main", Name(""));
+        Assert.Equal("boss", Name(Path.Combine(Path.GetTempPath(), "boss.thrud")));
+    }
 
     [Fact]
     public void DivisionTraps()

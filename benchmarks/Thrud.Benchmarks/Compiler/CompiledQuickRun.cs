@@ -27,8 +27,8 @@ internal static class CompiledQuickRun
                 continue;
             }
 
-            using var handWritten = new Program(Assembler.Assemble("module bench\n" + workload.Bytecode));
-            using var compiled = new Program(Compile("module bench\n" + source, $"{workload}.thrud"));
+            using var handWritten = new LoadedProgram(Assembler.Assemble("module bench\n" + workload.Bytecode));
+            using var compiled = new LoadedProgram(Compile("module bench\n" + source, $"{workload}.thrud"));
             if (handWritten.Run() != compiled.Run())
             {
                 throw new InvalidOperationException($"{workload}: the bytecode gives {handWritten.Run()} and the compiled program {compiled.Run()}.");
@@ -63,14 +63,14 @@ internal static class CompiledQuickRun
         return ThrudModule.Load(result.Modules[0].File);
     }
 
-    private sealed class Program : IDisposable
+    private sealed class LoadedProgram : IDisposable
     {
         private readonly ThrudModule _module;
         private readonly Instance _instance;
         private readonly FunctionHandle _run;
         private readonly ulong[] _results = new ulong[1];
 
-        public Program(ThrudModule module)
+        public LoadedProgram(ThrudModule module)
         {
             _module = module;
             _instance = new ThrudRuntime().CreateInstance();

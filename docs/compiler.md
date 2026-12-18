@@ -67,7 +67,7 @@ var compilation = Compilation.Create(
 CompileResult result = compilation.Emit();     // diagnostics, and one module file per module
 ```
 
-**Built so far (18 Dec 2026):** `Compilation.Create(params SourceText[])` and `Emit()`, which gives a `CompileResult` with the diagnostics of every file, sorted by position, and one `CompiledModule` (name and module file bytes) per file when there are no errors. References and options arrive with phase 11. A file without a `module` line is named after its path: `ai/boss.thrud` is `ai.boss`.
+**Built so far (18 Dec 2026):** `Compilation.Create(params SourceText[])` and `Emit()`, which gives a `CompileResult` with the diagnostics of every file, sorted by position, and one `CompiledModule` (name and module file bytes) per file when there are no errors. References and options arrive with phase 11. A file without a `module` line is named after its relative path, so `ai/boss.thrud` is `ai.boss`. With an absolute path, only the file name is used.
 
 A compilation holds every module of one cycle group, or more ([modules.md](modules.md#cycles)). It is immutable: changing a file makes a new compilation that reuses the syntax trees of the files that did not change, which is what an editor service needs.
 

@@ -83,12 +83,20 @@ public sealed class Compilation
         return new CompileResult(diagnostics, output);
     }
 
-    /// <summary><c>ai/boss.thrud</c> is <c>ai.boss</c>; a text without a path is <c>main</c>.</summary>
-    private static string DefaultName(string path)
+    /// <summary>
+    /// <c>ai/boss.thrud</c> is <c>ai.boss</c>; an absolute path gives only its file name, and a text without a
+    /// path is <c>main</c>.
+    /// </summary>
+    internal static string DefaultName(string path)
     {
         if (path.Length == 0)
         {
             return "main";
+        }
+
+        if (Path.IsPathRooted(path))
+        {
+            return Path.GetFileNameWithoutExtension(path);
         }
 
         string withoutExtension = Path.ChangeExtension(path, null) ?? path;
