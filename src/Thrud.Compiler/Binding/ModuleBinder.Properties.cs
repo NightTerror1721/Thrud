@@ -257,12 +257,6 @@ internal sealed partial class ModuleBinder
 
             binder ??= new Binder(this, function: null, structure);
             property.Type = binder.BindValueType(property.Declaration.Type.Type);
-            if (property.Type.IsReference && !structure.IsClass)
-            {
-                Error(Codes.NotSupportedYet, property.Declaration.Type, "references in structs");
-                property.Type = TypeSymbol.Error;
-            }
-
             if (property.Field is { } field)
             {
                 field.Type = property.Type;

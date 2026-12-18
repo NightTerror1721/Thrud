@@ -248,7 +248,22 @@ internal sealed partial class FunctionEmitter
             }
 
             case BoundVariableExpression { Variable: var variable }:
-                return Deliver(PlaceOfVariable(variable).Register, into);
+            {
+                Place place = PlaceOfVariable(variable);
+                return place.Kind == PlaceKind.Registers ? Deliver(place.Register, into) : LoadReference(place, expression.Type, borrow, into);
+            }
+
+            case BoundFieldAccess access when !access.Receiver.Type.IsReference:
+            {
+                // A reference inside a value: in its registers, or in the memory that holds the value.
+                if (PlaceOf(access) is { } place)
+                {
+                    return place.Kind == PlaceKind.Registers ? Deliver(place.Register, into) : LoadReference(place, expression.Type, borrow, into);
+                }
+
+                return Deliver(EmitExpression(access.Receiver, null) + access.Member.Slot, into);
+            }
+
             case BoundFieldAccess access:
             {
                 int receiver = ObjectValue(access.Receiver, borrow: true);
@@ -345,7 +360,28 @@ internal sealed partial class FunctionEmitter
                 return;
             case BoundVariableExpression { Variable: var variable }:
             {
-                int source = PlaceOfVariable(variable).Register;
+                Place place = PlaceOfVariable(variable);
+                if (place.Kind != PlaceKind.Registers)
+                {
+                    LoadLeaf(place, new Leaf(0, 0, expression.Type), owned);
+                }
+                else if (place.Register != owned)
+                {
+                    Instruction(OpCode.RefCopy, owned, Kept(place.Register));
+                }
+
+                return;
+            }
+
+            case BoundFieldAccess access when !access.Receiver.Type.IsReference:
+            {
+                if (PlaceOf(access) is { Kind: not PlaceKind.Registers } place)
+                {
+                    LoadLeaf(place, new Leaf(0, 0, expression.Type), owned);
+                    return;
+                }
+
+                int source = PlaceOf(access) is { } registers ? registers.Register : EmitExpression(access.Receiver, null) + access.Member.Slot;
                 if (source != owned)
                 {
                     Instruction(OpCode.RefCopy, owned, Kept(source));
@@ -434,7 +470,14 @@ internal sealed partial class FunctionEmitter
     private bool IsZeroInitialization(BoundAssignment assignment) =>
         assignment.IsInitialization && _function is { IsClassConstructor: true } constructor
             && assignment.Target is BoundFieldAccess { Receiver: BoundVariableExpression { Variable: var receiver } }
-            && receiver == constructor.This && ModuleBinder.IsZero(assignment.Value);
+            && receiver == constructor.This && (ModuleBinder.IsZero(assignment.Value) || (assignment.Type.HasReferences && IsZeroValue(assignment.Value)));
+
+    /// <summary>A value with references whose every part is zero or null, such as an enum case without data.</summary>
+    private static bool IsZeroValue(BoundExpression value) => value switch
+    {
+        BoundAggregate aggregate => aggregate.Parts.All(p => ModuleBinder.IsZero(p) || IsZeroValue(p)),
+        _ => false,
+    };
 
     /// <summary>An assignment of a reference: to an owned local, to a global, or to a field of an object.</summary>
     private int EmitObjectAssignment(BoundAssignment assignment, int? destination)
@@ -447,7 +490,7 @@ internal sealed partial class FunctionEmitter
                 value = ObjectValue(assignment.Value, borrow: true);
                 EmitWeakStore(assignment, value);
                 break;
-            case LocalSymbol local:
+            case LocalSymbol { IsAddressTaken: false } local:
                 value = Local(local);
                 EmitObjectInto(assignment.Value, value);
                 break;
@@ -455,16 +498,30 @@ internal sealed partial class FunctionEmitter
                 value = ObjectValue(assignment.Value, borrow: true);
                 Instruction(OpCode.StGlobRef, value, wide: global.Offset);
                 break;
-            case null:
+            case { } variable:
             {
-                Place place = PlaceOf(assignment.Target, borrow: !MayRelease(assignment.Value))!.Value;
+                // A local whose address is taken, or a parameter by reference: through the pointer.
+                Place place = PlaceOfVariable(variable);
                 value = ObjectValue(assignment.Value, borrow: true);
-                Instruction(OpCode.StFldRef, value, place.Register, place.Offset);
+                StoreLeaf(place, new Leaf(0, 0, assignment.Type), value);
                 break;
             }
 
-            default:
-                throw new InvalidOperationException("Parameters of a reference type are not assigned.");
+            case null:
+            {
+                Place place = PlaceOf(assignment.Target, borrow: !MayRelease(assignment.Value))!.Value;
+                if (place.Kind == PlaceKind.Registers)
+                {
+                    // A reference inside a local value, which owns it.
+                    value = place.Register;
+                    EmitObjectInto(assignment.Value, value);
+                    break;
+                }
+
+                value = ObjectValue(assignment.Value, borrow: true);
+                StoreLeaf(place, new Leaf(0, 0, assignment.Type), value);
+                break;
+            }
         }
 
         if (destination is { } target && IsOwned(target))
@@ -526,7 +583,7 @@ internal sealed partial class FunctionEmitter
         }
 
         int register;
-        if (Unconverted(value) is BoundVariableExpression { Variable: LocalSymbol local } && IsOwned(Local(local)))
+        if (Unconverted(value) is BoundVariableExpression { Variable: LocalSymbol { IsAddressTaken: false } local } && IsOwned(Local(local)))
         {
             register = Local(local);
         }
@@ -631,7 +688,7 @@ internal sealed partial class FunctionEmitter
         bool any = false;
         for (int i = 0; i < statements.Count && !any; i++)
         {
-            any = statements[i] is BoundLocalDeclaration { Local: { IsMutable: false, Type.IsReference: true }, Initializer: { } initializer } && IsBorrowedRoot(Unchecked(initializer));
+            any = statements[i] is BoundLocalDeclaration { Local: { IsMutable: false, IsAddressTaken: false, Type.IsReference: true }, Initializer: { } initializer } && IsBorrowedRoot(Unchecked(initializer));
         }
 
         if (!any)
@@ -649,7 +706,7 @@ internal sealed partial class FunctionEmitter
 
         foreach (BoundStatement statement in statements)
         {
-            if (statement is BoundLocalDeclaration { Local: { IsMutable: false, Type.IsReference: true } local, Initializer: { } initializer } && IsBorrowedRoot(Unchecked(initializer)))
+            if (statement is BoundLocalDeclaration { Local: { IsMutable: false, IsAddressTaken: false, Type.IsReference: true } local, Initializer: { } initializer } && IsBorrowedRoot(Unchecked(initializer)))
             {
                 _borrowedLocals.Add(local);
             }
@@ -696,15 +753,41 @@ internal sealed partial class FunctionEmitter
         BoundConversion conversion => Stores(conversion.Operand),
         BoundFieldAccess access => Stores(access.Receiver),
         BoundAggregate aggregate => aggregate.Parts.Any(Stores),
-        BoundAssignment assignment => (assignment.Type.IsReference && assignment.Variable is not LocalSymbol) || Stores(assignment.Value)
+        BoundAssignment assignment => (assignment.Type.HasReferences && !IsOwnStorage(assignment, null)) || Stores(assignment.Value)
             || (assignment.Variable is null && Stores(assignment.Target)),
         BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
-            || (call.Receiver is { } receiver && Stores(receiver)) || call.Arguments.Any(Stores),
+            || StoresBack(call, null) || (call.Receiver is { } receiver && Stores(receiver)) || call.Arguments.Any(Stores),
         BoundReference reference => (reference.Place is { } place && Stores(place)) || (reference.Value is { } value && Stores(value)),
         BoundSequence sequence => sequence.SideEffects.Any(Stores) || Stores(sequence.Value),
-        BoundDeconstruction deconstruction => Stores(deconstruction.Value),
+        BoundDeconstruction deconstruction => Stores(deconstruction.Value) || TargetsStore(deconstruction.Target, deconstruction.Value.Type, null),
         _ => true,
     };
+
+    /// <summary>A method that changes a value with references, called on a place outside the function's own storage.</summary>
+    internal static bool StoresBack(BoundCall call, FunctionSymbol? function) =>
+        call.Function.ChangesThis && call.Receiver is { Type.HasReferences: true } receiver && !IsOwnPlace(receiver, function);
+
+    /// <summary>Whether a deconstruction stores a reference outside the function's own storage.</summary>
+    internal static bool TargetsStore(BoundTupleTarget target, TypeSymbol type, FunctionSymbol? function)
+    {
+        IReadOnlyList<Member> members = type.Members;
+        for (int i = 0; i < target.Elements.Count; i++)
+        {
+            TypeSymbol part = members[i].Type;
+            bool stores = target.Elements[i] switch
+            {
+                BoundTupleTarget nested => TargetsStore(nested, part, function),
+                { } element => part.HasReferences && !IsOwnPlace(element, function),
+                _ => false,
+            };
+            if (stores)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     // Whether code may release an object.
 
@@ -721,9 +804,9 @@ internal sealed partial class FunctionEmitter
         BoundConversion conversion => MayRelease(conversion.Operand),
         BoundFieldAccess access => MayRelease(access.Receiver),
         BoundAggregate aggregate => aggregate.Parts.Any(MayRelease),
-        BoundAssignment assignment => assignment.Type.IsReference || MayRelease(assignment.Value) || (assignment.Variable is null && MayRelease(assignment.Target)),
+        BoundAssignment assignment => assignment.Type.HasReferences || MayRelease(assignment.Value) || (assignment.Variable is null && MayRelease(assignment.Target)),
         BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
-            || (call.Receiver is { } receiver && MayRelease(receiver)) || call.Arguments.Any(MayRelease),
+            || (call.Function.ChangesThis && call.Receiver is { Type.HasReferences: true }) || (call.Receiver is { } receiver && MayRelease(receiver)) || call.Arguments.Any(MayRelease),
         BoundReference reference => (reference.Place is { } place && MayRelease(place)) || (reference.Value is { } value && MayRelease(value)),
         BoundSequence sequence => sequence.SideEffects.Any(MayRelease) || MayRelease(sequence.Value),
         _ => true,
@@ -781,7 +864,7 @@ internal sealed partial class FunctionEmitter
     private void EmitObjectArgument(BoundCall call, BoundExpression argument, int index, int window)
     {
         bool released = call.Function.WritesReferences || MayReleaseFrom(call, index);
-        if (argument is BoundVariableExpression { Variable: LocalSymbol { IsWeak: false } local } && AssignsFrom(call, index, local))
+        if (argument is BoundVariableExpression { Variable: LocalSymbol { IsWeak: false, IsAddressTaken: false } local } && AssignsFrom(call, index, local))
         {
             int copy = NewOwned();
             Instruction(OpCode.RefCopy, copy, Kept(Local(local)));
@@ -918,7 +1001,7 @@ internal static class ReferenceWrites
         {
             case BoundAssignment assignment:
             {
-                bool writes = assignment.Type.IsReference && assignment.Variable is not LocalSymbol && !IsOwnField(assignment.Target, function);
+                bool writes = assignment.Type.HasReferences && !FunctionEmitter.IsOwnStorage(assignment, function) && !IsOwnField(assignment.Target, function);
                 if (assignment.Variable is null)
                 {
                     writes |= Visit(assignment.Target, function, callees);
@@ -935,7 +1018,7 @@ internal static class ReferenceWrites
                     callees.Add((call.Function, call is not BoundDirectCall && call.Function.Dispatched is not null));
                 }
 
-                bool writes = call.Receiver is { } receiver && Visit(receiver, function, callees);
+                bool writes = FunctionEmitter.StoresBack(call, function) | (call.Receiver is { } receiver && Visit(receiver, function, callees));
                 foreach (BoundExpression argument in call.Arguments)
                 {
                     writes |= Visit(argument, function, callees);
@@ -977,7 +1060,7 @@ internal static class ReferenceWrites
             }
 
             case BoundDeconstruction deconstruction:
-                return Visit(deconstruction.Value, function, callees);
+                return Visit(deconstruction.Value, function, callees) | FunctionEmitter.TargetsStore(deconstruction.Target, deconstruction.Value.Type, function);
             case BoundReference reference:
                 return (reference.Place is { } place && Visit(place, function, callees)) | (reference.Value is { } value && Visit(value, function, callees));
             default:

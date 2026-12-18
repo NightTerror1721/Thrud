@@ -170,6 +170,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor IndexCount = E(2110, "The indexer of {0} takes {1} index(es), not {2}.");
     public static readonly DiagnosticDescriptor StaticConstructorTwice = E(2111, "'{0}' already has a static constructor.");
     public static readonly DiagnosticDescriptor StaticConstructorShape = E(2112, "A static constructor runs when the module is loaded, with nothing to receive: it cannot have {0}.");
+    public static readonly DiagnosticDescriptor NullInTuple = E(2113, "null alone gives no type to an element of a tuple: give the tuple its type, as in 'let t: (Node?, int) = (null, 1)'.");
+    public static readonly DiagnosticDescriptor WeakByReference = E(2114, "'{0}' is weak: a pointer to it would read and store strong references, so it cannot be passed as {1}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -222,7 +224,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

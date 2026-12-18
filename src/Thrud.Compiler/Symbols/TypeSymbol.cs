@@ -195,6 +195,14 @@ public sealed class TypeSymbol
     /// <summary>A struct or a tuple: a value made of several registers, flattened.</summary>
     public bool IsAggregate => Special >= SpecialType.Struct;
 
+    /// <summary>
+    /// A reference, or a value with a reference among its leaves: its registers own counts, and copying,
+    /// storing or dropping it counts them.
+    /// </summary>
+    public bool HasReferences => IsReference || (IsAggregate && Leaves.Count > 0 && _hasReferences);
+
+    private bool _hasReferences;
+
     /// <summary>The name used in messages: <c>int</c> and <c>float</c>, never <c>i32</c> and <c>f32</c>.</summary>
     public string Name => Special switch
     {
@@ -336,6 +344,7 @@ public sealed class TypeSymbol
 
         _members = [.. members];
         _leaves = [.. leaves];
+        _hasReferences = leaves.Exists(l => l.Type.IsReference);
         _alignment = alignment;
         _size = (offset + alignment - 1) / alignment * alignment;
     }

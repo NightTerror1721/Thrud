@@ -172,6 +172,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2110 | error | The indexer of {0} takes {1} index(es), not {2}. |
 | TH2111 | error | '{0}' already has a static constructor. |
 | TH2112 | error | A static constructor runs when the module is loaded, with nothing to receive: it cannot have {0}. |
+| TH2113 | error | null alone gives no type to an element of a tuple: give the tuple its type, as in 'let t: (Node?, int) = (null, 1)'. |
+| TH2114 | error | '{0}' is weak: a pointer to it would read and store strong references, so it cannot be passed as {1}. |
 
 ## Flow
 

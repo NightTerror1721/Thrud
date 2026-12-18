@@ -1684,6 +1684,18 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (place is BoundVariableExpression { Variable: { IsWeak: true } weak })
+        {
+            Error(Codes.WeakByReference, syntax, weak.Name, kind.ToString().ToLowerInvariant());
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (place is BoundFieldAccess { Field: { IsWeak: true } weakField })
+        {
+            Error(Codes.WeakByReference, syntax, weakField.Name, kind.ToString().ToLowerInvariant());
+            return new BoundErrorExpression(syntax);
+        }
+
         if (AddressablePlace(place, out string? what) is { } unsupported)
         {
             Error(Codes.NotSupportedYet, unsupported, what!);
@@ -1705,6 +1717,12 @@ internal sealed partial class Binder
         BoundExpression root = place;
         while (root is BoundFieldAccess access)
         {
+            if (access.Receiver.Type.IsReference)
+            {
+                // A field of an object: a pointer into it, which keeps no count, while the object lives.
+                return null;
+            }
+
             offset += access.Member.Offset;
             root = access.Receiver;
         }
@@ -1731,6 +1749,12 @@ internal sealed partial class Binder
     {
         while (place is BoundFieldAccess access)
         {
+            if (access.Receiver.Type.IsReference)
+            {
+                // The field is in the object, which a pointer reaches without the local.
+                return;
+            }
+
             place = access.Receiver;
         }
 
