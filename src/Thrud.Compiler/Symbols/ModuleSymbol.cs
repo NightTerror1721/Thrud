@@ -17,6 +17,49 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
 
     public List<ConstantSymbol> Constants { get; } = [];
 
+    public List<StructSymbol> Structs { get; } = [];
+
+    private readonly List<TypeSymbol> _tuples = [];
+
+    /// <summary>The tuple type with these elements and names; the same object each time it is asked for.</summary>
+    public TypeSymbol TupleType(TypeSymbol[] elements, string?[] names)
+    {
+        foreach (TypeSymbol tuple in _tuples)
+        {
+            if (tuple.Elements.Count == elements.Length && Same(tuple, elements, names))
+            {
+                return tuple;
+            }
+        }
+
+        var type = new TypeSymbol(elements, names);
+        _tuples.Add(type);
+        return type;
+
+        static bool Same(TypeSymbol tuple, TypeSymbol[] elements, string?[] names)
+        {
+            for (int i = 0; i < elements.Length; i++)
+            {
+                if (!ReferenceEquals(tuple.Elements[i], elements[i]) || tuple.ElementNames[i] != names[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>The tuple types made so far, for the types of the module file.</summary>
+    public IReadOnlyList<TypeSymbol> Tuples => _tuples;
+
+    /// <summary>A method, a constructor or a static function of a struct: a function of the module that is found through its struct.</summary>
+    internal void AddMember(FunctionSymbol function)
+    {
+        function.Index = Functions.Count;
+        Functions.Add(function);
+    }
+
     /// <summary>The symbols with this name: several functions, or one global or constant.</summary>
     public IReadOnlyList<Symbol> Lookup(string name) => _members.TryGetValue(name, out List<Symbol>? found) ? found : [];
 
@@ -40,6 +83,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
                 break;
             case ConstantSymbol constant:
                 Constants.Add(constant);
+                break;
+            case StructSymbol structure:
+                Structs.Add(structure);
                 break;
         }
     }

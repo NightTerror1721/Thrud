@@ -14,14 +14,20 @@ internal sealed partial class Binder
 {
     private readonly ModuleBinder _owner;
     private readonly FunctionSymbol? _function;
+    private readonly StructSymbol? _struct;
     private readonly List<LoopContext> _loops = [];
     private Scope? _scope;
 
-    public Binder(ModuleBinder owner, FunctionSymbol? function)
+    /// <param name="structure">The struct whose members are visible by name: that of the function, or of a field's initial value.</param>
+    public Binder(ModuleBinder owner, FunctionSymbol? function, StructSymbol? structure = null)
     {
         _owner = owner;
         _function = function;
+        _struct = structure ?? function?.Owner;
     }
+
+    /// <summary><c>this</c> where there is one: the receiver of a method, or the value a constructor builds.</summary>
+    private VariableSymbol? This => (VariableSymbol?)_function?.This ?? _function?.ConstructorThis;
 
     private SourceText Source => _owner.Module.Tree.Source;
 
@@ -82,20 +88,63 @@ internal sealed partial class Binder
                 return type;
             }
 
-            if (Lookup(name.ValueText) is not null)
+            switch (Lookup(name.ValueText))
             {
-                Error(Codes.NotAType, name, name.ValueText);
-            }
-            else
-            {
-                Error(Codes.NotSupportedYet, name, $"the type '{name.ValueText}'");
+                case StructSymbol structure:
+                    return structure.Type;
+                case null:
+                    Error(Codes.NotSupportedYet, name, $"the type '{name.ValueText}'");
+                    break;
+                default:
+                    Error(Codes.NotAType, name, name.ValueText);
+                    break;
             }
 
             return TypeSymbol.Error;
         }
 
+        if (syntax is TupleTypeSyntax tuple)
+        {
+            return BindTupleType(tuple);
+        }
+
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
         return TypeSymbol.Error;
+    }
+
+    private TypeSymbol BindTupleType(TupleTypeSyntax syntax)
+    {
+        IReadOnlyList<TupleTypeElementSyntax> elements = syntax.Elements.Items;
+        var types = new TypeSymbol[elements.Count];
+        var names = new string?[elements.Count];
+        bool failed = false;
+        for (int i = 0; i < elements.Count; i++)
+        {
+            types[i] = BindValueType(elements[i].Type);
+            names[i] = elements[i].Name is { IsMissing: false } name ? name.ValueText : null;
+            failed |= types[i].IsError;
+        }
+
+        if (elements.Count < 2 && !(elements.Count == 1 && names[0] is not null))
+        {
+            Error(Codes.TupleLength, syntax, elements.Count, "at least 2");
+            return TypeSymbol.Error;
+        }
+
+        CheckDuplicateNames(names, elements.Select(e => (SyntaxElement?)e.Name).ToArray());
+        return failed ? TypeSymbol.Error : _owner.Module.TupleType(types, names);
+    }
+
+    /// <summary>The names of the elements of a tuple are unique.</summary>
+    private void CheckDuplicateNames(string?[] names, SyntaxElement?[] where)
+    {
+        for (int i = 1; i < names.Length; i++)
+        {
+            if (names[i] is { } name && Array.IndexOf(names, name, 0, i) >= 0)
+            {
+                Error(Codes.DuplicateParameter, where[i]!, name);
+            }
+        }
     }
 
     // Names.
@@ -124,12 +173,20 @@ internal sealed partial class Binder
 
     private readonly record struct LoopContext(string? Label, LabelSymbol Break, LabelSymbol Continue);
 
-    /// <summary>Locals and parameters first, then the module: one symbol, or the functions of that name.</summary>
+    /// <summary>
+    /// Locals and parameters first, then the members of the struct around, then the module: one symbol, or the
+    /// functions of that name.
+    /// </summary>
     private object? Lookup(string name)
     {
         if (_scope?.Find(name) is { } local)
         {
             return local;
+        }
+
+        if (_struct?.Lookup(name) is { Count: > 0 } own)
+        {
+            return own.Count == 1 && own[0] is not FunctionSymbol ? own[0] : own;
         }
 
         IReadOnlyList<Symbol> members = _owner.Module.Lookup(name);
@@ -155,7 +212,7 @@ internal sealed partial class Binder
 
     // Bodies.
 
-    public BoundBlock BindBody(SyntaxNode body)
+    public BoundBlock BindBody(SyntaxNode? body)
     {
         FunctionSymbol function = _function!;
         _scope = new Scope(null);
@@ -163,6 +220,11 @@ internal sealed partial class Binder
         {
             // A repeated name was reported with the signature.
             _scope.TryAdd(parameter);
+        }
+
+        if (function.FunctionKind == FunctionKind.Constructor)
+        {
+            return BindConstructorBody((ConstructorDeclarationSyntax)function.Declaration!, body);
         }
 
         if (body is ArrowBodySyntax arrow)
@@ -180,7 +242,7 @@ internal sealed partial class Binder
             return new BoundBlock(body, [statement]);
         }
 
-        return BindBlock((BlockSyntax)body, newScope: false);
+        return BindBlock((BlockSyntax)body!, newScope: false);
     }
 
     private BoundBlock BindBlock(BlockSyntax block, bool newScope = true)
@@ -260,7 +322,7 @@ internal sealed partial class Binder
     private BoundStatement BindExpressionStatement(ExpressionStatementSyntax syntax)
     {
         BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
-        if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundErrorExpression)
+        if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
             && !expression.Type.IsError)
         {
             _owner.Diagnostics.Add(Codes.ValueNotUsed, Source, syntax.Span);
@@ -314,6 +376,8 @@ internal sealed partial class Binder
             case DiscardBindingSyntax:
                 // let _ = value: the value is computed and dropped.
                 return initializer is null ? new BoundBlock(syntax, []) : new BoundExpressionStatement(syntax, initializer);
+            case TupleBindingSyntax tuple:
+                return BindDestructuring(syntax, tuple, initializer, syntax.Keyword.Kind == SyntaxKind.VarKeyword);
             default:
                 Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
                 return new BoundBlock(syntax, []);
@@ -516,7 +580,7 @@ internal sealed partial class Binder
         return (start, end, type);
     }
 
-    private static ExpressionSyntax Unparenthesize(ExpressionSyntax syntax)
+    internal static ExpressionSyntax Unparenthesize(ExpressionSyntax syntax)
     {
         while (syntax is ParenthesizedExpressionSyntax parenthesized)
         {
@@ -530,6 +594,18 @@ internal sealed partial class Binder
     {
         if (_function is null)
         {
+            return new BoundReturn(syntax, null);
+        }
+
+        if (_function.FunctionKind == FunctionKind.Constructor)
+        {
+            // Lowering makes it return the value built.
+            if (syntax.Value is { } value)
+            {
+                Error(Codes.ReturnValueInVoid, value, $"{_function.Owner!.Name}.constructor");
+                BindExpression(value, target: null, allowVoid: true);
+            }
+
             return new BoundReturn(syntax, null);
         }
 

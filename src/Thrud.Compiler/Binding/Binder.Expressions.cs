@@ -120,7 +120,21 @@ internal sealed partial class Binder
             case AssignmentExpressionSyntax assignment:
                 return BindAssignment(assignment);
             case InvocationSyntax invocation:
-                return BindInvocation(invocation);
+                return BindInvocation(invocation, target);
+            case MemberAccessSyntax member:
+                return BindMemberAccess(member);
+            case TupleExpressionSyntax tuple:
+                return BindTuple(tuple, target);
+            case StructLiteralSyntax literal:
+                return BindStructLiteral(literal, target);
+            case WithExpressionSyntax with:
+                return BindWith(with);
+            case IfExpressionSyntax ifExpression:
+                return BindIfExpression(ifExpression, target);
+            case ConditionalExpressionSyntax conditional:
+                return BindConditional(conditional, target);
+            case KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression } thisExpression:
+                return BindThis(thisExpression);
             case MissingExpressionSyntax:
                 return new BoundErrorExpression(syntax);
             default:
@@ -313,9 +327,31 @@ internal sealed partial class Binder
 
     private BoundExpression Convert(BoundExpression expression, TypeSymbol type, SyntaxNode syntax, bool isExplicit)
     {
-        if (expression.Type == type || expression.Type.IsError || type.IsError)
+        if (expression.Type.IsSameAs(type) || expression.Type.IsError || type.IsError)
         {
             return expression;
+        }
+
+        if (expression is BoundAggregate { Type.IsTuple: true } tuple && type.IsTuple && tuple.Parts.Count == type.Elements.Count)
+        {
+            // A tuple written in place converts element by element.
+            var parts = new BoundExpression[tuple.Parts.Count];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                parts[i] = Convert(tuple.Parts[i], type.Elements[i], tuple.Parts[i].Syntax, isExplicit);
+                if (parts[i].Type.IsError)
+                {
+                    return new BoundErrorExpression(syntax);
+                }
+            }
+
+            return new BoundAggregate(tuple.Syntax, type, parts, tuple.EvaluationOrder);
+        }
+
+        if (expression.Type.IsAggregate || type.IsAggregate)
+        {
+            Error(isExplicit ? Codes.NoExplicitConversion : Codes.CannotConvert, syntax, expression.Type.Name, type.Name);
+            return new BoundErrorExpression(syntax);
         }
 
         if (expression is BoundLiteral { Adaptable: not null } literal)
@@ -345,11 +381,26 @@ internal sealed partial class Binder
 
     /// <summary>Whether the expression converts implicitly to the type, for overload resolution.</summary>
     private static bool ConvertsImplicitly(BoundExpression expression, TypeSymbol type) =>
-        expression.Type == type || expression.Type.IsError || type.IsError
+        expression.Type.IsSameAs(type) || expression.Type.IsError || type.IsError
         || (expression is BoundLiteral literal && Adapt(literal, type) is not null)
-        || Conversions.IsImplicit(expression.Type, type);
+        || (expression is BoundAggregate { Type.IsTuple: true } tuple && type.IsTuple && tuple.Parts.Count == type.Elements.Count
+            && tuple.Parts.Select((p, i) => ConvertsImplicitly(p, type.Elements[i])).All(ok => ok))
+        || (!expression.Type.IsAggregate && !type.IsAggregate && Conversions.IsImplicit(expression.Type, type));
 
     // Names.
+
+    /// <summary>Whether the parser let the token pass, as it does for '_' before ',' or ')'.</summary>
+    private bool FollowedByCommaOrParenthesis(SyntaxToken token)
+    {
+        string text = Source.Text;
+        int i = token.Span.End;
+        while (i < text.Length && char.IsWhiteSpace(text[i]))
+        {
+            i++;
+        }
+
+        return i < text.Length && text[i] is ',' or ')';
+    }
 
     private BoundExpression BindName(NameExpressionSyntax syntax, TypeSymbol? target)
     {
@@ -361,7 +412,12 @@ internal sealed partial class Binder
 
         if (name.Kind == SyntaxKind.Underscore)
         {
-            // Reported by the parser, except as the target of '_ = value', which is bound elsewhere.
+            // Reported by the parser, except before ',' or ')', where only a tuple that is assigned can take it.
+            if (FollowedByCommaOrParenthesis(name))
+            {
+                Error(Codes.UnderscoreAsName, name);
+            }
+
             return new BoundErrorExpression(syntax);
         }
 
@@ -378,8 +434,13 @@ internal sealed partial class Binder
 
                 var literal = new BoundLiteral(syntax, known, constant.Adaptable);
                 return target is not null && Adapt(literal, target) is { } adapted ? adapted : literal;
+            case FieldSymbol field:
+                return BindImplicitThisField(syntax, field);
             case IReadOnlyList<Symbol>:
                 Error(Codes.NotSupportedYet, syntax, "functions as values");
+                return new BoundErrorExpression(syntax);
+            case StructSymbol:
+                Error(Codes.NotSupportedYet, syntax, "types as values");
                 return new BoundErrorExpression(syntax);
             default:
                 if (TypeSymbol.FromName(name.ValueText) is not null)
@@ -488,9 +549,14 @@ internal sealed partial class Binder
             return TypeSymbol.Error;
         }
 
-        if (left.Type == right.Type)
+        if (left.Type.IsSameAs(right.Type))
         {
             return left.Type;
+        }
+
+        if (left.Type.IsAggregate || right.Type.IsAggregate)
+        {
+            return null;
         }
 
         var leftLiteral = left as BoundLiteral;
@@ -580,6 +646,12 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             }
 
+            if (common.IsAggregate)
+            {
+                Error(Codes.NotSupportedYet, syntax, op is BinaryOperator.Equal or BinaryOperator.NotEqual ? "'==' and '!=' on structs and tuples" : $"'{opText()}' on structs and tuples");
+                return new BoundErrorExpression(syntax);
+            }
+
             bool accepted = op switch
             {
                 BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr => common == TypeSymbol.Bool,
@@ -613,49 +685,114 @@ internal sealed partial class Binder
 
     // Assignments.
 
-    /// <summary>The variable a place names, after reporting why it cannot be assigned; null on error.</summary>
-    private VariableSymbol? BindAssignableVariable(ExpressionSyntax target, bool isIncrement)
+    /// <summary>A place that can be assigned, after reporting why it cannot be; null on error.</summary>
+    private BoundExpression? BindAssignablePlace(ExpressionSyntax target, bool isIncrement)
     {
         target = Unparenthesize(target);
-        if (target is not NameExpressionSyntax { Name: var name })
+        if (target is NameExpressionSyntax { Name: var name })
         {
-            if (target is not MissingExpressionSyntax)
+            if (name.IsMissing)
             {
-                Error(Codes.NotAssignable, target);
+                return null;
             }
 
-            return null;
+            switch (Lookup(name.ValueText))
+            {
+                case ParameterSymbol { IsMutable: false } parameter:
+                    Error(Codes.AssignToParameter, target, parameter.Name);
+                    return null;
+                case GlobalSymbol { IsMutable: false } global:
+                    Error(Codes.AssignToLetGlobal, target, global.Name);
+                    return null;
+                case LocalSymbol { IsMutable: false } local when isIncrement:
+                    Error(Codes.IncrementLet, target, local.Name);
+                    return null;
+                case GlobalSymbol { IsPrivate: true, Owner: { } owner } global when owner != _struct:
+                    Error(Codes.PrivateMember, target, global.Name, owner.Name);
+                    return null;
+                case VariableSymbol variable:
+                    return new BoundVariableExpression(target, variable);
+                case FieldSymbol field:
+                    return CheckMutablePlace(BindImplicitThisField((NameExpressionSyntax)target, field), isIncrement);
+                case ConstantSymbol constant:
+                    Error(Codes.AssignToConstant, target, constant.Name);
+                    return null;
+                case null:
+                    Error(Codes.UndefinedName, target, name.ValueText);
+                    return null;
+                default:
+                    Error(Codes.NotAssignable, target);
+                    return null;
+            }
         }
 
-        if (name.IsMissing)
+        if (target is MemberAccessSyntax or KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression })
         {
-            return null;
+            BoundExpression place = BindExpression(target, null);
+            return place.Type.IsError ? null : CheckMutablePlace(place, isIncrement);
         }
 
-        switch (Lookup(name.ValueText))
+        if (target is not MissingExpressionSyntax)
         {
-            case ParameterSymbol parameter:
-                Error(Codes.AssignToParameter, target, parameter.Name);
-                return null;
-            case GlobalSymbol { IsMutable: false } global:
-                Error(Codes.AssignToLetGlobal, target, global.Name);
-                return null;
-            case LocalSymbol { IsMutable: false } local when isIncrement:
-                Error(Codes.IncrementLet, target, local.Name);
-                return null;
-            case VariableSymbol variable:
-                return variable;
-            case ConstantSymbol constant:
-                Error(Codes.AssignToConstant, target, constant.Name);
-                return null;
-            case null:
-                Error(Codes.UndefinedName, target, name.ValueText);
-                return null;
+            Error(Codes.NotAssignable, target);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The place itself if it can change: a <c>var</c> field of a place that can change, or a variable that
+    /// can; inside a constructor, also the <c>let</c> fields of <c>this</c>, which flow analysis assigns once.
+    /// A whole <c>let</c> local can be assigned too: flow analysis checks that it happens once.
+    /// </summary>
+    private BoundExpression? CheckMutablePlace(BoundExpression place, bool isIncrement) =>
+        CanChange(place, wholeVariable: !isIncrement || place is not BoundVariableExpression, "its parts cannot be assigned") ? place : null;
+
+    /// <summary>The receiver of a method that changes it, which must be a place that can change.</summary>
+    private BoundExpression? CheckMutablePlace(BoundExpression place, string action) =>
+        CanChange(place, wholeVariable: false, action) ? place : null;
+
+    /// <summary>Whether the place can change; if not, reports why, with <paramref name="action"/> for the general case.</summary>
+    private bool CanChange(BoundExpression place, bool wholeVariable, string action)
+    {
+        switch (place)
+        {
+            case BoundVariableExpression { Variable: var variable }:
+                if (variable.IsMutable || (wholeVariable && variable is LocalSymbol))
+                {
+                    return true;
+                }
+
+                if (variable is GlobalSymbol global)
+                {
+                    Error(Codes.AssignToLetGlobal, place.Syntax, global.Name);
+                }
+                else if (variable is ParameterSymbol { Ordinal: >= 0 } parameter && wholeVariable)
+                {
+                    Error(Codes.AssignToParameter, place.Syntax, parameter.Name);
+                }
+                else
+                {
+                    Error(Codes.ChangeReadonlyValue, place.Syntax, action);
+                }
+
+                return false;
+            case BoundFieldAccess access:
+                if (access.Field is { IsMutable: false } field && !IsConstructorThis(access.Receiver))
+                {
+                    Error(Codes.AssignToLetField, place.Syntax, field.Name, field.Owner.Name);
+                    return false;
+                }
+
+                return CanChange(access.Receiver, wholeVariable: false, action);
             default:
-                Error(Codes.NotAssignable, target);
-                return null;
+                Error(Codes.ChangeReadonlyValue, place.Syntax, action);
+                return false;
         }
     }
+
+    private bool IsConstructorThis(BoundExpression expression) =>
+        expression is BoundVariableExpression { Variable: LocalSymbol local } && local == _function?.ConstructorThis;
 
     private BoundExpression BindAssignment(AssignmentExpressionSyntax syntax)
     {
@@ -671,93 +808,173 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        VariableSymbol? variable = BindAssignableVariable(syntax.Target, isIncrement: false);
+        if (Unparenthesize(syntax.Target) is TupleExpressionSyntax tupleTarget && syntax.Operator.Kind == SyntaxKind.Equals)
+        {
+            return BindTupleAssignment(syntax, tupleTarget);
+        }
+
+        BoundExpression? place = BindAssignablePlace(syntax.Target, isIncrement: false);
         if (syntax.Operator.Kind == SyntaxKind.Equals)
         {
-            BoundExpression value = variable is null ? BindValue(syntax.Value, null) : BindConverted(syntax.Value, variable.Type);
-            return variable is null ? new BoundErrorExpression(syntax) : new BoundAssignment(syntax, variable, value);
+            BoundExpression value = place is null ? BindValue(syntax.Value, null) : BindConverted(syntax.Value, place.Type);
+            return place is null ? new BoundErrorExpression(syntax) : new BoundAssignment(syntax, place, value);
         }
 
         BinaryOperator op = BinaryOperatorOf(syntax.Operator.Kind)!.Value;
-        if (variable is null)
+        if (place is null)
         {
             BindValue(syntax.Value, null);
             return new BoundErrorExpression(syntax);
         }
 
-        var current = new BoundVariableExpression(syntax.Target, variable);
-        BoundExpression right = BindValue(syntax.Value, IsShift(op) ? null : variable.Type);
-        BoundExpression operation = BindBinaryOperation(syntax, op, syntax.Operator, compound: true, current, right);
+        BoundExpression right = BindValue(syntax.Value, IsShift(op) ? null : place.Type);
+        BoundExpression operation = BindBinaryOperation(syntax, op, syntax.Operator, compound: true, place, right);
         if (operation.Type.IsError)
         {
             return new BoundErrorExpression(syntax);
         }
 
-        return new BoundCompoundAssignment(syntax, variable, Convert(operation, variable.Type, syntax, isExplicit: false));
+        return new BoundCompoundAssignment(syntax, place, Convert(operation, place.Type, syntax, isExplicit: false));
     }
 
     private BoundExpression BindIncrement(ExpressionSyntax syntax, ExpressionSyntax operand, SyntaxToken op, bool isPrefix)
     {
-        VariableSymbol? variable = BindAssignableVariable(operand, isIncrement: true);
-        if (variable is null)
+        BoundExpression? place = BindAssignablePlace(operand, isIncrement: true);
+        if (place is null)
         {
             return new BoundErrorExpression(syntax);
         }
 
-        if (!variable.Type.IsNumeric)
+        if (!place.Type.IsNumeric)
         {
-            if (variable.Type == TypeSymbol.Char)
+            if (place.Type == TypeSymbol.Char)
             {
                 Error(Codes.NotSupportedYet, op, "'++' and '--' on char");
             }
-            else if (!variable.Type.IsError)
+            else if (!place.Type.IsError)
             {
-                Error(Codes.UnaryOperatorType, syntax, op.Text, variable.Type.Name);
+                Error(Codes.UnaryOperatorType, syntax, op.Text, place.Type.Name);
             }
 
             return new BoundErrorExpression(syntax);
         }
 
-        return new BoundIncrement(syntax, variable, op.Kind == SyntaxKind.PlusPlus, isPrefix);
+        return new BoundIncrement(syntax, place, op.Kind == SyntaxKind.PlusPlus, isPrefix);
     }
 
     // Calls.
 
-    private BoundExpression BindInvocation(InvocationSyntax syntax)
+    private BoundExpression BindInvocation(InvocationSyntax syntax, TypeSymbol? target)
     {
-        ExpressionSyntax target = Unparenthesize(syntax.Target);
-        if (target is not NameExpressionSyntax { Name: var name } || name.IsMissing)
+        _ = target;
+        ExpressionSyntax callee = Unparenthesize(syntax.Target);
+        IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
+        switch (callee)
         {
-            if (target is not MissingExpressionSyntax)
+            case NameExpressionSyntax { Name: var name } when !name.IsMissing:
             {
-                Error(Codes.NotSupportedYet, syntax.Target, "calls of this kind");
+                object? found = Lookup(name.ValueText);
+                if (found is null && TypeSymbol.FromName(name.ValueText) is { } type)
+                {
+                    return BindConversionCall(syntax, type);
+                }
+
+                switch (found)
+                {
+                    case StructSymbol structure:
+                        return BindConstruction(syntax, structure, Inputs(arguments));
+                    case IReadOnlyList<Symbol> overloads:
+                    {
+                        // A method of the struct around is called on this; a static one, as it is.
+                        BoundExpression? receiver = overloads[0] is FunctionSymbol { Owner: not null } && This is { } self
+                            ? new BoundVariableExpression(callee, self)
+                            : null;
+                        return BindCall(syntax, name.ValueText, overloads, Inputs(arguments), receiver, implicitReceiver: true);
+                    }
+
+                    case null:
+                        Error(Codes.UndefinedName, callee, name.ValueText);
+                        break;
+                    default:
+                        Error(Codes.NotAFunction, callee, name.ValueText);
+                        break;
+                }
+
+                break;
             }
 
-            BindArgumentsForErrors(syntax.Arguments);
-            return new BoundErrorExpression(syntax);
-        }
+            case MemberAccessSyntax member when member.Dot.Kind == SyntaxKind.Dot && member.TypeArguments is null && !member.Name.IsMissing:
+            {
+                string name = member.Name.ValueText;
+                if (StaticTarget(member.Target) is { } structure)
+                {
+                    List<FunctionSymbol> functions = [.. structure.Lookup(name).OfType<FunctionSymbol>()];
+                    if (functions.Count > 0)
+                    {
+                        return BindCall(syntax, name, functions, Inputs(arguments), receiver: null);
+                    }
 
-        object? found = Lookup(name.ValueText);
-        if (found is null && TypeSymbol.FromName(name.ValueText) is { } type)
-        {
-            return BindConversionCall(syntax, type);
-        }
+                    Error(structure.Lookup(name).Count == 0 ? Codes.NoMember : Codes.NotAFunction, member.Name, structure.Lookup(name).Count == 0 ? structure.Name : $"{structure.Name}.{name}", name);
+                    break;
+                }
 
-        switch (found)
-        {
-            case IReadOnlyList<Symbol> overloads:
-                return BindCall(syntax, name.ValueText, [.. overloads.Cast<FunctionSymbol>()]);
-            case null:
-                Error(Codes.UndefinedName, target, name.ValueText);
+                BoundExpression receiver = BindValue(member.Target, null);
+                if (receiver.Type.IsError)
+                {
+                    break;
+                }
+
+                if (receiver.Type.Struct is { } owner)
+                {
+                    List<FunctionSymbol> methods = [.. owner.Lookup(name).OfType<FunctionSymbol>()];
+                    if (methods.Count > 0)
+                    {
+                        return BindCall(syntax, name, methods, Inputs(arguments), receiver);
+                    }
+
+                    if (owner.Lookup(name).Count > 0)
+                    {
+                        Error(Codes.NotAFunction, member.Name, $"{owner.Name}.{name}");
+                        break;
+                    }
+                }
+
+                if (receiver.Type.IsFloat && name == "sqrt" && arguments.Count == 0)
+                {
+                    // The first member of the numbers, ahead of the library, because nbody needs it.
+                    ConstantValue? folded = receiver.Constant is { } known ? ConstantFolding.Unary(UnaryOperator.SquareRoot, known) : null;
+                    return new BoundUnary(syntax, UnaryOperator.SquareRoot, receiver, folded);
+                }
+
+                if (receiver.Type.IsAggregate)
+                {
+                    Error(Codes.NoMember, member.Name, receiver.Type.Name, name);
+                }
+                else
+                {
+                    Error(Codes.NotSupportedYet, member, $"members of {receiver.Type.Name}");
+                }
+
+                break;
+            }
+
+            case MissingExpressionSyntax:
+            case NameExpressionSyntax:
                 break;
             default:
-                Error(Codes.NotAFunction, target, name.ValueText);
+                Error(Codes.NotSupportedYet, syntax.Target, "calls of this kind");
                 break;
         }
 
         BindArgumentsForErrors(syntax.Arguments);
         return new BoundErrorExpression(syntax);
     }
+
+    /// <summary>The struct that an expression names, when it is the name of a struct and not of a value.</summary>
+    private StructSymbol? StaticTarget(ExpressionSyntax syntax) =>
+        Unparenthesize(syntax) is NameExpressionSyntax { Name: { IsMissing: false } name } && Lookup(name.ValueText) is StructSymbol structure
+            ? structure
+            : null;
 
     private void BindArgumentsForErrors(ArgumentListSyntax arguments)
     {
@@ -791,62 +1008,178 @@ internal sealed partial class Binder
         return Convert(operand, type, syntax, isExplicit: true);
     }
 
-    private readonly record struct Argument(string? Name, SyntaxToken? NameToken, BoundExpression Value);
+    /// <summary>An argument as written: from a call, or a field of a struct literal.</summary>
+    private readonly record struct ArgumentInput(SyntaxToken? Name, SyntaxToken? Modifier, SyntaxNode Value, SyntaxNode Syntax);
 
-    private BoundExpression BindCall(InvocationSyntax syntax, string name, List<FunctionSymbol> candidates)
+    /// <summary>The arguments of a call or the fields of a struct literal, read without copying them.</summary>
+    private readonly struct ArgumentInputs
+    {
+        private readonly IReadOnlyList<ArgumentSyntax>? _arguments;
+        private readonly IReadOnlyList<FieldInitializerSyntax>? _fields;
+
+        public ArgumentInputs(IReadOnlyList<ArgumentSyntax> arguments) => _arguments = arguments;
+
+        public ArgumentInputs(IReadOnlyList<FieldInitializerSyntax> fields) => _fields = fields;
+
+        public int Count => _arguments?.Count ?? _fields!.Count;
+
+        public ArgumentInput this[int index]
+        {
+            get
+            {
+                if (_arguments is not null)
+                {
+                    ArgumentSyntax argument = _arguments[index];
+                    return new ArgumentInput(argument.Name, argument.Modifier, argument.Value, argument);
+                }
+
+                FieldInitializerSyntax field = _fields![index];
+                return new ArgumentInput(field.Name, null, field.Value, field);
+            }
+        }
+    }
+
+    private static ArgumentInputs Inputs(IReadOnlyList<ArgumentSyntax> arguments) => new(arguments);
+
+    /// <summary>
+    /// A bound argument. A <c>ref</c>, <c>in</c> or <c>out</c> one keeps its place; <c>out let x</c> has no
+    /// value until the call is chosen, which gives its type.
+    /// </summary>
+    private readonly record struct Argument(string? Name, SyntaxToken? NameToken, BoundExpression Value, RefKind Kind, OutDeclarationSyntax? Declaration, SyntaxNode Syntax)
+    {
+        /// <summary><c>out _</c>: like an <c>out let</c>, it fits any type.</summary>
+        public bool IsDiscard { get; init; }
+
+        public bool TakesAnyType => Declaration is not null || IsDiscard;
+    }
+
+    /// <summary>
+    /// <c>Vec2(1, 2)</c>: a written constructor, or the automatic one, which is no call: the fields' values,
+    /// as an aggregate.
+    /// </summary>
+    private BoundExpression BindConstruction(SyntaxNode syntax, StructSymbol structure, ArgumentInputs arguments)
+    {
+        if (structure.Constructors.Count > 0)
+        {
+            return BindCall(syntax, structure.Name, structure.Constructors, arguments, receiver: null);
+        }
+
+        if (structure.AutomaticConstructor is not { } automatic)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression bound = BindCall(syntax, structure.Name, [automatic], arguments, receiver: null);
+        if (bound is not BoundCall call)
+        {
+            return bound;
+        }
+
+        // One part per field: the arguments in their order, then the initial values of the fields left out.
+        var parts = new BoundExpression[structure.Fields.Count];
+        foreach (FieldSymbol field in structure.Fields)
+        {
+            parts[field.Ordinal] = field.Initializer ?? new BoundErrorExpression(syntax);
+            if (field.Initializer?.HasBranches == true)
+            {
+                MarkValueBranches();
+            }
+        }
+
+        var order = new List<int>();
+        IEnumerable<int> parameterOrder = call.EvaluationOrder.Count > 0 ? call.EvaluationOrder : Enumerable.Range(0, call.Arguments.Count);
+        foreach (int index in parameterOrder)
+        {
+            FieldSymbol field = automatic.Parameters[index].Field!;
+            parts[field.Ordinal] = call.Arguments[index];
+            order.Add(field.Ordinal);
+        }
+
+        foreach (FieldSymbol field in structure.Fields)
+        {
+            if (!order.Contains(field.Ordinal))
+            {
+                order.Add(field.Ordinal);
+            }
+        }
+
+        return new BoundAggregate(syntax, structure.Type, parts, InOrder(order) ? [] : order);
+    }
+
+    private BoundExpression BindCall(
+        SyntaxNode syntax, string name, IReadOnlyList<Symbol> candidates, ArgumentInputs inputs, BoundExpression? receiver, bool implicitReceiver = false)
     {
         // With a single candidate, the parameters give the arguments their expected types.
-        FunctionSymbol? single = candidates.Count == 1 ? candidates[0] : null;
-        var arguments = new List<Argument>();
+        FunctionSymbol? single = candidates.Count == 1 ? (FunctionSymbol)candidates[0] : null;
+        var arguments = new List<Argument>(inputs.Count);
         bool named = false, failed = false;
-        foreach (ArgumentSyntax argument in syntax.Arguments.Arguments.Items)
+        for (int n = 0; n < inputs.Count; n++)
         {
-            if (argument.Modifier is { } modifier)
-            {
-                Error(Codes.NotSupportedYet, modifier, $"'{modifier.Text}' arguments");
-                failed = true;
-            }
-
-            string? argumentName = argument.Name is { IsMissing: false } nameToken ? nameToken.ValueText : null;
+            ArgumentInput input = inputs[n];
+            string? argumentName = input.Name is { IsMissing: false } nameToken ? nameToken.ValueText : null;
             if (argumentName is not null)
             {
                 named = true;
             }
             else if (named)
             {
-                Error(Codes.PositionalAfterNamed, argument);
+                Error(Codes.PositionalAfterNamed, input.Syntax);
                 failed = true;
             }
 
-            if (argument.Value is not ExpressionSyntax valueSyntax)
+            RefKind kind = input.Modifier?.Kind switch
             {
-                Error(Codes.NotSupportedYet, argument.Value, Describe(argument.Value.Kind));
+                SyntaxKind.RefKeyword => RefKind.Ref,
+                SyntaxKind.InKeyword => RefKind.In,
+                SyntaxKind.OutKeyword => RefKind.Out,
+                null => RefKind.None,
+                _ => RefKind.None,
+            };
+            if (input.Modifier is { } modifier && modifier.Kind is not (SyntaxKind.RefKeyword or SyntaxKind.InKeyword or SyntaxKind.OutKeyword))
+            {
+                Error(Codes.NotSupportedYet, modifier, $"'{modifier.Text}' arguments");
                 failed = true;
-                continue;
             }
 
-            TypeSymbol? target = null;
+            ParameterSymbol? parameter = null;
             if (single is not null)
             {
-                ParameterSymbol? parameter = argumentName is null
+                parameter = argumentName is null
                     ? arguments.Count < single.Parameters.Count ? single.Parameters[arguments.Count] : null
                     : single.Parameters.FirstOrDefault(p => p.Name == argumentName);
-                target = parameter?.Type;
             }
 
-            arguments.Add(new Argument(argumentName, argument.Name, BindValue(valueSyntax, target)));
+            switch (input.Value)
+            {
+                case OutDeclarationSyntax declaration when kind == RefKind.Out:
+                    arguments.Add(new Argument(argumentName, input.Name, new BoundErrorExpression(declaration), kind, declaration, input.Syntax));
+                    break;
+                case DiscardBindingSyntax discard when kind == RefKind.Out:
+                    arguments.Add(new Argument(argumentName, input.Name, new BoundErrorExpression(discard), kind, null, input.Syntax) { IsDiscard = true });
+                    break;
+                case ExpressionSyntax value when kind is RefKind.Ref or RefKind.Out:
+                    arguments.Add(new Argument(argumentName, input.Name, BindReferencedPlace(value, kind), kind, null, input.Syntax));
+                    break;
+                case ExpressionSyntax value:
+                    arguments.Add(new Argument(argumentName, input.Name, BindValue(value, parameter?.Type), kind, null, input.Syntax));
+                    break;
+                default:
+                    Error(Codes.NotSupportedYet, input.Value, Describe(input.Value.Kind));
+                    failed = true;
+                    break;
+            }
         }
 
-        if (failed || arguments.Any(a => a.Value.Type.IsError))
+        if (failed || arguments.Any(a => a.Value.Type.IsError && !a.TakesAnyType))
         {
             return new BoundErrorExpression(syntax);
         }
 
         var applicable = new List<(FunctionSymbol Function, int[] Map)>();
-        foreach (FunctionSymbol candidate in candidates)
+        for (int c = 0; c < candidates.Count; c++)
         {
-            if (MapArguments(candidate, arguments, report: false, syntax) is { } map
-                && arguments.Select((a, i) => ConvertsImplicitly(a.Value, candidate.Parameters[map[i]].Type)).All(ok => ok))
+            var candidate = (FunctionSymbol)candidates[c];
+            if (MapArguments(candidate, arguments, report: false, syntax) is { } map && AllFit(arguments, candidate, map))
             {
                 applicable.Add((candidate, map));
             }
@@ -861,13 +1194,28 @@ internal sealed partial class Binder
                 {
                     for (int i = 0; i < arguments.Count; i++)
                     {
-                        Convert(arguments[i].Value, single.Parameters[map[i]].Type, arguments[i].Value.Syntax, isExplicit: false);
+                        ParameterSymbol parameter = single.Parameters[map[i]];
+                        if (!ModifierFits(arguments[i].Kind, parameter.RefKind))
+                        {
+                            string word = parameter.RefKind == RefKind.None ? "a value" : parameter.RefKind.ToString().ToLowerInvariant();
+                            string form = parameter.RefKind == RefKind.None ? "without ref, in or out" : $"'{word} …'";
+                            Error(Codes.ArgumentModifier, arguments[i].Syntax, parameter.Name, word, form);
+                        }
+                        else if (arguments[i].Kind is RefKind.Ref or RefKind.Out && !arguments[i].TakesAnyType
+                            && !arguments[i].Value.Type.IsSameAs(parameter.Type) && !arguments[i].Value.Type.IsError)
+                        {
+                            Error(Codes.CannotConvert, arguments[i].Value.Syntax, arguments[i].Value.Type.Name, parameter.Type.Name);
+                        }
+                        else if (arguments[i].Kind is not (RefKind.Ref or RefKind.Out))
+                        {
+                            Convert(arguments[i].Value, parameter.Type, arguments[i].Value.Syntax, isExplicit: false);
+                        }
                     }
                 }
             }
             else
             {
-                Error(Codes.NoMatchingOverload, syntax, name, string.Join(", ", arguments.Select(a => a.Value.Type.Name)));
+                Error(Codes.NoMatchingOverload, syntax, name, string.Join(", ", arguments.Select(a => a.TakesAnyType ? "out" : a.Value.Type.Name)));
             }
 
             return new BoundErrorExpression(syntax);
@@ -892,27 +1240,239 @@ internal sealed partial class Binder
         }
 
         FunctionSymbol function = best.Function;
+        if (function.IsPrivate && function.Owner != _struct)
+        {
+            Error(Codes.PrivateMember, syntax, function.FunctionKind == FunctionKind.Constructor ? $"{function.Owner!.Name}.constructor" : function.Name, function.Owner!.Name);
+            return new BoundErrorExpression(syntax);
+        }
+
+        // The receiver: a method needs one, a static function or a constructor has none.
+        if (function.FunctionKind == FunctionKind.Method)
+        {
+            if (receiver is null)
+            {
+                Error(Codes.InstanceThroughType, syntax, function.Name, function.Owner!.Name);
+                return new BoundErrorExpression(syntax);
+            }
+
+            if (function.ChangesThis && CheckMutablePlace(receiver, $"'{function.Name}' changes it") is null)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+        }
+        else if (receiver is not null)
+        {
+            if (!implicitReceiver)
+            {
+                Error(Codes.StaticThroughValue, syntax, function.Name, function.Owner!.Name);
+                return new BoundErrorExpression(syntax);
+            }
+
+            receiver = null;
+        }
+
         var bound = new BoundExpression[function.Parameters.Count];
         for (int i = 0; i < arguments.Count; i++)
         {
             ParameterSymbol parameter = function.Parameters[best.Map[i]];
-            bound[parameter.Ordinal] = Convert(arguments[i].Value, parameter.Type, arguments[i].Value.Syntax, isExplicit: false);
+            bound[parameter.Ordinal] = BindArgument(arguments[i], parameter);
         }
 
         for (int i = 0; i < bound.Length; i++)
         {
-            bound[i] ??= new BoundLiteral(syntax, function.Parameters[i].Default!.Value);
+            ParameterSymbol parameter = function.Parameters[i];
+            bound[i] ??= parameter.DefaultExpression ?? new BoundLiteral(syntax, parameter.Default!.Value);
+            if (parameter.RefKind == RefKind.In && bound[i] is not BoundReference)
+            {
+                bound[i] = MakeInReference(bound[i], parameter);
+            }
         }
 
         // Arguments run in the order written; defaults are constants and need no order.
         int[] order = best.Map;
-        bool inOrder = order.Select((p, i) => p == i).All(same => same);
-        return new BoundCall(syntax, function, bound, inOrder ? [] : order);
+        return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
+    }
+
+    /// <summary>Whether each position holds its own index: arguments in parameter order.</summary>
+    private static bool InOrder(IReadOnlyList<int> order)
+    {
+        for (int i = 0; i < order.Count; i++)
+        {
+            if (order[i] != i)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool AllFit(List<Argument> arguments, FunctionSymbol candidate, int[] map)
+    {
+        for (int i = 0; i < arguments.Count; i++)
+        {
+            if (!Fits(arguments[i], candidate.Parameters[map[i]]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ModifierFits(RefKind argument, RefKind parameter) =>
+        argument == parameter || (parameter == RefKind.In && argument == RefKind.None);
+
+    /// <summary>Whether an argument fits a parameter: its modifier, and its type, which must be exact for ref and out.</summary>
+    private static bool Fits(Argument argument, ParameterSymbol parameter)
+    {
+        if (!ModifierFits(argument.Kind, parameter.RefKind))
+        {
+            return false;
+        }
+
+        if (argument.TakesAnyType || argument.Value.Type.IsError)
+        {
+            return true;
+        }
+
+        return argument.Kind is RefKind.Ref or RefKind.Out
+            ? argument.Value.Type.IsSameAs(parameter.Type)
+            : ConvertsImplicitly(argument.Value, parameter.Type);
+    }
+
+    /// <summary>The argument for its parameter: converted, or the reference a ref, in or out parameter receives.</summary>
+    private BoundExpression BindArgument(Argument argument, ParameterSymbol parameter)
+    {
+        switch (parameter.RefKind)
+        {
+            case RefKind.Ref:
+                return new BoundReference(argument.Syntax, argument.Value, null, RefKind.Ref, parameter.Type);
+            case RefKind.Out when argument.Declaration is { } declaration:
+            {
+                if (declaration.Name.Kind == SyntaxKind.Underscore || declaration.Name.IsMissing)
+                {
+                    return new BoundReference(argument.Syntax, null, null, RefKind.Out, parameter.Type);
+                }
+
+                bool isMutable = declaration.LetKeyword.Kind == SyntaxKind.VarKeyword;
+                var local = new LocalSymbol(declaration.Name.ValueText, Source, declaration.Name.Span, parameter.Type, isMutable) { IsAddressTaken = true };
+                Declare(local, declaration.Name);
+                return new BoundReference(argument.Syntax, new BoundVariableExpression(declaration, local), null, RefKind.Out, parameter.Type, local);
+            }
+
+            case RefKind.Out:
+                return new BoundReference(argument.Syntax, argument.Value is BoundErrorExpression ? null : argument.Value, null, RefKind.Out, parameter.Type);
+            case RefKind.In:
+                return MakeInReference(Convert(argument.Value, parameter.Type, argument.Value.Syntax, isExplicit: false), parameter);
+            default:
+                return Convert(argument.Value, parameter.Type, argument.Value.Syntax, isExplicit: false);
+        }
+    }
+
+    /// <summary>
+    /// An <c>in</c> argument points to its place when it is one that memory can hold; any other value is copied
+    /// to memory for the call.
+    /// </summary>
+    private static BoundReference MakeInReference(BoundExpression value, ParameterSymbol parameter)
+    {
+        if (value.Type.IsSameAs(parameter.Type) && AddressablePlace(value, out _) is null)
+        {
+            MarkAddressTaken(value);
+            return new BoundReference(value.Syntax, value, null, RefKind.In, parameter.Type);
+        }
+
+        return new BoundReference(value.Syntax, null, value, RefKind.In, parameter.Type);
+    }
+
+    /// <summary>
+    /// <c>ref x</c> and <c>out x</c>: a place that can change, which memory can hold. A local whose address is
+    /// taken lives in the memory area of the frame.
+    /// </summary>
+    private BoundExpression BindReferencedPlace(ExpressionSyntax syntax, RefKind kind)
+    {
+        if (Unparenthesize(syntax) is NameExpressionSyntax { Name.Kind: SyntaxKind.Underscore } && kind == RefKind.Out)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression place = BindValue(syntax, null);
+        if (place.Type.IsError)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (place is not (BoundVariableExpression or BoundFieldAccess))
+        {
+            Error(Codes.NotAPlace, syntax, kind.ToString().ToLowerInvariant());
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!CanChange(place, wholeVariable: false, $"it cannot be passed as {kind.ToString().ToLowerInvariant()}"))
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (AddressablePlace(place, out string? what) is { } unsupported)
+        {
+            Error(Codes.NotSupportedYet, unsupported, what!);
+            return new BoundErrorExpression(syntax);
+        }
+
+        MarkAddressTaken(place);
+        return place;
+    }
+
+    /// <summary>
+    /// Null when the VM can point to the place: a local, a global, a ref parameter, or a field of one, at an
+    /// offset a pointer instruction can add; otherwise the syntax to report and what is missing.
+    /// </summary>
+    private static SyntaxNode? AddressablePlace(BoundExpression place, out string? what)
+    {
+        what = null;
+        int offset = 0;
+        BoundExpression root = place;
+        while (root is BoundFieldAccess access)
+        {
+            offset += access.Member.Offset;
+            root = access.Receiver;
+        }
+
+        switch (root)
+        {
+            case BoundVariableExpression { Variable: LocalSymbol or GlobalSymbol }:
+                return null;
+            case BoundVariableExpression { Variable: ParameterSymbol { IsByReference: true } } when offset == 0:
+                return null;
+            case BoundVariableExpression { Variable: ParameterSymbol { IsByReference: true } }:
+                what = "a ref to a field of a ref, in or out parameter";
+                return place.Syntax;
+            case BoundVariableExpression { Variable: ParameterSymbol { Ordinal: < 0 } }:
+                what = "a ref to this or its fields inside a method";
+                return place.Syntax;
+            default:
+                what = "a ref to this value";
+                return place.Syntax;
+        }
+    }
+
+    private static void MarkAddressTaken(BoundExpression place)
+    {
+        while (place is BoundFieldAccess access)
+        {
+            place = access.Receiver;
+        }
+
+        if (place is BoundVariableExpression { Variable: LocalSymbol local })
+        {
+            local.IsAddressTaken = true;
+        }
     }
 
     /// <summary>The parameter of each argument, or null if the arguments do not fit the parameters.</summary>
     private int[]? MapArguments(FunctionSymbol function, List<Argument> arguments, bool report, SyntaxNode syntax)
     {
+        string callee = function.FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? function.Owner!.Name : function.Name;
         var map = new int[arguments.Count];
         var given = new bool[function.Parameters.Count];
         int positional = arguments.TakeWhile(a => a.Name is null).Count();
@@ -920,7 +1480,7 @@ internal sealed partial class Binder
         {
             if (report)
             {
-                Error(Codes.ArgumentCount, syntax, function.Name, function.Parameters.Count, arguments.Count);
+                Error(Codes.ArgumentCount, syntax, callee, function.Parameters.Count, arguments.Count);
             }
 
             return null;
@@ -931,12 +1491,21 @@ internal sealed partial class Binder
             int index = i;
             if (arguments[i].Name is { } argumentName)
             {
-                index = function.Parameters.ToList().FindIndex(p => p.Name == argumentName);
+                index = -1;
+                for (int p = 0; p < function.Parameters.Count; p++)
+                {
+                    if (function.Parameters[p].Name == argumentName)
+                    {
+                        index = p;
+                        break;
+                    }
+                }
+
                 if (index < 0)
                 {
                     if (report)
                     {
-                        Error(Codes.UnknownNamedArgument, arguments[i].NameToken!, function.Name, argumentName);
+                        Error(Codes.UnknownNamedArgument, arguments[i].NameToken!, callee, argumentName);
                     }
 
                     return null;
@@ -959,17 +1528,17 @@ internal sealed partial class Binder
 
         for (int i = 0; i < given.Length; i++)
         {
-            if (!given[i] && function.Parameters[i].Default is null)
+            if (!given[i] && !function.Parameters[i].HasDefault)
             {
                 if (report)
                 {
                     if (arguments.All(a => a.Name is null))
                     {
-                        Error(Codes.ArgumentCount, syntax, function.Name, function.Parameters.Count(p => p.Default is null), arguments.Count);
+                        Error(Codes.ArgumentCount, syntax, callee, function.Parameters.Count(p => !p.HasDefault), arguments.Count);
                     }
                     else
                     {
-                        Error(Codes.MissingArgument, syntax, function.Parameters[i].Name, function.Name);
+                        Error(Codes.MissingArgument, syntax, function.Parameters[i].Name, callee);
                     }
                 }
 
@@ -1007,12 +1576,12 @@ internal sealed partial class Binder
             return 0;
         }
 
-        if (value.Type == a)
+        if (value.Type.IsSameAs(a))
         {
             return 1;
         }
 
-        if (value.Type == b)
+        if (value.Type.IsSameAs(b))
         {
             return -1;
         }

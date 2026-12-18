@@ -2303,6 +2303,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |
 | Waiting for the host | `extern co fn` | A pending operation that the host completes from the owner thread. Part of the runtime's scheduler; no opcodes |
 | Cost of host calls | `[Cost(n)]` | The adapter subtracts `n` from the budget; or `CallHost` reads the cost from the import table |
+| Adding to a pointer | `ref` to a field of a `ref`, `in` or `out` parameter, as in `f(ref p.velocity)` with `p` by reference: the VM can read and write at an offset from a pointer, but cannot make a new pointer from one. `FldPtr` only works on objects | `PtrAdd A, B, C`: `r[A] = r[B] + C` for a pointer into the frame or the globals, and `PtrAddW` with a 16-bit offset. Checked by the verifier like the offset of `LdInd`. Until then the compiler reports it as not supported yet |
 
 ## Grammar
 

@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the values of phase 3 instead.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -210,15 +210,15 @@ The syntax tree is now half of what a compilation allocates. To go further, the 
 
 ## Phases
 
-Each phase is one pull request or a few, and ends when its cases compile, pass the verifier, run, and its benchmarks are written down in this document. A phase extends the lexer, parser and tests only for what it adds, except phase 1, which parses the whole grammar.
+Each phase is one pull request or a few, and ends when its cases compile, pass the verifier, run, and its benchmarks are written down in this document, together with what it costs to compile (`--stages`): a phase must not make the code of the earlier ones slower or heavier to compile. A phase extends the lexer, parser and tests only for what it adds, except phase 1, which parses the whole grammar.
 
 | # | Phase | Contents | Done when |
 |---|---|---|---|
 | 1 | **Front end** | `Text`, `Diagnostics`, lexer and parser for the **whole** grammar, syntax trees with every token | Every example of language.md parses without errors; text rebuilds exactly; fuzzing finds nothing; parsing speed measured |
 | 2 | **First subset** | Symbols, binder, flow analysis and bytecode emitter for primitive types, locals, `let`/`var`, operators, `if`, `while`, `do`, `for` over ranges, `break`/`continue` with labels, functions, recursion, globals, `const` values | The `loop` and `fib` benchmarks compiled from Thrud run as fast as their bytecode versions; compilation speed measured |
-| 3 | **Values** | Structs, tuples and destructuring, enums with and without data, `match` and every pattern, `if` and `match` as expressions, the ternary, `ref`, `in` and `out` | Structs stay in registers; `match` on an enum compiles to `Switch`; `nbody` matches its bytecode version |
+| 3 | **Values** | Structs, tuples and destructuring, enums with and without data, `match` and every pattern, `if` and `match` as expressions, the ternary, `ref`, `in` and `out` | Structs stay in registers; `match` on an enum compiles to `Switch`; `nbody` with its bodies in struct locals matches its bytecode version |
 | 4 | **References** | Classes, construction order, inheritance, `virtual`/`override`, interfaces, `is` and `as`, null safety, `weak`, properties and indexers, reference counting with its optimizations | The object and dispatch benchmarks match their bytecode versions; counting instructions per call are counted in tests |
-| 5 | **Data** | Arrays, `List`, `Map`, `Set`, collection literals, spans and views, fixed arrays, `stack struct`, strings, `char`, interpolation, `std` basics (`print`, `assert`…) | The collection and string benchmarks match their bytecode versions |
+| 5 | **Data** | Arrays, `List`, `Map`, `Set`, collection literals, spans and views, fixed arrays, `stack struct`, strings, `char`, interpolation, `std` basics (`print`, `assert`…) | The collection and string benchmarks match their bytecode versions, and so does `nbody` over an array of structs |
 | 6 | **Functions as values** | Function types, lambdas, closures, bound methods, `fn this` callers, events with `+=` and `-=` | Plain functions as values allocate nothing |
 | 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([What the VM still needs](language.md#what-the-vm-still-needs)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
 | 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
@@ -270,6 +270,46 @@ Decided while building it (18 Dec 2026):
 The compiled `fib` and `loop` are the same instructions as the hand-written ones, except one extension of the result of `run` from `int` to `i64`. The difference is noise.
 
 Compiling a generated file of 10,014 lines (155 KiB) takes **9.5 ms**, which is **1.05 million lines per second**, with 2,276 bytes allocated per line. See [Compile-time cost](#compile-time-cost) for the measurements of each stage and what changed to get there.
+
+### Phase 3: values
+
+The phase has two pull requests. The first, done, builds structs, tuples, destructuring, `ref`, `in` and `out`, `if` as an expression and the ternary. The second builds enums, `match` and the patterns.
+
+**First part done (18 Dec 2026).** Structs with fields, initial values, `let` and `var` fields, private fields, `readonly struct`, methods, `readonly fn`, static functions and fields, written constructors with a header (`: field = value` or `: this(…)`) and the automatic constructor; struct literals `{ x: 1 }` where a struct is expected; `with`; tuples with and without names, `.0` and names to read them, destructuring in `let` and in assignment, nested and with `_`; several results; `ref`, `in` and `out` parameters, with `out let x` and `out _`; struct and tuple globals; `if` as an expression, with `=>` or a block ending in its value, and `? :`. Each new diagnostic has a test that triggers it, and 42 programs run on the VM.
+
+Decided while building it (18 Dec 2026):
+
+- **A struct is flattened into registers**, one per scalar leaf, in the order of its fields; a tuple too. Each leaf is its own virtual register, so the allocator places and reuses them one by one, and a struct that is never passed by reference never touches memory. Copying a struct is one `Mov` per leaf, because the registers of a value need not be next to each other once placed.
+- **Memory layout.** In memory (globals, the frame, a pointer), a struct is packed with the natural alignment of each field, without reordering, like the runtime's `Layout`. Its type definition is written to the module only when memory holds it: for its structs, and for a tuple in a global.
+- **Calls.** A struct argument takes one register of the window per leaf, the receiver of a method first. A result of several registers is built in the window and returned with `Ret`. A method that is not `readonly` gets `this` in its registers, may change them, and returns them after its result, so the caller stores them back into the place it called on: there is no pointer to `this` and nothing is in memory. That is why it can only be called on a place that can change.
+- **References.** `ref`, `in` and `out` pass a pointer. A local whose address is taken lives in the memory area of the frame for the whole function, read and written with `LdInd` and `StInd` through one pointer to that area made at the start; the other locals stay in registers. An `in` argument that is not a place, and `out _`, get a temporary in the same area. The VM cannot add to a pointer yet, so `ref` to a field of a parameter by reference is not supported yet, nor a parameter by reference of a struct above 256 bytes, the reach of the 8-bit offset of `LdInd` (see [What the VM still needs](language.md#what-the-vm-still-needs)). `ref` to `this` inside a method is not supported either, since `this` is in registers.
+- **Flow analysis per leaf.** A struct local has one bit per leaf, so a field can be assigned before the others and the struct is complete when every leaf is; the messages name the field that is missing. An `out` parameter must be assigned on every path before a return (TH3004), and a written constructor must assign every field that has no initial value (TH3005). The `let` fields of `this` can be assigned once in a constructor, and nowhere else.
+- **Constructors.** A written constructor builds a local `this`: the initial values of the fields run first, then the header, then the body, and it returns `this`. `this(…)` in the header assigns the whole value from the other constructor and skips the initial values. The automatic constructor is no function: a call to it is the value of each field, in the order the arguments are written.
+- **`if` and `? :` as expressions** become jumps that write the target directly: the local being declared, the variable being assigned, or the return of each branch. Elsewhere they write a hidden temporary. When an operand evaluated earlier could change before the branch runs, it is computed into a temporary first, so the order of evaluation stays the one written. Lowering does this work only in functions that have such an expression; the binder marks them.
+- **A value that reads its target**, as in `v = Vec(v.y, v.x)` or `(a, b) = (b, a)`, is built in fresh registers and then copied; any other value is built straight into the target.
+- **A field or a global can omit its type** when its value is a literal or a call to a constructor, `S(…)`: the name gives the type without binding the value.
+- **`x.sqrt()`** on `f32` and `f64` comes ahead of the library, because `nbody` needs it. It is one instruction, `SqrtF32` or `SqrtF64`, correctly rounded, and constants fold.
+- **Not built yet** gives TH2001 with the name of the construct: generic structs, properties, indexers, operators, `==` on structs and tuples (phase 9), `?.`, methods and functions as values, and constructors written as callers.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, median. `nbody-local` keeps the five bodies in struct locals and changes them through `ref` helpers. Its hand-written version keeps them in the memory of the frame too:
+
+| Program | Hand-written bytecode | Compiled from Thrud | Ratio |
+|---|---|---|---|
+| `nbody-local` | 803 µs | 813 µs | 1.01 |
+
+The array version of `nbody` needs arrays, so it is the criterion of phase 5.
+
+Compile cost. On the file of phase 2, the output is byte for byte the same as before this phase (same SHA-256), and the cost is the same within the noise of the machine: 2,287 bytes per line against 2,276, and the same time when the two compilers run one after the other. Two things kept it there: a call stores a receiver only when it has one, and an assignment to a whole variable keeps the variable instead of a node for it. On a generated file of the values of this phase (`--stages values`: 10,011 lines, 358 KiB, struct methods, `ref`, `out`, `with`, tuples, `if` expressions), whose lines are more than twice as long:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 19.5 ms | 2,980 bytes |
+| Bind | 11.4 ms | 1,205 bytes |
+| Lower | 3.6 ms | 519 bytes |
+| Flow analysis | 5.5 ms | 188 bytes |
+| Emit | 10.5 ms | 501 bytes |
+
+The tree is still the largest part, as in phase 2.
 
 ### Where the rest of the roadmap fits
 

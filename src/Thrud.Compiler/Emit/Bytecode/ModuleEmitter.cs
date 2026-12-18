@@ -14,18 +14,27 @@ internal static class ModuleEmitter
     {
         ModuleSymbol module = bound.Module;
         var builder = new ModuleBuilder(module.Name) { SourceName = module.Tree.Source.Path };
+        var types = new TypeTable(builder);
+        foreach (StructSymbol structure in module.Structs)
+        {
+            types.IndexOf(structure.Type);
+        }
+
         foreach (GlobalSymbol global in module.Globals)
         {
             byte[] initial = global.Initializer?.Constant is { } value ? Bytes(value, global.Type.Size) : [];
-            global.Offset = builder.DefineGlobal(global.Name, global.Type.FieldKind, -1, global.IsPublic, initial);
+            string name = global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
+            int typeIndex = global.Type.IsAggregate ? types.IndexOf(global.Type) : -1;
+            global.Offset = builder.DefineGlobal(name, global.Type.FieldKind, typeIndex, global.IsPublic, initial);
         }
 
         var emitter = new FunctionEmitter(module.Tree.Source);
+        var signature = new System.Text.StringBuilder();
         foreach (LoweredFunction function in functions)
         {
             FunctionSymbol symbol = function.Function!;
             FunctionCode code = emitter.Emit(function);
-            Assemble(builder, symbol.ExportName, SignatureOf(symbol), symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None, code);
+            Assemble(builder, symbol.ExportName, SignatureOf(symbol, signature), symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None, code);
         }
 
         if (initializer is not null)
@@ -47,11 +56,107 @@ internal static class ModuleEmitter
         return bytes[..size];
     }
 
-    private static Signature SignatureOf(FunctionSymbol function)
+    /// <summary>
+    /// The registers in and out: one per leaf, a pointer for a parameter by reference, this first in a method,
+    /// and this again after the result of a method that changes it.
+    /// </summary>
+    private static Signature SignatureOf(FunctionSymbol function, System.Text.StringBuilder text)
     {
-        string parameters = string.Join(", ", function.Parameters.Select(p => p.Type.SignatureName));
-        string results = function.ReturnType.IsVoid ? "" : function.ReturnType.SignatureName;
-        return Signature.Parse($"({parameters}) -> ({results})");
+        text.Clear().Append('(');
+        bool first = true;
+        if (function.This is { } self)
+        {
+            AddLeaves(text, self.Type, ref first);
+        }
+
+        foreach (ParameterSymbol parameter in function.Parameters)
+        {
+            if (parameter.IsByReference)
+            {
+                Add(text, "ptr", ref first);
+            }
+            else
+            {
+                AddLeaves(text, parameter.Type, ref first);
+            }
+        }
+
+        text.Append(") -> (");
+        first = true;
+        AddLeaves(text, function.ReturnType, ref first);
+        if (function.ChangesThis)
+        {
+            AddLeaves(text, function.Owner!.Type, ref first);
+        }
+
+        return Signature.Parse(text.Append(')').ToString());
+
+        static void AddLeaves(System.Text.StringBuilder text, TypeSymbol type, ref bool first)
+        {
+            IReadOnlyList<Leaf> leaves = type.Leaves;
+            for (int i = 0; i < leaves.Count; i++)
+            {
+                Add(text, leaves[i].Type.SignatureName, ref first);
+            }
+        }
+
+        static void Add(System.Text.StringBuilder text, string name, ref bool first)
+        {
+            if (!first)
+            {
+                text.Append(", ");
+            }
+
+            text.Append(name);
+            first = false;
+        }
+    }
+
+    /// <summary>The type definitions of the structs and tuples that the module's memory holds, made on first use.</summary>
+    private sealed class TypeTable(ModuleBuilder builder)
+    {
+        /// <summary>Kept here, not in the symbols, so that writing a module twice gives each file its own indexes.</summary>
+        private readonly Dictionary<TypeSymbol, int> _indexes = [];
+
+        public int IndexOf(TypeSymbol type)
+        {
+            if (!_indexes.TryGetValue(type, out int index))
+            {
+                string[] names = type.Struct is { } structure
+                    ? [.. structure.Fields.Select(f => f.Name)]
+                    : [.. type.ElementNames.Select((n, i) => n ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+                index = builder.DefineType(Definition(type, type.Struct?.Name ?? type.Name, names));
+                _indexes.Add(type, index);
+            }
+
+            return index;
+        }
+
+        private TypeDefinition Definition(TypeSymbol type, string name, string[] names)
+        {
+            var fields = new List<FieldDefinition>();
+            IReadOnlyList<Member> members = type.Members;
+            for (int i = 0; i < members.Count; i++)
+            {
+                TypeSymbol part = members[i].Type;
+                if (part.Size == 0)
+                {
+                    continue;
+                }
+
+                int typeIndex = part.IsAggregate ? IndexOf(part) : -1;
+                fields.Add(new FieldDefinition(names[i], part.FieldKind, typeIndex, members[i].Offset));
+            }
+
+            return new TypeDefinition
+            {
+                Name = name,
+                Kind = TypeKind.Struct,
+                Size = type.Size,
+                Alignment = Math.Max(1, type.Alignment),
+                Fields = [.. fields],
+            };
+        }
     }
 
     private static bool IsCompareJump(OpCode op) => OpCodeInfo.Get(op).Format == InstructionFormat.ABsC;
@@ -129,7 +234,7 @@ internal static class ModuleEmitter
 
         int scratch = expanded is not null ? 2 : 0;
         int shared = Math.Max(signature.Parameters.Length, signature.Results.Length);
-        var frame = new FrameLayout(shared, 0, 0, 0, count + scratch, code.Window);
+        var frame = new FrameLayout(shared, 0, 0, code.MemoryBytes, count + scratch, code.Window);
         int Map(int register) =>
             Registers.IsVirtual(register) ? frame.FirstLocal + slots[register - Registers.VirtualBase]
             : Registers.IsWindow(register) ? frame.FirstWindow + register - Registers.WindowBase

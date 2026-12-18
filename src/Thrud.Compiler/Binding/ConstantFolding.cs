@@ -28,6 +28,8 @@ public static class ConstantFolding
             UnaryOperator.Negate when type == TypeSymbol.F32 => ConstantValue.Single(-value.AsSingle),
             UnaryOperator.Negate when type == TypeSymbol.F64 => ConstantValue.Double(-value.AsDouble),
             UnaryOperator.Negate => ConstantValue.Integer(type, 0 - value.AsExtended),
+            UnaryOperator.SquareRoot when type == TypeSymbol.F32 => ConstantValue.Single(MathF.Sqrt(value.AsSingle)),
+            UnaryOperator.SquareRoot => ConstantValue.Double(Math.Sqrt(value.AsDouble)),
             _ => null,
         };
     }

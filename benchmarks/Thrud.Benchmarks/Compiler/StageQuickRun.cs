@@ -15,9 +15,10 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    public static void Run()
+    /// <param name="values">Measure the file of structs, tuples and references instead of the one of phase 2.</param>
+    public static void Run(bool values = false)
     {
-        string text = CompileSource.Generate(10_000);
+        string text = values ? CompileSource.GenerateValues(10_000) : CompileSource.Generate(10_000);
         var source = SourceText.From(text, "generated.thrud");
         int lines = source.LineStarts.Length;
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");

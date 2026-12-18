@@ -18,6 +18,29 @@ public abstract class BoundExpression(SyntaxNode syntax, TypeSymbol type) : Boun
 {
     public TypeSymbol Type { get; } = type;
 
+    /// <summary>
+    /// Whether it contains an <c>if</c> expression, a conditional or a block: lowering turns those into
+    /// statements, so the parts evaluated before them must be computed first. Not stored, so that no
+    /// expression grows: lowering asks only in functions that have such expressions.
+    /// </summary>
+    public bool HasBranches => ComputeHasBranches();
+
+    protected virtual bool ComputeHasBranches() => false;
+
+    /// <summary>Whether any of the expressions has branches; a loop, so that nothing is allocated.</summary>
+    protected static bool AnyHasBranches(IReadOnlyList<BoundExpression> expressions)
+    {
+        for (int i = 0; i < expressions.Count; i++)
+        {
+            if (expressions[i].HasBranches)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>The value, when it is known while compiling.</summary>
     public virtual ConstantValue? Constant => null;
 
@@ -67,6 +90,9 @@ public enum UnaryOperator : byte
     Negate,
     BitwiseNot,
     LogicalNot,
+
+    /// <summary><c>x.sqrt()</c> on a float: correctly rounded, so every platform gives the same bits.</summary>
+    SquareRoot,
 }
 
 public sealed class BoundUnary(SyntaxNode syntax, UnaryOperator op, BoundExpression operand, ConstantValue? constant)
@@ -79,6 +105,8 @@ public sealed class BoundUnary(SyntaxNode syntax, UnaryOperator op, BoundExpress
     public override ConstantValue? Constant { get; } = constant;
 
     public override bool HasSideEffects => Operand.HasSideEffects;
+
+    protected override bool ComputeHasBranches() => Operand.HasBranches;
 }
 
 public enum BinaryOperator : byte
@@ -121,6 +149,8 @@ public sealed class BoundBinary(SyntaxNode syntax, BinaryOperator op, BoundExpre
     /// <summary>Division and remainder of integers throw on zero, and signed division on MIN / -1.</summary>
     public override bool HasSideEffects => Left.HasSideEffects || Right.HasSideEffects
         || (Operator is BinaryOperator.Divide or BinaryOperator.Remainder && Left.Type.IsInteger);
+
+    protected override bool ComputeHasBranches() => Left.HasBranches || Right.HasBranches;
 }
 
 /// <summary>A conversion between numeric types, or between char and integers; written or implicit.</summary>
@@ -135,58 +165,236 @@ public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, 
 
     /// <summary>Only an integer to char can fail.</summary>
     public override bool HasSideEffects => Operand.HasSideEffects || (Type == TypeSymbol.Char && Operand.Type != TypeSymbol.Char);
+
+    protected override bool ComputeHasBranches() => Operand.HasBranches;
 }
 
-/// <summary><c>x = value</c>. Its value is the value stored.</summary>
-public sealed class BoundAssignment(SyntaxNode syntax, VariableSymbol variable, BoundExpression value, bool isInitialization = false)
-    : BoundExpression(syntax, variable.Type)
+/// <summary>
+/// <c>x = value</c>, where the target is a place: a variable, or a field or element of one, as a chain of
+/// <see cref="BoundFieldAccess"/> over a <see cref="BoundVariableExpression"/>. Its value is the value stored.
+/// </summary>
+public sealed class BoundAssignment : BoundExpression
 {
-    public VariableSymbol Variable { get; } = variable;
+    /// <summary>The variable itself when the target is a whole variable, which is most assignments; otherwise the place.</summary>
+    private object _target;
 
-    public BoundExpression Value { get; } = value;
+    public BoundAssignment(SyntaxNode syntax, BoundExpression target, BoundExpression value, bool isInitialization = false)
+        : this(syntax, target.Type, target is BoundVariableExpression { Variable: var whole } ? whole : target, value, isInitialization)
+    {
+    }
+
+    public BoundAssignment(SyntaxNode syntax, VariableSymbol variable, BoundExpression value, bool isInitialization = false)
+        : this(syntax, variable.Type, variable, value, isInitialization)
+    {
+    }
+
+    private BoundAssignment(SyntaxNode syntax, TypeSymbol type, object target, BoundExpression value, bool isInitialization)
+        : base(syntax, type)
+    {
+        _target = target;
+        Value = value;
+        IsInitialization = isInitialization;
+    }
+
+    /// <summary>The place assigned. For a whole variable it is made when first asked for.</summary>
+    public BoundExpression Target => _target as BoundExpression ?? (BoundExpression)(_target = new BoundVariableExpression(Syntax, (VariableSymbol)_target));
+
+    /// <summary>The variable, when the target is a whole variable.</summary>
+    public VariableSymbol? Variable => _target as VariableSymbol ?? (_target as BoundVariableExpression)?.Variable;
+
+    public BoundExpression Value { get; }
 
     /// <summary>Made by lowering for a variable it manages, such as the counter of a for: no let rules apply.</summary>
-    public bool IsInitialization { get; } = isInitialization;
+    public bool IsInitialization { get; }
+
+    /// <summary>The same assignment of another value.</summary>
+    public BoundAssignment WithValue(BoundExpression value) => new(Syntax, Type, _target, value, IsInitialization);
+
+    protected override bool ComputeHasBranches() => Value.HasBranches;
 }
 
 /// <summary><c>_ = value</c>: the value is computed and dropped.</summary>
 public sealed class BoundDiscard(SyntaxNode syntax, BoundExpression value) : BoundExpression(syntax, TypeSymbol.Void)
 {
     public BoundExpression Value { get; } = value;
+
+    protected override bool ComputeHasBranches() => Value.HasBranches;
 }
 
 /// <summary><c>x op= value</c>, before lowering. The operation is already typed and converted back.</summary>
-public sealed class BoundCompoundAssignment(SyntaxNode syntax, VariableSymbol variable, BoundExpression operation)
-    : BoundExpression(syntax, variable.Type)
+public sealed class BoundCompoundAssignment(SyntaxNode syntax, BoundExpression target, BoundExpression operation)
+    : BoundExpression(syntax, target.Type)
 {
-    public VariableSymbol Variable { get; } = variable;
+    /// <summary>A place whose parts have no side effects, so lowering can read and write it.</summary>
+    public BoundExpression Target { get; } = target;
 
-    /// <summary>The new value, which reads the variable once.</summary>
+    /// <summary>The new value, which reads the target once.</summary>
     public BoundExpression Operation { get; } = operation;
+
+    protected override bool ComputeHasBranches() => Operation.HasBranches;
 }
 
 /// <summary><c>++x</c>, <c>x++</c>, <c>--x</c>, <c>x--</c>, before lowering.</summary>
-public sealed class BoundIncrement(SyntaxNode syntax, VariableSymbol variable, bool isIncrement, bool isPrefix)
-    : BoundExpression(syntax, variable.Type)
+public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix)
+    : BoundExpression(syntax, target.Type)
 {
-    public VariableSymbol Variable { get; } = variable;
+    public BoundExpression Target { get; } = target;
 
     public bool IsIncrement { get; } = isIncrement;
 
     public bool IsPrefix { get; } = isPrefix;
 }
 
-/// <summary>A call, with one argument per parameter, defaults included, in the order the source evaluates them.</summary>
-public sealed class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order)
+/// <summary>
+/// A part of a value: a field of a struct, <c>v.x</c>, or an element of a tuple, <c>t.0</c>. A chain of them over
+/// a variable is a place.
+/// </summary>
+public sealed class BoundFieldAccess(SyntaxNode syntax, BoundExpression receiver, Member member, FieldSymbol? field, string name)
+    : BoundExpression(syntax, member.Type)
+{
+    public BoundExpression Receiver { get; } = receiver;
+
+    /// <summary>Where the part is inside the receiver.</summary>
+    public Member Member { get; } = member;
+
+    /// <summary>The field, or null for an element of a tuple.</summary>
+    public FieldSymbol? Field { get; } = field;
+
+    /// <summary>The name written: the field, the element's name or its number.</summary>
+    public string Name { get; } = name;
+
+    public override bool HasSideEffects => Receiver.HasSideEffects;
+
+    protected override bool ComputeHasBranches() => Receiver.HasBranches;
+}
+
+/// <summary>
+/// A struct made by its automatic constructor, or a tuple: one value per part, in the order of the parts, and
+/// the order in which the source evaluates them.
+/// </summary>
+public sealed class BoundAggregate(SyntaxNode syntax, TypeSymbol type, IReadOnlyList<BoundExpression> parts, IReadOnlyList<int> order)
+    : BoundExpression(syntax, type)
+{
+    public IReadOnlyList<BoundExpression> Parts { get; } = parts;
+
+    /// <summary>The part indexes in evaluation order; empty when that is the order of the parts.</summary>
+    public IReadOnlyList<int> EvaluationOrder { get; } = order;
+
+    public override bool HasSideEffects => Parts.Any(p => p.HasSideEffects);
+
+    protected override bool ComputeHasBranches() => AnyHasBranches(Parts);
+}
+
+/// <summary><c>value with { x: 1 }</c>: a copy with some parts replaced, before lowering.</summary>
+public sealed class BoundWith(SyntaxNode syntax, BoundExpression value, IReadOnlyList<(int Part, BoundExpression Value)> changes)
+    : BoundExpression(syntax, value.Type)
+{
+    public BoundExpression Value { get; } = value;
+
+    /// <summary>The parts to replace, in the order written.</summary>
+    public IReadOnlyList<(int Part, BoundExpression Value)> Changes { get; } = changes;
+
+    protected override bool ComputeHasBranches() => Value.HasBranches || Changes.Any(c => c.Value.HasBranches);
+}
+
+/// <summary><c>if c { a } else { b }</c> as an expression, or <c>c ? a : b</c>. Lowering turns it into jumps.</summary>
+public sealed class BoundConditional(SyntaxNode syntax, BoundExpression condition, BoundExpression whenTrue, BoundExpression whenFalse, TypeSymbol type)
+    : BoundExpression(syntax, type)
+{
+    public BoundExpression Condition { get; } = condition;
+
+    public BoundExpression WhenTrue { get; } = whenTrue;
+
+    public BoundExpression WhenFalse { get; } = whenFalse;
+
+    protected override bool ComputeHasBranches() => true;
+}
+
+/// <summary>A block whose last expression is its value: a branch of an <c>if</c> expression.</summary>
+public sealed class BoundBlockExpression(SyntaxNode syntax, IReadOnlyList<BoundStatement> statements, BoundExpression value)
+    : BoundExpression(syntax, value.Type)
+{
+    public IReadOnlyList<BoundStatement> Statements { get; } = statements;
+
+    public BoundExpression Value { get; } = value;
+
+    protected override bool ComputeHasBranches() => true;
+}
+
+/// <summary>
+/// The argument of a <c>ref</c>, <c>in</c> or <c>out</c> parameter: the address of a place. Without a place, an
+/// <c>in</c> argument is a copy of a value in memory, and <c>out _</c> a place nobody reads.
+/// </summary>
+public sealed class BoundReference(SyntaxNode syntax, BoundExpression? place, BoundExpression? value, RefKind kind, TypeSymbol type, LocalSymbol? declared = null)
+    : BoundExpression(syntax, type)
+{
+    /// <summary>The place pointed to: a variable or a field of one; null for <c>out _</c> and for a value.</summary>
+    public BoundExpression? Place { get; } = place;
+
+    /// <summary>An <c>in</c> argument that is not a place: copied to memory for the call.</summary>
+    public BoundExpression? Value { get; } = value;
+
+    public RefKind Kind { get; } = kind;
+
+    /// <summary>The local of <c>out let x</c>, declared by the call.</summary>
+    public LocalSymbol? Declared { get; } = declared;
+
+    protected override bool ComputeHasBranches() => Value?.HasBranches == true;
+}
+
+/// <summary>
+/// <c>(a, b) = value</c>, or <c>let (a, b) = value</c>: the whole value is computed, then each target gets
+/// its part. A target is a place, null for <c>_</c>, or a <see cref="BoundTupleTarget"/> for a nested tuple.
+/// </summary>
+public sealed class BoundDeconstruction(SyntaxNode syntax, BoundTupleTarget target, BoundExpression value, bool isInitialization)
+    : BoundExpression(syntax, TypeSymbol.Void)
+{
+    public BoundTupleTarget Target { get; } = target;
+
+    public BoundExpression Value { get; } = value;
+
+    /// <summary>The targets are new locals of a declaration.</summary>
+    public bool IsInitialization { get; } = isInitialization;
+
+    protected override bool ComputeHasBranches() => Value.HasBranches;
+}
+
+/// <summary>The targets of a deconstruction, one per element of a tuple.</summary>
+public sealed class BoundTupleTarget(SyntaxNode syntax, TypeSymbol type, IReadOnlyList<BoundExpression?> elements) : BoundExpression(syntax, type)
+{
+    public IReadOnlyList<BoundExpression?> Elements { get; } = elements;
+}
+
+/// <summary>
+/// A call, with one argument per parameter, defaults included, in the order the source evaluates them. A
+/// method has its receiver; a method that changes it stores it back when it returns, so its receiver is a place.
+/// </summary>
+public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order)
     : BoundExpression(syntax, function.ReturnType)
 {
     public FunctionSymbol Function { get; } = function;
+
+    /// <summary>The struct a method works on, evaluated before the arguments; null for other functions.</summary>
+    public virtual BoundExpression? Receiver => null;
 
     /// <summary>In parameter order.</summary>
     public IReadOnlyList<BoundExpression> Arguments { get; } = arguments;
 
     /// <summary>The parameter indexes in evaluation order; empty when that is the parameter order.</summary>
     public IReadOnlyList<int> EvaluationOrder { get; } = order;
+
+    /// <summary>A call, with its receiver if it has one: only method calls carry the field.</summary>
+    public static BoundCall Create(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression? receiver) =>
+        receiver is null ? new BoundCall(syntax, function, arguments, order) : new BoundMethodCall(syntax, function, arguments, order, receiver);
+
+    protected override bool ComputeHasBranches() => Receiver?.HasBranches == true || AnyHasBranches(Arguments);
+}
+
+/// <summary>A call of a method on a struct.</summary>
+public sealed class BoundMethodCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
+    : BoundCall(syntax, function, arguments, order)
+{
+    public override BoundExpression Receiver { get; } = receiver;
 }
 
 /// <summary>Statements run for their effects, then a value. Made by lowering.</summary>
@@ -198,6 +406,8 @@ public sealed class BoundSequence(SyntaxNode syntax, IReadOnlyList<BoundExpressi
     public BoundExpression Value { get; } = value;
 
     public override ConstantValue? Constant => SideEffects.Count == 0 ? Value.Constant : null;
+
+    protected override bool ComputeHasBranches() => AnyHasBranches(SideEffects) || Value.HasBranches;
 }
 
 // Statements.
@@ -297,7 +507,6 @@ public sealed class BoundLabelStatement(SyntaxNode syntax, LabelSymbol label) : 
 /// </summary>
 public sealed class BoundStatementStart(SyntaxNode syntax) : BoundStatement(syntax);
 
-/// <summary>A place to jump to. Each loop has two, and lowering makes others.</summary>
 /// <summary>A place to jump to. Its name, such as <c>break3</c>, is only made when something asks for it.</summary>
 public sealed class LabelSymbol(string kind, int number)
 {

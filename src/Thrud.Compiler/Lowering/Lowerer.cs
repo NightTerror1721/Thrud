@@ -24,17 +24,29 @@ public sealed class LoweredFunction(FunctionSymbol? function, IReadOnlyList<Boun
 public sealed class Lowerer
 {
     private readonly List<BoundStatement> _output = [];
+    private readonly FunctionSymbol? _function;
+
+    /// <summary>Whether the code may have expressions that become statements; the initializer of a module may.</summary>
+    private readonly bool _mayBranch;
     private int _labels;
 
-    private Lowerer()
+    private Lowerer(FunctionSymbol? function)
     {
+        _function = function;
+        _mayBranch = function?.HasValueBranches ?? true;
     }
+
+    private bool Branches(BoundExpression expression) => _mayBranch && expression.HasBranches;
 
     public static LoweredFunction Lower(FunctionSymbol function, BoundBlock body)
     {
-        var lowerer = new Lowerer();
+        var lowerer = new Lowerer(function);
         lowerer.LowerStatement(body);
-        if (function.ReturnType.IsVoid)
+        if (function.ConstructorThis is { } self)
+        {
+            lowerer._output.Add(new BoundReturn(body.Syntax, new BoundVariableExpression(body.Syntax, self)));
+        }
+        else if (function.ReturnType.IsVoid)
         {
             lowerer._output.Add(new BoundReturn(body.Syntax, null));
         }
@@ -45,7 +57,7 @@ public sealed class Lowerer
     /// <summary>The initializer of a module: assigns the globals whose values are not constants, in order.</summary>
     public static LoweredFunction LowerInitializer(IEnumerable<GlobalSymbol> globals)
     {
-        var lowerer = new Lowerer();
+        var lowerer = new Lowerer(null);
         SyntaxNode? last = null;
         foreach (GlobalSymbol global in globals)
         {
@@ -88,9 +100,17 @@ public sealed class Lowerer
             case BoundExpressionStatement expression:
                 LowerExpressionStatement(expression);
                 break;
-            case BoundLocalDeclaration declaration:
-                _output.Add(new BoundLocalDeclaration(declaration.Syntax, declaration.Local, declaration.Initializer is { } value ? LowerExpression(value, used: true) : null));
+            case BoundLocalDeclaration { Initializer: BoundConditional conditional } declaration:
+                // Each branch writes the local itself.
+                _output.Add(new BoundLocalDeclaration(declaration.Syntax, declaration.Local, null));
+                LowerConditional(conditional, new BoundVariableExpression(declaration.Syntax, declaration.Local), isInitialization: true);
                 break;
+            case BoundLocalDeclaration declaration:
+            {
+                BoundExpression? value = declaration.Initializer is { } initializer ? LowerExpression(initializer, used: true) : null;
+                _output.Add(new BoundLocalDeclaration(declaration.Syntax, declaration.Local, value));
+                break;
+            }
             case BoundIf ifStatement:
                 LowerIf(ifStatement);
                 break;
@@ -103,9 +123,19 @@ public sealed class Lowerer
             case BoundForRange forRange:
                 LowerForRange(forRange);
                 break;
-            case BoundReturn returnStatement:
-                _output.Add(new BoundReturn(returnStatement.Syntax, returnStatement.Value is { } result ? LowerExpression(result, used: true) : null));
+            case BoundReturn { Value: null } when _function?.ConstructorThis is { } self:
+                _output.Add(new BoundReturn(statement.Syntax, new BoundVariableExpression(statement.Syntax, self)));
                 break;
+            case BoundReturn { Value: BoundConditional conditional }:
+                // Each branch returns its own value: no temporary.
+                LowerConditional(conditional, target: null, isInitialization: false);
+                break;
+            case BoundReturn returnStatement:
+            {
+                BoundExpression? value = returnStatement.Value is { } result ? LowerExpression(result, used: true) : null;
+                _output.Add(new BoundReturn(returnStatement.Syntax, value));
+                break;
+            }
             case BoundGoto:
                 _output.Add(statement);
                 break;
@@ -117,8 +147,28 @@ public sealed class Lowerer
     private void LowerExpressionStatement(BoundExpressionStatement statement)
     {
         BoundExpression expression = statement.Expression is BoundDiscard discard ? discard.Value : statement.Expression;
-        _output.Add(new BoundExpressionStatement(statement.Syntax, LowerExpression(expression, used: false)));
+        if (expression is BoundAssignment { Value: BoundConditional conditional, Target: var target } && IsSimpleTarget(target))
+        {
+            // Each branch writes the target itself.
+            LowerConditional(conditional, target, isInitialization: false);
+            return;
+        }
+
+        if (expression is BoundConditional statementConditional)
+        {
+            LowerConditional(statementConditional, target: null, isInitialization: false, discard: true);
+            return;
+        }
+
+        BoundExpression lowered = LowerExpression(expression, used: false);
+        if (lowered is not (BoundVariableExpression or BoundLiteral))
+        {
+            _output.Add(new BoundExpressionStatement(statement.Syntax, lowered));
+        }
     }
+
+    /// <summary>A target a branch can write directly: a variable, or a field of one, which nothing in the branches can move.</summary>
+    private static bool IsSimpleTarget(BoundExpression target) => target is BoundVariableExpression or BoundFieldAccess;
 
     private void LowerIf(BoundIf statement)
     {
@@ -251,43 +301,195 @@ public sealed class Lowerer
                 return expression;
             case BoundUnary unary:
                 return new BoundUnary(unary.Syntax, unary.Operator, LowerExpression(unary.Operand, true), unary.Constant);
-            case BoundBinary binary:
+            case BoundBinary { Operator: BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr } logical when Branches(logical.Right):
+            {
+                // The right side runs only when needed, so its statements go in a branch: a && b is a ? b : false.
+                bool isAnd = logical.Operator == BinaryOperator.LogicalAnd;
+                var known = new BoundLiteral(logical.Syntax, ConstantValue.Boolean(!isAnd));
+                return LowerExpression(isAnd
+                    ? new BoundConditional(logical.Syntax, logical.Left, logical.Right, known, TypeSymbol.Bool)
+                    : new BoundConditional(logical.Syntax, logical.Left, known, logical.Right, TypeSymbol.Bool), used);
+            }
+
+            case BoundBinary binary when !Branches(binary.Right):
                 return new BoundBinary(binary.Syntax, binary.Operator, LowerExpression(binary.Left, true), LowerExpression(binary.Right, true), binary.Type, binary.Constant);
+            case BoundBinary binary:
+            {
+                BoundExpression[] operands = LowerOperands([binary.Left, binary.Right], []);
+                return new BoundBinary(binary.Syntax, binary.Operator, operands[0], operands[1], binary.Type, binary.Constant);
+            }
+
             case BoundConversion conversion:
                 return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant);
             case BoundAssignment assignment:
-                return new BoundAssignment(assignment.Syntax, assignment.Variable, LowerExpression(assignment.Value, true), assignment.IsInitialization);
+                return assignment.WithValue(LowerExpression(assignment.Value, true));
             case BoundCompoundAssignment compound:
-                return new BoundAssignment(compound.Syntax, compound.Variable, LowerExpression(compound.Operation, true));
+                return new BoundAssignment(compound.Syntax, compound.Target, LowerExpression(compound.Operation, true));
             case BoundIncrement increment:
                 return LowerIncrement(increment, used);
             case BoundCall call:
                 return LowerCall(call);
             case BoundSequence sequence:
-                return new BoundSequence(sequence.Syntax, [.. sequence.SideEffects.Select(e => LowerExpression(e, false))], LowerExpression(sequence.Value, used));
+                return LowerSequence(sequence, used);
+            case BoundFieldAccess access:
+                return new BoundFieldAccess(access.Syntax, LowerExpression(access.Receiver, true), access.Member, access.Field, access.Name);
+            case BoundAggregate aggregate:
+                return new BoundAggregate(aggregate.Syntax, aggregate.Type, LowerOperands(aggregate.Parts, aggregate.EvaluationOrder), []);
+            case BoundWith with:
+                return LowerWith(with);
+            case BoundConditional conditional:
+                return LowerConditional(conditional, target: null, isInitialization: false, used: true)!;
+            case BoundBlockExpression block:
+                foreach (BoundStatement statement in block.Statements)
+                {
+                    LowerStatement(statement);
+                }
+
+                return LowerExpression(block.Value, used);
+            case BoundReference reference:
+                if (reference.Declared is { } declared)
+                {
+                    // out let x: the local is declared where the call is.
+                    _output.Add(new BoundLocalDeclaration(reference.Syntax, declared, null));
+                }
+
+                return reference.Value is { } value
+                    ? new BoundReference(reference.Syntax, null, LowerExpression(value, true), reference.Kind, reference.Type)
+                    : reference;
+            case BoundDeconstruction deconstruction:
+                return new BoundDeconstruction(deconstruction.Syntax, deconstruction.Target, LowerExpression(deconstruction.Value, true), deconstruction.IsInitialization);
             default:
                 throw new InvalidOperationException($"Cannot lower {expression.GetType().Name}.");
         }
     }
 
-    private static BoundExpression LowerIncrement(BoundIncrement increment, bool used)
+    private BoundExpression LowerSequence(BoundSequence sequence, bool used)
+    {
+        if (Branches(sequence.Value))
+        {
+            // The statements of the value come after the side effects, so those become statements first.
+            foreach (BoundExpression effect in sequence.SideEffects)
+            {
+                _output.Add(new BoundExpressionStatement(effect.Syntax, LowerExpression(effect, false)));
+            }
+
+            return LowerExpression(sequence.Value, used);
+        }
+
+        return new BoundSequence(sequence.Syntax, [.. sequence.SideEffects.Select(e => LowerExpression(e, false))], LowerExpression(sequence.Value, used));
+    }
+
+    /// <summary>
+    /// Lowers operands that the source evaluates in <paramref name="order"/> (empty: in their order). An operand
+    /// evaluated before one that becomes statements, or before another when the order is not theirs, is kept in
+    /// a temporary when its value could change in between.
+    /// </summary>
+    private BoundExpression[] LowerOperands(IReadOnlyList<BoundExpression> operands, IReadOnlyList<int> order)
+    {
+        var lowered = new BoundExpression[operands.Count];
+        int count = operands.Count;
+        bool reordered = order.Count > 0;
+        int lastBranch = -1;
+        for (int q = 0; q < count; q++)
+        {
+            if (Branches(operands[reordered ? order[q] : q]))
+            {
+                lastBranch = q;
+            }
+        }
+
+        // Without reordering and without branches, nothing moves.
+        if (!reordered && lastBranch < 0)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                lowered[i] = LowerExpression(operands[i], true);
+            }
+
+            return lowered;
+        }
+
+        bool reorderMatters = reordered && order.Count(i => operands[i].HasSideEffects) > 0;
+        for (int q = 0; q < count; q++)
+        {
+            int index = reordered ? order[q] : q;
+            BoundExpression value = LowerExpression(operands[index], true);
+            bool keep = (reorderMatters && value.HasSideEffects) || (q < lastBranch && !IsStable(value, operands, order, q));
+            lowered[index] = keep ? Spill(value) : value;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            // Operands left out of the order (defaults) are lowered in place.
+            lowered[i] ??= LowerExpression(operands[i], true);
+        }
+
+        return lowered;
+    }
+
+    /// <summary>A literal, or a variable that nothing evaluated after it can change.</summary>
+    private static bool IsStable(BoundExpression value, IReadOnlyList<BoundExpression> operands, IReadOnlyList<int> order, int position)
+    {
+        if (value is BoundLiteral)
+        {
+            return true;
+        }
+
+        if (value is not BoundVariableExpression)
+        {
+            return false;
+        }
+
+        for (int q = position + 1; q < operands.Count; q++)
+        {
+            if (MayWrite(operands[order.Count > 0 ? order[q] : q]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Whether evaluating it may assign a variable: an assignment, an increment or a call.</summary>
+    private static bool MayWrite(BoundExpression expression) => expression switch
+    {
+        BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
+        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundUnary unary => MayWrite(unary.Operand),
+        BoundBinary binary => MayWrite(binary.Left) || MayWrite(binary.Right),
+        BoundConversion conversion => MayWrite(conversion.Operand),
+        BoundFieldAccess access => MayWrite(access.Receiver),
+        BoundAggregate aggregate => aggregate.Parts.Any(MayWrite),
+        _ => true,
+    };
+
+    /// <summary>Computes a value now, into a temporary, and gives the read of it.</summary>
+    private BoundExpression Spill(BoundExpression value)
+    {
+        var temporary = new LocalSymbol("<tmp>", value.Syntax.FirstToken!.Source, value.Syntax.Span, value.Type, isMutable: false);
+        _output.Add(new BoundExpressionStatement(value.Syntax, new BoundAssignment(value.Syntax, temporary, value, isInitialization: true)));
+        return new BoundVariableExpression(value.Syntax, temporary);
+    }
+
+    private BoundExpression LowerIncrement(BoundIncrement increment, bool used)
     {
         SyntaxNode syntax = increment.Syntax;
-        VariableSymbol variable = increment.Variable;
+        BoundExpression target = increment.Target;
         BoundExpression updated = Arithmetic(
             syntax, increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract,
-            new BoundVariableExpression(syntax, variable), One(syntax, variable.Type));
-        var store = new BoundAssignment(syntax, variable, updated);
+            target, One(syntax, target.Type));
+        var store = new BoundAssignment(syntax, target, updated);
         if (increment.IsPrefix || !used)
         {
             return store;
         }
 
         // x++ as a value: the old value, kept in a temporary.
-        var old = new LocalSymbol("<old>", syntax.FirstToken!.Source, syntax.Span, variable.Type, isMutable: false);
+        var old = new LocalSymbol("<old>", syntax.FirstToken!.Source, syntax.Span, target.Type, isMutable: false);
         return new BoundSequence(
             syntax,
-            [new BoundAssignment(syntax, old, new BoundVariableExpression(syntax, variable), isInitialization: true), store],
+            [new BoundAssignment(syntax, old, target, isInitialization: true), store],
             new BoundVariableExpression(syntax, old));
     }
 
@@ -297,22 +499,92 @@ public sealed class Lowerer
     /// </summary>
     private BoundExpression LowerCall(BoundCall call)
     {
-        BoundExpression[] arguments = [.. call.Arguments.Select(a => LowerExpression(a, true))];
-        IReadOnlyList<int> order = call.EvaluationOrder;
-        if (order.Count == 0 || order.Count(i => arguments[i].HasSideEffects) == 0)
+        BoundExpression? receiver = call.Receiver;
+        if (receiver is not null && call.Function.ChangesThis)
         {
-            return new BoundCall(call.Syntax, call.Function, arguments, []);
+            // The receiver is the place the call stores back: it stays a place, which has no side effects.
+            receiver = LowerPlace(receiver);
+        }
+        else if (receiver is not null)
+        {
+            receiver = call.Arguments.Any(Branches) && !(receiver is BoundVariableExpression or BoundLiteral) && !Branches(receiver)
+                ? Spill(LowerExpression(receiver, true))
+                : LowerExpression(receiver, true);
         }
 
-        var stores = new List<BoundExpression>();
-        foreach (int index in order)
+        BoundExpression[] arguments = LowerOperands(call.Arguments, call.EvaluationOrder);
+        return BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver);
+    }
+
+    private BoundExpression LowerPlace(BoundExpression place) => place switch
+    {
+        BoundFieldAccess access => new BoundFieldAccess(access.Syntax, LowerPlace(access.Receiver), access.Member, access.Field, access.Name),
+        _ => LowerExpression(place, true),
+    };
+
+    /// <summary><c>v with { x: e }</c>: a copy in a temporary, then a store of each change, in the order written.</summary>
+    private BoundExpression LowerWith(BoundWith with)
+    {
+        SyntaxNode syntax = with.Syntax;
+        var copy = new LocalSymbol("<with>", syntax.FirstToken!.Source, syntax.Span, with.Type, isMutable: true);
+        var effects = new List<BoundExpression> { new BoundAssignment(syntax, copy, with.Value, isInitialization: true) };
+        foreach ((int part, BoundExpression value) in with.Changes)
         {
-            BoundExpression argument = arguments[index];
-            var temporary = new LocalSymbol("<arg>", argument.Syntax.FirstToken!.Source, argument.Syntax.Span, argument.Type, isMutable: false);
-            stores.Add(new BoundAssignment(argument.Syntax, temporary, argument, isInitialization: true));
-            arguments[index] = new BoundVariableExpression(argument.Syntax, temporary);
+            Member member = with.Type.Members[part];
+            var field = new BoundFieldAccess(value.Syntax, new BoundVariableExpression(syntax, copy), member, with.Type.Struct?.Fields[part], "");
+            effects.Add(new BoundAssignment(value.Syntax, field, value, isInitialization: true));
         }
 
-        return new BoundSequence(call.Syntax, stores, new BoundCall(call.Syntax, call.Function, arguments, []));
+        return LowerSequence(new BoundSequence(syntax, effects, new BoundVariableExpression(syntax, copy)), used: true);
+    }
+
+    /// <summary>
+    /// <c>if c { a } else { b }</c> as jumps. Each branch writes <paramref name="target"/>; with none, a
+    /// temporary whose read is the result, or, at a return, each branch returns its value.
+    /// </summary>
+    private BoundExpression? LowerConditional(BoundConditional conditional, BoundExpression? target, bool isInitialization, bool used = false, bool discard = false)
+    {
+        SyntaxNode syntax = conditional.Syntax;
+        bool returns = target is null && !used && !discard;
+        if (target is null && used)
+        {
+            var temporary = new LocalSymbol("<if>", syntax.FirstToken!.Source, syntax.Span, conditional.Type, isMutable: false);
+            target = new BoundVariableExpression(syntax, temporary);
+            isInitialization = true;
+        }
+
+        LabelSymbol otherwise = NewLabel("else"), end = NewLabel("endif");
+        BoundExpression condition = LowerExpression(conditional.Condition, used: true);
+        _output.Add(new BoundConditionalGoto(syntax, condition, otherwise, jumpIfTrue: false));
+        Branch(conditional.WhenTrue);
+        if (!returns)
+        {
+            _output.Add(new BoundGoto(syntax, end));
+        }
+
+        _output.Add(new BoundLabelStatement(syntax, otherwise));
+        Branch(conditional.WhenFalse);
+        _output.Add(new BoundLabelStatement(syntax, end));
+        return target;
+
+        void Branch(BoundExpression value)
+        {
+            if (returns)
+            {
+                LowerStatement(new BoundReturn(value.Syntax, value));
+            }
+            else if (discard)
+            {
+                LowerExpressionStatement(new BoundExpressionStatement(value.Syntax, value));
+            }
+            else if (value is BoundConditional nested)
+            {
+                LowerConditional(nested, target, isInitialization);
+            }
+            else
+            {
+                _output.Add(new BoundExpressionStatement(value.Syntax, new BoundAssignment(value.Syntax, target!, LowerExpression(value, true), isInitialization)));
+            }
+        }
     }
 }
