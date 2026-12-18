@@ -784,35 +784,11 @@ internal sealed partial class Binder
 
         // The constructor of the parent: where the header calls it, or else first when it is closed and
         // after the header when it is open, so that the fields it may read through a virtual call have values.
-        StructSymbol? parent = structure.IsClass ? structure.Parent : null;
-        bool parentOpen = false;
-        int superAt = -1;
-        if (parent is not null && !delegates)
-        {
-            parentOpen = parent.Constructors.Any(c => c.IsOpen);
-            if (syntax?.Initializers is { } written)
-            {
-                for (int i = 0; i < written.Count; i++)
-                {
-                    if (written[i].Target.Kind == SyntaxKind.SuperKeyword)
-                    {
-                        superAt = i;
-                        break;
-                    }
-                }
-            }
-
-            if (superAt < 0 && !parentOpen)
-            {
-                if (ImplicitSuper(parent, where, self) is { } first)
-                {
-                    statements.Add(first);
-                }
-            }
-        }
-
-        HashSet<FieldSymbol>? assignedBeforeSuper = parentOpen ? [] : null;
-        bool superSeen = false;
+        // Whether it is open is known once it is bound, so its place is decided after the header.
+        StructSymbol? parent = structure.IsClass && !delegates ? structure.Parent : null;
+        int start = statements.Count, superAt = -1;
+        FunctionSymbol? called = null;
+        HashSet<FieldSymbol>? assignedBeforeSuper = parent is not null && parent.Constructors.Any(c => c.IsOpen) ? [] : null;
         if (syntax?.Initializers is { } initializers)
         {
             if (delegates && initializers.Count > 1)
@@ -823,47 +799,66 @@ internal sealed partial class Binder
             for (int i = 0; i < initializers.Count; i++)
             {
                 ConstructorInitializerSyntax initializer = initializers[i];
-                if (initializer.Target.Kind == SyntaxKind.SuperKeyword && parent is not null)
+                bool isSuper = initializer.Target.Kind == SyntaxKind.SuperKeyword && parent is not null;
+                if (isSuper && superAt >= 0)
                 {
-                    if (superSeen)
-                    {
-                        Error(Codes.DuplicateSuper, initializer.Target);
-                        continue;
-                    }
-
-                    superSeen = true;
-                    if (i > 0 && !parentOpen)
-                    {
-                        Error(Codes.SuperFirst, initializer.Target, parent.Name);
-                    }
+                    Error(Codes.DuplicateSuper, initializer.Target);
+                    continue;
                 }
 
                 if (BindConstructorInitializer(initializer, structure, self) is { } statement)
                 {
                     statements.Add(statement);
-                    if (assignedBeforeSuper is not null && !superSeen && statement is BoundExpressionStatement { Expression: BoundAssignment { Target: BoundFieldAccess { Field: { } field } } })
+                    if (isSuper)
+                    {
+                        called = (statement as BoundExpressionStatement)?.Expression is BoundCall call ? call.Function : null;
+                    }
+                    else if (assignedBeforeSuper is not null && superAt < 0
+                        && statement is BoundExpressionStatement { Expression: BoundAssignment { Target: BoundFieldAccess { Field: { } field } } })
                     {
                         assignedBeforeSuper.Add(field);
                     }
                 }
+
+                if (isSuper)
+                {
+                    superAt = i;
+                }
             }
         }
 
-        if (parent is not null && !delegates && parentOpen)
+        if (parent is not null)
         {
-            if (superAt < 0 && ImplicitSuper(parent, where, self) is { } last)
+            if (superAt < 0)
             {
-                statements.Add(last);
+                if (ImplicitSuper(parent, where, self) is { } implicitSuper)
+                {
+                    called = (implicitSuper.Expression as BoundCall)?.Function;
+                    if (called is { IsOpen: true })
+                    {
+                        statements.Add(implicitSuper);
+                    }
+                    else
+                    {
+                        statements.Insert(start, implicitSuper);
+                    }
+                }
+            }
+            else if (superAt > 0 && called is not { IsOpen: true })
+            {
+                Error(Codes.SuperFirst, syntax!.Initializers![superAt].Target, parent.Name);
             }
 
             // What an open parent may read through this must have its value before it runs.
-            FunctionSymbol? open = parent.Constructors.FirstOrDefault(c => c.IsOpen);
-            foreach (FieldSymbol field in structure.Fields)
+            if (called is { IsOpen: true } && assignedBeforeSuper is not null)
             {
-                if (field.Initializer is null && !assignedBeforeSuper!.Contains(field))
+                foreach (FieldSymbol field in structure.Fields)
                 {
-                    Error(Codes.ParentOpen, syntax is null ? where : superAt >= 0 ? syntax.Initializers![superAt] : syntax.ConstructorWord,
-                        parent.Name, open?.OpenReason ?? "it uses this", field.Name);
+                    if (field.Initializer is null && !assignedBeforeSuper.Contains(field))
+                    {
+                        Error(Codes.ParentOpen, syntax is null ? where : superAt >= 0 ? syntax.Initializers![superAt] : syntax.ConstructorWord,
+                            parent.Name, called.OpenReason!, field.Name);
+                    }
                 }
             }
         }
@@ -882,7 +877,7 @@ internal sealed partial class Binder
     }
 
     /// <summary>super() when the header does not call it: the constructor of the parent without arguments.</summary>
-    private BoundStatement? ImplicitSuper(StructSymbol parent, SyntaxNode where, VariableSymbol self)
+    private BoundExpressionStatement? ImplicitSuper(StructSymbol parent, SyntaxNode where, VariableSymbol self)
     {
         List<FunctionSymbol> candidates = [.. parent.Constructors.Where(c => c.Parameters.All(p => p.Default is not null || p.DefaultExpression is not null))];
         if (candidates.Count != 1)

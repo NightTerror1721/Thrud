@@ -122,6 +122,27 @@ public sealed class InheritanceTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { let n: Named = Square(4); return n.id() }", 1)]
     public void InterfaceCalls(string source, long expected) => Assert.Equal(expected, Run(Shapes + source));
 
+    /// <summary>A subclass that implements a method the parent took from the interface's default changes it for its objects.</summary>
+    [Fact]
+    public void SubclassReplacesADefault()
+    {
+        const string source = """
+            class Tile : Shape {
+                fn area() -> int => 1
+            }
+
+            class Wide : Tile {
+                fn twice() -> int => 50
+            }
+
+            fn of(s: Shape) -> int => s.twice()
+
+            public fn run() -> int => of(Tile()) + of(Wide()) * 10
+            """;
+        Assert.Equal(502, Run(Shapes + source));
+        Assert.Contains("TH2042", CompiledScript.Codes(Shapes + source + "\nfn other(t: Tile) -> int => t.twice()"));
+    }
+
     [Theory]
     [InlineData("public fn run() -> int { let s: Shape = Square(3); if s is Square { return s.side }; return 0 }", 3)]
     [InlineData("public fn run() -> int { let s: Shape = Rect(1, 2); if s is Square q { return q.side }; return 7 }", 7)]
@@ -170,6 +191,31 @@ public sealed class InheritanceTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int => Base().log", 12)]
     [InlineData("public fn run() -> int => Derived(3).extra", 9)]
     public void ConstructionOrder(string source, long expected) => Assert.Equal(expected, Run(Construction + source));
+
+    /// <summary>Only the constructor that is called decides the order: a closed one keeps the parent first.</summary>
+    [Fact]
+    public void OrderFollowsTheCalledConstructor()
+    {
+        const string parent = """
+            class Mixed {
+                var log = 0
+                constructor() { log = describe() }
+                constructor(start: int) { log = start }
+                virtual fn describe() -> int => 1
+            }
+
+            """;
+        Assert.Equal(25, Run(parent + """
+            class Closed : Mixed {
+                var extra: int
+                constructor(extra: int) : super(20) { this.extra = extra }
+            }
+
+            public fn run() -> int { let c = Closed(5); return c.log + c.extra }
+            """));
+        Assert.Contains("TH2095", CompiledScript.Codes(parent + "class Late : Mixed { var y: int; constructor() : y = 1, super(2) { } }"));
+        Assert.Contains("TH2096", CompiledScript.Codes(parent + "class Early : Mixed { var y: int; constructor() : super() { y = 1 } }"));
+    }
 
     private const string Hierarchy = """
         interface Scored { fn score() -> int }
