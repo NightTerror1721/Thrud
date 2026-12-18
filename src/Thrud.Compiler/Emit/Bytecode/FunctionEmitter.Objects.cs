@@ -507,7 +507,8 @@ internal sealed partial class FunctionEmitter
         BoundReturn { Value: { } value } => Stores(value),
         BoundConditionalGoto g => Stores(g.Condition),
         BoundSwitch t => Stores(t.Index),
-        _ => false,
+        BoundStatementStart or BoundLabelStatement or BoundGoto or BoundUnreachable or BoundLocalDeclaration or BoundReturn => false,
+        _ => true,
     };
 
     /// <summary>Whether the expression stores a reference to a field or a global, or calls what may.</summary>
