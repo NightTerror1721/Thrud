@@ -67,6 +67,8 @@ var compilation = Compilation.Create(
 CompileResult result = compilation.Emit();     // diagnostics, and one module file per module
 ```
 
+**Built so far (18 Dec 2026):** `Compilation.Create(params SourceText[])` and `Emit()`, which gives a `CompileResult` with the diagnostics of every file, sorted by position, and one `CompiledModule` (name and module file bytes) per file when there are no errors. References and options arrive with phase 11. A file without a `module` line is named after its path: `ai/boss.thrud` is `ai.boss`.
+
 A compilation holds every module of one cycle group, or more ([modules.md](modules.md#cycles)). It is immutable: changing a file makes a new compilation that reuses the syntax trees of the files that did not change, which is what an editor service needs.
 
 ## Front end
@@ -163,7 +165,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 - **Lexer and parser:** tests of the tree and of the diagnostics for each construct of the grammar, and a test that rebuilds the exact text of every file from its tree.
 - **Diagnostics:** each code has at least one test that triggers it.
-- **End to end:** `.thrud` files in `tests/Thrud.Tests/Compiler/Cases`, each with its expected output, exceptions included, in comments. Every case is compiled, verified and run. When the IL and C# backends exist, every case runs on all three and the results are compared.
+- **End to end:** small programs in `tests/Thrud.Tests/Compiler/CompilerTests.cs`, each with the result or the exception it must give. Every case is compiled, verified when it is loaded, and run. **Decided (18 Dec 2026):** the cases are written inline, as test data, while they are short; longer programs, from phase 3 on, go in `.thrud` files in `tests/Thrud.Tests/Compiler/Cases` with the expected output in comments. When the IL and C# backends exist, every case runs on all three and the results are compared.
 - **Fuzzing** of the lexer and parser with random and mutated files: they must never throw, loop or overflow the stack.
 - **Benchmarks:**
   - Speed of the compiled code: each VM benchmark is rewritten in Thrud and compared with its hand-written bytecode version, against Lua and C#.
@@ -205,6 +207,37 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | Lexing and parsing | 4.01 ms | 2.5 million | 1,861 bytes |
 
 The front end is far from being the cost of a compilation. Allocation comes mostly from one object per token and per node; if editor services need less, the tree can be split into a shared immutable part and a part with positions, as Roslyn does.
+
+### Phase 2: first subset
+
+**Done (18 Dec 2026).** The pipeline runs from source to a module that the VM verifies and runs: binder, lowering, flow analysis and bytecode emitter, for primitive types, locals, operators, `if`, `while`, `do`, `for` over ranges, labeled `break` and `continue`, functions with overloads, named arguments and defaults, recursion, globals and constants. Each new diagnostic has a test that triggers it, and the NativeAOT smoke test compiles and runs a script.
+
+Decided while building it (18 Dec 2026):
+
+- **What is not built yet** gives TH2001 with the name of the construct, so every program parses and the message says what is missing. That covers imports, types other than the primitives, strings, `char` with `++` and `--`, functions as values, `let` in conditions, `??=` and nested functions.
+- **Globals.** A global whose value is a constant gets it as the initial bytes of the module, so it costs nothing at load. The others are set by a module initializer, `<init>`, in the order of the file. Ordering them by their dependencies comes with phase 11, together with the order between modules.
+- **Constants** are computed when first used, so their order does not matter, and a cycle is TH4002. A division by zero or an overflow in a constant expression is an error (TH4003, TH4004), because running it would always throw.
+- **Overloads.** An exact type beats a conversion, and a conversion to a narrower type beats one to a wider type. A public function with overloads is exported as `name(int,float)`, so each one keeps its own name for the host; one without overloads keeps its name.
+- **Loops** are rotated: the test is at the bottom, so each iteration runs one compare-and-jump. `while` jumps to the test first; a `for` over a range tests once before the loop. Its end is evaluated once: a constant stays in the instruction when it fits the 16 bits of `JmpLtSK32` and its relatives, and anything else goes into a hidden local.
+- **Flow analysis** takes constant conditions as fixed: after `while true` without `break`, the code is unreachable and needs no return. Unreachable code is reported once, at the first statement of each unreachable run.
+- **Registers.** Each local and each temporary is a virtual register. Liveness and a linear scan place them in the locals area, and two values share a register only when one is dead before the other is written. Parameters stay in their own registers, and arguments are evaluated directly into the outgoing window, where the result of the call also lands. A value that is in the window and must survive a later call in the same expression is moved out first.
+- **Jumps out of range.** A compare-and-jump has a 16-bit offset. When its target is farther away, the emitter writes the comparison into a scratch register and a `JmpIf`, and repeats the layout until every jump fits.
+- **The end of a function** that the code never reaches gets a `Panic`, so the verifier sees no path that falls off the end.
+
+**Measured (18 Dec 2026)**, `Thrud.Benchmarks --compiled`, CoreCLR 10, median:
+
+| Program | Hand-written bytecode | Compiled from Thrud | Ratio |
+|---|---|---|---|
+| `loop` | 4,964 µs | 4,881 µs | 0.98 |
+| `fib` | 3,111 µs | 3,114 µs | 1.00 |
+
+The compiled `fib` and `loop` are the same instructions as the hand-written ones, except one extension of the result of `run` from `int` to `i64`. The difference is noise.
+
+| Step | Time | Lines per second | Allocated per line |
+|---|---|---|---|
+| Whole compilation of a generated file of 10,014 lines (155 KiB) | 35.2 ms | 284,000 | 4,679 bytes |
+
+The compiler as a whole is about 9 times slower than the parser alone. That is fast enough for loading mods: a script of 1,000 lines compiles in under 4 ms. The binder and the register allocator have not been tuned yet. The allocator creates bit sets for every block, which is the first thing to change if larger programs need it.
 
 ### Where the rest of the roadmap fits
 

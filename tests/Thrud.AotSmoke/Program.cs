@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using Thrud.Compiler;
 using Thrud.Compiler.Assembly;
+using Thrud.Compiler.Text;
 using Thrud.Runtime;
 using Thrud.Runtime.Bytecode;
 
@@ -66,7 +68,43 @@ unsafe
 
     // Digits of the numbers from 0 to 999.
     Console.WriteLine($"NativeAOT: {status}, {results[0]}");
-    return status == Status.Ok && results[0] == 2890 ? 0 : 1;
+    if (status != Status.Ok || results[0] != 2890)
+    {
+        return 1;
+    }
+
+    // The compiler, from source to a running module.
+    CompileResult compiled = Compilation.Create(SourceText.From("""
+        module compiled
+        const LIMIT = 20
+        var calls = 0
+        fn fib(n: int) -> int {
+          calls += 1
+          if n < 2 { return n }
+          return fib(n - 1) + fib(n - 2)
+        }
+        public fn run() -> int {
+          var total = 0
+          for i in 0..=LIMIT { total += fib(i) }
+          return total
+        }
+        """, "compiled.thrud")).Emit();
+    if (!compiled.Success)
+    {
+        Console.WriteLine(string.Join("\n", compiled.Diagnostics));
+        return 1;
+    }
+
+    using ThrudModule compiledModule = ThrudModule.Load(compiled.Modules[0].File);
+    status = instance.Load(compiledModule);
+    if (status == Status.Ok)
+    {
+        status = instance.Invoke(instance.GetFunction("compiled", "run"), [], results);
+    }
+
+    // The sum of the Fibonacci numbers up to fib(20) is fib(22) - 1.
+    Console.WriteLine($"NativeAOT compiled: {status}, {results[0]}");
+    return status == Status.Ok && results[0] == 17710 ? 0 : 1;
 
     static Status Add(HostContext* context, ulong* window)
     {

@@ -10,6 +10,13 @@ if (args is ["--parse", ..])
     return;
 }
 
+// "--compiled" compares the programs compiled from Thrud with their hand-written bytecode, and measures the compiler.
+if (args is ["--compiled", ..])
+{
+    CompiledQuickRun.Run();
+    return;
+}
+
 // "--quick [name]" runs the VM programs in seconds. BenchmarkDotNet does not work inside a NativeAOT program.
 if (args is ["--quick", ..] || !RuntimeFeature.IsDynamicCodeSupported)
 {

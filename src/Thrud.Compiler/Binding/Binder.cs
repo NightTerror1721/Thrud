@@ -1,0 +1,582 @@
+using System.Text;
+using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Symbols;
+using Thrud.Compiler.Syntax;
+using Thrud.Compiler.Text;
+
+namespace Thrud.Compiler.Binding;
+
+/// <summary>
+/// Binds the body of one function, or one initializer of a global or constant: resolves names, checks types,
+/// makes every conversion explicit and folds constants.
+/// </summary>
+internal sealed partial class Binder
+{
+    private readonly ModuleBinder _owner;
+    private readonly FunctionSymbol? _function;
+    private readonly List<LoopContext> _loops = [];
+    private Scope? _scope;
+    private int _locals;
+
+    public Binder(ModuleBinder owner, FunctionSymbol? function)
+    {
+        _owner = owner;
+        _function = function;
+    }
+
+    private SourceText Source => _owner.Module.Tree.Source;
+
+    private void Error(DiagnosticDescriptor descriptor, SyntaxElement where, params object[] arguments) =>
+        _owner.Diagnostics.Add(descriptor, Source, where.Span, arguments);
+
+    /// <summary>A name for a construct, in messages about what is not supported yet: "match statement".</summary>
+    public static string Describe(SyntaxKind kind)
+    {
+        string name = kind.ToString();
+        var text = new StringBuilder();
+        foreach (char c in name)
+        {
+            if (char.IsUpper(c) && text.Length > 0)
+            {
+                text.Append(' ');
+            }
+
+            text.Append(char.ToLowerInvariant(c));
+        }
+
+        return text.ToString().Replace(" expression", "", StringComparison.Ordinal) switch
+        {
+            "" => name,
+            string s => s,
+        };
+    }
+
+    // Types.
+
+    /// <summary>A type written for a value: a parameter, a variable, a constant.</summary>
+    public TypeSymbol BindValueType(TypeSyntax syntax)
+    {
+        TypeSymbol type = BindType(syntax);
+        if (!type.HasValue && !type.IsError)
+        {
+            Error(Codes.TypeNotValid, syntax, type.Name);
+            return TypeSymbol.Error;
+        }
+
+        return type;
+    }
+
+    public TypeSymbol BindReturnType(TypeSyntax syntax) => BindType(syntax);
+
+    private TypeSymbol BindType(TypeSyntax syntax)
+    {
+        if (syntax is NamedTypeSyntax { TypeArguments: null } named && named.Path.Names.Count == 1)
+        {
+            SyntaxToken name = named.Path.Names[0];
+            if (name.IsMissing)
+            {
+                return TypeSymbol.Error;
+            }
+
+            if (TypeSymbol.FromName(name.ValueText) is { } type)
+            {
+                return type;
+            }
+
+            if (Lookup(name.ValueText) is not null)
+            {
+                Error(Codes.NotAType, name, name.ValueText);
+            }
+            else
+            {
+                Error(Codes.NotSupportedYet, name, $"the type '{name.ValueText}'");
+            }
+
+            return TypeSymbol.Error;
+        }
+
+        Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
+        return TypeSymbol.Error;
+    }
+
+    // Names.
+
+    private sealed class Scope(Scope? parent)
+    {
+        private readonly Dictionary<string, Symbol> _symbols = new(StringComparer.Ordinal);
+
+        public Scope? Parent { get; } = parent;
+
+        public bool TryAdd(Symbol symbol) => _symbols.TryAdd(symbol.Name, symbol);
+
+        public Symbol? Find(string name)
+        {
+            for (Scope? scope = this; scope is not null; scope = scope.Parent)
+            {
+                if (scope._symbols.TryGetValue(name, out Symbol? symbol))
+                {
+                    return symbol;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    private readonly record struct LoopContext(string? Label, LabelSymbol Break, LabelSymbol Continue);
+
+    /// <summary>Locals and parameters first, then the module: one symbol, or the functions of that name.</summary>
+    private object? Lookup(string name)
+    {
+        if (_scope?.Find(name) is { } local)
+        {
+            return local;
+        }
+
+        IReadOnlyList<Symbol> members = _owner.Module.Lookup(name);
+        return members.Count switch
+        {
+            0 => null,
+            1 when members[0] is not FunctionSymbol => members[0],
+            _ => members,
+        };
+    }
+
+    /// <summary>Adds a local or local constant, unless another visible local has its name.</summary>
+    private void Declare(Symbol symbol, SyntaxToken name)
+    {
+        if (_scope!.Find(symbol.Name) is not null)
+        {
+            Error(Codes.LocalHidesLocal, name, symbol.Name);
+            return;
+        }
+
+        _scope.TryAdd(symbol);
+    }
+
+    // Bodies.
+
+    public BoundBlock BindBody(SyntaxNode body)
+    {
+        FunctionSymbol function = _function!;
+        _scope = new Scope(null);
+        foreach (ParameterSymbol parameter in function.Parameters)
+        {
+            // A repeated name was reported with the signature.
+            _scope.TryAdd(parameter);
+        }
+
+        if (body is ArrowBodySyntax arrow)
+        {
+            BoundStatement statement;
+            if (function.ReturnType.IsVoid)
+            {
+                statement = new BoundExpressionStatement(arrow, BindExpression(arrow.Expression, target: null, allowVoid: true));
+            }
+            else
+            {
+                statement = new BoundReturn(arrow, BindConverted(arrow.Expression, function.ReturnType));
+            }
+
+            return new BoundBlock(body, [statement]);
+        }
+
+        return BindBlock((BlockSyntax)body, newScope: false);
+    }
+
+    private BoundBlock BindBlock(BlockSyntax block, bool newScope = true)
+    {
+        Scope? saved = _scope;
+        if (newScope)
+        {
+            _scope = new Scope(_scope);
+        }
+
+        var statements = new List<BoundStatement>();
+        foreach (SyntaxElement item in block.Items.Items)
+        {
+            if (item is StatementSyntax statement)
+            {
+                statements.Add(BindStatement(statement));
+            }
+        }
+
+        _scope = saved;
+        return new BoundBlock(block, statements);
+    }
+
+    /// <summary>The body of an if, a loop or an else: a block, an arrow statement or an else-if.</summary>
+    private BoundStatement BindEmbedded(SyntaxNode syntax)
+    {
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
+        BoundStatement result = syntax switch
+        {
+            BlockSyntax block => BindBlock(block, newScope: false),
+            ArrowStatementSyntax arrow => BindStatement(arrow.Statement),
+            StatementSyntax statement => BindStatement(statement),
+            _ => new BoundBlock(syntax, []),
+        };
+        _scope = saved;
+        return result;
+    }
+
+    private BoundStatement BindStatement(StatementSyntax syntax)
+    {
+        switch (syntax)
+        {
+            case BlockSyntax block:
+                return BindBlock(block);
+            case ExpressionStatementSyntax statement:
+                return BindExpressionStatement(statement);
+            case ArrowStatementSyntax arrow:
+                return BindStatement(arrow.Statement);
+            case VariableDeclarationSyntax variable:
+                return BindLocalDeclaration(variable);
+            case ConstantDeclarationSyntax constant:
+                return BindLocalConstant(constant);
+            case IfStatementSyntax ifStatement:
+                return BindIf(ifStatement);
+            case WhileStatementSyntax whileStatement:
+                return BindWhile(whileStatement);
+            case DoWhileStatementSyntax doWhile:
+                return BindDoWhile(doWhile);
+            case ForStatementSyntax forStatement:
+                return BindFor(forStatement);
+            case JumpStatementSyntax { Kind: SyntaxKind.ReturnStatement } returnStatement:
+                return BindReturn(returnStatement);
+            case LoopJumpStatementSyntax jump:
+                return BindLoopJump(jump);
+            case FunctionDeclarationSyntax function:
+                Error(Codes.NotSupportedYet, function.Name, "nested functions");
+                return new BoundBlock(syntax, []);
+            default:
+                Error(Codes.NotSupportedYet, FirstToken(syntax), Describe(syntax.Kind));
+                return new BoundBlock(syntax, []);
+        }
+    }
+
+    private static SyntaxElement FirstToken(SyntaxNode syntax) => (SyntaxElement?)syntax.FirstToken ?? syntax;
+
+    private BoundStatement BindExpressionStatement(ExpressionStatementSyntax syntax)
+    {
+        BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
+        if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundErrorExpression)
+            && !expression.Type.IsError)
+        {
+            _owner.Diagnostics.Add(Codes.ValueNotUsed, Source, syntax.Span);
+        }
+
+        return new BoundExpressionStatement(syntax, expression);
+    }
+
+    private BoundStatement BindLocalDeclaration(VariableDeclarationSyntax syntax)
+    {
+        foreach (SyntaxToken modifier in syntax.Modifiers.Items)
+        {
+            Error(Codes.ModifierNotValid, modifier, modifier.Text);
+        }
+
+        if (syntax.Attributes.Count > 0)
+        {
+            Error(Codes.NotSupportedYet, syntax.Attributes, "attributes");
+        }
+
+        if (syntax.ElseBody is { } elseBody)
+        {
+            Error(Codes.NotSupportedYet, syntax.ElseKeyword!, "let … else");
+            _ = elseBody;
+        }
+
+        TypeSymbol? declared = syntax.Type is { } annotation ? BindValueType(annotation.Type) : null;
+        BoundExpression? initializer = null;
+        if (syntax.Initializer is { } value)
+        {
+            initializer = declared is null ? BindValue(value.Value, target: null) : BindConverted(value.Value, declared);
+        }
+
+        TypeSymbol type = declared ?? initializer?.Type ?? TypeSymbol.Error;
+        switch (syntax.Binding)
+        {
+            case NameBindingSyntax name:
+                if (declared is null && initializer is null)
+                {
+                    Error(Codes.VariableNeedsTypeOrValue, name, name.Name.ValueText);
+                }
+
+                bool isMutable = syntax.Keyword.Kind == SyntaxKind.VarKeyword;
+                var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable) { Index = _locals++ };
+                if (!name.Name.IsMissing)
+                {
+                    Declare(local, name.Name);
+                }
+
+                return new BoundLocalDeclaration(syntax, local, initializer);
+            case DiscardBindingSyntax:
+                // let _ = value: the value is computed and dropped.
+                return initializer is null ? new BoundBlock(syntax, []) : new BoundExpressionStatement(syntax, initializer);
+            default:
+                Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
+                return new BoundBlock(syntax, []);
+        }
+    }
+
+    private BoundStatement BindLocalConstant(ConstantDeclarationSyntax syntax)
+    {
+        foreach (SyntaxToken modifier in syntax.Modifiers.Items)
+        {
+            Error(Codes.ModifierNotValid, modifier, modifier.Text);
+        }
+
+        if (syntax.Binding is not NameBindingSyntax name)
+        {
+            Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
+            return new BoundBlock(syntax, []);
+        }
+
+        var constant = new ConstantSymbol(name.Name.ValueText, Source, name.Name.Span, syntax);
+        TypeSymbol? type = syntax.Type is { } annotation ? BindValueType(annotation.Type) : null;
+        if (syntax.Value is not { } value)
+        {
+            Error(Codes.NotConstant, syntax.Binding);
+            constant.Type = type ?? TypeSymbol.Error;
+        }
+        else if (type is null)
+        {
+            BoundExpression bound = BindExpression(value.Value, target: null);
+            constant.Type = bound.Type;
+            constant.Value = RequireConstant(bound);
+            constant.Adaptable = (bound as BoundLiteral)?.Adaptable;
+        }
+        else
+        {
+            constant.Type = type;
+            constant.Value = BindConstantValue(value.Value, type);
+        }
+
+        constant.State = ConstantState.Done;
+        if (!name.Name.IsMissing)
+        {
+            Declare(constant, name.Name);
+        }
+
+        return new BoundBlock(syntax, []);
+    }
+
+    private BoundExpression BindCondition(SeparatedList<ExpressionSyntax> conditions, SyntaxNode owner)
+    {
+        if (conditions.Count != 1)
+        {
+            Error(Codes.NotSupportedYet, owner, "conditions separated by commas");
+            return new BoundErrorExpression(owner);
+        }
+
+        return BindCondition(conditions[0]);
+    }
+
+    private BoundExpression BindCondition(ExpressionSyntax syntax)
+    {
+        if (syntax is LetConditionSyntax)
+        {
+            Error(Codes.NotSupportedYet, syntax, "if let");
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression condition = BindExpression(syntax, target: TypeSymbol.Bool);
+        if (condition.Type != TypeSymbol.Bool && !condition.Type.IsError)
+        {
+            Error(Codes.ConditionNotBool, syntax, condition.Type.Name);
+            return new BoundErrorExpression(syntax);
+        }
+
+        return condition;
+    }
+
+    private BoundStatement BindIf(IfStatementSyntax syntax)
+    {
+        if (syntax.ConstKeyword is { } constKeyword)
+        {
+            Error(Codes.NotSupportedYet, constKeyword, "const if");
+        }
+
+        BoundExpression condition = BindCondition(syntax.Condition, syntax);
+        BoundStatement then = BindEmbedded(syntax.Body);
+        BoundStatement? otherwise = syntax.Else is { } elseClause ? BindEmbedded(elseClause.Body) : null;
+        return new BoundIf(syntax, condition, then, otherwise);
+    }
+
+    private LoopContext EnterLoop(LabelSyntax? label)
+    {
+        string? name = label is { Name.IsMissing: false } ? label.Name.ValueText : null;
+        if (name is not null && _loops.Any(l => l.Label == name))
+        {
+            Error(Codes.DuplicateLoopLabel, label!.Name, name);
+        }
+
+        var context = new LoopContext(name, new LabelSymbol($"break{_loops.Count}"), new LabelSymbol($"continue{_loops.Count}"));
+        _loops.Add(context);
+        return context;
+    }
+
+    private void LeaveLoop() => _loops.RemoveAt(_loops.Count - 1);
+
+    private BoundStatement BindWhile(WhileStatementSyntax syntax)
+    {
+        BoundExpression condition = BindCondition(syntax.Condition, syntax);
+        LoopContext loop = EnterLoop(syntax.Label);
+        BoundStatement body = BindEmbedded(syntax.Body);
+        LeaveLoop();
+        return new BoundWhile(syntax, condition, body, loop.Break, loop.Continue);
+    }
+
+    private BoundStatement BindDoWhile(DoWhileStatementSyntax syntax)
+    {
+        LoopContext loop = EnterLoop(syntax.Label);
+        BoundStatement body = BindEmbedded(syntax.Body);
+        LeaveLoop();
+
+        // The condition sees the scope around the loop, not the locals of the body.
+        BoundExpression condition = BindCondition(syntax.Condition);
+        return new BoundDoWhile(syntax, body, condition, loop.Break, loop.Continue);
+    }
+
+    private BoundStatement BindFor(ForStatementSyntax syntax)
+    {
+        if (syntax.ConstKeyword is { } constKeyword)
+        {
+            Error(Codes.NotSupportedYet, constKeyword, "const for");
+        }
+
+        if (syntax.RefKeyword is { } refKeyword)
+        {
+            Error(Codes.NotSupportedYet, refKeyword, "for ref");
+        }
+
+        ExpressionSyntax collection = Unparenthesize(syntax.Collection);
+        BoundExpression start, end;
+        bool inclusive = false;
+        TypeSymbol type = TypeSymbol.Error;
+        if (collection is RangeExpressionSyntax { Start: { } startSyntax, End: { } endSyntax } range)
+        {
+            inclusive = range.Operator.Kind == SyntaxKind.DotDotEquals;
+            (start, end, type) = BindRangeEnds(startSyntax, endSyntax, range);
+        }
+        else
+        {
+            Error(Codes.NotSupportedYet, syntax.Collection, collection is RangeExpressionSyntax ? "open ranges" : "for over values other than ranges");
+            start = end = new BoundErrorExpression(syntax.Collection);
+        }
+
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
+        LocalSymbol variable;
+        switch (syntax.Binding)
+        {
+            case NameBindingSyntax name:
+                variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, type, isMutable: false) { Index = _locals++ };
+                if (!name.Name.IsMissing)
+                {
+                    Declare(variable, name.Name);
+                }
+
+                break;
+            default:
+                if (syntax.Binding is not DiscardBindingSyntax)
+                {
+                    Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
+                }
+
+                variable = new LocalSymbol("_", Source, syntax.Binding.Span, type, isMutable: false) { Index = _locals++ };
+                break;
+        }
+
+        LoopContext loop = EnterLoop(syntax.Label);
+        BoundStatement body = BindEmbedded(syntax.Body);
+        LeaveLoop();
+        _scope = saved;
+        return new BoundForRange(syntax, variable, start, end, inclusive, body, loop.Break, loop.Continue);
+    }
+
+    private (BoundExpression Start, BoundExpression End, TypeSymbol Type) BindRangeEnds(ExpressionSyntax startSyntax, ExpressionSyntax endSyntax, SyntaxNode range)
+    {
+        BoundExpression start = BindValue(startSyntax, target: null);
+        BoundExpression end = BindValue(endSyntax, target: null);
+        TypeSymbol? type = CommonType(ref start, ref end);
+        if (type is null)
+        {
+            ReportOperandTypes(range, "..", start.Type, end.Type);
+            return (new BoundErrorExpression(startSyntax), new BoundErrorExpression(endSyntax), TypeSymbol.Error);
+        }
+
+        if (!type.IsInteger && !type.IsError)
+        {
+            Error(Codes.RangeEndsType, range, type.Name);
+            return (start, end, TypeSymbol.Error);
+        }
+
+        return (start, end, type);
+    }
+
+    private static ExpressionSyntax Unparenthesize(ExpressionSyntax syntax)
+    {
+        while (syntax is ParenthesizedExpressionSyntax parenthesized)
+        {
+            syntax = parenthesized.Expression;
+        }
+
+        return syntax;
+    }
+
+    private BoundStatement BindReturn(JumpStatementSyntax syntax)
+    {
+        if (_function is null)
+        {
+            return new BoundReturn(syntax, null);
+        }
+
+        TypeSymbol type = _function.ReturnType;
+        if (syntax.Value is null)
+        {
+            if (!type.IsVoid && !type.IsError)
+            {
+                Error(Codes.ReturnNeedsValue, syntax.Keyword, _function.Name, type.Name);
+            }
+
+            return new BoundReturn(syntax, null);
+        }
+
+        if (type.IsVoid)
+        {
+            Error(Codes.ReturnValueInVoid, syntax.Value, _function.Name);
+            BindExpression(syntax.Value, target: null, allowVoid: true);
+            return new BoundReturn(syntax, null);
+        }
+
+        return new BoundReturn(syntax, BindConverted(syntax.Value, type));
+    }
+
+    private BoundStatement BindLoopJump(LoopJumpStatementSyntax syntax)
+    {
+        bool isBreak = syntax.Kind == SyntaxKind.BreakStatement;
+        if (_loops.Count == 0)
+        {
+            Error(Codes.JumpOutsideLoop, syntax.Keyword, syntax.Keyword.Text);
+            return new BoundBlock(syntax, []);
+        }
+
+        LoopContext loop = _loops[^1];
+        if (syntax.Label is { IsMissing: false } label)
+        {
+            int index = _loops.FindLastIndex(l => l.Label == label.ValueText);
+            if (index < 0)
+            {
+                Error(Codes.UnknownLoopLabel, label, label.ValueText);
+                return new BoundBlock(syntax, []);
+            }
+
+            loop = _loops[index];
+        }
+
+        return new BoundGoto(syntax, isBreak ? loop.Break : loop.Continue);
+    }
+}

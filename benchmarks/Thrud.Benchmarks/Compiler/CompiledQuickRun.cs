@@ -1,0 +1,138 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Thrud.Benchmarks.Vm;
+using Thrud.Compiler;
+using Thrud.Compiler.Assembly;
+using Thrud.Compiler.Text;
+using Thrud.Runtime;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Benchmarks.Compiler;
+
+/// <summary>
+/// "--compiled": the programs that the compiler can build, compiled from Thrud and compared with their
+/// hand-written bytecode; then the speed of the compiler.
+/// </summary>
+internal static class CompiledQuickRun
+{
+    public static void Run()
+    {
+        Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. Microseconds, median.");
+        Console.WriteLine($"{"Program",-12}{"Bytecode",10}{"Compiled",10}{"Ratio",8}");
+        foreach (Workload workload in Workloads.All)
+        {
+            if (workload.Source is not { } source)
+            {
+                continue;
+            }
+
+            using var handWritten = new Program(Assembler.Assemble("module bench\n" + workload.Bytecode));
+            using var compiled = new Program(Compile("module bench\n" + source, $"{workload}.thrud"));
+            if (handWritten.Run() != compiled.Run())
+            {
+                throw new InvalidOperationException($"{workload}: the bytecode gives {handWritten.Run()} and the compiled program {compiled.Run()}.");
+            }
+
+            double bytecode = Measure(handWritten.Run), thrud = Measure(compiled.Run);
+            Console.WriteLine(FormattableString.Invariant($"{workload,-12}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}"));
+        }
+
+        Console.WriteLine();
+        string text = CompileSource.Generate(10_000);
+        var sourceText = SourceText.From(text, "generated.thrud");
+        int lines = sourceText.LineStarts.Length;
+        CompileResult check = Compilation.Create(sourceText).Emit();
+        if (!check.Success)
+        {
+            throw new InvalidOperationException($"The generated file does not compile: {check.Diagnostics[0]}");
+        }
+
+        Console.WriteLine($"Compiling {lines} lines, {text.Length / 1024} KiB: parse, bind, lower, check the flow and write bytecode.");
+        Report(lines, () => Compilation.Create(sourceText).Emit().Modules.Count);
+    }
+
+    private static ThrudModule Compile(string source, string path)
+    {
+        CompileResult result = Compilation.Create(SourceText.From(source, path)).Emit();
+        if (!result.Success)
+        {
+            throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
+        }
+
+        return ThrudModule.Load(result.Modules[0].File);
+    }
+
+    private sealed class Program : IDisposable
+    {
+        private readonly ThrudModule _module;
+        private readonly Instance _instance;
+        private readonly FunctionHandle _run;
+        private readonly ulong[] _results = new ulong[1];
+
+        public Program(ThrudModule module)
+        {
+            _module = module;
+            _instance = new ThrudRuntime().CreateInstance();
+            if (_instance.Load(module) != Status.Ok)
+            {
+                throw new InvalidOperationException(_instance.LastTrap.ToString());
+            }
+
+            _run = _instance.GetFunction("bench", "run");
+        }
+
+        public long Run()
+        {
+            if (_instance.Invoke(_run, [], _results) != Status.Ok)
+            {
+                throw new InvalidOperationException(_instance.LastTrap.ToString());
+            }
+
+            return (long)_results[0];
+        }
+
+        public void Dispose()
+        {
+            _instance.Dispose();
+            _module.Dispose();
+        }
+    }
+
+    private static double Measure(Func<long> action)
+    {
+        var times = new List<double>();
+        var total = Stopwatch.StartNew();
+        while (total.ElapsedMilliseconds < 1500)
+        {
+            long start = Stopwatch.GetTimestamp();
+            action();
+            times.Add(Stopwatch.GetElapsedTime(start).TotalMicroseconds);
+        }
+
+        times.RemoveRange(0, times.Count / 2);
+        times.Sort();
+        return times[times.Count / 2];
+    }
+
+    private static void Report(int lines, Func<int> action)
+    {
+        var times = new List<double>();
+        long allocated = 0;
+        var total = Stopwatch.StartNew();
+        while (total.ElapsedMilliseconds < 3000 || times.Count < 10)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            action();
+            times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        times.RemoveRange(0, times.Count / 2);
+        times.Sort();
+        double ms = times[times.Count / 2];
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"Compile{ms,9:F2} ms {lines / ms * 1000,12:N0} lines/s {allocated / (double)lines,8:F0} bytes/line"));
+    }
+}
