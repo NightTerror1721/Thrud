@@ -143,9 +143,13 @@ public sealed partial class Lowerer
         return writes && !IsImmutable(value) ? Spill(value) : value;
     }
 
-    /// <summary>Whether no code can change it: a part of a let local or of a parameter that is not ref or out.</summary>
+    /// <summary>
+    /// Whether no code can change it: a part of a let local or of a parameter by value. Not of an <c>in</c>
+    /// parameter, whose place another reference may change.
+    /// </summary>
     private static bool IsImmutable(BoundExpression value) => value switch
     {
+        BoundVariableExpression { Variable: ParameterSymbol { IsByReference: true } } => false,
         BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol } variable => !variable.Variable.IsMutable,
         BoundFieldAccess access => IsImmutable(access.Receiver),
         _ => false,

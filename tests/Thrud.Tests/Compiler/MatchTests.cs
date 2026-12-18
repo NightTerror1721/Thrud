@@ -229,5 +229,6 @@ public sealed class MatchTests
     [InlineData("public fn run() -> int { let n = 6; return match n { case 1 | 2 => 1\n case 3 | 4 => 2\n case 5..=6 => 3\n case _ => 0 } }", 3)]
     [InlineData("public fn run() -> int { let n = 2; return match n { case 1 => 10\n case 2 if n > 5 => 20\n case 3 => 30\n case x => x } }", 2)]
     [InlineData("public fn run() -> int { let x: u32 = 4000000001; return match x { case 4000000000 => 1\n case 4000000001 => 2\n case 4000000002 => 3\n case _ => 0 } }", 2)]
+    [InlineData("var g: (int, int) = (1, 2)\nfn bump() { g = (9, 9) }\nfn read(in t: (int, int)) -> int { match t { case (a, _) => { bump(); return a } } }\npublic fn run() -> int => read(in g)", 1)]
     public void Control(string source, long expected) => Assert.Equal(expected, Run(source));
 }
