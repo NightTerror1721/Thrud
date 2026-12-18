@@ -136,6 +136,13 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2074 | error | '{0}' combines the cases of an enum marked [Flags], and {1} is not. |
 | TH2075 | error | '.{0}' takes its type from where it is used, and here there is none: write the type, as in Type.{0}. |
 | TH2076 | error | A [Flags] enum cannot have data. |
+| TH2077 | error | {0} is already nullable. |
+| TH2078 | error | null alone does not give '{0}' a type: write it, as in '{0}: Type? = null'. |
+| TH2079 | error | This {0} can be null here: check it first, or use ?., ?? or !. |
+| TH2080 | error | '{0}' has no constructor, and its field '{1}' has no initial value. |
+| TH2081 | error | '{0}' compares the identity of objects, and {1} is not a reference. |
+| TH2082 | error | The block of let … else must leave: with return, break, continue, throw or panic(). |
+| TH2083 | error | {0} is never null, so '{1}' has nothing to check. |
 
 ## Flow
 
@@ -163,3 +170,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9001 | warning | This /// comment is not followed by a declaration. |
 | TH9002 | warning | This code is never reached. |
 | TH9003 | warning | The value of this expression is not used. |
+| TH9004 | warning | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |

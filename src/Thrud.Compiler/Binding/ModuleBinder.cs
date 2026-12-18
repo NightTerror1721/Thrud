@@ -148,7 +148,10 @@ internal sealed class ModuleBinder
                     DeclareConstant(constant);
                     break;
                 case TypeDeclarationSyntax { Kind: SyntaxKind.StructDeclaration } structure:
-                    DeclareStruct(structure);
+                    DeclareStruct(structure, isClass: false);
+                    break;
+                case TypeDeclarationSyntax { Kind: SyntaxKind.ClassDeclaration } type:
+                    DeclareStruct(type, isClass: true);
                     break;
                 case EnumDeclarationSyntax enumeration:
                     DeclareEnum(enumeration);
@@ -170,7 +173,7 @@ internal sealed class ModuleBinder
     /// The modifiers of a declaration: visibility, and the ones a struct and its members accept. Each one the
     /// caller does not ask for, by leaving its flag null, is reported as not valid.
     /// </summary>
-    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false)
+    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false)
     {
         if (declaration.Attributes.Count > 0 && declaration is not EnumDeclarationSyntax)
         {
@@ -196,6 +199,9 @@ internal sealed class ModuleBinder
                     break;
                 case SyntaxKind.ReadonlyKeyword when allowReadonly:
                     isReadonly = true;
+                    break;
+                case SyntaxKind.AbstractKeyword or SyntaxKind.VirtualKeyword or SyntaxKind.OverrideKeyword or SyntaxKind.SealedKeyword or SyntaxKind.WeakKeyword when inClass:
+                    Error(Codes.NotSupportedYet, modifier, $"'{modifier.Text}'");
                     break;
                 default:
                     Error(Codes.ModifierNotValid, modifier, modifier.Text);
@@ -272,9 +278,10 @@ internal sealed class ModuleBinder
 
     // Structs.
 
-    private void DeclareStruct(TypeDeclarationSyntax syntax)
+    /// <summary>A struct, or a class: a struct whose values are references to objects that hold its fields.</summary>
+    private void DeclareStruct(TypeDeclarationSyntax syntax, bool isClass)
     {
-        bool isPublic = CheckModifiers(syntax, out _, out _, out bool isReadonly, allowReadonly: true);
+        bool isPublic = CheckModifiers(syntax, out _, out _, out bool isReadonly, allowReadonly: !isClass, inClass: isClass);
         if (!TryName(syntax.Name, out string name))
         {
             return;
@@ -282,12 +289,12 @@ internal sealed class ModuleBinder
 
         if (syntax.TypeParameters is { } typeParameters)
         {
-            Error(Codes.NotSupportedYet, typeParameters, "generic structs");
+            Error(Codes.NotSupportedYet, typeParameters, isClass ? "generic classes" : "generic structs");
         }
 
         if (syntax.Bases is { } bases)
         {
-            Error(Codes.NotSupportedYet, bases, "interfaces");
+            Error(Codes.NotSupportedYet, bases, isClass ? "inheritance and interfaces" : "interfaces");
         }
 
         if (syntax.WhereClauses.Count > 0)
@@ -295,7 +302,7 @@ internal sealed class ModuleBinder
             Error(Codes.NotSupportedYet, syntax.WhereClauses, "generic constraints");
         }
 
-        var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic) { IsReadonly = isReadonly };
+        var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic) { IsReadonly = isReadonly, IsClass = isClass };
         if (!CheckUnique(structure, syntax.Name))
         {
             return;
@@ -318,7 +325,7 @@ internal sealed class ModuleBinder
                     DeclareConstructor(structure, constructor);
                     break;
                 case DeclarationSyntax declaration:
-                    Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + "s in a struct");
+                    Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + (isClass ? "s in a class" : "s in a struct"));
                     break;
                 case StatementSyntax statement:
                     Error(Codes.ExpectedMember, statement, Binder.Describe(statement.Kind));
@@ -351,7 +358,7 @@ internal sealed class ModuleBinder
 
     private void DeclareStructVariable(StructSymbol structure, VariableDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true, inClass: structure.IsClass);
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");
@@ -395,7 +402,7 @@ internal sealed class ModuleBinder
 
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out bool isReadonly, allowStatic: true, allowReadonly: true);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out bool isReadonly, allowStatic: true, allowReadonly: !structure.IsClass, inClass: structure.IsClass);
         if (isStatic && isReadonly)
         {
             Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.ReadonlyKeyword), "readonly");
@@ -419,7 +426,13 @@ internal sealed class ModuleBinder
 
     private void DeclareConstructor(StructSymbol structure, ConstructorDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out _, out _);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: structure.IsClass);
+        if (isStatic)
+        {
+            Error(Codes.NotSupportedYet, syntax.ConstructorWord, "static constructors");
+            return;
+        }
+
         if (syntax.OpenBracket is { } bracket)
         {
             Error(Codes.NotSupportedYet, bracket, "constructors of this kind");
@@ -693,6 +706,12 @@ internal sealed class ModuleBinder
                     Error(Codes.DuplicateParameter, parameter.Name, name);
                 }
 
+                if (type.IsReference)
+                {
+                    Error(Codes.NotSupportedYet, parameter.Type!.Type, "references in enums");
+                    type = TypeSymbol.Error;
+                }
+
                 int part = enumeration.EnumParts.Count;
                 enumeration.EnumParts.Add(($"{enumCase.Name}.{name}", type));
                 enumCase.Fields.Add((name, type, part));
@@ -737,6 +756,17 @@ internal sealed class ModuleBinder
             else
             {
                 Error(syntax.Initializer is null ? Codes.VariableNeedsTypeOrValue : Codes.GlobalNeedsType, syntax.Binding, field.Name);
+            }
+
+            if (field.Type.IsReference && !structure.IsClass)
+            {
+                Error(Codes.NotSupportedYet, syntax.Binding, "references in structs");
+                field.Type = TypeSymbol.Error;
+            }
+            else if (field.Type.Special == SpecialType.Null)
+            {
+                Error(Codes.NullNeedsType, syntax.Binding, field.Name);
+                field.Type = TypeSymbol.Error;
             }
         }
     }
@@ -795,6 +825,12 @@ internal sealed class ModuleBinder
             return;
         }
 
+        if (structure.IsClass)
+        {
+            MakeAutomaticClassConstructor(structure);
+            return;
+        }
+
         var function = new FunctionSymbol(structure.Name, _module.Tree.Source, structure.Location, null, structure.IsPublic)
         {
             Owner = structure,
@@ -822,6 +858,31 @@ internal sealed class ModuleBinder
     }
 
     /// <summary>
+    /// A class without a written constructor has one without parameters, which gives the fields their initial
+    /// values; every field needs one. Unlike that of a struct, it is a function, called after New.
+    /// </summary>
+    private void MakeAutomaticClassConstructor(StructSymbol structure)
+    {
+        foreach (FieldSymbol field in structure.Fields)
+        {
+            if (field.Declaration.Initializer is null)
+            {
+                Error(Codes.ClassNeedsConstructor, field.Declaration.Binding, structure.Name, field.Name);
+            }
+        }
+
+        var function = new FunctionSymbol("constructor", _module.Tree.Source, structure.Location, null, structure.IsPublic)
+        {
+            Owner = structure,
+            FunctionKind = FunctionKind.Constructor,
+            ExportName = $"{structure.Name}.constructor",
+        };
+        function.This = new ParameterSymbol("this", _module.Tree.Source, structure.Location, structure.Type, -1);
+        structure.Constructors.Add(function);
+        _module.AddMember(function);
+    }
+
+    /// <summary>
     /// The initial values of the fields. Constructors assign them first; the automatic constructor uses them
     /// for the arguments left out, as constants when they are.
     /// </summary>
@@ -834,6 +895,12 @@ internal sealed class ModuleBinder
             {
                 field.Initializer = binder.BindConverted(initializer.Value, field.Type);
             }
+        }
+
+        // A new object is zeroed: an automatic constructor that only gives fields zero or null does nothing.
+        if (structure.IsClass && structure.Constructors is [{ Declaration: null } empty])
+        {
+            empty.IsEmptyConstructor = structure.Fields.All(f => f.Initializer is null || IsZero(f.Initializer));
         }
 
         if (structure.AutomaticConstructor is { } automatic)
@@ -854,6 +921,9 @@ internal sealed class ModuleBinder
             }
         }
     }
+
+    /// <summary>A value that a new object already has: zero, false or null.</summary>
+    internal static bool IsZero(BoundExpression value) => value.Constant is { Bits: 0 } && !value.Type.IsAggregate;
 
     private void DeclareGlobal(VariableDeclarationSyntax syntax)
     {
@@ -944,6 +1014,13 @@ internal sealed class ModuleBinder
             string name = parameter.Name.ValueText;
             // The parser always gives a parameter its type, or reports that it is missing.
             TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type);
+            if (refKind != RefKind.None && type.IsReference)
+            {
+                // The pointer would reach a reference that the frame or the heap owns: that needs the stores that count.
+                Error(Codes.NotSupportedYet, parameter.Modifier!, "ref, in and out parameters of reference types");
+                refKind = RefKind.None;
+            }
+
             if (refKind != RefKind.None && type.Size > 256)
             {
                 // Fields are reached through the pointer with an offset of one byte.
@@ -972,7 +1049,16 @@ internal sealed class ModuleBinder
         function.Parameters = parameters;
         if (function.FunctionKind == FunctionKind.Constructor)
         {
-            function.ReturnType = function.Owner!.Type;
+            // A struct's constructor returns the value; a class's receives the new object as this.
+            if (function.Owner!.IsClass)
+            {
+                function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner.Type, -1);
+            }
+            else
+            {
+                function.ReturnType = function.Owner.Type;
+            }
+
             return;
         }
 
@@ -980,7 +1066,8 @@ internal sealed class ModuleBinder
         function.ReturnType = syntax.ReturnType is { } returnType ? binder.BindReturnType(returnType.Type) : TypeSymbol.Void;
         if (function.FunctionKind == FunctionKind.Method)
         {
-            function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly);
+            // The this of a class is a reference: its fields change through it, the reference itself never.
+            function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly && !function.Owner.IsClass);
         }
     }
 

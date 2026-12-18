@@ -108,6 +108,34 @@ internal sealed partial class Binder
             return BindTupleType(tuple);
         }
 
+        if (syntax is NullableTypeSyntax nullable)
+        {
+            TypeSymbol underlying = BindValueType(nullable.Type);
+            if (underlying.IsError)
+            {
+                return underlying;
+            }
+
+            if (underlying.IsNullable)
+            {
+                Error(Codes.NullableOfNullable, syntax, underlying.Name);
+                return underlying;
+            }
+
+            if (!underlying.IsReference)
+            {
+                Error(Codes.NotSupportedYet, syntax, "nullable value types");
+                return TypeSymbol.Error;
+            }
+
+            return underlying.Nullable;
+        }
+
+        if (syntax is ParenthesizedTypeSyntax parenthesized)
+        {
+            return BindType(parenthesized.Type);
+        }
+
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
         return TypeSymbol.Error;
     }
@@ -121,6 +149,12 @@ internal sealed partial class Binder
         for (int i = 0; i < elements.Count; i++)
         {
             types[i] = BindValueType(elements[i].Type);
+            if (types[i].IsReference)
+            {
+                Error(Codes.NotSupportedYet, elements[i].Type, "references in tuples");
+                types[i] = TypeSymbol.Error;
+            }
+
             names[i] = elements[i].Name is { IsMissing: false } name ? name.ValueText : null;
             failed |= types[i].IsError;
         }
@@ -225,7 +259,7 @@ internal sealed partial class Binder
 
         if (function.FunctionKind == FunctionKind.Constructor)
         {
-            return BindConstructorBody((ConstructorDeclarationSyntax)function.Declaration!, body);
+            return BindConstructorBody(function.Declaration as ConstructorDeclarationSyntax, body);
         }
 
         if (body is ArrowBodySyntax arrow)
@@ -324,9 +358,13 @@ internal sealed partial class Binder
 
     private BoundStatement BindExpressionStatement(ExpressionStatementSyntax syntax)
     {
+        ExpressionSyntax? outer = _statement;
+        _statement = syntax.Expression is ParenthesizedExpressionSyntax ? null : syntax.Expression;
         BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
+        _statement = outer;
+        bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } };
         if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
-            && !expression.Type.IsError)
+            && !expression.Type.IsError && !isCall)
         {
             _owner.Diagnostics.Add(Codes.ValueNotUsed, Source, syntax.Span);
         }
@@ -348,8 +386,12 @@ internal sealed partial class Binder
 
         if (syntax.ElseBody is { } elseBody)
         {
-            Error(Codes.NotSupportedYet, syntax.ElseKeyword!, "let … else");
-            _ = elseBody;
+            if (syntax.Binding is NameBindingSyntax binding)
+            {
+                return BindLetElse(syntax, binding, elseBody);
+            }
+
+            Error(Codes.NotSupportedYet, syntax.Binding, "patterns in let … else");
         }
 
         TypeSymbol? declared = syntax.Type is { } annotation ? BindValueType(annotation.Type) : null;
@@ -360,6 +402,12 @@ internal sealed partial class Binder
         }
 
         TypeSymbol type = declared ?? initializer?.Type ?? TypeSymbol.Error;
+        if (type.Special == SpecialType.Null)
+        {
+            Error(Codes.NullNeedsType, syntax.Binding, syntax.Binding is NameBindingSyntax named ? named.Name.ValueText : "_");
+            type = TypeSymbol.Error;
+        }
+
         switch (syntax.Binding)
         {
             case NameBindingSyntax name:
@@ -373,6 +421,11 @@ internal sealed partial class Binder
                 if (!name.Name.IsMissing)
                 {
                     Declare(local, name.Name);
+                }
+
+                if (initializer is not null)
+                {
+                    Assigned(local, initializer is BoundConversion { IsExplicit: false, Type.IsReference: true } widened ? widened.Operand : initializer);
                 }
 
                 return new BoundLocalDeclaration(syntax, local, initializer);
@@ -429,23 +482,35 @@ internal sealed partial class Binder
         return new BoundBlock(syntax, []);
     }
 
+    /// <summary>
+    /// The parts of a condition, joined by &amp;&amp;: each one sees the names and the narrowing that the ones
+    /// before it give. What they narrow stays in place for the caller to restore.
+    /// </summary>
     private BoundExpression BindCondition(SeparatedList<ExpressionSyntax> conditions, SyntaxNode owner)
     {
-        if (conditions.Count != 1)
+        if (conditions.Count == 0)
         {
-            Error(Codes.NotSupportedYet, owner, "conditions separated by commas");
             return new BoundErrorExpression(owner);
         }
 
-        return BindCondition(conditions[0]);
+        BoundExpression? result = null;
+        for (int i = 0; i < conditions.Count; i++)
+        {
+            BoundExpression bound = BindCondition(conditions[i]);
+            result = result is null ? bound
+                : result.Type.IsError || bound.Type.IsError ? new BoundErrorExpression(owner)
+                : new BoundBinary(owner, BinaryOperator.LogicalAnd, result, bound, TypeSymbol.Bool, null);
+            AddNarrowed(Facts(bound, whenTrue: true));
+        }
+
+        return result!;
     }
 
     private BoundExpression BindCondition(ExpressionSyntax syntax)
     {
-        if (syntax is LetConditionSyntax)
+        if (syntax is LetConditionSyntax let)
         {
-            Error(Codes.NotSupportedYet, syntax, "if let");
-            return new BoundErrorExpression(syntax);
+            return BindLetCondition(let);
         }
 
         BoundExpression condition = BindExpression(syntax, target: TypeSymbol.Bool);
@@ -465,13 +530,39 @@ internal sealed partial class Binder
             Error(Codes.NotSupportedYet, constKeyword, "const if");
         }
 
-        // The names a pattern of the condition gives are seen in the branches, and no further.
+        // The names a pattern of the condition gives are seen in the branches, and no further; those of let, only
+        // in the first, because they have no value in the other.
         Scope? saved = _scope;
         _scope = new Scope(_scope);
+        NarrowingState before = SaveNarrowing();
         BoundExpression condition = BindCondition(syntax.Condition, syntax);
         BoundStatement then = BindEmbedded(syntax.Body);
+        NarrowingState afterThen = SaveNarrowing();
+        RestoreNarrowing(before);
+        AddNarrowed(Facts(condition, whenTrue: false));
+        if (HasLet(syntax.Condition))
+        {
+            _scope = saved;
+        }
+
         BoundStatement? otherwise = syntax.Else is { } elseClause ? BindEmbedded(elseClause.Body) : null;
         _scope = saved;
+
+        // After the if: what the branch that continues knows, when the other one leaves.
+        bool thenLeaves = Leaves(then), elseLeaves = otherwise is not null && Leaves(otherwise);
+        if (thenLeaves && !elseLeaves)
+        {
+            // Already in place: the state after the else, or after a false condition.
+        }
+        else if (elseLeaves && !thenLeaves)
+        {
+            RestoreNarrowing(afterThen);
+        }
+        else
+        {
+            RestoreNarrowing(before);
+        }
+
         return new BoundIf(syntax, condition, then, otherwise);
     }
 
@@ -494,16 +585,20 @@ internal sealed partial class Binder
     {
         Scope? saved = _scope;
         _scope = new Scope(_scope);
+        ForgetAssignedIn(syntax);
+        NarrowingState before = SaveNarrowing();
         BoundExpression condition = BindCondition(syntax.Condition, syntax);
         LoopContext loop = EnterLoop(syntax.Label);
         BoundStatement body = BindEmbedded(syntax.Body);
         LeaveLoop();
         _scope = saved;
+        RestoreNarrowing(before);
         return new BoundWhile(syntax, condition, body, loop.Break, loop.Continue);
     }
 
     private BoundStatement BindDoWhile(DoWhileStatementSyntax syntax)
     {
+        ForgetAssignedIn(syntax);
         LoopContext loop = EnterLoop(syntax.Label);
         BoundStatement body = BindEmbedded(syntax.Body);
         LeaveLoop();
@@ -563,6 +658,7 @@ internal sealed partial class Binder
                 break;
         }
 
+        ForgetAssignedIn(syntax);
         LoopContext loop = EnterLoop(syntax.Label);
         BoundStatement body = BindEmbedded(syntax.Body);
         LeaveLoop();

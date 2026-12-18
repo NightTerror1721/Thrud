@@ -127,6 +127,60 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// A file of classes and null safety: objects, fields of references, constructors, methods, <c>?.</c>,
+    /// <c>??</c>, <c>let … else</c> and narrowing. Phase 4.
+    /// </summary>
+    public static string GenerateClasses(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec { var x: int; var y: int }
+
+            class Node {
+              var value: int
+              var at = Vec(x: 0, y: 0)
+              var next: Node? = null
+              var child: Node? = null
+
+              constructor(value: int) { this.value = value }
+              constructor() : this(0);
+
+              fn last() -> Node {
+                var node = this
+                while let n = node.next { node = n }
+                return node
+              }
+            }
+
+            var root: Node? = null
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn walk{f}(start: Node?, depth: int) -> int {{\n")
+                .Append("  let first = start else { return -1 }\n")
+                .Append($"  var total = first.value + {f % 7}\n")
+                .Append("  var node = first.next\n")
+                .Append("  while node != null {\n")
+                .Append("    total += node.value + node.at.x\n")
+                .Append("    if node.child != null && node.child!.value > depth { total -= 1 }\n")
+                .Append("    node = node.next\n")
+                .Append("  }\n")
+                .Append($"  let extra = Node({f % 13})\n")
+                .Append("  extra.next = first.child ?? Node()\n")
+                .Append("  extra.at.y = total\n")
+                .Append("  root ??= extra\n")
+                .Append(f > 0 && f % 5 == 0 ? $"  total += walk{f - 1}(extra.next, depth - 1)\n" : "  total += extra.last().value\n")
+                .Append("  return total + (first.child?.next == null ? 0 : 1) + (root === extra ? 1 : 0)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     private static int CountLines(StringBuilder text)
     {
         int lines = 0;

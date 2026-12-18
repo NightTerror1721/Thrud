@@ -45,6 +45,9 @@ internal static class RegisterAllocator
             table[((int)op * 3) + 2] = AccessOf(c);
         }
 
+        // A release only ends the value that its register held: the register has no value to read before it.
+        table[(int)OpCode.RefRelease * 3] = Access.Write;
+        table[(int)OpCode.WeakRelease * 3] = Access.Write;
         return table;
     }
 
@@ -52,13 +55,17 @@ internal static class RegisterAllocator
         !Registers.IsRegister(operand) ? Access.None
         : (Registers.IsRead(operand) ? Access.Read : Access.None) | (Registers.IsWrite(operand) ? Access.Write : Access.None);
 
-    /// <returns>The slot of each virtual register, and how many slots there are.</returns>
+    /// <returns>
+    /// The slot of each virtual register, and how many slots there are: in the locals area, and in the strong
+    /// area for the owned registers, which have their own slots.
+    /// </returns>
     /// <param name="tables">The labels of each switch, the default first.</param>
-    public static (int[] Slots, int Count) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables)
+    /// <param name="owned">The virtual registers, counted from 0, that hold a counted reference.</param>
+    public static (int[] Slots, int Count, int Strong) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned)
     {
         if (virtuals == 0)
         {
-            return ([], 0);
+            return ([], 0, 0);
         }
 
         int words = (virtuals + 63) >> 6;
@@ -75,7 +82,7 @@ internal static class RegisterAllocator
         }
 
         labels = Math.Max(labels, 1);
-        int[] ints = ArrayPool<int>.Shared.Rent((blockCount * 4) + labels + (virtuals * 5));
+        int[] ints = ArrayPool<int>.Shared.Rent((blockCount * 4) + labels + (virtuals * 6));
         ulong[] bits = ArrayPool<ulong>.Shared.Rent(blockCount * words * 4);
         try
         {
@@ -90,6 +97,7 @@ internal static class RegisterAllocator
             Span<int> order = Take(ref rest, virtuals);
             Span<int> keys = Take(ref rest, virtuals);
             Span<int> slotEnd = Take(ref rest, virtuals);
+            Span<int> ownedEnd = Take(ref rest, virtuals);
 
             int b = -1;
             for (int i = 0; i < ir.Length; i++)
@@ -151,6 +159,10 @@ internal static class RegisterAllocator
                         UseDef(instruction.C, s_access[index + 2], use, def);
                         UseDef(instruction.A, s_access[index], use, def);
                     }
+                    else if (instruction.Kind == IrKind.Keep)
+                    {
+                        UseDef(instruction.A, Access.Read, use, def);
+                    }
                 }
             }
 
@@ -199,6 +211,10 @@ internal static class RegisterAllocator
                     Touch(instruction.B, s_access[index + 1], i, start, end);
                     Touch(instruction.C, s_access[index + 2], i, start, end);
                 }
+                else if (instruction.Kind == IrKind.Keep)
+                {
+                    Touch(instruction.A, Access.Read, i, start, end);
+                }
             }
 
             for (b = 0; b < blockCount; b++)
@@ -222,30 +238,35 @@ internal static class RegisterAllocator
             Span<int> sorted = order[..live];
             keys[..live].Sort(sorted);
             var slots = new int[virtuals];
-            int count = 0;
+            int count = 0, strong = 0;
+            bool anyOwned = owned.Count > 0;
             foreach (int v in sorted)
             {
-                // The first slot whose value ended before this one starts, or a new one.
-                int chosen = count;
-                for (int s = 0; s < count; s++)
+                // The first slot of its area whose value ended before this one starts, or a new one. Writing an
+                // owned slot releases what it held, so its last value needs nothing more.
+                bool isOwned = anyOwned && owned.Contains(v);
+                Span<int> pool = isOwned ? ownedEnd : slotEnd;
+                ref int used = ref isOwned ? ref strong : ref count;
+                int chosen = used;
+                for (int s = 0; s < used; s++)
                 {
-                    if (slotEnd[s] < start[v])
+                    if (pool[s] < start[v])
                     {
                         chosen = s;
                         break;
                     }
                 }
 
-                if (chosen == count)
+                if (chosen == used)
                 {
-                    count++;
+                    used++;
                 }
 
                 slots[v] = chosen;
-                slotEnd[chosen] = end[v];
+                pool[chosen] = end[v];
             }
 
-            return (slots, count);
+            return (slots, count, strong);
         }
         finally
         {

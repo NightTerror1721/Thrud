@@ -15,13 +15,14 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
         string text = kind switch
         {
             "values" => CompileSource.GenerateValues(10_000),
             "match" => CompileSource.GenerateMatch(10_000),
+            "classes" => CompileSource.GenerateClasses(10_000),
             _ => CompileSource.Generate(10_000),
         };
         var source = SourceText.From(text, "generated.thrud");
@@ -33,6 +34,10 @@ internal static class StageQuickRun
         {
             byte[] file = Thrud.Compiler.Compilation.Create(source).Emit().Modules[0].File;
             Console.WriteLine($"Module {file.Length} bytes, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))}");
+
+            // Loading verifies every function, as a game would.
+            using Thrud.Runtime.Instance instance = new Thrud.Runtime.ThrudRuntime().CreateInstance();
+            Console.WriteLine($"Loaded: {instance.Load(Thrud.Runtime.Bytecode.ThrudModule.Load(file))}");
             return;
         }
 
@@ -96,7 +101,7 @@ internal static class StageQuickRun
         // module emitter does, then register allocation on copies of the IR made outside the measure.
         Measure(samples, " IR", () =>
         {
-            var emitter = new FunctionEmitter(source);
+            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0 };
             foreach (LoweredFunction function in functions)
             {
                 emitter.Emit(function);
@@ -104,12 +109,12 @@ internal static class StageQuickRun
 
             return 0;
         });
-        FunctionCode[] code = [.. functions.Select(f => FunctionEmitter.Emit(f, source))];
+        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0 }.Emit(f))];
         Measure(samples, " Registers", () =>
         {
             foreach (FunctionCode function in code)
             {
-                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels, function.Tables);
+                RegisterAllocator.Allocate(function.Code, function.Virtuals, function.Labels, function.Tables, function.Owned);
             }
 
             return 0;

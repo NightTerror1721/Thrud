@@ -115,6 +115,8 @@ internal sealed partial class Binder
                 return BindPrefix(prefix, target);
             case PostfixUnarySyntax { Operator.Kind: SyntaxKind.PlusPlus or SyntaxKind.MinusMinus } postfix:
                 return BindIncrement(postfix, postfix.Operand, postfix.Operator, isPrefix: false);
+            case PostfixUnarySyntax { Operator.Kind: SyntaxKind.Bang } unwrap:
+                return BindUnwrap(unwrap);
             case BinaryExpressionSyntax binary:
                 return BindBinary(binary, target);
             case AssignmentExpressionSyntax assignment:
@@ -171,8 +173,7 @@ internal sealed partial class Binder
                 Error(Codes.NotSupportedYet, syntax, "strings");
                 return new BoundErrorExpression(syntax);
             case SyntaxKind.NullKeyword:
-                Error(Codes.NotSupportedYet, syntax, "null");
-                return new BoundErrorExpression(syntax);
+                return new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Null, 0));
             default:
                 // '-' before a bool or a character.
                 BoundExpression operand = BindLiteral(((PrefixUnarySyntax)syntax).Operand, token, target, negative: false);
@@ -377,6 +378,12 @@ internal sealed partial class Binder
         ConversionKind kind = Conversions.Classify(expression.Type, type);
         if (kind == ConversionKind.Implicit || (isExplicit && kind == ConversionKind.Explicit))
         {
+            if (type.IsReference)
+            {
+                // To a nullable reference: the same pointer; null stays a constant.
+                return new BoundConversion(syntax, expression, type, isExplicit, expression.Constant is not null ? new ConstantValue(type, 0) : null);
+            }
+
             ConstantValue? constant = expression.Constant is { } value ? ConstantFolding.Convert(value.Scalar, type, out _) : null;
             return new BoundConversion(syntax, expression, type, isExplicit, constant);
         }
@@ -430,7 +437,7 @@ internal sealed partial class Binder
         switch (Lookup(name.ValueText))
         {
             case VariableSymbol variable:
-                return new BoundVariableExpression(syntax, variable);
+                return ReadVariable(syntax, variable);
             case ConstantSymbol constant:
                 ConstantValue? value = constant.State == ConstantState.Done ? constant.Value : _owner.Constant(constant, name);
                 if (value is not { } known)
@@ -523,8 +530,8 @@ internal sealed partial class Binder
         SyntaxKind.Caret or SyntaxKind.CaretEquals => BinaryOperator.Xor,
         SyntaxKind.LessLess or SyntaxKind.LessLessEquals => BinaryOperator.ShiftLeft,
         SyntaxKind.GreaterGreater or SyntaxKind.GreaterGreaterEquals => BinaryOperator.ShiftRight,
-        SyntaxKind.EqualsEquals => BinaryOperator.Equal,
-        SyntaxKind.BangEquals => BinaryOperator.NotEqual,
+        SyntaxKind.EqualsEquals or SyntaxKind.EqualsEqualsEquals => BinaryOperator.Equal,
+        SyntaxKind.BangEquals or SyntaxKind.BangEqualsEquals => BinaryOperator.NotEqual,
         SyntaxKind.Less => BinaryOperator.Less,
         SyntaxKind.LessEquals => BinaryOperator.LessOrEqual,
         SyntaxKind.Greater => BinaryOperator.Greater,
@@ -542,6 +549,11 @@ internal sealed partial class Binder
 
     private BoundExpression BindBinary(BinaryExpressionSyntax syntax, TypeSymbol? target)
     {
+        if (syntax.Operator.Kind == SyntaxKind.QuestionQuestion)
+        {
+            return BindCoalesce(syntax, target);
+        }
+
         if (BinaryOperatorOf(syntax.Operator.Kind) is not { } op)
         {
             Error(Codes.NotSupportedYet, syntax.Operator, $"'{syntax.Operator.Text}'");
@@ -565,7 +577,18 @@ internal sealed partial class Binder
         {
             left = BindValue(syntax.Left, operandTarget);
             TypeSymbol? rightTarget = IsShift(op) ? null : operandTarget ?? (IsTargetTyped(syntax.Right) && !left.Type.IsError ? left.Type : null);
-            right = BindValue(syntax.Right, rightTarget);
+            if (op is BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr && Facts(left, op == BinaryOperator.LogicalAnd) is { } facts)
+            {
+                // x != null && x.alive: the right side runs only where the left one says.
+                NarrowingState saved = SaveNarrowing();
+                AddNarrowed(facts);
+                right = BindValue(syntax.Right, rightTarget);
+                RestoreNarrowing(saved);
+            }
+            else
+            {
+                right = BindValue(syntax.Right, rightTarget);
+            }
         }
 
         return BindBinaryOperation(syntax, op, syntax.Operator, compound: false, left, right);
@@ -587,6 +610,15 @@ internal sealed partial class Binder
         if (left.Type.IsAggregate || right.Type.IsAggregate)
         {
             return null;
+        }
+
+        if (left.Type.IsReference && right.Type.IsReference && (left.Type.Special == SpecialType.Null || right.Type.Special == SpecialType.Null))
+        {
+            // x == null: both as the nullable type of x.
+            TypeSymbol nullable = (left.Type.Special == SpecialType.Null ? right.Type : left.Type).Nullable;
+            left = Convert(left, nullable, left.Syntax, isExplicit: false);
+            right = Convert(right, nullable, right.Syntax, isExplicit: false);
+            return nullable;
         }
 
         var leftLiteral = left as BoundLiteral;
@@ -685,6 +717,25 @@ internal sealed partial class Binder
             if (common.IsSimpleEnum)
             {
                 return BindEnumOperation(syntax, op, opText(), left, right, common);
+            }
+
+            if (operatorToken.Kind is SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals && !common.IsReference)
+            {
+                Error(Codes.IdentityOfValues, syntax, opText(), common.Name);
+                return new BoundErrorExpression(syntax);
+            }
+
+            if (common.IsReference)
+            {
+                // Until classes can replace equals, == is identity, like ===.
+                if (op is not (BinaryOperator.Equal or BinaryOperator.NotEqual))
+                {
+                    Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
+                    return new BoundErrorExpression(syntax);
+                }
+
+                ConstantValue? same = left.Constant is not null && right.Constant is not null ? ConstantValue.Boolean(op == BinaryOperator.Equal) : null;
+                return new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, same);
             }
 
             bool accepted = op switch
@@ -819,7 +870,8 @@ internal sealed partial class Binder
                     return false;
                 }
 
-                return CanChange(access.Receiver, wholeVariable: false, action);
+                // The fields of an object change through any reference to it.
+                return access.Receiver.Type.IsClass || CanChange(access.Receiver, wholeVariable: false, action);
             default:
                 Error(Codes.ChangeReadonlyValue, place.Syntax, action);
                 return false;
@@ -827,7 +879,8 @@ internal sealed partial class Binder
     }
 
     private bool IsConstructorThis(BoundExpression expression) =>
-        expression is BoundVariableExpression { Variable: LocalSymbol local } && local == _function?.ConstructorThis;
+        expression is BoundVariableExpression { Variable: var variable }
+        && (variable == _function?.ConstructorThis || (_function is { IsClassConstructor: true } && variable == _function.This));
 
     private BoundExpression BindAssignment(AssignmentExpressionSyntax syntax)
     {
@@ -839,8 +892,7 @@ internal sealed partial class Binder
 
         if (syntax.Operator.Kind == SyntaxKind.QuestionQuestionEquals)
         {
-            Error(Codes.NotSupportedYet, syntax.Operator, "'??='");
-            return new BoundErrorExpression(syntax);
+            return BindCoalesceAssignment(syntax);
         }
 
         if (Unparenthesize(syntax.Target) is TupleExpressionSyntax tupleTarget && syntax.Operator.Kind == SyntaxKind.Equals)
@@ -852,6 +904,11 @@ internal sealed partial class Binder
         if (syntax.Operator.Kind == SyntaxKind.Equals)
         {
             BoundExpression value = place is null ? BindValue(syntax.Value, null) : BindConverted(syntax.Value, place.Type);
+            if (place is BoundVariableExpression { Variable: var variable })
+            {
+                Assigned(variable, value is BoundConversion { IsExplicit: false } widened && widened.Type.IsReference ? widened.Operand : value);
+            }
+
             return place is null ? new BoundErrorExpression(syntax) : new BoundAssignment(syntax, place, value);
         }
 
@@ -898,6 +955,16 @@ internal sealed partial class Binder
     }
 
     // Calls.
+
+    /// <summary><c>a?.f(…)</c>. Apart, so that the lambda allocates only here, not on every call bound.</summary>
+    private BoundExpression BindNullConditionalCall(InvocationSyntax syntax, MemberAccessSyntax member)
+    {
+        string name = member.Name.ValueText;
+        IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
+        return BindNullConditional(syntax, member.Target, value => MethodsOf(value, member) is { Count: > 0 } methods
+            ? BindCall(syntax, name, methods, Inputs(arguments), value)
+            : new BoundErrorExpression(syntax));
+    }
 
     private BoundExpression BindInvocation(InvocationSyntax syntax, TypeSymbol? target)
     {
@@ -974,19 +1041,20 @@ internal sealed partial class Binder
                     break;
                 }
 
-                if (receiver.Type.Struct is { } owner)
+                if (receiver.Type.IsNullable)
                 {
-                    List<FunctionSymbol> methods = [.. owner.Lookup(name).OfType<FunctionSymbol>()];
+                    Error(Codes.MaybeNull, member.Target, receiver.Type.Name);
+                    break;
+                }
+
+                if (MethodsOf(receiver, member) is { } methods)
+                {
                     if (methods.Count > 0)
                     {
                         return BindCall(syntax, name, methods, Inputs(arguments), receiver);
                     }
 
-                    if (owner.Lookup(name).Count > 0)
-                    {
-                        Error(Codes.NotAFunction, member.Name, $"{owner.Name}.{name}");
-                        break;
-                    }
+                    break;
                 }
 
                 if (receiver.Type is { IsSimpleEnum: true, Struct.IsFlags: true } && name == "has" && arguments.Count == 1)
@@ -1013,6 +1081,9 @@ internal sealed partial class Binder
                 break;
             }
 
+            case MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot, TypeArguments: null } member when !member.Name.IsMissing:
+                return BindNullConditionalCall(syntax, member);
+
             case MissingExpressionSyntax:
             case NameExpressionSyntax:
                 break;
@@ -1023,6 +1094,39 @@ internal sealed partial class Binder
 
         BindArgumentsForErrors(syntax.Arguments);
         return new BoundErrorExpression(syntax);
+    }
+
+    /// <summary>
+    /// The methods named in <paramref name="member"/> of a struct or class value; empty after reporting a member
+    /// that is not a function, null for a value of another type.
+    /// </summary>
+    private List<FunctionSymbol>? MethodsOf(BoundExpression receiver, MemberAccessSyntax member)
+    {
+        if ((receiver.Type.Struct ?? receiver.Type.Class) is not { } owner)
+        {
+            return null;
+        }
+
+        string name = member.Name.ValueText;
+        List<FunctionSymbol> methods = [.. owner.Lookup(name).OfType<FunctionSymbol>()];
+        if (methods.Count == 0)
+        {
+            if (owner.Lookup(name).Count > 0)
+            {
+                Error(Codes.NotAFunction, member.Name, $"{owner.Name}.{name}");
+                return [];
+            }
+
+            return owner.IsClass ? Missing() : null;
+        }
+
+        return methods;
+
+        List<FunctionSymbol> Missing()
+        {
+            Error(Codes.NoMember, member.Name, owner.Name, name);
+            return [];
+        }
     }
 
     /// <summary>The struct that an expression names, when it is the name of a struct and not of a value.</summary>
@@ -1321,7 +1425,7 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             }
         }
-        else if (receiver is not null)
+        else if (receiver is not null && !(function.IsClassConstructor && !implicitReceiver))
         {
             if (!implicitReceiver)
             {

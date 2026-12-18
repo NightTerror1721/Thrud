@@ -1,0 +1,394 @@
+using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Symbols;
+using Thrud.Compiler.Syntax;
+
+namespace Thrud.Compiler.Binding;
+
+/// <summary>
+/// Null safety: <c>!</c>, <c>??</c>, <c>??=</c>, <c>let</c> in conditions, <c>let … else</c>, and narrowing, which
+/// lets a local or a parameter of a nullable type be used as its non-nullable type after a check, while
+/// nothing can have changed it.
+/// </summary>
+internal sealed partial class Binder
+{
+    /// <summary>The locals and parameters known not to be null at the point being bound; null for none.</summary>
+    private HashSet<VariableSymbol>? _narrowed;
+
+    /// <summary>
+    /// Every variable assigned so far, in order: restoring the narrowing of an outer point removes the ones
+    /// assigned since, because the branch that assigned them may have run.
+    /// </summary>
+    private List<VariableSymbol>? _killed;
+
+    private readonly record struct NarrowingState(HashSet<VariableSymbol>? Narrowed, int Killed);
+
+    /// <summary>The expression of the statement being bound, whose value is dropped.</summary>
+    private ExpressionSyntax? _statement;
+
+    /// <summary>
+    /// A narrowed read as the variable's own nullable type: a check of it is redundant, not a mistake, since
+    /// the narrowing was not written.
+    /// </summary>
+    private static BoundExpression Unnarrowed(BoundExpression value) =>
+        value is BoundConversion { IsExplicit: false, Operand: BoundVariableExpression { Variable.Type.IsNullable: true } read } && value.Type == read.Type.NonNull
+            ? read
+            : value;
+
+    private static bool HasLet(SeparatedList<ExpressionSyntax> conditions)
+    {
+        for (int i = 0; i < conditions.Count; i++)
+        {
+            if (conditions[i] is LetConditionSyntax)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private NarrowingState SaveNarrowing() => new(_narrowed is { Count: > 0 } set ? [.. set] : null, _killed?.Count ?? 0);
+
+    /// <summary>Back to a saved point, without the variables assigned since.</summary>
+    private void RestoreNarrowing(NarrowingState saved)
+    {
+        _narrowed = saved.Narrowed is null ? null : [.. saved.Narrowed];
+        if (_narrowed is not null && _killed is not null)
+        {
+            for (int i = saved.Killed; i < _killed.Count; i++)
+            {
+                _narrowed.Remove(_killed[i]);
+            }
+        }
+    }
+
+    private void AddNarrowed(List<VariableSymbol>? variables)
+    {
+        if (variables is null)
+        {
+            return;
+        }
+
+        _narrowed ??= [];
+        foreach (VariableSymbol variable in variables)
+        {
+            _narrowed.Add(variable);
+        }
+    }
+
+    /// <summary>A variable that may now be null, or not: an assignment.</summary>
+    private void Assigned(VariableSymbol variable, BoundExpression value)
+    {
+        if (!CanNarrow(variable))
+        {
+            return;
+        }
+
+        (_killed ??= []).Add(variable);
+        if (value.Type.IsReference && !value.Type.IsNullable && value.Type.Special != SpecialType.Null)
+        {
+            (_narrowed ??= []).Add(variable);
+        }
+        else
+        {
+            _narrowed?.Remove(variable);
+        }
+    }
+
+    private static bool CanNarrow(VariableSymbol variable) =>
+        variable is LocalSymbol { IsAddressTaken: false } or ParameterSymbol { IsByReference: false } && variable.Type is { IsNullable: true, IsReference: true };
+
+    /// <summary>The read of a variable, as its non-nullable type where it is narrowed.</summary>
+    private BoundExpression ReadVariable(SyntaxNode syntax, VariableSymbol variable)
+    {
+        var read = new BoundVariableExpression(syntax, variable);
+        return _narrowed is not null && _narrowed.Contains(variable) ? Narrow(read) : read;
+    }
+
+    /// <summary>
+    /// The variables that are not null when <paramref name="condition"/> is <paramref name="whenTrue"/>: those
+    /// compared with null, through <c>&amp;&amp;</c>, <c>||</c> and <c>!</c>.
+    /// </summary>
+    private static List<VariableSymbol>? Facts(BoundExpression condition, bool whenTrue, List<VariableSymbol>? facts = null)
+    {
+        switch (condition)
+        {
+            case BoundBinary { Operator: BinaryOperator.NotEqual or BinaryOperator.Equal } binary:
+                if ((binary.Operator == BinaryOperator.NotEqual) == whenTrue && ComparedWithNull(binary) is { } variable)
+                {
+                    (facts ??= []).Add(variable);
+                }
+
+                break;
+            case BoundBinary { Operator: BinaryOperator.LogicalAnd } both when whenTrue:
+                facts = Facts(both.Right, true, Facts(both.Left, true, facts));
+                break;
+            case BoundBinary { Operator: BinaryOperator.LogicalOr } either when !whenTrue:
+                facts = Facts(either.Right, false, Facts(either.Left, false, facts));
+                break;
+            case BoundUnary { Operator: UnaryOperator.LogicalNot } negation:
+                facts = Facts(negation.Operand, !whenTrue, facts);
+                break;
+        }
+
+        return facts;
+    }
+
+    private static VariableSymbol? ComparedWithNull(BoundBinary binary)
+    {
+        static bool IsNull(BoundExpression value) => value.Type.IsReference && value.Constant is { Bits: 0 };
+
+        BoundExpression? other = IsNull(binary.Right) ? binary.Left : IsNull(binary.Left) ? binary.Right : null;
+        return other is BoundVariableExpression { Variable: var variable } && CanNarrow(variable) ? variable : null;
+    }
+
+    /// <summary>
+    /// Before a loop: the variables that it assigns are no longer narrowed, because a later iteration would see
+    /// the assignment of an earlier one.
+    /// </summary>
+    private void ForgetAssignedIn(SyntaxNode loop)
+    {
+        if (_narrowed is not { Count: > 0 })
+        {
+            return;
+        }
+
+        var stack = new Stack<SyntaxNode>();
+        stack.Push(loop);
+        while (stack.Count > 0)
+        {
+            SyntaxNode node = stack.Pop();
+            if (node is AssignmentExpressionSyntax assignment && Unparenthesize(assignment.Target) is NameExpressionSyntax { Name: var name }
+                && Lookup(name.ValueText) is VariableSymbol variable && _narrowed.Remove(variable))
+            {
+                (_killed ??= []).Add(variable);
+            }
+
+            foreach (SyntaxElement child in node.Children)
+            {
+                if (child is SyntaxNode inner)
+                {
+                    stack.Push(inner);
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether a statement never continues to the one after it: it returns, jumps, throws or panics.</summary>
+    private static bool Leaves(BoundStatement statement) => statement switch
+    {
+        BoundReturn or BoundGoto => true,
+        BoundBlock block => block.Statements.Count > 0 && Leaves(block.Statements[^1]),
+        BoundIf { Else: { } otherwise } choice => Leaves(choice.Then) && Leaves(otherwise),
+        BoundExpressionStatement expression => expression.Expression.Type.Special == SpecialType.Never,
+        _ => false,
+    };
+
+    // Operators.
+
+    /// <summary><c>x!</c>: the value of a nullable as its non-nullable type, or NullReferenceException.</summary>
+    private BoundExpression BindUnwrap(PostfixUnarySyntax syntax)
+    {
+        BoundExpression operand = Unnarrowed(BindValue(syntax.Operand, null));
+        if (operand.Type.IsError)
+        {
+            return operand;
+        }
+
+        if (!operand.Type.IsNullable)
+        {
+            Error(Codes.NeverNull, syntax.Operand, operand.Type.Name, "!");
+            return new BoundErrorExpression(syntax);
+        }
+
+        // An explicit conversion to the non-nullable type is the checked one.
+        return new BoundConversion(syntax, operand, operand.Type.NonNull, isExplicit: true, null);
+    }
+
+    /// <summary>
+    /// <c>a ?? b</c>: <c>a</c> unless it is null, then <c>b</c>, which only runs then. Of the type of <c>b</c> when
+    /// that is not nullable, otherwise nullable.
+    /// </summary>
+    private BoundExpression BindCoalesce(BinaryExpressionSyntax syntax, TypeSymbol? target)
+    {
+        BoundExpression left = Unnarrowed(BindValue(syntax.Left, target?.Nullable));
+        if (left.Type.IsError)
+        {
+            BindValue(syntax.Right, null);
+            return left;
+        }
+
+        if (!left.Type.IsNullable)
+        {
+            Error(Codes.NeverNull, syntax.Left, left.Type.Name, "??");
+            BindValue(syntax.Right, null);
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression right = BindValue(syntax.Right, left.Type.NonNull);
+        if (right.Type.IsError)
+        {
+            return right;
+        }
+
+        TypeSymbol type = right.Type.IsSameAs(left.Type.NonNull) ? left.Type.NonNull : left.Type;
+        right = Convert(right, type, syntax.Right, isExplicit: false);
+        if (right.Type.IsError)
+        {
+            return right;
+        }
+
+        (BoundExpression read, BoundExpression? store) = Once(left);
+        BoundExpression value = type.IsNullable ? read : Narrow(read);
+        MarkValueBranches();
+        var conditional = new BoundConditional(syntax, NotNull(syntax, read), value, right, type);
+        return store is null ? conditional : new BoundSequence(syntax, [store], conditional);
+    }
+
+    /// <summary>
+    /// <c>a ??= b</c>: assigns <c>b</c> only if <c>a</c> is null. The place is read twice, so its receivers
+    /// must be variables or fields of them.
+    /// </summary>
+    private BoundExpression BindCoalesceAssignment(AssignmentExpressionSyntax syntax)
+    {
+        BoundExpression? place = BindAssignablePlace(syntax.Target, isIncrement: false);
+        if (place is null)
+        {
+            BindValue(syntax.Value, null);
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!place.Type.IsNullable)
+        {
+            Error(Codes.NeverNull, syntax.Target, place.Type.Name, "??=");
+            BindValue(syntax.Value, null);
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!IsStable(place))
+        {
+            Error(Codes.NotSupportedYet, syntax.Target, "'??=' on a place reached through a call");
+            BindValue(syntax.Value, null);
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression value = BindConverted(syntax.Value, place.Type);
+        if (value.Type.IsError)
+        {
+            return value;
+        }
+
+        if (place is BoundVariableExpression { Variable: var variable })
+        {
+            Assigned(variable, value);
+        }
+
+        MarkValueBranches();
+        var test = new BoundBinary(syntax, BinaryOperator.Equal, place, new BoundLiteral(syntax, new ConstantValue(place.Type, 0)), TypeSymbol.Bool, null);
+        return new BoundConditional(syntax, test, new BoundAssignment(syntax, place, value), place, place.Type);
+    }
+
+    /// <summary>A place whose evaluation has no effects and gives the same place each time.</summary>
+    private static bool IsStable(BoundExpression place) => place switch
+    {
+        BoundVariableExpression => true,
+        BoundFieldAccess access => IsStable(access.Receiver),
+        BoundConversion { Operand: var operand } => IsStable(operand),
+        _ => false,
+    };
+
+    // let in conditions.
+
+    /// <summary>
+    /// <c>let x = value</c> as part of a condition: true when the value is not null, and then <c>x</c> has it,
+    /// as the non-nullable type, in the code that the condition guards.
+    /// </summary>
+    private BoundExpression BindLetCondition(LetConditionSyntax syntax)
+    {
+        BoundExpression value = Unnarrowed(BindValue(syntax.Value, null));
+        if (syntax.Binding is not NameBindingSyntax name)
+        {
+            Error(Codes.NotSupportedYet, syntax.Binding, "patterns in let conditions");
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (value.Type.IsError)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!value.Type.IsNullable)
+        {
+            Error(Codes.NeverNull, syntax.Value, value.Type.Name, "let");
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (value is BoundVariableExpression { Variable: var variable } && CanNarrow(variable))
+        {
+            Error(Codes.LetOfNarrowable, syntax, variable.Name);
+        }
+
+        var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, value.Type.NonNull, isMutable: false);
+        if (!name.Name.IsMissing)
+        {
+            Declare(local, name.Name);
+        }
+
+        // The local takes the value whether it is null or not, then the test: one store, one jump.
+        var store = new BoundAssignment(syntax, local, Narrow(value), isInitialization: true);
+        return NotNull(syntax, new BoundConversion(syntax, store, value.Type, isExplicit: false, null));
+    }
+
+    /// <summary>
+    /// <c>let x = value else { … }</c>: the block runs when the value is null, and must leave; after it, <c>x</c>
+    /// has the value.
+    /// </summary>
+    private BoundStatement BindLetElse(VariableDeclarationSyntax syntax, NameBindingSyntax name, StatementSyntax elseBody)
+    {
+        TypeSymbol? declared = syntax.Type is { } annotation ? BindValueType(annotation.Type) : null;
+        BoundExpression value = syntax.Initializer is { } initializer ? Unnarrowed(BindValue(initializer.Value, declared?.Nullable)) : new BoundErrorExpression(syntax);
+        if (syntax.Initializer is null)
+        {
+            Error(Codes.VariableNeedsTypeOrValue, name, name.Name.ValueText);
+        }
+        else if (!value.Type.IsError && !value.Type.IsNullable)
+        {
+            Error(Codes.NeverNull, syntax.Initializer.Value, value.Type.Name, "let … else");
+            value = new BoundErrorExpression(syntax);
+        }
+
+        if (declared is not null && !value.Type.IsError)
+        {
+            value = Convert(value, declared.Nullable, syntax.Initializer!.Value, isExplicit: false);
+        }
+
+        // The block runs where the local does not exist yet.
+        BoundStatement otherwise = BindEmbedded(elseBody);
+        if (!Leaves(otherwise))
+        {
+            Error(Codes.LetElseMustLeave, syntax.ElseKeyword!);
+        }
+
+        if (value is BoundVariableExpression { Variable: var variable } && CanNarrow(variable))
+        {
+            Error(Codes.LetOfNarrowable, syntax, variable.Name);
+        }
+
+        var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, value.Type.IsError ? TypeSymbol.Error : value.Type.NonNull, syntax.Keyword.Kind == SyntaxKind.VarKeyword);
+        if (!name.Name.IsMissing)
+        {
+            Declare(local, name.Name);
+        }
+
+        if (value.Type.IsError)
+        {
+            return new BoundLocalDeclaration(syntax, local, null);
+        }
+
+        // let x = value; if x == null { … }: the block leaves, so x is never read null.
+        var declaration = new BoundLocalDeclaration(syntax, local, Narrow(value));
+        var read = new BoundConversion(syntax, new BoundVariableExpression(syntax, local), value.Type, isExplicit: false, null);
+        var test = new BoundBinary(syntax, BinaryOperator.Equal, read, new BoundLiteral(syntax, new ConstantValue(value.Type, 0)), TypeSymbol.Bool, null);
+        return new BoundBlock(syntax, [declaration, new BoundIf(syntax, test, otherwise, null)]);
+    }
+}

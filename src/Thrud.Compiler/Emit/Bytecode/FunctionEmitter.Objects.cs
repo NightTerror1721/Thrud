@@ -1,0 +1,745 @@
+using Thrud.Compiler.Binding;
+using Thrud.Compiler.Symbols;
+using Thrud.Runtime.Bytecode;
+
+namespace Thrud.Compiler.Emit.Bytecode;
+
+/// <summary>
+/// References: each local of a class type is an owned register, which holds a count; parameters and this are
+/// borrowed from the caller. A reference that an expression makes, from a call, a new object or a counted load,
+/// goes to an owned temporary. A borrowed load, which takes no count, is used only where nothing can release the
+/// object before its last use.
+/// </summary>
+/// <remarks>
+/// Releasing code is a store of a reference to a field or a global, an assignment of a reference local, and a
+/// call of a function that stores references, directly or through its callees (<see cref="FunctionSymbol.WritesReferences"/>).
+/// A borrowed copy of an owned register never outlives its statement, so every owned register a statement reads
+/// is kept until the end of it, and its slot is not reused before.
+/// </remarks>
+internal sealed partial class FunctionEmitter
+{
+    /// <summary>The virtual registers, counted from 0, that are owned: they live in the strong area of the frame.</summary>
+    private readonly HashSet<int> _owned = [];
+
+    /// <summary>The owned registers the current statement has read, kept until its end.</summary>
+    private readonly List<int> _keeps = [];
+
+    /// <summary>The <c>let</c> locals of a reference type that borrow their object instead of counting it.</summary>
+    private readonly HashSet<LocalSymbol> _borrowedLocals = [];
+
+    /// <summary>The index of the type definition of a class, for New.</summary>
+    public Func<TypeSymbol, int> TypeIndexOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
+
+    private int NewOwned()
+    {
+        int register = NewVirtual();
+        _owned.Add(register - Registers.VirtualBase);
+        return register;
+    }
+
+    private bool IsOwned(int register) => Registers.IsVirtual(register) && _owned.Contains(register - Registers.VirtualBase);
+
+    private int Kept(int register)
+    {
+        if (IsOwned(register) && !_keeps.Contains(register))
+        {
+            _keeps.Add(register);
+        }
+
+        return register;
+    }
+
+    /// <summary>At the end of a statement: the owned registers it read stay live to here.</summary>
+    private void EmitKeeps()
+    {
+        if (_keeps.Count == 0)
+        {
+            return;
+        }
+
+        if (!EndsWithJumpAway())
+        {
+            foreach (int register in _keeps)
+            {
+                _code.Add(new Ir { Kind = IrKind.Keep, A = register });
+            }
+        }
+
+        _keeps.Clear();
+    }
+
+    private bool EndsWithJumpAway() =>
+        _code.Count > 0 && _code[^1] is var last
+            && ((last.Kind == IrKind.Jump && last.Op == OpCode.Jmp) || last.Kind == IrKind.Switch || (last.Kind == IrKind.Instruction && Registers.EndsBlock(last.Op)));
+
+    private static bool IsNull(BoundExpression expression) =>
+        expression.Constant is { Bits: 0 } && expression is not (BoundAssignment or BoundCall or BoundSequence);
+
+    /// <summary>
+    /// A reference into a register: counted into <paramref name="destination"/> when it is owned, otherwise a
+    /// borrowed copy there, or, without one, any register that holds it.
+    /// </summary>
+    private int EmitObject(BoundExpression expression, int? destination)
+    {
+        if (destination is { } owned && IsOwned(owned))
+        {
+            EmitObjectInto(expression, owned);
+            return owned;
+        }
+
+        return ObjectValue(expression, borrow: true, destination);
+    }
+
+    /// <summary>
+    /// A register that holds the reference now. With <paramref name="borrow"/>, a load from a field or a global
+    /// takes no count, so the caller must use it before any releasing code runs. A non-owned
+    /// <paramref name="into"/> receives it.
+    /// </summary>
+    private int ObjectValue(BoundExpression expression, bool borrow, int? into = null)
+    {
+        if (IsNull(expression))
+        {
+            int target = into ?? NewVirtual();
+            Instruction(OpCode.LoadK32, target, wide: 0);
+            return target;
+        }
+
+        switch (expression)
+        {
+            case BoundVariableExpression { Variable: GlobalSymbol global }:
+            {
+                if (borrow)
+                {
+                    int target = into ?? NewVirtual();
+                    Instruction(OpCode.LdGlobRefB, target, wide: global.Offset);
+                    return target;
+                }
+
+                int counted = NewOwned();
+                Instruction(OpCode.LdGlobRef, counted, wide: global.Offset);
+                return Deliver(counted, into);
+            }
+
+            case BoundVariableExpression { Variable: var variable }:
+                return Deliver(PlaceOfVariable(variable).Register, into);
+            case BoundFieldAccess access:
+            {
+                int receiver = ObjectValue(access.Receiver, borrow: true);
+                if (borrow)
+                {
+                    int target = into ?? NewVirtual();
+                    Instruction(OpCode.LdFldRefB, target, receiver, access.Member.Offset);
+                    return target;
+                }
+
+                int counted = NewOwned();
+                Instruction(OpCode.LdFldRef, counted, receiver, access.Member.Offset);
+                return Deliver(counted, into);
+            }
+
+            case BoundConversion conversion:
+            {
+                int value = ObjectValue(conversion.Operand, borrow, into);
+                if (conversion.IsExplicit && conversion.Operand.Type.IsNullable && !conversion.Type.IsNullable)
+                {
+                    Instruction(OpCode.CheckNotNull, value);
+                }
+
+                return value;
+            }
+
+            case BoundCall { IsConstruction: true } construction:
+            {
+                int created = NewOwned();
+                EmitConstruction(construction, created);
+                return Deliver(created, into);
+            }
+
+            case BoundCall call:
+            {
+                int result = EmitCall(call, null, raw: true);
+                int counted = NewOwned();
+                Instruction(OpCode.RefMove, counted, result);
+                return Deliver(counted, into);
+            }
+
+            case BoundAssignment assignment:
+                return Deliver(EmitAssignment(assignment, null), into);
+            case BoundSequence sequence:
+                foreach (BoundExpression effect in sequence.SideEffects)
+                {
+                    EmitExpression(effect, null);
+                }
+
+                return ObjectValue(sequence.Value, borrow, into);
+            default:
+                throw new InvalidOperationException($"Cannot emit the reference {expression.GetType().Name}.");
+        }
+    }
+
+    /// <summary>A register that holds a reference, as is, or copied into a non-owned one.</summary>
+    private int Deliver(int register, int? into)
+    {
+        Kept(register);
+        if (into is { } target && target != register)
+        {
+            Instruction(OpCode.Mov, target, register);
+            return target;
+        }
+
+        return register;
+    }
+
+    /// <summary>A reference counted into an owned register, which releases what the register held.</summary>
+    private void EmitObjectInto(BoundExpression expression, int owned)
+    {
+        if (IsNull(expression))
+        {
+            Instruction(OpCode.RefRelease, owned);
+            return;
+        }
+
+        switch (expression)
+        {
+            case BoundVariableExpression { Variable: GlobalSymbol global }:
+                Instruction(OpCode.LdGlobRef, owned, wide: global.Offset);
+                return;
+            case BoundVariableExpression { Variable: var variable }:
+            {
+                int source = PlaceOfVariable(variable).Register;
+                if (source != owned)
+                {
+                    Instruction(OpCode.RefCopy, owned, Kept(source));
+                }
+
+                return;
+            }
+
+            case BoundFieldAccess access:
+                // The value is read before the register is released, so x = x.next is one instruction.
+                Instruction(OpCode.LdFldRef, owned, ObjectValue(access.Receiver, borrow: true), access.Member.Offset);
+                return;
+            case BoundCall { IsConstruction: true } construction:
+            {
+                // The arguments may read the register: the object goes to a temporary until it is built.
+                int created = NewOwned();
+                EmitConstruction(construction, created);
+                Instruction(OpCode.RefMove, owned, created);
+                return;
+            }
+
+            case BoundCall call:
+                Instruction(OpCode.RefMove, owned, EmitCall(call, null, raw: true));
+                return;
+            case BoundConversion { IsExplicit: true } check when check.Operand.Type.IsNullable && !check.Type.IsNullable:
+            {
+                // Checked before the register changes.
+                int value = ObjectValue(check.Operand, borrow: true);
+                Instruction(OpCode.CheckNotNull, value);
+                if (IsOwned(value) && value != owned && !IsVariable(check.Operand))
+                {
+                    Instruction(OpCode.RefMove, owned, value);
+                }
+                else if (value != owned)
+                {
+                    Instruction(OpCode.RefCopy, owned, value);
+                }
+
+                return;
+            }
+
+            case BoundConversion conversion:
+                EmitObjectInto(conversion.Operand, owned);
+                return;
+            case BoundSequence sequence:
+                foreach (BoundExpression effect in sequence.SideEffects)
+                {
+                    EmitExpression(effect, null);
+                }
+
+                EmitObjectInto(sequence.Value, owned);
+                return;
+            default:
+            {
+                int value = ObjectValue(expression, borrow: true);
+                if (value != owned)
+                {
+                    Instruction(OpCode.RefCopy, owned, value);
+                }
+
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The first store of a field of the object that a class constructor builds, of zero or null: New gave it
+    /// that already.
+    /// </summary>
+    private bool IsZeroInitialization(BoundAssignment assignment) =>
+        assignment.IsInitialization && _function is { IsClassConstructor: true } constructor
+            && assignment.Target is BoundFieldAccess { Receiver: BoundVariableExpression { Variable: var receiver } }
+            && receiver == constructor.This && ModuleBinder.IsZero(assignment.Value);
+
+    /// <summary>An assignment of a reference: to an owned local, to a global, or to a field of an object.</summary>
+    private int EmitObjectAssignment(BoundAssignment assignment, int? destination)
+    {
+        int value;
+        switch (assignment.Variable)
+        {
+            case LocalSymbol local:
+                value = Local(local);
+                EmitObjectInto(assignment.Value, value);
+                break;
+            case GlobalSymbol global:
+                value = ObjectValue(assignment.Value, borrow: true);
+                Instruction(OpCode.StGlobRef, value, wide: global.Offset);
+                break;
+            case null:
+            {
+                Place place = PlaceOf(assignment.Target, borrow: !MayRelease(assignment.Value))!.Value;
+                value = ObjectValue(assignment.Value, borrow: true);
+                Instruction(OpCode.StFldRef, value, place.Register, place.Offset);
+                break;
+            }
+
+            default:
+                throw new InvalidOperationException("Parameters of a reference type are not assigned.");
+        }
+
+        if (destination is { } target && IsOwned(target))
+        {
+            if (target != value)
+            {
+                Instruction(OpCode.RefCopy, target, Kept(value));
+            }
+
+            return target;
+        }
+
+        return Deliver(value, destination);
+    }
+
+    /// <summary>The value under conversions that change nothing, such as from <c>T</c> to <c>T?</c>.</summary>
+    private static BoundExpression Unconverted(BoundExpression expression) =>
+        expression is BoundConversion { IsExplicit: false } conversion ? Unconverted(conversion.Operand) : expression;
+
+    private static bool IsVariable(BoundExpression expression) => expression switch
+    {
+        BoundVariableExpression => true,
+        BoundConversion conversion => IsVariable(conversion.Operand),
+        _ => false,
+    };
+
+    /// <summary>
+    /// <c>Node(…)</c>: a new object, whose fields are zero, then its constructor with the object as this, unless
+    /// the constructor only gives them zeros.
+    /// </summary>
+    private void EmitConstruction(BoundCall construction, int owned)
+    {
+        FunctionSymbol constructor = construction.Function;
+        Instruction(OpCode.New, owned, wide: TypeIndexOf(constructor.Owner!.Body));
+        if (!constructor.IsEmptyConstructor)
+        {
+            EmitCall(construction, null, raw: true, self: owned);
+        }
+    }
+
+    /// <summary>
+    /// A return of a reference carries a count: a call's result as it is, an owned register's taken, a borrowed
+    /// one copied first.
+    /// </summary>
+    private void EmitReturnObject(BoundExpression value)
+    {
+        if (IsNull(value))
+        {
+            int zero = NewVirtual();
+            Instruction(OpCode.LoadK32, zero, wide: 0);
+            Instruction(OpCode.Ret1, zero);
+            return;
+        }
+
+        if (value is BoundCall { IsConstruction: false } call)
+        {
+            Instruction(OpCode.Ret1, EmitCall(call, null, raw: true));
+            return;
+        }
+
+        int register;
+        if (Unconverted(value) is BoundVariableExpression { Variable: LocalSymbol local } && IsOwned(Local(local)))
+        {
+            register = Local(local);
+        }
+        else
+        {
+            // Counted where it is made: a load from a field with its count, a call's result moved.
+            register = NewOwned();
+            EmitObjectInto(value, register);
+        }
+
+        int result = NewVirtual();
+        Instruction(OpCode.RefTake, result, register);
+        Instruction(OpCode.Ret1, result);
+    }
+
+    /// <summary>A reference whose value is dropped: a call's count is released at once.</summary>
+    private void EmitDroppedObject(BoundExpression expression)
+    {
+        if (expression is BoundCall { IsConstruction: false } call)
+        {
+            Instruction(OpCode.RefRelease, EmitCall(call, null, raw: true));
+            return;
+        }
+
+        ObjectValue(expression, borrow: true);
+    }
+
+    // Comparisons of references: identity, or null.
+
+    private void EmitObjectCompareJump(BoundBinary binary, int label, bool jumpIfTrue)
+    {
+        bool jumpIfSame = (binary.Operator == BinaryOperator.Equal) == jumpIfTrue;
+        if (IsNull(binary.Right) || IsNull(binary.Left))
+        {
+            BoundExpression other = IsNull(binary.Right) ? binary.Left : binary.Right;
+            Jump(jumpIfSame ? OpCode.JmpIfNull : OpCode.JmpIfNotNull, label, ObjectValue(other, borrow: true));
+            return;
+        }
+
+        int same = EmitObjectEquality(binary);
+        Jump(jumpIfSame ? OpCode.JmpIf : OpCode.JmpIfNot, label, same);
+    }
+
+    private int EmitObjectCompare(BoundBinary binary, int? destination)
+    {
+        int target = destination ?? NewVirtual();
+        if (IsNull(binary.Right) || IsNull(binary.Left))
+        {
+            Instruction(OpCode.IsNull, target, ObjectValue(IsNull(binary.Right) ? binary.Left : binary.Right, borrow: true));
+        }
+        else
+        {
+            Instruction(OpCode.Mov, target, EmitObjectEquality(binary));
+        }
+
+        if (binary.Operator == BinaryOperator.NotEqual)
+        {
+            Instruction(OpCode.NotB, target, target);
+        }
+
+        return target;
+    }
+
+    /// <summary>Whether two references are the same object; the left one is counted if the right one may release it.</summary>
+    private int EmitObjectEquality(BoundBinary binary)
+    {
+        int left = ObjectValue(binary.Left, borrow: !MayRelease(binary.Right));
+        int right = ObjectValue(binary.Right, borrow: true);
+        int same = NewVirtual();
+        Instruction(OpCode.RefEq, same, left, right);
+        return same;
+    }
+
+    /// <summary>
+    /// The <c>let</c> locals that can borrow: in a function that stores no reference to a field or a global and
+    /// calls nothing that does, an object reached from a parameter, a global or another such local keeps its
+    /// owner until the function returns. Such a local is loaded without a count, and nothing releases it.
+    /// </summary>
+    private void FindBorrowedLocals(IReadOnlyList<BoundStatement> statements)
+    {
+        if (_function is null || _function.WritesReferences && !_function.IsClassConstructor)
+        {
+            return;
+        }
+
+        // Most functions have no such local: the search for stores runs only when one does.
+        bool any = false;
+        for (int i = 0; i < statements.Count && !any; i++)
+        {
+            any = statements[i] is BoundLocalDeclaration { Local: { IsMutable: false, Type.IsReference: true }, Initializer: { } initializer } && IsBorrowedRoot(Unchecked(initializer));
+        }
+
+        if (!any)
+        {
+            return;
+        }
+
+        for (int i = 0; i < statements.Count; i++)
+        {
+            if (StatementStores(statements[i]))
+            {
+                return;
+            }
+        }
+
+        foreach (BoundStatement statement in statements)
+        {
+            if (statement is BoundLocalDeclaration { Local: { IsMutable: false, Type.IsReference: true } local, Initializer: { } initializer } && IsBorrowedRoot(Unchecked(initializer)))
+            {
+                _borrowedLocals.Add(local);
+            }
+        }
+    }
+
+    /// <summary>A load from a field of an object that keeps its owner, or from a global.</summary>
+    private bool IsBorrowedRoot(BoundExpression value) => value switch
+    {
+        BoundVariableExpression { Variable: GlobalSymbol } => true,
+        BoundFieldAccess { Receiver: var receiver } when receiver.Type.IsReference => IsOwnerKept(Unchecked(receiver)),
+        _ => false,
+    };
+
+    private bool IsOwnerKept(BoundExpression receiver) => receiver switch
+    {
+        BoundVariableExpression { Variable: ParameterSymbol or GlobalSymbol } => true,
+        BoundVariableExpression { Variable: LocalSymbol local } => _borrowedLocals.Contains(local),
+        _ => IsBorrowedRoot(receiver),
+    };
+
+    /// <summary>The value under conversions, checked or not, which keep the same register.</summary>
+    private static BoundExpression Unchecked(BoundExpression expression) =>
+        expression is BoundConversion conversion && conversion.Operand.Type.IsReference ? Unchecked(conversion.Operand) : expression;
+
+    private static bool StatementStores(BoundStatement statement) => statement switch
+    {
+        BoundExpressionStatement s => Stores(s.Expression),
+        BoundLocalDeclaration { Initializer: { } initializer } => Stores(initializer),
+        BoundReturn { Value: { } value } => Stores(value),
+        BoundConditionalGoto g => Stores(g.Condition),
+        BoundSwitch t => Stores(t.Index),
+        _ => false,
+    };
+
+    /// <summary>Whether the expression stores a reference to a field or a global, or calls what may.</summary>
+    private static bool Stores(BoundExpression expression) => expression switch
+    {
+        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundUnary unary => Stores(unary.Operand),
+        BoundBinary binary => Stores(binary.Left) || Stores(binary.Right),
+        BoundConversion conversion => Stores(conversion.Operand),
+        BoundFieldAccess access => Stores(access.Receiver),
+        BoundAggregate aggregate => aggregate.Parts.Any(Stores),
+        BoundAssignment assignment => (assignment.Type.IsReference && assignment.Variable is not LocalSymbol) || Stores(assignment.Value)
+            || (assignment.Variable is null && Stores(assignment.Target)),
+        BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
+            || (call.Receiver is { } receiver && Stores(receiver)) || call.Arguments.Any(Stores),
+        BoundReference reference => (reference.Place is { } place && Stores(place)) || (reference.Value is { } value && Stores(value)),
+        BoundSequence sequence => sequence.SideEffects.Any(Stores) || Stores(sequence.Value),
+        BoundDeconstruction deconstruction => Stores(deconstruction.Value),
+        _ => true,
+    };
+
+    // Whether code may release an object.
+
+    /// <summary>
+    /// Whether evaluating the expression may release an object that a borrowed reference points to: it stores a
+    /// reference, or calls a function that may. True when unsure.
+    /// </summary>
+    private static bool MayRelease(BoundExpression expression) => expression switch
+    {
+        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundUnary unary => MayRelease(unary.Operand),
+        BoundBinary binary => MayRelease(binary.Left) || MayRelease(binary.Right),
+        BoundConversion conversion => MayRelease(conversion.Operand),
+        BoundFieldAccess access => MayRelease(access.Receiver),
+        BoundAggregate aggregate => aggregate.Parts.Any(MayRelease),
+        BoundAssignment assignment => assignment.Type.IsReference || MayRelease(assignment.Value) || (assignment.Variable is null && MayRelease(assignment.Target)),
+        BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
+            || (call.Receiver is { } receiver && MayRelease(receiver)) || call.Arguments.Any(MayRelease),
+        BoundReference reference => (reference.Place is { } place && MayRelease(place)) || (reference.Value is { } value && MayRelease(value)),
+        BoundSequence sequence => sequence.SideEffects.Any(MayRelease) || MayRelease(sequence.Value),
+        _ => true,
+    };
+
+    /// <summary>Whether a call may release what its arguments borrow, from argument <paramref name="from"/> on.</summary>
+    private static bool MayReleaseFrom(BoundCall call, int from)
+    {
+        IReadOnlyList<BoundExpression> arguments = call.Arguments;
+        for (int i = from; i < arguments.Count; i++)
+        {
+            if (MayRelease(arguments[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the arguments from <paramref name="from"/> on assign the variable.</summary>
+    private static bool AssignsFrom(BoundCall call, int from, VariableSymbol variable)
+    {
+        IReadOnlyList<BoundExpression> arguments = call.Arguments;
+        for (int i = from; i < arguments.Count; i++)
+        {
+            if (Assigns(arguments[i], variable))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool Assigns(BoundExpression expression, VariableSymbol variable) => expression switch
+    {
+        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundAssignment assignment => assignment.Variable == variable || Assigns(assignment.Value, variable),
+        BoundUnary unary => Assigns(unary.Operand, variable),
+        BoundBinary binary => Assigns(binary.Left, variable) || Assigns(binary.Right, variable),
+        BoundConversion conversion => Assigns(conversion.Operand, variable),
+        BoundFieldAccess access => Assigns(access.Receiver, variable),
+        BoundAggregate aggregate => aggregate.Parts.Any(p => Assigns(p, variable)),
+        BoundCall call => (call.Receiver is { } receiver && Assigns(receiver, variable)) || call.Arguments.Any(a => Assigns(a, variable)),
+        BoundSequence sequence => sequence.SideEffects.Any(e => Assigns(e, variable)) || Assigns(sequence.Value, variable),
+        _ => true,
+    };
+
+    /// <summary>
+    /// A reference argument in the window, borrowed when nothing after it can release its object before the call
+    /// ends: no later argument, and not the function called. A local that a later argument assigns is copied.
+    /// </summary>
+    private void EmitObjectArgument(BoundCall call, BoundExpression argument, int index, int window)
+    {
+        bool released = call.Function.WritesReferences || MayReleaseFrom(call, index);
+        if (argument is BoundVariableExpression { Variable: LocalSymbol local } && AssignsFrom(call, index, local))
+        {
+            int copy = NewOwned();
+            Instruction(OpCode.RefCopy, copy, Kept(Local(local)));
+            Deliver(copy, window);
+            return;
+        }
+
+        ObjectValue(argument, borrow: !released, window);
+    }
+}
+
+/// <summary>
+/// Which functions may store a reference to a field or a global, directly or through the functions they call:
+/// a borrowed reference passed to one of them could lose its object during the call.
+/// </summary>
+internal static class ReferenceWrites
+{
+    public static void Compute(IReadOnlyList<Lowering.LoweredFunction> functions)
+    {
+        var calls = new Dictionary<FunctionSymbol, List<FunctionSymbol>>();
+        foreach (Lowering.LoweredFunction lowered in functions)
+        {
+            FunctionSymbol function = lowered.Function!;
+            var callees = new List<FunctionSymbol>();
+            bool writes = false;
+            foreach (BoundStatement statement in lowered.Statements)
+            {
+                BoundExpression? expression = statement switch
+                {
+                    BoundExpressionStatement s => s.Expression,
+                    BoundLocalDeclaration d => d.Initializer,
+                    BoundReturn r => r.Value,
+                    BoundConditionalGoto g => g.Condition,
+                    BoundSwitch t => t.Index,
+                    _ => null,
+                };
+                if (expression is not null)
+                {
+                    writes |= Visit(expression, function, callees);
+                }
+            }
+
+            function.WritesReferences = writes;
+            calls[function] = callees;
+        }
+
+        // To the fixed point: a function that calls one that writes, writes.
+        bool changed = true;
+        while (changed)
+        {
+            changed = false;
+            foreach ((FunctionSymbol function, List<FunctionSymbol> callees) in calls)
+            {
+                if (!function.WritesReferences && callees.Exists(c => c.WritesReferences))
+                {
+                    function.WritesReferences = true;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether the expression stores a reference itself; adds the functions it calls.</summary>
+    private static bool Visit(BoundExpression expression, FunctionSymbol function, List<FunctionSymbol> callees)
+    {
+        switch (expression)
+        {
+            case BoundAssignment assignment:
+            {
+                bool writes = assignment.Type.IsReference && assignment.Variable is not LocalSymbol && !IsOwnField(assignment.Target, function);
+                if (assignment.Variable is null)
+                {
+                    writes |= Visit(assignment.Target, function, callees);
+                }
+
+                return Visit(assignment.Value, function, callees) | writes;
+            }
+
+            case BoundCall call:
+            {
+                if (!(call.IsConstruction && call.Function.IsEmptyConstructor))
+                {
+                    callees.Add(call.Function);
+                }
+
+                bool writes = call.Receiver is { } receiver && Visit(receiver, function, callees);
+                foreach (BoundExpression argument in call.Arguments)
+                {
+                    writes |= Visit(argument, function, callees);
+                }
+
+                return writes;
+            }
+
+            case BoundUnary unary:
+                return Visit(unary.Operand, function, callees);
+            case BoundBinary binary:
+                return Visit(binary.Left, function, callees) | Visit(binary.Right, function, callees);
+            case BoundConversion conversion:
+                return Visit(conversion.Operand, function, callees);
+            case BoundFieldAccess access:
+                return Visit(access.Receiver, function, callees);
+            case BoundSequence sequence:
+            {
+                bool writes = Visit(sequence.Value, function, callees);
+                foreach (BoundExpression effect in sequence.SideEffects)
+                {
+                    writes |= Visit(effect, function, callees);
+                }
+
+                return writes;
+            }
+
+            case BoundAggregate aggregate:
+            {
+                bool writes = false;
+                foreach (BoundExpression part in aggregate.Parts)
+                {
+                    writes |= Visit(part, function, callees);
+                }
+
+                return writes;
+            }
+
+            case BoundDeconstruction deconstruction:
+                return Visit(deconstruction.Value, function, callees);
+            case BoundReference reference:
+                return (reference.Place is { } place && Visit(place, function, callees)) | (reference.Value is { } value && Visit(value, function, callees));
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// A field of the object a class constructor builds: what it held, the object itself counted, so releasing
+    /// it frees nothing that a caller borrows.
+    /// </summary>
+    private static bool IsOwnField(BoundExpression target, FunctionSymbol function) =>
+        function.IsClassConstructor && target is BoundFieldAccess { Receiver: BoundVariableExpression { Variable: var receiver } } && receiver == function.This;
+}

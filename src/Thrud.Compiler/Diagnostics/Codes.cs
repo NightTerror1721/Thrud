@@ -134,6 +134,13 @@ public static class Codes
     public static readonly DiagnosticDescriptor FlagsOnly = E(2074, "'{0}' combines the cases of an enum marked [Flags], and {1} is not.");
     public static readonly DiagnosticDescriptor ImplicitMemberNeedsType = E(2075, "'.{0}' takes its type from where it is used, and here there is none: write the type, as in Type.{0}.");
     public static readonly DiagnosticDescriptor FlagsWithData = E(2076, "A [Flags] enum cannot have data.");
+    public static readonly DiagnosticDescriptor NullableOfNullable = E(2077, "{0} is already nullable.");
+    public static readonly DiagnosticDescriptor NullNeedsType = E(2078, "null alone does not give '{0}' a type: write it, as in '{0}: Type? = null'.");
+    public static readonly DiagnosticDescriptor MaybeNull = E(2079, "This {0} can be null here: check it first, or use ?., ?? or !.");
+    public static readonly DiagnosticDescriptor ClassNeedsConstructor = E(2080, "'{0}' has no constructor, and its field '{1}' has no initial value.");
+    public static readonly DiagnosticDescriptor IdentityOfValues = E(2081, "'{0}' compares the identity of objects, and {1} is not a reference.");
+    public static readonly DiagnosticDescriptor LetElseMustLeave = E(2082, "The block of let … else must leave: with return, break, continue, throw or panic().");
+    public static readonly DiagnosticDescriptor NeverNull = E(2083, "{0} is never null, so '{1}' has nothing to check.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -152,6 +159,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "This /// comment is not followed by a declaration.");
     public static readonly DiagnosticDescriptor UnreachableCode = W(9002, "This code is never reached.");
     public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "The value of this expression is not used.");
+    public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
     public static IReadOnlyList<DiagnosticDescriptor> All { get; } =
@@ -179,8 +187,9 @@ public static class Codes
         UnknownCase, CaseDataCount, CaseHasNoData, OrPatternNames, PatternNameTwice, DuplicateEnumValue,
         EnumValueRange, EnumBaseType, EnumDataNumbers, EnumMember, CaseNeedsData, FlagsOnly,
         ImplicitMemberNeedsType, FlagsWithData,
+        NullableOfNullable, NullNeedsType, MaybeNull, ClassNeedsConstructor, IdentityOfValues, LetElseMustLeave, NeverNull,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable,
     ];
 }

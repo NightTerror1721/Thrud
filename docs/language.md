@@ -489,7 +489,8 @@ fn heal(who: Creature?) {
 
 - **`if let x = y`** copies `y` into a new local and runs the block if it is not null. It exists for what narrowing cannot do: fields, properties, results of calls (evaluated once) and `while let`. With a local or parameter it adds nothing, so it gives a warning: "use `if y != null`". The same holds for `while let` and `let … else`.
 - The block of `let … else` must leave: `return`, `break`, `continue`, `throw` or `panic()`.
-- `?.` gives the nullable version of the member's type: `target?.hp` is `int?`.
+- `?.` gives the nullable version of the member's type: `target?.hp` is `int?`. Used as a statement, `target?.attack()` has no value, so the member may have any type.
+- Checking a variable that is already narrowed is allowed: `who != null` is then always true, and `who?.hp` is the same as `who.hp`.
 
 **In the VM:** `JmpIfNull` and `JmpIfNotNull` on references, `JmpIf` and `JmpIfNot` on the presence flag of value types. `!` is `CheckNotNull`. Narrowing costs nothing.
 

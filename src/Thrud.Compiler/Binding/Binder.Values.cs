@@ -32,8 +32,20 @@ internal sealed partial class Binder
         return new BoundFieldAccess(syntax, new BoundVariableExpression(syntax, self), field.Member, field, field.Name);
     }
 
+    /// <summary><c>a?.b</c>. Apart, so that the lambda allocates only here, not on every member bound.</summary>
+    private BoundExpression BindNullConditionalMember(MemberAccessSyntax syntax)
+    {
+        string member = syntax.Name.ValueText;
+        return BindNullConditional(syntax, syntax.Target, value => BindMemberOf(syntax, value, member, syntax.Name));
+    }
+
     private BoundExpression BindMemberAccess(MemberAccessSyntax syntax)
     {
+        if (syntax.Dot.Kind == SyntaxKind.QuestionDot && syntax.TypeArguments is null && !syntax.Name.IsMissing)
+        {
+            return BindNullConditionalMember(syntax);
+        }
+
         if (syntax.Dot.Kind != SyntaxKind.Dot)
         {
             Error(Codes.NotSupportedYet, syntax.Dot, $"'{syntax.Dot.Text}'");
@@ -59,14 +71,25 @@ internal sealed partial class Binder
             return BindStaticMember(syntax, structure, name);
         }
 
-        BoundExpression receiver = BindValue(syntax.Target, null);
+        return BindMemberOf(syntax, BindValue(syntax.Target, null), name, nameToken);
+    }
+
+    /// <summary>A member of a value: a field of a struct or of an object, or an element of a tuple.</summary>
+    private BoundExpression BindMemberOf(MemberAccessSyntax syntax, BoundExpression receiver, string name, SyntaxToken nameToken)
+    {
         TypeSymbol type = receiver.Type;
         if (type.IsError)
         {
             return new BoundErrorExpression(syntax);
         }
 
-        if (type.Struct is { } owner)
+        if (type.IsNullable)
+        {
+            Error(Codes.MaybeNull, syntax.Target, type.Name);
+            return new BoundErrorExpression(syntax);
+        }
+
+        if ((type.Struct ?? type.Class) is { } owner)
         {
             IReadOnlyList<Symbol> found = owner.Lookup(name);
             switch (found.Count > 0 ? found[0] : null)
@@ -123,6 +146,78 @@ internal sealed partial class Binder
         return new BoundErrorExpression(syntax);
     }
 
+    /// <summary>
+    /// <c>a?.b</c> and <c>a?.m()</c>: the access on <c>a</c> when it is not null, otherwise null. <c>a</c> is evaluated
+    /// once, into a temporary unless it is a local or a parameter. The result is the nullable form of the
+    /// member's type, or nothing for a method without one.
+    /// </summary>
+    private BoundExpression BindNullConditional(ExpressionSyntax syntax, ExpressionSyntax receiverSyntax, Func<BoundExpression, BoundExpression> access)
+    {
+        BoundExpression receiver = Unnarrowed(BindValue(receiverSyntax, null));
+        if (receiver.Type.IsError)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!receiver.Type.IsNullable)
+        {
+            Error(Codes.NeverNull, receiverSyntax, receiver.Type.Name, "?.");
+            return new BoundErrorExpression(syntax);
+        }
+
+        (BoundExpression read, BoundExpression? store) = Once(receiver);
+        BoundExpression value = access(Narrow(read));
+        if (value.Type.IsError)
+        {
+            return value;
+        }
+
+        TypeSymbol type;
+        if (value.Type.IsVoid || syntax == _statement)
+        {
+            // As a statement, its value is dropped: a call of anything, only when the receiver is not null.
+            type = TypeSymbol.Void;
+        }
+        else if (value.Type.IsReference)
+        {
+            type = value.Type.Nullable;
+            value = Convert(value, type, syntax, isExplicit: false);
+        }
+        else
+        {
+            Error(Codes.NotSupportedYet, syntax, $"'?.' on a member of type {value.Type.Name}: nullable value types");
+            return new BoundErrorExpression(syntax);
+        }
+
+        MarkValueBranches();
+        BoundExpression otherwise = type.IsVoid ? new BoundSequence(syntax, [], new BoundLiteral(syntax, ConstantValue.False)) : new BoundLiteral(syntax, new ConstantValue(type, 0));
+        var conditional = new BoundConditional(syntax, NotNull(syntax, read), value, otherwise, type);
+        return store is null ? conditional : new BoundSequence(syntax, [store], conditional);
+    }
+
+    /// <summary>
+    /// A value read more than once: a local or a parameter as it is, anything else through a temporary that
+    /// <paramref name="store"/> assigns.
+    /// </summary>
+    private static (BoundExpression Read, BoundExpression? Store) Once(BoundExpression value)
+    {
+        if (value is BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol })
+        {
+            return (value, null);
+        }
+
+        var temporary = new LocalSymbol("<value>", value.Syntax.FirstToken!.Source, value.Syntax.Span, value.Type, isMutable: false);
+        return (new BoundVariableExpression(value.Syntax, temporary), new BoundAssignment(value.Syntax, temporary, value, isInitialization: true));
+    }
+
+    /// <summary>A nullable reference known not to be null here, as its non-nullable type: no check, no instruction.</summary>
+    private static BoundExpression Narrow(BoundExpression value) =>
+        value.Type.IsNullable ? new BoundConversion(value.Syntax, value, value.Type.NonNull, isExplicit: false, null) : value;
+
+    /// <summary><c>value != null</c>.</summary>
+    private static BoundExpression NotNull(SyntaxNode syntax, BoundExpression value) =>
+        new BoundBinary(syntax, BinaryOperator.NotEqual, value, new BoundLiteral(syntax, new ConstantValue(value.Type, 0)), TypeSymbol.Bool, null);
+
     /// <summary><c>Vec2.Zero</c>: a static field of a struct.</summary>
     private BoundExpression BindStaticMember(MemberAccessSyntax syntax, StructSymbol structure, string name)
     {
@@ -173,7 +268,7 @@ internal sealed partial class Binder
             parts[i] = value;
             types[i] = value.Type;
             names[i] = elements[i].Name is { IsMissing: false } name ? name.ValueText : null;
-            failed |= value.Type.IsError;
+            failed |= value.Type.IsError || ReferenceInTuple(value);
         }
 
         CheckDuplicateNames(names, [.. elements.Select(e => (SyntaxElement?)e.Name)]);
@@ -215,7 +310,7 @@ internal sealed partial class Binder
 
             parts[i] = value;
             types[i] = value.Type;
-            failed |= value.Type.IsError;
+            failed |= value.Type.IsError || ReferenceInTuple(value);
         }
 
         CheckDuplicateNames(names, [.. fields.Select(f => (SyntaxElement?)f.Name)]);
@@ -225,6 +320,18 @@ internal sealed partial class Binder
         }
 
         return new BoundAggregate(syntax, _owner.Module.TupleType(types, names), parts, []);
+    }
+
+    /// <summary>Tuples do not hold references yet: their registers would have to own them.</summary>
+    private bool ReferenceInTuple(BoundExpression value)
+    {
+        if (value.Type.IsReference)
+        {
+            Error(Codes.NotSupportedYet, value.Syntax, "references in tuples");
+            return true;
+        }
+
+        return false;
     }
 
     private static int IndexOf(IReadOnlyList<string?> names, string? name)
@@ -306,17 +413,30 @@ internal sealed partial class Binder
 
     private BoundExpression BindIfExpression(IfExpressionSyntax syntax, TypeSymbol? target)
     {
+        // The names of let in the condition are seen in the first branch only.
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
+        NarrowingState before = SaveNarrowing();
         BoundExpression condition = BindCondition(syntax.Condition, syntax);
         BoundExpression whenTrue = BindValueBody(syntax.Body, target);
+        _scope = saved;
+        RestoreNarrowing(before);
+        AddNarrowed(Facts(condition, whenTrue: false));
         BoundExpression whenFalse = BindValueBody(syntax.ElseBody, target);
+        RestoreNarrowing(before);
         return MakeConditional(syntax, condition, whenTrue, whenFalse);
     }
 
     private BoundExpression BindConditional(ConditionalExpressionSyntax syntax, TypeSymbol? target)
     {
+        NarrowingState before = SaveNarrowing();
         BoundExpression condition = BindCondition(syntax.Condition);
+        AddNarrowed(Facts(condition, whenTrue: true));
         BoundExpression whenTrue = BindValue(syntax.WhenTrue, target);
+        RestoreNarrowing(before);
+        AddNarrowed(Facts(condition, whenTrue: false));
         BoundExpression whenFalse = BindValue(syntax.WhenFalse, target);
+        RestoreNarrowing(before);
         return MakeConditional(syntax, condition, whenTrue, whenFalse);
     }
 
@@ -594,18 +714,31 @@ internal sealed partial class Binder
     // Constructors.
 
     /// <summary>
-    /// A written constructor: the value it builds is a local, <c>this</c>. The initial values of the fields run
-    /// first, then the header (<c>this(…)</c> or fields), then the body. Lowering returns <c>this</c>.
+    /// A constructor. In a struct, the value it builds is a local, <c>this</c>, which lowering returns; in a class,
+    /// <c>this</c> is the new object, received as a parameter. The initial values of the fields run first, then
+    /// the header (<c>this(…)</c> or fields), then the body. The automatic constructor of a class has only the
+    /// initial values.
     /// </summary>
-    private BoundBlock BindConstructorBody(ConstructorDeclarationSyntax syntax, SyntaxNode? body)
+    private BoundBlock BindConstructorBody(ConstructorDeclarationSyntax? syntax, SyntaxNode? body)
     {
         FunctionSymbol function = _function!;
         StructSymbol structure = function.Owner!;
-        var self = new LocalSymbol("this", Source, syntax.ConstructorWord.Span, structure.Type, isMutable: true);
-        function.ConstructorThis = self;
-        var statements = new List<BoundStatement> { new BoundLocalDeclaration(syntax, self, null) };
+        var statements = new List<BoundStatement>();
+        VariableSymbol self;
+        if (structure.IsClass)
+        {
+            self = function.This!;
+        }
+        else
+        {
+            var local = new LocalSymbol("this", Source, syntax!.ConstructorWord.Span, structure.Type, isMutable: true);
+            function.ConstructorThis = local;
+            statements.Add(new BoundLocalDeclaration(syntax, local, null));
+            self = local;
+        }
 
-        bool delegates = syntax.Initializers?.Items.Any(i => i.Target.Kind == SyntaxKind.ThisKeyword) == true;
+        SyntaxNode where = (SyntaxNode?)syntax ?? structure.Declaration;
+        bool delegates = syntax?.Initializers?.Items.Any(i => i.Target.Kind == SyntaxKind.ThisKeyword) == true;
         if (!delegates)
         {
             foreach (FieldSymbol field in structure.Fields)
@@ -617,12 +750,13 @@ internal sealed partial class Binder
                         MarkValueBranches();
                     }
 
-                    statements.Add(new BoundExpressionStatement(field.Declaration, Assign(field, initial, field.Declaration)));
+                    // Into a new object, the first store of each field: one of zero can be left out.
+                    statements.Add(new BoundExpressionStatement(field.Declaration, Assign(field, initial, field.Declaration, structure.IsClass)));
                 }
             }
         }
 
-        if (syntax.Initializers is { } initializers)
+        if (syntax?.Initializers is { } initializers)
         {
             if (delegates && initializers.Count > 1)
             {
@@ -645,13 +779,13 @@ internal sealed partial class Binder
                 : BindBlock((BlockSyntax)body, newScope: false));
         }
 
-        return new BoundBlock(syntax, statements);
+        return new BoundBlock(where, statements);
 
-        BoundAssignment Assign(FieldSymbol field, BoundExpression value, SyntaxNode where) =>
-            new(where, new BoundFieldAccess(where, new BoundVariableExpression(where, self), field.Member, field, field.Name), value);
+        BoundAssignment Assign(FieldSymbol field, BoundExpression value, SyntaxNode at, bool isInitialization) =>
+            new(at, new BoundFieldAccess(at, new BoundVariableExpression(at, self), field.Member, field, field.Name), value, isInitialization);
     }
 
-    private BoundStatement? BindConstructorInitializer(ConstructorInitializerSyntax syntax, StructSymbol structure, LocalSymbol self)
+    private BoundStatement? BindConstructorInitializer(ConstructorInitializerSyntax syntax, StructSymbol structure, VariableSymbol self)
     {
         if (syntax.Target.Kind == SyntaxKind.ThisKeyword)
         {
@@ -662,13 +796,20 @@ internal sealed partial class Binder
             }
 
             // The other constructor builds the whole value; it cannot be this one with the same arguments.
-            BoundExpression call = BindCall(syntax, "constructor", structure.Constructors.Where(c => c != _function).ToList(), Inputs(arguments.Arguments.Items), receiver: null);
+            List<FunctionSymbol> others = [.. structure.Constructors.Where(c => c != _function)];
+            if (structure.IsClass)
+            {
+                // The other constructor works on the same object.
+                return new BoundExpressionStatement(syntax, BindCall(syntax, "constructor", others, Inputs(arguments.Arguments.Items), new BoundVariableExpression(syntax, self)));
+            }
+
+            BoundExpression call = BindCall(syntax, "constructor", others, Inputs(arguments.Arguments.Items), receiver: null);
             return new BoundExpressionStatement(syntax, new BoundAssignment(syntax, self, call));
         }
 
         if (syntax.Target.Kind == SyntaxKind.SuperKeyword)
         {
-            Error(Codes.NotSupportedYet, syntax.Target, "super(…) in a struct");
+            Error(Codes.NotSupportedYet, syntax.Target, structure.IsClass ? "super(…)" : "super(…) in a struct");
             return null;
         }
 

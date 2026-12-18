@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, and `--stages match` one of its enums and patterns.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, and `--stages classes` one of the classes and null safety of phase 4. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -344,6 +344,44 @@ Compile cost. On the file of phase 2, the output is byte for byte the same as be
 | Emit | 6.0 ms | 377 bytes |
 
 Binding costs more per line than for structs because of exhaustiveness, which builds its matrix of patterns for each match, and lowering because a match writes its tests and bodies as new trees. Neither is near the cost of the tree.
+
+### Phase 4: references
+
+Phase 4 comes in parts. **First part done (18 Dec 2026):** classes with fields, initial values, written constructors with `: this(…)`, methods and static members; construction with `C(…)`; nullable types `T?` of classes, `null`, `==` and `!=` against `null`, `===` and `!==`; `?.` on fields and calls, `??`, `??=`, `!`, `if let`, `while let`, `let … else`; null narrowing; and reference counting, with the borrowing that keeps it off most reads. Each new diagnostic (TH2077 to TH2083, TH9004) has a test that triggers it, and the class programs run on the VM with a check that no object is left alive when they end.
+
+Decided while building it (18 Dec 2026):
+
+- **A class is a reference in one register.** Its fields are a struct in the object, after the 16-byte header of the VM, packed as in phase 3. The module gets one type definition per class, of kind `Class`, with the layout of its fields. `T?` is the same register, with 0 for `null`.
+- **Construction** is `New` into a counted register and a call to the constructor with the object as `this`. The VM zeroes a new object, so the initial values `0`, `false` and `null` are not written, and a constructor left with nothing to do is not called at all.
+- **Ownership.** Locals and temporaries of a reference type are counted: they live in the strong area of the frame, which the VM zeroes on entry and releases at `Ret`, and the allocator gives them a pool of their own. Parameters and `this` are borrowed. A call returns its result counted, and the caller moves it into a counted register with `RefMove`. A function returns a counted value with `RefTake`, or the result of a call as it came. A counted temporary is released when its register is reused or when the function returns, not at the end of the statement.
+- **Borrowing.** Loading a field or a global of a reference type with `LdFldRefB` or `LdGlobRefB` costs no counting, and it is safe as long as nothing can release the object before its last use. The emitter borrows when nothing between the load and the use can store a reference: the code in between is checked, and so is every function it calls. `WritesReferences` marks each function that may store a reference to a field or a global, directly or through what it calls; it is a fixed point over the calls of the module, computed once and only when the module has classes or reference globals. Stores to the fields of a new object inside its own constructor do not count, because nothing else can see the object yet.
+- **A `let` local of a field or a global borrows** for the whole function when the function stores no reference anywhere, nor calls what does: the object it reads keeps its owner until the function returns. So `let left = node.left else { return 1 }` is one `LdFldRefB` and a jump, with no counting.
+- **Borrowed copies keep their source.** A statement that reads a counted register ends with a `Keep` of it in the IR, which only extends its life: no instruction is written for it, but the allocator cannot give its slot to another value while a borrowed copy may still use it.
+- **Comparisons.** A test against `null` is `JmpIfNull`, `JmpIfNotNull` or `IsNull`. Comparing two references is `RefEq`. Until classes can define `equals` (phase 9), `==` on references is identity, like `===`.
+- **Null narrowing** is done by the binder, which knows the scopes: after `x != null`, `x == null` with a branch that leaves, `&&`, `||`, `!` and `let`, a local or a parameter of type `T?` reads as `T` where the test holds. An assignment of a value that may be null ends it, and a loop forgets the variables it assigns before binding its body. A check on a variable that is already narrowed is redundant, not an error. Fields are not narrowed, because a call can change them: `if let` gives a name for their value.
+- **`?.` as a statement** has no value, so its member may have any type, and it gives no warning that a value is not used.
+- **Flow analysis** checks the fields of `this` in a class constructor as it did for structs, bit by bit. A `return` before every field is assigned gives TH3005, and `: this(…)` assigns them all.
+- **Not built yet** gives TH2001 with the name of the construct: inheritance, `super(…)`, `virtual` and `override`, interfaces, `is` and `as` with types, `weak`, properties and indexers, generic classes, static constructors, references in structs, tuples and enums, `ref`, `in` and `out` parameters of reference types, nullable value types, `??=` on a place reached through a call, and patterns in `let` conditions and in `let … else`. These are the next parts of the phase.
+
+**Measured (18 Dec 2026)**, CoreCLR 10, median. `trees` builds a binary tree of depth 14 and counts its nodes; its hand-written version counts the objects as a simple compiler would:
+
+| Program | Hand-written bytecode | Compiled from Thrud | Ratio |
+|---|---|---|---|
+| `trees` | 900 µs | 957 µs | 1.06 |
+
+`build` compiles to the same instructions as the hand-written version. `count` has one more `LdFldRefB` and one `CheckNotNull` for `node.right!`, which the hand-written version does not check, and one `Mov` that keeps the first result across the second call. Against the other languages (`--quick trees`, the hand-written version): C# 142 µs, Lua 5,245 µs, Thrud 908 µs, so Thrud is 5.8 times as fast as Lua here, and 5.5 times compiled from Thrud. All the programs of earlier phases keep their ratio: `loop` 0.98, `fib` 1.00, `nbody-local` 1.02, `states` 1.00.
+
+Compile cost. On the files of phase 2 and phase 3 (`--stages`, `--stages values`, `--stages match`), the output is byte for byte the same as before this part (same SHA-256). On the file of phase 2, binding allocates 421 bytes per line against 418, and every stage takes the same time within the noise of the machine, with the two compilers run one after the other. Three things kept it there: the state of narrowing is only allocated when a function narrows something, the lambdas of `?.` are made only where `?.` is written, and `WritesReferences` is not computed in modules without classes or reference globals. On a generated file of classes (`--stages classes`: 10,002 lines, 291 KiB, constructors, fields of references, `while let`, `?.`, `??`, `??=`, `let … else` and narrowing):
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.5 ms | 1,831 bytes |
+| Bind | 2.9 ms | 911 bytes |
+| Lower | 1.8 ms | 653 bytes |
+| Flow analysis | 3.9 ms | 252 bytes |
+| Emit | 5.8 ms | 314 bytes |
+
+The tree is still the largest part, as in the earlier phases.
 
 ### Where the rest of the roadmap fits
 
