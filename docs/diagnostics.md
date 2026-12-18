@@ -143,6 +143,26 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2081 | error | '{0}' compares the identity of objects, and {1} is not a reference. |
 | TH2082 | error | The block of let … else must leave: with return, break, continue, throw or panic(). |
 | TH2083 | error | {0} is never null, so '{1}' has nothing to check. |
+| TH2084 | error | '{0}' cannot be a base of '{1}': {2}. |
+| TH2085 | error | '{0}' derives from itself. |
+| TH2086 | error | '{0}' overrides nothing: no parent of '{1}' has a virtual method with these parameters. |
+| TH2087 | error | '{0}' is sealed in '{1}', so it cannot be overridden. |
+| TH2088 | error | '{0}' has the parameters of a method of '{1}': {2}. |
+| TH2089 | error | '{0}' is abstract, so '{1}' must be an abstract class. |
+| TH2090 | error | '{0}' must override '{1}', which is abstract. |
+| TH2091 | error | '{0}' is {1}, so it has no objects of its own. |
+| TH2092 | error | '{0}' does not implement '{1}' of '{2}'. |
+| TH2093 | error | An interface cannot have {0}. |
+| TH2094 | error | 'super' needs a class with a parent. |
+| TH2095 | error | super(…) goes first in the header, because the constructor of '{0}' is closed. |
+| TH2096 | error | The constructor of '{0}' is open ({1}): give '{2}' its value in the header, before super(…). |
+| TH2097 | error | '{0}' has no constructor without parameters: call super(…) in the header. |
+| TH2098 | error | A {0} is never a {1}. |
+| TH2099 | error | '{0}' is abstract in '{1}', so super.{0}(…) has nothing to call. |
+| TH2100 | error | '{0}' returns {1} in '{2}', and an override must return the same. |
+| TH2101 | error | '{0}' works on references to objects, and {1} is not one. |
+| TH2102 | error | super(…) appears once in the header. |
+| TH2103 | error | '{0}' is protected: only '{1}' and the classes that derive from it can use it. |
 
 ## Flow
 

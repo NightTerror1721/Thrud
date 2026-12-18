@@ -72,6 +72,46 @@ internal sealed partial class FunctionEmitter
         _code.Count > 0 && _code[^1] is var last
             && ((last.Kind == IrKind.Jump && last.Op == OpCode.Jmp) || last.Kind == IrKind.Switch || (last.Kind == IrKind.Instruction && Registers.EndsBlock(last.Op)));
 
+    /// <summary>IsIface for an interface, IsType for a class.</summary>
+    private static OpCode TypeTestOp(BoundExpression cast) => Conversions.ClassOf(cast.Type)!.IsInterface ? OpCode.IsIface : OpCode.IsType;
+
+    /// <summary><c>x is Enemy</c>: whether the object is of the class, or implements the interface; false for null.</summary>
+    private int EmitTypeTest(BoundTypeTest test, int? destination)
+    {
+        int value = ObjectValue(test.Operand, borrow: true);
+        int target = destination ?? NewVirtual();
+        Instruction(test.Tested.IsInterface ? OpCode.IsIface : OpCode.IsType, target, Kept(value), TypeIndexOf(test.Tested.Body));
+        return target;
+    }
+
+    /// <summary>
+    /// <c>x as Enemy</c>: the reference when the object is one, else null. A temporary that owns its count
+    /// releases it then; a borrowed copy becomes null.
+    /// </summary>
+    private int EmitAsOrNull(BoundConversion cast, bool borrow, int? into)
+    {
+        int value = ObjectValue(cast.Operand, borrow);
+        int skip = NewLabel();
+        int test = NewVirtual();
+        int type = TypeIndexOf(Conversions.ClassOf(cast.Type)!.Body);
+        if (IsOwned(value) && !IsVariable(cast.Operand))
+        {
+            Instruction(TypeTestOp(cast), test, value, type);
+            Jump(OpCode.JmpIf, skip, test);
+            Instruction(OpCode.RefRelease, value);
+            Mark(skip);
+            return Deliver(value, into);
+        }
+
+        int result = into ?? NewVirtual();
+        Instruction(OpCode.Mov, result, Kept(value));
+        Instruction(TypeTestOp(cast), test, value, type);
+        Jump(OpCode.JmpIf, skip, test);
+        Instruction(OpCode.LoadK32, result, wide: 0);
+        Mark(skip);
+        return result;
+    }
+
     private static bool IsNull(BoundExpression expression) =>
         expression.Constant is { Bits: 0 } && expression is not (BoundAssignment or BoundCall or BoundSequence);
 
@@ -137,10 +177,16 @@ internal sealed partial class FunctionEmitter
                 return Deliver(counted, into);
             }
 
+            case BoundConversion { Check: TypeCheck.OrNull } cast:
+                return EmitAsOrNull(cast, borrow, into);
             case BoundConversion conversion:
             {
                 int value = ObjectValue(conversion.Operand, borrow, into);
-                if (conversion.IsExplicit && conversion.Operand.Type.IsNullable && !conversion.Type.IsNullable)
+                if (conversion.Check == TypeCheck.Trap)
+                {
+                    Instruction(OpCode.CheckType, value, wide: TypeIndexOf(Conversions.ClassOf(conversion.Type)!.Body));
+                }
+                else if (conversion.IsExplicit && conversion.Operand.Type.IsNullable && !conversion.Type.IsNullable)
                 {
                     Instruction(OpCode.CheckNotNull, value);
                 }
@@ -230,6 +276,22 @@ internal sealed partial class FunctionEmitter
 
             case BoundCall call:
                 Instruction(OpCode.RefMove, owned, EmitCall(call, null, raw: true));
+                return;
+            case BoundConversion { Check: TypeCheck.OrNull } cast:
+            {
+                EmitObjectInto(cast.Operand, owned);
+                int skip = NewLabel();
+                int test = NewVirtual();
+                Instruction(TypeTestOp(cast), test, owned, TypeIndexOf(Conversions.ClassOf(cast.Type)!.Body));
+                Jump(OpCode.JmpIf, skip, test);
+                Instruction(OpCode.RefRelease, owned);
+                Mark(skip);
+                return;
+            }
+
+            case BoundConversion { Check: TypeCheck.Trap } trap:
+                EmitObjectInto(trap.Operand, owned);
+                Instruction(OpCode.CheckType, owned, wide: TypeIndexOf(Conversions.ClassOf(trap.Type)!.Body));
                 return;
             case BoundConversion { IsExplicit: true } check when check.Operand.Type.IsNullable && !check.Type.IsNullable:
             {
@@ -516,6 +578,7 @@ internal sealed partial class FunctionEmitter
     {
         BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundUnary unary => Stores(unary.Operand),
+        BoundTypeTest test => Stores(test.Operand),
         BoundBinary binary => Stores(binary.Left) || Stores(binary.Right),
         BoundConversion conversion => Stores(conversion.Operand),
         BoundFieldAccess access => Stores(access.Receiver),
@@ -540,6 +603,7 @@ internal sealed partial class FunctionEmitter
     {
         BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundUnary unary => MayRelease(unary.Operand),
+        BoundTypeTest test => MayRelease(test.Operand),
         BoundBinary binary => MayRelease(binary.Left) || MayRelease(binary.Right),
         BoundConversion conversion => MayRelease(conversion.Operand),
         BoundFieldAccess access => MayRelease(access.Receiver),
@@ -587,6 +651,7 @@ internal sealed partial class FunctionEmitter
         BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundAssignment assignment => assignment.Variable == variable || Assigns(assignment.Value, variable),
         BoundUnary unary => Assigns(unary.Operand, variable),
+        BoundTypeTest test => Assigns(test.Operand, variable),
         BoundBinary binary => Assigns(binary.Left, variable) || Assigns(binary.Right, variable),
         BoundConversion conversion => Assigns(conversion.Operand, variable),
         BoundFieldAccess access => Assigns(access.Receiver, variable),
@@ -664,6 +729,46 @@ internal static class ReferenceWrites
                 }
             }
         }
+
+        // A virtual or interface method writes when what it may dispatch to does: the emitter asks the method called.
+        foreach (List<FunctionSymbol> callees in calls.Values)
+        {
+            foreach (FunctionSymbol callee in callees)
+            {
+                if (callee.Dispatched is not null && !callee.WritesReferences && DispatchWrites(callee))
+                {
+                    callee.WritesReferences = true;
+                }
+            }
+        }
+    }
+
+    private static bool DispatchWrites(FunctionSymbol function)
+    {
+        foreach (FunctionSymbol target in function.Dispatched!)
+        {
+            if (target.WritesReferences || (target.Dispatched is not null && DispatchWrites(target)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void AddDispatched(FunctionSymbol function, List<FunctionSymbol> callees)
+    {
+        foreach (FunctionSymbol target in function.Dispatched!)
+        {
+            if (!callees.Contains(target))
+            {
+                callees.Add(target);
+                if (target.Dispatched is not null)
+                {
+                    AddDispatched(target, callees);
+                }
+            }
+        }
     }
 
     /// <summary>Whether the expression stores a reference itself; adds the functions it calls.</summary>
@@ -689,6 +794,12 @@ internal static class ReferenceWrites
                     callees.Add(call.Function);
                 }
 
+                // A virtual call may run any override, and an interface call any implementation.
+                if (call is not BoundDirectCall && call.Function.Dispatched is not null)
+                {
+                    AddDispatched(call.Function, callees);
+                }
+
                 bool writes = call.Receiver is { } receiver && Visit(receiver, function, callees);
                 foreach (BoundExpression argument in call.Arguments)
                 {
@@ -700,6 +811,8 @@ internal static class ReferenceWrites
 
             case BoundUnary unary:
                 return Visit(unary.Operand, function, callees);
+            case BoundTypeTest test:
+                return Visit(test.Operand, function, callees);
             case BoundBinary binary:
                 return Visit(binary.Left, function, callees) | Visit(binary.Right, function, callees);
             case BoundConversion conversion:

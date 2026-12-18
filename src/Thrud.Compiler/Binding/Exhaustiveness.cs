@@ -67,7 +67,7 @@ internal sealed class Exhaustiveness
             Arguments = Parts(parts.Parts, [.. pattern.Type.Members.Select(m => m.Type)]),
         },
         BoundOrPattern or => new Space(SpaceKind.Or, pattern.Type) { Alternatives = [.. or.Alternatives.Select(From)] },
-        BoundRangePattern or BoundRelationalPattern => new Space(SpaceKind.Constructor, pattern.Type) { Key = new Key(true, _opaque++) },
+        BoundRangePattern or BoundRelationalPattern or BoundTypePattern => new Space(SpaceKind.Constructor, pattern.Type) { Key = new Key(true, _opaque++) },
         _ => new Space(SpaceKind.Wild, pattern.Type),
     };
 

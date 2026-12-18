@@ -341,6 +341,9 @@ public sealed class FlowAnalysis
             case BoundUnary unary:
                 Visit(unary.Operand, state);
                 break;
+            case BoundTypeTest test:
+                Visit(test.Operand, state);
+                break;
             case BoundBinary { Operator: BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr } logical:
                 Visit(logical.Left, state);
                 Span<ulong> skipped = _words <= 32 ? stackalloc ulong[2 * _words] : new ulong[2 * _words];
@@ -393,10 +396,11 @@ public sealed class FlowAnalysis
                     Visit(argument is BoundReference reference ? reference.Place ?? reference.Value! : argument, state);
                 }
 
-                // this(…) in the header: the other constructor gives every field its value.
+                // this(…) in the header: the other constructor gives every field its value; super(…), those of the parent.
                 if (delegates)
                 {
-                    state.SetRange(_self!.Index, Width(_self), true);
+                    StructSymbol built = call.Function.Owner!;
+                    state.SetRange(_self!.Index, built == _self.Type.Class ? Width(_self) : built.Body.Slots, true);
                 }
 
                 // What the call writes: its out arguments, and its receiver, which is already a place with a value.

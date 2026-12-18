@@ -141,6 +141,26 @@ public static class Codes
     public static readonly DiagnosticDescriptor IdentityOfValues = E(2081, "'{0}' compares the identity of objects, and {1} is not a reference.");
     public static readonly DiagnosticDescriptor LetElseMustLeave = E(2082, "The block of let … else must leave: with return, break, continue, throw or panic().");
     public static readonly DiagnosticDescriptor NeverNull = E(2083, "{0} is never null, so '{1}' has nothing to check.");
+    public static readonly DiagnosticDescriptor InvalidBase = E(2084, "'{0}' cannot be a base of '{1}': {2}.");
+    public static readonly DiagnosticDescriptor InheritanceCycle = E(2085, "'{0}' derives from itself.");
+    public static readonly DiagnosticDescriptor NothingToOverride = E(2086, "'{0}' overrides nothing: no parent of '{1}' has a virtual method with these parameters.");
+    public static readonly DiagnosticDescriptor OverrideSealed = E(2087, "'{0}' is sealed in '{1}', so it cannot be overridden.");
+    public static readonly DiagnosticDescriptor HidesParentMethod = E(2088, "'{0}' has the parameters of a method of '{1}': {2}.");
+    public static readonly DiagnosticDescriptor AbstractInConcreteClass = E(2089, "'{0}' is abstract, so '{1}' must be an abstract class.");
+    public static readonly DiagnosticDescriptor AbstractNotImplemented = E(2090, "'{0}' must override '{1}', which is abstract.");
+    public static readonly DiagnosticDescriptor CannotConstruct = E(2091, "'{0}' is {1}, so it has no objects of its own.");
+    public static readonly DiagnosticDescriptor InterfaceNotImplemented = E(2092, "'{0}' does not implement '{1}' of '{2}'.");
+    public static readonly DiagnosticDescriptor InterfaceMember = E(2093, "An interface cannot have {0}.");
+    public static readonly DiagnosticDescriptor SuperOutsideClass = E(2094, "'super' needs a class with a parent.");
+    public static readonly DiagnosticDescriptor SuperFirst = E(2095, "super(…) goes first in the header, because the constructor of '{0}' is closed.");
+    public static readonly DiagnosticDescriptor ParentOpen = E(2096, "The constructor of '{0}' is open ({1}): give '{2}' its value in the header, before super(…).");
+    public static readonly DiagnosticDescriptor ParentNeedsArguments = E(2097, "'{0}' has no constructor without parameters: call super(…) in the header.");
+    public static readonly DiagnosticDescriptor CastNeverSucceeds = E(2098, "A {0} is never a {1}.");
+    public static readonly DiagnosticDescriptor SuperAbstract = E(2099, "'{0}' is abstract in '{1}', so super.{0}(…) has nothing to call.");
+    public static readonly DiagnosticDescriptor OverrideReturnType = E(2100, "'{0}' returns {1} in '{2}', and an override must return the same.");
+    public static readonly DiagnosticDescriptor CastNeedsReference = E(2101, "'{0}' works on references to objects, and {1} is not one.");
+    public static readonly DiagnosticDescriptor DuplicateSuper = E(2102, "super(…) appears once in the header.");
+    public static readonly DiagnosticDescriptor ProtectedMember = E(2103, "'{0}' is protected: only '{1}' and the classes that derive from it can use it.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -188,6 +208,10 @@ public static class Codes
         EnumValueRange, EnumBaseType, EnumDataNumbers, EnumMember, CaseNeedsData, FlagsOnly,
         ImplicitMemberNeedsType, FlagsWithData,
         NullableOfNullable, NullNeedsType, MaybeNull, ClassNeedsConstructor, IdentityOfValues, LetElseMustLeave, NeverNull,
+        InvalidBase, InheritanceCycle, NothingToOverride, OverrideSealed, HidesParentMethod, AbstractInConcreteClass,
+        AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
+        ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
+        ProtectedMember,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable,

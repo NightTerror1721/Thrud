@@ -141,6 +141,8 @@ internal sealed partial class Binder
                 return BindImplicitMember(implicitMember, target);
             case IsExpressionSyntax isExpression:
                 return BindIs(isExpression);
+            case CastExpressionSyntax cast:
+                return BindCast(cast);
             case MatchExpressionSyntax match:
                 return BindMatchExpression(match, target);
             case MissingExpressionSyntax:
@@ -1035,6 +1037,11 @@ internal sealed partial class Binder
                     break;
                 }
 
+                if (member.Target is KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } super)
+                {
+                    return BindSuperCall(syntax, super, member, arguments);
+                }
+
                 BoundExpression receiver = BindValue(member.Target, null);
                 if (receiver.Type.IsError)
                 {
@@ -1094,6 +1101,73 @@ internal sealed partial class Binder
 
         BindArgumentsForErrors(syntax.Arguments);
         return new BoundErrorExpression(syntax);
+    }
+
+    /// <summary>
+    /// <c>x as Enemy</c>, an <c>Enemy?</c> that is null when the object is of another class, and
+    /// <c>x as! Enemy</c>, which throws then and keeps the nullability of <c>x</c>. Neither uses a conversion
+    /// that the program defines; to a parent or an interface, nothing needs checking.
+    /// </summary>
+    private BoundExpression BindCast(CastExpressionSyntax syntax)
+    {
+        BoundExpression value = BindValue(syntax.Value, null);
+        TypeSymbol to = BindValueType(syntax.Type);
+        if (value.Type.IsError || to.IsError)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        bool traps = syntax.Operator.Kind == SyntaxKind.AsBang;
+        string what = traps ? "as!" : "as";
+        if (CastTarget(value.Type, to, syntax.Type, what) is not { } target)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        bool nullable = value.Type.IsNullable || !traps;
+        TypeSymbol result = nullable ? target.Type.Nullable : target.Type;
+        StructSymbol source = Conversions.ClassOf(value.Type)!;
+        if (source.IsSubtypeOf(target))
+        {
+            // Always of the class: as is only the conversion, and as! one too.
+            return value.Type == result ? value : new BoundConversion(syntax, value, result, isExplicit: false, null);
+        }
+
+        return new BoundConversion(syntax, value, result, isExplicit: true, null, traps ? TypeCheck.Trap : TypeCheck.OrNull);
+    }
+
+    /// <summary><c>super.m(…)</c>: the method of the parent class, called on this without the vtable.</summary>
+    private BoundExpression BindSuperCall(InvocationSyntax syntax, KeywordExpressionSyntax super, MemberAccessSyntax member, IReadOnlyList<ArgumentSyntax> arguments)
+    {
+        if (_struct is not { IsClass: true, Parent: { } parent } || This is not { } self)
+        {
+            Error(Codes.SuperOutsideClass, super);
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
+        string name = member.Name.ValueText;
+        List<FunctionSymbol> methods = [.. parent.Lookup(name).OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
+        if (methods.Count == 0)
+        {
+            Error(Codes.NoMember, member.Name, parent.Name, name);
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression bound = BindCall(syntax, name, methods, Inputs(arguments), new BoundVariableExpression(super, self));
+        if (bound is not BoundCall call)
+        {
+            return bound;
+        }
+
+        if (call.Function.IsAbstract)
+        {
+            Error(Codes.SuperAbstract, member.Name, name, call.Function.Owner!.Name);
+            return new BoundErrorExpression(syntax);
+        }
+
+        return new BoundDirectCall(syntax, call.Function, call.Arguments, call.EvaluationOrder, call.Receiver!);
     }
 
     /// <summary>
@@ -1221,6 +1295,12 @@ internal sealed partial class Binder
         if (structure.IsEnum)
         {
             Error(Codes.NotSupportedYet, syntax, $"making a {structure.Name} from a number");
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (structure.IsAbstract)
+        {
+            Error(Codes.CannotConstruct, syntax, structure.Name, structure.IsInterface ? "an interface" : "abstract");
             return new BoundErrorExpression(syntax);
         }
 
@@ -1405,9 +1485,8 @@ internal sealed partial class Binder
         }
 
         FunctionSymbol function = best.Function;
-        if (function.IsPrivate && function.Owner != _struct)
+        if (function.Owner is { } declaring && !CanSee(function, declaring, function.IsPrivate, function.IsProtected, syntax))
         {
-            Error(Codes.PrivateMember, syntax, function.FunctionKind == FunctionKind.Constructor ? $"{function.Owner!.Name}.constructor" : function.Name, function.Owner!.Name);
             return new BoundErrorExpression(syntax);
         }
 

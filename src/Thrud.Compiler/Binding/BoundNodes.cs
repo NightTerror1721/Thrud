@@ -154,7 +154,7 @@ public sealed class BoundBinary(SyntaxNode syntax, BinaryOperator op, BoundExpre
 }
 
 /// <summary>A conversion between numeric types, or between char and integers; written or implicit.</summary>
-public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, TypeSymbol type, bool isExplicit, ConstantValue? constant)
+public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, TypeSymbol type, bool isExplicit, ConstantValue? constant, TypeCheck check = TypeCheck.None)
     : BoundExpression(syntax, type)
 {
     public BoundExpression Operand { get; } = operand;
@@ -163,8 +163,11 @@ public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, 
 
     public override ConstantValue? Constant { get; } = constant;
 
-    /// <summary>Only an integer to char can fail.</summary>
-    public override bool HasSideEffects => Operand.HasSideEffects || (Type == TypeSymbol.Char && Operand.Type != TypeSymbol.Char);
+    /// <summary>For a reference to a subclass: how the class of the object is checked. None when it is known.</summary>
+    public TypeCheck Check { get; } = check;
+
+    /// <summary>An integer to char can fail, and so can <c>as!</c>.</summary>
+    public override bool HasSideEffects => Operand.HasSideEffects || (Type == TypeSymbol.Char && Operand.Type != TypeSymbol.Char) || Check == TypeCheck.Trap;
 
     protected override bool ComputeHasBranches() => Operand.HasBranches;
 }
@@ -397,10 +400,39 @@ public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList
 }
 
 /// <summary>A call of a method on a struct.</summary>
-public sealed class BoundMethodCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
+public class BoundMethodCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
     : BoundCall(syntax, function, arguments, order, function.ReturnType)
 {
     public override BoundExpression Receiver { get; } = receiver;
+}
+
+/// <summary><c>super.m()</c>: the method of the parent itself, never one that overrides it.</summary>
+public sealed class BoundDirectCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
+    : BoundMethodCall(syntax, function, arguments, order, receiver);
+
+/// <summary>How a conversion of a reference to a subclass checks the class of the object.</summary>
+public enum TypeCheck : byte
+{
+    /// <summary>The class is known: nothing runs.</summary>
+    None,
+
+    /// <summary><c>as!</c>: InvalidCastException when the object is of another class.</summary>
+    Trap,
+
+    /// <summary><c>as</c>: null when the object is of another class.</summary>
+    OrNull,
+}
+
+/// <summary>Whether a reference is to an object of a class, or of one that derives from it or implements it; false for null.</summary>
+public sealed class BoundTypeTest(SyntaxNode syntax, BoundExpression operand, StructSymbol tested) : BoundExpression(syntax, TypeSymbol.Bool)
+{
+    public BoundExpression Operand { get; } = operand;
+
+    public StructSymbol Tested { get; } = tested;
+
+    public override bool HasSideEffects => Operand.HasSideEffects;
+
+    protected override bool ComputeHasBranches() => Operand.HasBranches;
 }
 
 /// <summary>Statements run for their effects, then a value. Made by lowering.</summary>
@@ -548,6 +580,16 @@ public sealed class BoundBindingPattern(SyntaxNode syntax, LocalSymbol local) : 
     public LocalSymbol Local { get; } = local;
 
     public override bool HasBindings => true;
+}
+
+/// <summary><c>is Enemy</c> or <c>is Enemy e</c>: a reference to an object of that class, which the name gets as one.</summary>
+public sealed class BoundTypePattern(SyntaxNode syntax, TypeSymbol type, StructSymbol tested, BoundBindingPattern? binding) : BoundPattern(syntax, type)
+{
+    public StructSymbol Tested { get; } = tested;
+
+    public BoundBindingPattern? Binding { get; } = binding;
+
+    public override bool HasBindings => Binding is not null;
 }
 
 /// <summary>A literal, or a case of an enum without data: that value.</summary>

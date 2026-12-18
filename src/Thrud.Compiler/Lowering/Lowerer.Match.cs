@@ -204,6 +204,8 @@ public sealed partial class Lowerer
 
             case BoundRelationalPattern relational:
                 return Compare(syntax, relational.Operator, value, LowerExpression(relational.Value, used: true));
+            case BoundTypePattern typePattern:
+                return new BoundTypeTest(syntax, value, typePattern.Tested);
             case BoundCasePattern casePattern:
             {
                 BoundExpression? condition = Compare(syntax, BinaryOperator.Equal, Part(value, 0), Tag(syntax, casePattern.Case));
@@ -276,6 +278,19 @@ public sealed partial class Lowerer
                 else
                 {
                     _output.Add(new BoundLocalDeclaration(syntax, binding.Local, value));
+                }
+
+                return;
+            case BoundTypePattern typePattern:
+                if (!assume)
+                {
+                    _output.Add(new BoundConditionalGoto(syntax, new BoundTypeTest(syntax, value, typePattern.Tested), fail, jumpIfTrue: false));
+                }
+
+                if (typePattern.Binding is { } name)
+                {
+                    // The object is known to be of the class: the name holds the same reference as one.
+                    Test(name, new BoundConversion(syntax, value, typePattern.Tested.Type, isExplicit: false, null), fail, assume, alias);
                 }
 
                 return;

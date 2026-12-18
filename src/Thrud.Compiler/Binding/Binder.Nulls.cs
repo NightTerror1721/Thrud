@@ -15,12 +15,18 @@ internal sealed partial class Binder
     private HashSet<VariableSymbol>? _narrowed;
 
     /// <summary>
+    /// The locals and parameters that <c>is</c> found to be of a class, with that class's type; null for none.
+    /// Apart from <see cref="_narrowed"/>, so that code without type tests copies nothing more.
+    /// </summary>
+    private Dictionary<VariableSymbol, TypeSymbol>? _typed;
+
+    /// <summary>
     /// Every variable assigned so far, in order: restoring the narrowing of an outer point removes the ones
     /// assigned since, because the branch that assigned them may have run.
     /// </summary>
     private List<VariableSymbol>? _killed;
 
-    private readonly record struct NarrowingState(HashSet<VariableSymbol>? Narrowed, int Killed);
+    private readonly record struct NarrowingState(HashSet<VariableSymbol>? Narrowed, Dictionary<VariableSymbol, TypeSymbol>? Typed, int Killed);
 
     /// <summary>The expression of the statement being bound, whose value is dropped.</summary>
     private ExpressionSyntax? _statement;
@@ -30,7 +36,8 @@ internal sealed partial class Binder
     /// the narrowing was not written.
     /// </summary>
     private static BoundExpression Unnarrowed(BoundExpression value) =>
-        value is BoundConversion { IsExplicit: false, Operand: BoundVariableExpression { Variable.Type.IsNullable: true } read } && value.Type == read.Type.NonNull
+        value is BoundConversion { IsExplicit: false, Operand: BoundVariableExpression { Variable.Type.IsNullable: true } read } && !value.Type.IsNullable
+            && value.Syntax == read.Syntax
             ? read
             : value;
 
@@ -47,45 +54,62 @@ internal sealed partial class Binder
         return false;
     }
 
-    private NarrowingState SaveNarrowing() => new(_narrowed is { Count: > 0 } set ? [.. set] : null, _killed?.Count ?? 0);
+    private NarrowingState SaveNarrowing() => new(
+        _narrowed is { Count: > 0 } set ? [.. set] : null,
+        _typed is { Count: > 0 } typed ? new(typed) : null,
+        _killed?.Count ?? 0);
 
     /// <summary>Back to a saved point, without the variables assigned since.</summary>
     private void RestoreNarrowing(NarrowingState saved)
     {
         _narrowed = saved.Narrowed is null ? null : [.. saved.Narrowed];
-        if (_narrowed is not null && _killed is not null)
+        _typed = saved.Typed is null ? null : new(saved.Typed);
+        if (_killed is not null && (_narrowed is not null || _typed is not null))
         {
             for (int i = saved.Killed; i < _killed.Count; i++)
             {
-                _narrowed.Remove(_killed[i]);
+                _narrowed?.Remove(_killed[i]);
+                _typed?.Remove(_killed[i]);
             }
         }
     }
 
-    private void AddNarrowed(List<VariableSymbol>? variables)
+    /// <summary>Facts: a variable is not null, with its non-nullable type, or is of a class, with that class's type.</summary>
+    private void AddNarrowed(List<(VariableSymbol Variable, TypeSymbol Type)>? facts)
     {
-        if (variables is null)
+        if (facts is null)
         {
             return;
         }
 
-        _narrowed ??= [];
-        foreach (VariableSymbol variable in variables)
+        foreach ((VariableSymbol variable, TypeSymbol type) in facts)
         {
-            _narrowed.Add(variable);
+            if (type == variable.Type.NonNull)
+            {
+                (_narrowed ??= []).Add(variable);
+            }
+            else
+            {
+                (_typed ??= [])[variable] = type;
+            }
         }
     }
+
+    /// <summary>Forgets what is known of a variable; whether it was known.</summary>
+    private bool Unnarrow(VariableSymbol variable) => (_narrowed?.Remove(variable) == true) | (_typed?.Remove(variable) == true);
 
     /// <summary>A variable that may now be null, or not: an assignment.</summary>
     private void Assigned(VariableSymbol variable, BoundExpression value)
     {
-        if (!CanNarrow(variable))
+        if (!CanNarrowType(variable) || (!variable.Type.IsNullable && _typed?.ContainsKey(variable) != true))
         {
+            // Of a non-nullable class type, only a variable that is of a known class now has that to lose.
             return;
         }
 
         (_killed ??= []).Add(variable);
-        if (value.Type.IsReference && !value.Type.IsNullable && value.Type.Special != SpecialType.Null)
+        _typed?.Remove(variable);
+        if (variable.Type.IsNullable && value.Type.IsReference && !value.Type.IsNullable && value.Type.Special != SpecialType.Null)
         {
             (_narrowed ??= []).Add(variable);
         }
@@ -98,10 +122,19 @@ internal sealed partial class Binder
     private static bool CanNarrow(VariableSymbol variable) =>
         variable is LocalSymbol { IsAddressTaken: false } or ParameterSymbol { IsByReference: false } && variable.Type is { IsNullable: true, IsReference: true };
 
-    /// <summary>The read of a variable, as its non-nullable type where it is narrowed.</summary>
+    /// <summary>A variable whose class <c>is</c> can narrow: of a class or interface type, nullable or not.</summary>
+    private static bool CanNarrowType(VariableSymbol variable) =>
+        variable is LocalSymbol { IsAddressTaken: false } or ParameterSymbol { IsByReference: false } && Conversions.ClassOf(variable.Type) is not null;
+
+    /// <summary>The read of a variable, as the type it is known to have where it is narrowed.</summary>
     private BoundExpression ReadVariable(SyntaxNode syntax, VariableSymbol variable)
     {
         var read = new BoundVariableExpression(syntax, variable);
+        if (_typed is not null && _typed.TryGetValue(variable, out TypeSymbol? type))
+        {
+            return new BoundConversion(syntax, read, type, isExplicit: false, null);
+        }
+
         return _narrowed is not null && _narrowed.Contains(variable) ? Narrow(read) : read;
     }
 
@@ -109,14 +142,23 @@ internal sealed partial class Binder
     /// The variables that are not null when <paramref name="condition"/> is <paramref name="whenTrue"/>: those
     /// compared with null, through <c>&amp;&amp;</c>, <c>||</c> and <c>!</c>.
     /// </summary>
-    private static List<VariableSymbol>? Facts(BoundExpression condition, bool whenTrue, List<VariableSymbol>? facts = null)
+    private static List<(VariableSymbol Variable, TypeSymbol Type)>? Facts(BoundExpression condition, bool whenTrue, List<(VariableSymbol, TypeSymbol)>? facts = null)
     {
         switch (condition)
         {
             case BoundBinary { Operator: BinaryOperator.NotEqual or BinaryOperator.Equal } binary:
                 if ((binary.Operator == BinaryOperator.NotEqual) == whenTrue && ComparedWithNull(binary) is { } variable)
                 {
-                    (facts ??= []).Add(variable);
+                    (facts ??= new(1)).Add((variable, variable.Type.NonNull));
+                }
+
+                break;
+            case BoundIsPattern { Pattern: BoundTypePattern typePattern } test when whenTrue:
+                // x is Enemy: x is one, while nothing assigns it. A name for it is the same object.
+                if (Unnarrowed(test.Value) is BoundVariableExpression { Variable: var tested } && CanNarrowType(tested)
+                    && Conversions.ClassOf(tested.Type) is { } declared && typePattern.Tested != declared)
+                {
+                    (facts ??= new(1)).Add((tested, typePattern.Tested.Type));
                 }
 
                 break;
@@ -148,7 +190,7 @@ internal sealed partial class Binder
     /// </summary>
     private void ForgetAssignedIn(SyntaxNode loop)
     {
-        if (_narrowed is not { Count: > 0 })
+        if (_narrowed is not { Count: > 0 } && _typed is not { Count: > 0 })
         {
             return;
         }
@@ -159,7 +201,7 @@ internal sealed partial class Binder
         {
             SyntaxNode node = stack.Pop();
             if (node is AssignmentExpressionSyntax assignment && Unparenthesize(assignment.Target) is NameExpressionSyntax { Name: var name }
-                && Lookup(name.ValueText) is VariableSymbol variable && _narrowed.Remove(variable))
+                && Lookup(name.ValueText) is VariableSymbol variable && Unnarrow(variable))
             {
                 (_killed ??= []).Add(variable);
             }

@@ -11,7 +11,8 @@ if (args is ["--parse", ..])
 }
 
 // "--stages" measures each stage of the compiler; "--stages values" does it on a file of structs and tuples, and
-// "--stages match" on one of enums and patterns, and "--stages classes" on one of classes and null safety.
+// "--stages match" on one of enums and patterns, "--stages classes" on one of classes and null safety, and
+// "--stages inheritance" on one of inheritance and interfaces.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

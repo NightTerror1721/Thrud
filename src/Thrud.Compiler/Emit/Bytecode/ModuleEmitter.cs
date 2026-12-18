@@ -73,11 +73,11 @@ internal static class ModuleEmitter
     /// The registers in and out: one per leaf, a pointer for a parameter by reference, this first in a method,
     /// and this again after the result of a method that changes it.
     /// </summary>
-    private static Signature SignatureOf(FunctionSymbol function, System.Text.StringBuilder text)
+    private static Signature SignatureOf(FunctionSymbol function, System.Text.StringBuilder text, bool withThis = true)
     {
         text.Clear().Append('(');
         bool first = true;
-        if (function.This is { } self)
+        if (withThis && function.This is { } self)
         {
             AddLeaves(text, self.Type, ref first);
         }
@@ -147,6 +147,11 @@ internal static class ModuleEmitter
 
         private TypeDefinition Definition(TypeSymbol type, string name, string[] names)
         {
+            if (type.Struct is { IsClass: true } owner && (owner.IsInterface || owner.Parent is not null || owner.VTableLength > 0 || owner.AllInterfaces.Count > 0))
+            {
+                return ClassDefinition(type, owner, name, names);
+            }
+
             var fields = new List<FieldDefinition>();
             IReadOnlyList<Member> members = type.Members;
             for (int i = 0; i < members.Count; i++)
@@ -168,6 +173,80 @@ internal static class ModuleEmitter
                 Size = type.Size,
                 Alignment = Math.Max(1, type.Alignment),
                 Fields = [.. fields],
+            };
+        }
+
+        /// <summary>
+        /// A class in a hierarchy: its parent, its own fields, the slots it fills and the methods behind its
+        /// interfaces; or an interface, with the signatures of its methods.
+        /// </summary>
+        private TypeDefinition ClassDefinition(TypeSymbol type, StructSymbol owner, string name, string[] names)
+        {
+            var signature = new System.Text.StringBuilder();
+            List<FunctionSymbol> methods = [.. owner.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
+            if (owner.IsInterface)
+            {
+                return new TypeDefinition
+                {
+                    Name = name,
+                    Kind = TypeKind.Interface,
+                    Methods = [.. methods.Select(m => new InterfaceMethodDefinition(m.Name, SignatureOf(m, signature, withThis: false)))],
+                };
+            }
+
+            int parent = owner.Parent is { } p ? IndexOf(p.Body) : -1;
+            var fields = new List<FieldDefinition>();
+            IReadOnlyList<Member> members = type.Members;
+            for (int i = owner.FieldBase; i < members.Count; i++)
+            {
+                TypeSymbol part = members[i].Type;
+                if (part.Size == 0)
+                {
+                    continue;
+                }
+
+                int typeIndex = part.IsAggregate ? IndexOf(part) : -1;
+                fields.Add(new FieldDefinition(names[i], part.FieldKind, typeIndex, members[i].Offset));
+            }
+
+            // The slots this class fills: new ones, and those of the parent it overrides.
+            var virtuals = new List<VirtualMethod>();
+            FunctionSymbol[] inherited = owner.Parent?.VTable ?? [];
+            for (int slot = 0; slot < owner.VTable.Length; slot++)
+            {
+                FunctionSymbol method = owner.VTable[slot];
+                if (!method.IsAbstract && (slot >= inherited.Length || inherited[slot] != method))
+                {
+                    virtuals.Add(new VirtualMethod(slot, method.Index));
+                }
+            }
+
+            var interfaces = new List<InterfaceImplementation>();
+            foreach (StructSymbol contract in owner.AllInterfaces)
+            {
+                List<FunctionSymbol> required = [.. contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
+                int[] behind = new int[required.Count];
+                for (int i = 0; i < required.Count; i++)
+                {
+                    FunctionSymbol implementation = owner.Implementations.TryGetValue(required[i], out FunctionSymbol? found) ? found : required[i];
+                    behind[i] = implementation.Owner is { IsInterface: false } && implementation.IsVirtual ? ~implementation.Slot : implementation.Index;
+                }
+
+                interfaces.Add(new InterfaceImplementation(IndexOf(contract.Body), behind));
+            }
+
+            return new TypeDefinition
+            {
+                Name = name,
+                Kind = TypeKind.Class,
+                Flags = owner.IsAbstract ? TypeFlags.Abstract : TypeFlags.None,
+                Parent = parent,
+                Size = type.Size,
+                Alignment = Math.Max(1, type.Alignment),
+                Fields = [.. fields],
+                VTableLength = owner.VTable.Length,
+                VirtualMethods = [.. virtuals],
+                Interfaces = [.. interfaces],
             };
         }
     }

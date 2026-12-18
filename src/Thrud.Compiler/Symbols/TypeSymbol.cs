@@ -305,6 +305,15 @@ public sealed class TypeSymbol
         var members = new List<Member>();
         var leaves = new List<Leaf>();
         int offset = 0, alignment = 1;
+        if (Special == SpecialType.Struct && Struct!.Parent is { } parent)
+        {
+            // The data of a class starts with that of its parent, whole, so its fields keep their offsets.
+            TypeSymbol inherited = parent.Body;
+            members.AddRange(inherited.Members);
+            leaves.AddRange(inherited.Leaves);
+            offset = inherited.Size;
+            alignment = inherited.Alignment;
+        }
         foreach (TypeSymbol part in parts)
         {
             if (!part.HasValue)
