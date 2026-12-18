@@ -726,9 +726,12 @@ public sealed class BoundUnreachable(SyntaxNode syntax) : BoundStatement(syntax)
 /// A property or an indexer that is assigned, <c>p.hp = v</c>, <c>p.hp += v</c> or <c>p[i]++</c>: a place that
 /// lowering turns into calls of its accessors, or into its storage. Reads are bound as those calls already.
 /// </summary>
-public sealed class BoundPropertyAccess(SyntaxNode syntax, BoundExpression? receiver, PropertySymbol property, IReadOnlyList<BoundExpression> arguments)
+public sealed class BoundPropertyAccess(SyntaxNode syntax, BoundExpression? receiver, PropertySymbol property, IReadOnlyList<BoundExpression> arguments, bool direct = false)
     : BoundExpression(syntax, property.Type)
 {
+    /// <summary><c>super.p</c>: the accessors of the parent itself, never ones that override them.</summary>
+    public bool Direct { get; } = direct;
+
     /// <summary>The object or the struct; null for a static property.</summary>
     public BoundExpression? Receiver { get; } = receiver;
 

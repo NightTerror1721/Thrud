@@ -167,6 +167,12 @@ public sealed class TypeSymbol
 
     public bool IsNullable => Special == SpecialType.Nullable;
 
+    /// <summary>
+    /// <c>T?</c> of a value type: a presence flag, a <c>bool</c>, then the value, flattened like a tuple of the
+    /// two. The flag is 0 for null.
+    /// </summary>
+    public bool IsValueNullable => Special == SpecialType.Nullable && !Underlying!.IsReference;
+
     public bool IsClass => Special == SpecialType.Class;
 
     /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
@@ -193,7 +199,7 @@ public sealed class TypeSymbol
     public TypeSymbol Scalar => Special == SpecialType.Enum ? Struct!.EnumBase : this;
 
     /// <summary>A struct or a tuple: a value made of several registers, flattened.</summary>
-    public bool IsAggregate => Special >= SpecialType.Struct;
+    public bool IsAggregate => Special >= SpecialType.Struct || IsValueNullable;
 
     /// <summary>
     /// A reference, or a value with a reference among its leaves: its registers own counts, and copying,
@@ -308,6 +314,7 @@ public sealed class TypeSymbol
         {
             SpecialType.Struct => Struct!.Fields.Select(f => f.Type),
             SpecialType.DataEnum => Struct!.EnumParts.Select(p => p.Type),
+            SpecialType.Nullable => [Bool, Underlying!],
             _ => Elements,
         };
         var members = new List<Member>();
@@ -348,6 +355,12 @@ public sealed class TypeSymbol
         _alignment = alignment;
         _size = (offset + alignment - 1) / alignment * alignment;
     }
+
+    /// <summary>The name of a part of an aggregate, for messages and the module file.</summary>
+    public string PartName(int index) =>
+        Struct is { } structure ? structure.PartName(index)
+        : IsValueNullable ? (index == 0 ? "hasValue" : "value")
+        : ElementNames[index] ?? index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public bool IsError => Special == SpecialType.Error;
 
@@ -418,6 +431,7 @@ public sealed class TypeSymbol
     public FieldKind FieldKind => Special switch
     {
         SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum => FieldKind.Struct,
+        SpecialType.Nullable when IsValueNullable => FieldKind.Struct,
         SpecialType.Enum => Struct!.EnumBase.FieldKind,
         SpecialType.Bool => FieldKind.Bool,
         SpecialType.Char => FieldKind.Char,

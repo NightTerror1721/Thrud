@@ -64,7 +64,8 @@ internal static class ModuleEmitter
 
     private static byte[] Bytes(ConstantValue value, int size)
     {
-        var bytes = new byte[8];
+        // A value larger than a register is only ever a constant of zeros, such as null for a nullable value.
+        var bytes = new byte[Math.Max(8, size)];
         BinaryPrimitives.WriteUInt64LittleEndian(bytes, value.Bits);
         return bytes[..size];
     }
@@ -135,9 +136,7 @@ internal static class ModuleEmitter
         {
             if (!_indexes.TryGetValue(type, out int index))
             {
-                string[] names = type.Struct is { } structure
-                    ? [.. Enumerable.Range(0, type.Members.Count).Select(structure.PartName)]
-                    : [.. type.ElementNames.Select((n, i) => n ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+                string[] names = [.. Enumerable.Range(0, type.Members.Count).Select(type.PartName)];
                 index = builder.DefineType(Definition(type, type.Struct?.Name ?? type.Name, names));
                 _indexes.Add(type, index);
             }

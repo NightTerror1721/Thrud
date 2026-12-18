@@ -25,9 +25,17 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        // super.p: the parent's own accessors.
+        bool direct = receiver is BoundConversion { Syntax: KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } };
+        if (direct && (property.Getter ?? property.Setter) is { IsAbstract: true } missing)
+        {
+            Error(Codes.SuperAbstract, at, property.Name, property.Owner.Name);
+            return new BoundErrorExpression(syntax);
+        }
+
         if (syntax == _placeSyntax)
         {
-            return new BoundPropertyAccess(syntax, receiver, property, arguments);
+            return new BoundPropertyAccess(syntax, receiver, property, arguments, direct);
         }
 
         if (property.Getter is not { } getter)
@@ -41,16 +49,16 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        return Get(syntax, receiver, getter, arguments);
+        return Get(syntax, receiver, getter, arguments, direct);
     }
 
     /// <summary>
     /// A call of a getter, or the field or global it reads when it is an automatic one that nothing overrides:
     /// that costs what a field costs.
     /// </summary>
-    internal static BoundExpression Get(SyntaxNode syntax, BoundExpression? receiver, FunctionSymbol getter, IReadOnlyList<BoundExpression> arguments)
+    internal static BoundExpression Get(SyntaxNode syntax, BoundExpression? receiver, FunctionSymbol getter, IReadOnlyList<BoundExpression> arguments, bool direct = false)
     {
-        if (!getter.IsVirtual && getter.AccessorField is { } field && receiver is not null)
+        if ((!getter.IsVirtual || direct) && getter.AccessorField is { } field && receiver is not null)
         {
             return new BoundFieldAccess(syntax, receiver, field.Member, field, field.Name);
         }
@@ -60,13 +68,15 @@ internal sealed partial class Binder
             return new BoundVariableExpression(syntax, global);
         }
 
-        return BoundCall.Create(syntax, getter, arguments, [], receiver);
+        return direct && getter.IsVirtual
+            ? new BoundDirectCall(syntax, getter, arguments, [], receiver!)
+            : BoundCall.Create(syntax, getter, arguments, [], receiver);
     }
 
     /// <summary>A call of a setter, or an assignment of the field or global of an automatic one.</summary>
-    internal static BoundExpression Set(SyntaxNode syntax, BoundExpression? receiver, FunctionSymbol setter, IReadOnlyList<BoundExpression> arguments, BoundExpression value)
+    internal static BoundExpression Set(SyntaxNode syntax, BoundExpression? receiver, FunctionSymbol setter, IReadOnlyList<BoundExpression> arguments, BoundExpression value, bool direct = false)
     {
-        if (!setter.IsVirtual && setter.AccessorField is { } field && receiver is not null)
+        if ((!setter.IsVirtual || direct) && setter.AccessorField is { } field && receiver is not null)
         {
             return new BoundAssignment(syntax, new BoundFieldAccess(syntax, receiver, field.Member, field, field.Name), value);
         }
@@ -76,7 +86,9 @@ internal sealed partial class Binder
             return new BoundAssignment(syntax, global, value);
         }
 
-        return BoundCall.Create(syntax, setter, [.. arguments, value], [], receiver);
+        return direct && setter.IsVirtual
+            ? new BoundDirectCall(syntax, setter, [.. arguments, value], [], receiver!)
+            : BoundCall.Create(syntax, setter, [.. arguments, value], [], receiver);
     }
 
     /// <summary>A property named alone inside its type: of <c>this</c>, or of the type when it is static.</summary>
@@ -105,7 +117,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression receiver = BindValue(syntax.Target, null);
+        BoundExpression receiver = BindReceiver(syntax.Target);
         TypeSymbol type = receiver.Type;
         if (type.IsError)
         {
@@ -118,12 +130,19 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if ((type.Struct ?? type.Class) is not { } owner || owner.Lookup(ModuleBinder.IndexerName) is not [PropertySymbol indexer])
+        List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. owner.Lookup(ModuleBinder.IndexerName).OfType<PropertySymbol>()] : [];
+        if (indexers.Count == 0)
         {
             Error(Codes.NoIndexer, syntax.Target, type.Name);
             return new BoundErrorExpression(syntax);
         }
 
+        if (indexers.Count > 1)
+        {
+            return BindOverloadedIndexer(syntax, receiver, indexers);
+        }
+
+        PropertySymbol indexer = indexers[0];
         IReadOnlyList<ParameterSymbol> parameters = (indexer.Getter ?? indexer.Setter)!.Parameters;
         int count = indexer.Getter is null ? parameters.Count - 1 : parameters.Count;
         IReadOnlyList<ExpressionSyntax> indexes = syntax.Indexes.Items;
@@ -140,6 +159,65 @@ internal sealed partial class Binder
         }
 
         return BindProperty(syntax, receiver, indexer, arguments, syntax.OpenBracket);
+    }
+
+    /// <summary>The indexes of an accessor, without the value of a setter.</summary>
+    private static IReadOnlyList<ParameterSymbol> IndexesOf(PropertySymbol indexer)
+    {
+        IReadOnlyList<ParameterSymbol> parameters = (indexer.Getter ?? indexer.Setter)!.Parameters;
+        return indexer.Getter is null ? [.. parameters.Take(parameters.Count - 1)] : parameters;
+    }
+
+    /// <summary>
+    /// <c>value[i]</c> with several indexers: the one whose index types the indexes convert to, the one they
+    /// already have when several do.
+    /// </summary>
+    private BoundExpression BindOverloadedIndexer(ElementAccessSyntax syntax, BoundExpression receiver, List<PropertySymbol> indexers)
+    {
+        IReadOnlyList<ExpressionSyntax> indexes = syntax.Indexes.Items;
+        var values = new BoundExpression[indexes.Count];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = BindValue(indexes[i], null);
+            if (values[i].Type.IsError)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+        }
+
+        List<PropertySymbol> fitting = [.. indexers.Where(x => IndexesOf(x) is var p && p.Count == values.Length && values.Select((v, i) => ConvertsImplicitly(v, p[i].Type)).All(ok => ok))];
+        if (fitting.Count > 1)
+        {
+            List<PropertySymbol> exact = [.. fitting.Where(x => IndexesOf(x) is var p && values.Select((v, i) => v.Type.IsSameAs(p[i].Type)).All(ok => ok))];
+            if (exact.Count == 1)
+            {
+                fitting = exact;
+            }
+        }
+
+        if (fitting.Count == 0)
+        {
+            Error(Codes.NoMatchingOverload, syntax, Display(indexers[0]), string.Join(", ", values.Select(v => v.Type.Name)));
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (fitting.Count > 1)
+        {
+            Error(Codes.AmbiguousCall, syntax, Signature(fitting[0]), Signature(fitting[1]));
+            return new BoundErrorExpression(syntax);
+        }
+
+        PropertySymbol indexer = fitting[0];
+        IReadOnlyList<ParameterSymbol> parameters = IndexesOf(indexer);
+        var arguments = new BoundExpression[values.Length];
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            arguments[i] = Convert(values[i], parameters[i].Type, indexes[i], isExplicit: false);
+        }
+
+        return BindProperty(syntax, receiver, indexer, arguments, syntax.OpenBracket);
+
+        static string Signature(PropertySymbol indexer) => $"{indexer.Owner.Name}[{string.Join(", ", IndexesOf(indexer).Select(p => p.Type.Name))}]";
     }
 
     /// <summary>

@@ -839,7 +839,9 @@ class Player {
 
 - Inside an accessor, `field` is the hidden storage and `value` the assigned value.
 - The initial value goes straight to the storage, without calling `set`.
-- Properties can be `virtual`, `abstract`, `override` and part of an interface.
+- Properties can be `virtual`, `abstract`, `override` and part of an interface. In an override, `super.hp` and `super[i]` use the parent's own accessors.
+- A type can have several indexers, told apart by the types of their indexes and chosen like overloads.
+- `p ??= x` on a property calls `get` once, and `set` only if it gave null.
 
 **In the VM:** functions. The compiler inlines simple ones, which then cost the same as a field.
 
