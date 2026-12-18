@@ -582,7 +582,20 @@ internal sealed partial class FunctionEmitter
         {
             if (value.Type.HasReferences)
             {
-                TakeInto(Registers.Window(0), EmitExpression(value, null), value.Type);
+                int result = EmitExpression(value, null);
+                if (self > 0 && _function!.Owner!.Type.HasReferences)
+                {
+                    // A part of this, or this itself, is counted apart: this is taken after it.
+                    int changed = _parameters[_function.This!];
+                    if (result < changed + self && changed < result + value.Type.Slots)
+                    {
+                        int copy = NewValue(value.Type);
+                        Copy(copy, result, value.Type);
+                        result = copy;
+                    }
+                }
+
+                TakeInto(Registers.Window(0), result, value.Type);
             }
             else
             {

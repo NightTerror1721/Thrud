@@ -123,7 +123,11 @@ public sealed class ValueReferenceTests(ITestOutputHelper output)
     [InlineData("struct Tagged { prop item: Item { get; set }; constructor(item: Item) { this.item = item } }\npublic fn run() -> int { var t = Tagged(Item(3)); t.item = Item(5); return t.item.power }", 5)]
     // A ref to a field of an object reached through a parameter or another object.
     [InlineData("fn bump(ref x: int) { x += 1 }\nfn f(i: Item) { bump(ref i.power) }\npublic fn run() -> int { let i = Item(4); f(i); return i.power }", 5)]
+    [InlineData("fn bump(ref x: int) { x += 1 }\nfn f(ref s: Slot) { bump(ref s.item.power) }\npublic fn run() -> int { var s = make(2); f(ref s); return s.item.power }", 3)]
+    [InlineData("fn bump(ref x: int) { x += 1 }\nfn f(ref s: Slot) { s.item = Item(9); bump(ref s.item.power) }\npublic fn run() -> int { var s = make(2); f(ref s); return s.item.power }", 10)]
     [InlineData("fn bump(ref x: int) { x += 1 }\npublic fn run() -> int { let b = Bag(make(3)); bump(ref b.slot.count); bump(ref b.slot.item.power); return b.slot.total() }", 12)]
+    // A method that changes this and returns a part of it: the result and this are counted apart.
+    [InlineData("struct Cell { var item: Item; var n: int; fn bump() -> Item { n += 1; return item }; fn me() -> Cell { n += 1; return this } }\npublic fn run() -> int { var c = Cell(Item(4), 0); let i = c.bump(); let d = c.me(); return i.power * 100 + c.item.power * 10 + d.n }", 442)]
     public void Values(string source, long expected) => Assert.Equal(expected, Run(Types + source));
 
     [Fact]
