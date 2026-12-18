@@ -1,0 +1,197 @@
+# Thrud compiler
+
+The design of the compiler and the plan for building it. It is not implemented yet. The language it compiles is [language.md](language.md), and its main output is the bytecode of [vm.md](vm.md) and [opcodes.md](opcodes.md).
+
+**Decided 17 December 2026** (Marc): the whole compiler is planned first, then implemented in phases. Each phase compiles a larger part of the language and ends with tests and measurements. The rest of this document is a proposal until each part is marked **decided**.
+
+## Goals
+
+1. **The code it produces is fast.** Static types pick specialized instructions, and the compiled code of a benchmark must run as fast as the same benchmark written by hand in bytecode. The benchmarks in `benchmarks/Thrud.Benchmarks/Vm` are the reference.
+2. **It compiles fast.** Mods and level scripts are compiled from source when they are loaded, often on the player's machine, so compilation time is part of loading time. It is measured from the first phase.
+3. **It runs anywhere the runtime runs.** No reflection, no dynamic code, no `System.Linq.Expressions`, so it publishes with NativeAOT and with other ahead-of-time toolchains. It depends only on `Thrud.Runtime`.
+4. **Errors help.** Every mistake in a script is a diagnostic with a code, a position and a message a modder can understand. A user error never throws a .NET exception. One error does not hide the rest: parsing and checking recover and continue.
+5. **One meaning, three outputs.** The typed representation fixes every decision (evaluation order, conversions, overflow, which method is called), so the VM, IL and C# backends only translate it.
+6. **Ready for tools.** Positions, symbols and types are kept so that an editor service (diagnostics while typing, hover, go to definition, completion) can be built on the same compiler later, without a second parser.
+
+## Pipeline
+
+```text
+source files (.thrud, .d.thrud)
+   │  lexer              tokens, with newlines and comments kept as trivia
+   ▼
+syntax trees             one per file, every token and position
+   │  declarations       symbols of every module of the compilation, lazily completed
+   ▼
+semantic model           types, members, imports, visibility
+   │  binder             names, types, overloads, conversions, constant folding
+   ▼
+bound trees              typed, one node per operation, nothing left to infer
+   │  flow analysis      definite assignment, null narrowing, reachability, exhaustiveness
+   │  lowering           loops, patterns, defer/using, closures, properties, interpolation…
+   ▼
+lowered trees ──────────► C# generator
+   │  bytecode emitter   control-flow graph, ownership, registers, frame layout
+   ▼
+module file ────────────► VM, and IL through Thrud.Jit
+```
+
+- The **lowered tree** is the "typed IR" of [architecture.md](architecture.md#overview): typed, structured (loops and blocks are still there) and with every construct reduced to a small core. The C# generator writes it as structured C#. The bytecode emitter builds a control-flow graph from it.
+- The **IL** backend starts from the bytecode, as vm.md already describes, so it needs nothing from the compiler.
+- The **verifier** runs on every module the compiler writes, in every test. A module it rejects is a compiler bug.
+
+## Projects and public API
+
+Everything lives in `Thrud.Compiler`, in these folders:
+
+| Folder | Contents |
+|---|---|
+| `Text` | Source files, positions, line maps |
+| `Diagnostics` | Diagnostic codes, severities, messages, the diagnostic bag |
+| `Syntax` | Tokens, lexer, syntax nodes, parser |
+| `Symbols` | Modules, types, functions, fields, locals, type parameters |
+| `Binding` | Binder, bound nodes, conversions, overload resolution, constant folding |
+| `Flow` | Flow analysis on bound trees |
+| `Lowering` | Rewrites from bound trees to lowered trees |
+| `Emit/Bytecode` | Control-flow graph, ownership, register allocation, `ModuleBuilder` output |
+| `Emit/CSharp` | C# generator |
+| `Assembly` | The existing assembler, kept for VM tests |
+
+The entry point, for hosts and tests:
+
+```csharp
+var compilation = Compilation.Create(
+    sources: [SourceFile.From("shop/items.thrud", text)],
+    references: [stdModule, hostApi],          // compiled modules and .d.thrud declarations
+    options: new CompilationOptions { Optimize = true, Defines = ... });
+
+CompileResult result = compilation.Emit();     // diagnostics, and one module file per module
+```
+
+A compilation holds every module of one cycle group, or more ([modules.md](modules.md#cycles)). It is immutable: changing a file makes a new compilation that reuses the syntax trees of the files that did not change, which is what an editor service needs.
+
+## Front end
+
+### Lexer
+
+- Hand-written, one pass over the UTF-8 text, no regular expressions. Tokens are small structs with a kind, a position and a length; their text is read from the source when needed, so lexing allocates almost nothing.
+- Comments, spaces and line ends are trivia attached to tokens. The parser decides whether a line end ends a statement, following [End of statement](language.md#end-of-statement), from a flag on the token that says a line end came before it.
+- String interpolation is lexed into parts (text, then the expression inside `{…}` as its own tokens, then the format), so the parser sees ordinary expressions.
+- Literals are checked here: digits, suffixes, ranges of values, escapes, valid UTF-8.
+
+### Parser
+
+- Recursive descent, with precedence climbing for binary operators, following the [grammar](language.md#grammar). No parser generator: the grammar needs context (line ends, `const (` at the start of a statement, `<` as a comparison or type arguments), and a hand-written parser gives better messages and recovery.
+- **Recovery:** a missing token is inserted as a "missing" node with a diagnostic; an unexpected token is skipped up to the next line end, `}` or keyword that can start a declaration. The tree is always complete, so the later phases run on files with errors.
+- **Syntax nodes** are immutable classes with their tokens and children. Every token of the file is in the tree, so its text can be rebuilt exactly; a formatter and an editor service need that.
+- `<` after a name is read as type arguments when what follows closes with `>` and is followed by a token that cannot continue a comparison (`(`, `.`, `)`, `,`, a line end…), as C# does.
+
+### Diagnostics
+
+- Codes `TH0001`… grouped by phase: 0xxx lexer, 1xxx parser, 2xxx names and types, 3xxx flow, 4xxx constants, 5xxx host interoperability, 9xxx warnings. The list lives in one file and docs/diagnostics.md is generated from it.
+- Each diagnostic has a span, a severity, its arguments and optional related positions ("first declared here").
+- Warnings of [language-reference.md](language-reference.md#warnings) are diagnostics with severity warning, and can be turned into errors or off by code.
+
+## Semantic model
+
+### Symbols
+
+- One symbol per declaration: module, type (struct, class, interface, enum, alias, extension), function, constructor, property, indexer, operator, field, enum case, event, parameter, local, type parameter.
+- **Order does not matter** in a module or a cycle group: declarations are collected first, and each symbol completes its own parts (bases, signature, layout) the first time someone asks for them. A symbol that is asked for while it is being completed is a cycle, and gives a diagnostic instead of a stack overflow (`struct A { var b: B }` with `struct B { var a: A }`).
+- Symbols of compiled references come from the module file and its metadata, and those of `.d.thrud` files from their syntax trees. Both look the same to the binder.
+
+### Types
+
+- Types are interned: `List<int>` is the same object wherever it appears, so comparing types is comparing references.
+- Nullable types (`T?`), `readonly T`, `const T`, tuples, function types, fixed arrays and spans are type constructors over other types.
+- Each type knows its **layout** for the bytecode: number of registers, which are owned references, and its packed size and alignment in memory. The emitter takes it from there.
+
+### Binder
+
+- Resolves every name to a symbol, with the rules of scope, imports and [visibility](language.md#visibility).
+- Picks overloads, inserts implicit conversions as explicit nodes, and checks types. After binding, nothing is left implicit: every conversion, every call to a property accessor or operator method, every `equals` behind `==` is its own node.
+- **Target typing:** literals (`[]`, `[:]`, `{…}`, `.case`, numbers, lambdas) take their type from where they go, as described in language.md.
+- **Constant folding:** expressions of constants are computed here, with the exact rules of the VM (wrapping, masked shifts, saturating conversions), so `const` values and folded code give the same result as running them.
+
+### Flow analysis
+
+On bound trees, through a small control-flow graph of each function:
+
+- definite assignment of locals, `out` parameters and the fields of a struct and of `this` in a constructor;
+- null narrowing after `!= null`, `is`, `let` in conditions and early returns;
+- reachability, missing returns and unreachable code;
+- exhaustiveness of `match`, with the missing cases in the message;
+- what a `co fn` may call, and where `yield` may appear.
+
+## Lowering
+
+Each rewrite turns a construct into simpler ones, so the backends handle few node kinds:
+
+| Construct | Becomes |
+|---|---|
+| `for` over ranges, arrays, spans and lists | A counted loop, no iterator object |
+| `for` over anything else | Calls to `iterator()`, `next()`, through the interface or directly when the type is known |
+| `match`, `is` with patterns, `let … else` | Tests and jumps, `Switch` for dense integer cases, a decision tree that tests each value once |
+| `defer`, `using` | `try`/`finally`, or the code copied on each exit when the block cannot throw |
+| `?.`, `??`, `!`, `as` | Null tests and jumps |
+| Properties, indexers, operators, `==` | Calls, or the instruction itself when the type is primitive ([How `==` compiles](language.md#how--compiles)) |
+| Closures and lambdas | A generated environment class, and the function with `LdEnv` |
+| String interpolation | Builder intrinsics, sized ahead when the parts are known |
+| Collection literals | One allocation of the right size and stores |
+| `with` | A copy and stores of the changed fields |
+| `const if`, `const for` | The chosen branch, the unrolled body |
+| Compound assignment, `++`, `--` | Read, operation, write, each part evaluated once |
+
+## Bytecode emitter
+
+1. **Control-flow graph** of basic blocks over virtual registers, typed. Each value has a kind: number, owned reference, borrowed reference, pointer, function.
+2. **Ownership.** References that are borrowed (parameters, fields read only for a call) get no counting instructions. The emitter inserts `RefCopy`, `RefMove`, `RefTake` and `RefRelease` only where a reference must be kept, then removes pairs that cancel, as [architecture.md](architecture.md#memory-management) requires.
+3. **Instruction choice.** Typed instructions, fused compare-and-jump, instructions with a constant operand (`AddK32`…), so most constants need no register.
+4. **Register allocation.** Liveness over the graph, then a linear scan that reuses registers whose values are dead. Owned references go in the owned area of the frame, address-taken locals in the memory area, and the arguments of each call are built directly in the outgoing window, so a call copies nothing. Values that live across a call stay out of the window.
+5. **Frame layout and descriptors:** the size of each part of the frame, exception handlers, the debug line table and register names.
+6. **Output** through the `ModuleBuilder` of `Thrud.Runtime`, the same one the assembler uses, and verification.
+
+## Compile-time evaluation
+
+`const fn` functions, `const(…)` and constant parameters run while compiling ([Compile-time evaluation](language.md#compile-time-evaluation)). They are compiled to bytecode and run **in the VM**, in an instance created by the compiler with strict limits of instructions, memory and depth. The semantics are therefore exactly those of run time, with one implementation, and a constant function that loops forever stops at the limit with a diagnostic. Folding simple expressions stays in the binder, because it is much faster than starting a call.
+
+## Testing and measuring
+
+- **Lexer and parser:** tests of the tree and of the diagnostics for each construct of the grammar, and a test that rebuilds the exact text of every file from its tree.
+- **Diagnostics:** each code has at least one test that triggers it.
+- **End to end:** `.thrud` files in `tests/Thrud.Tests/Compiler/Cases`, each with its expected output, exceptions included, in comments. Every case is compiled, verified and run. When the IL and C# backends exist, every case runs on all three and the results are compared.
+- **Fuzzing** of the lexer and parser with random and mutated files: they must never throw, loop or overflow the stack.
+- **Benchmarks:**
+  - Speed of the compiled code: each VM benchmark is rewritten in Thrud and compared with its hand-written bytecode version, against Lua and C#.
+  - Speed of the compiler: lines per second and allocations per line, for each phase, on a generated file of 10,000 lines and on the real test cases.
+- **NativeAOT:** `Thrud.AotSmoke` compiles and runs a script, so the compiler is published with NativeAOT in every phase.
+
+## Phases
+
+Each phase is one pull request or a few, and ends when its cases compile, pass the verifier, run, and its benchmarks are written down in this document. A phase extends the lexer, parser and tests only for what it adds, except phase 1, which parses the whole grammar.
+
+| # | Phase | Contents | Done when |
+|---|---|---|---|
+| 1 | **Front end** | `Text`, `Diagnostics`, lexer and parser for the **whole** grammar, syntax trees with every token | Every example of language.md parses without errors; text rebuilds exactly; fuzzing finds nothing; parsing speed measured |
+| 2 | **First subset** | Symbols, binder, flow analysis and bytecode emitter for primitive types, locals, `let`/`var`, operators, `if`, `while`, `do`, `for` over ranges, `break`/`continue` with labels, functions, recursion, globals, `const` values | The `loop` and `fib` benchmarks compiled from Thrud run as fast as their bytecode versions; compilation speed measured |
+| 3 | **Values** | Structs, tuples and destructuring, enums with and without data, `match` and every pattern, `if` and `match` as expressions, the ternary, `ref`, `in` and `out` | Structs stay in registers; `match` on an enum compiles to `Switch`; `nbody` matches its bytecode version |
+| 4 | **References** | Classes, construction order, inheritance, `virtual`/`override`, interfaces, `is` and `as`, null safety, `weak`, properties and indexers, reference counting with its optimizations | The object and dispatch benchmarks match their bytecode versions; counting instructions per call are counted in tests |
+| 5 | **Data** | Arrays, `List`, `Map`, `Set`, collection literals, spans and views, fixed arrays, `stack struct`, strings, `char`, interpolation, `std` basics (`print`, `assert`…) | The collection and string benchmarks match their bytecode versions |
+| 6 | **Functions as values** | Function types, lambdas, closures, bound methods, `fn this` callers, events with `+=` and `-=` | Plain functions as values allocate nothing |
+| 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([What the VM still needs](language.md#what-the-vm-still-needs)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
+| 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
+| 9 | **Type operators** | Operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
+| 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
+| 11 | **Modules** | Several modules and files, imports, visibility, cycle groups, initialization order, metadata section, attributes, reflection, exported constants and generic definitions | Modules compiled apart link and run; changing a public layout forces recompiling dependents |
+| 12 | **Compile time** | `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
+| 13 | **Host** | `extern` declarations, `.d.thrud` files, host modules, `on` and `extern event`, `extern co fn`, `[Cost]`, permissions | A host module declared in `.d.thrud` and implemented in C# is called from a script |
+| 14 | **Optimizer** | Inlining, removing bounds checks that are proven, propagating constants and copies, removing dead code, more counting removal | Each optimization has a benchmark that justifies it |
+| 15 | **C# backend** | C# generation from lowered trees | Every end-to-end case gives the same result on the VM, IL and C# |
+| 16 | **Tools** | Formatter, editor service, debug information for the debugger, `serialize` and `deserialize` | – |
+
+### Where the rest of the roadmap fits
+
+The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:
+
+- **Prototype host** (step 4) after phase 5, when structs, arrays and spans exist, with the minimum of phase 13 brought forward: `extern fn` in a host module, without `.d.thrud` files. That is when the cost of crossing to the host is measured, before most of the language is built on it.
+- **IL backend and comparison between backends** (step 5) after phase 7, when exceptions exist, since a large part of what can differ between backends is errors. From then on every end-to-end case runs on the VM and on IL.
+- **Bindings generator** (step 6) together with phase 13.
