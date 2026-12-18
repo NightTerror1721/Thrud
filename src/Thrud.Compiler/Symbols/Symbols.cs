@@ -14,6 +14,7 @@ public enum SymbolKind : byte
     Struct,
     Field,
     EnumCase,
+    Property,
 }
 
 /// <summary>How a parameter receives its argument.</summary>
@@ -56,6 +57,9 @@ public abstract class VariableSymbol(string name, SourceText? source, TextSpan l
 
     /// <summary><c>var</c>: assigned any number of times. A <c>let</c> is assigned exactly once.</summary>
     public bool IsMutable { get; } = isMutable;
+
+    /// <summary><c>weak</c>: it does not keep its object alive, and reads as null once the object is gone.</summary>
+    public bool IsWeak { get; internal set; }
 }
 
 public sealed class ParameterSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, int ordinal, RefKind refKind = RefKind.None, bool isMutable = false)
@@ -107,14 +111,24 @@ public sealed class LocalSymbol(string name, SourceText source, TextSpan locatio
     public bool IsAddressTaken { get; internal set; }
 }
 
-public sealed class GlobalSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, bool isMutable, bool isPublic, VariableDeclarationSyntax declaration)
+public sealed class GlobalSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, bool isMutable, bool isPublic, VariableDeclarationSyntax? declaration)
     : VariableSymbol(name, source, location, type, isMutable)
 {
     public override SymbolKind Kind => SymbolKind.Global;
 
     public bool IsPublic { get; } = isPublic;
 
-    public VariableDeclarationSyntax Declaration { get; } = declaration;
+    /// <summary>The declaration; null for the storage of a static property.</summary>
+    public VariableDeclarationSyntax? Declaration { get; } = declaration;
+
+    /// <summary>The static property whose storage it is; null for a written global.</summary>
+    public PropertySymbol? Property { get; internal set; }
+
+    /// <summary>Where it is written: its declaration, or that of its property.</summary>
+    public SyntaxNode Syntax => (SyntaxNode?)Declaration ?? Property!.Declaration;
+
+    /// <summary>The initial value as written, or that of its property; null for none.</summary>
+    public ExpressionSyntax? InitialValue => Declaration is { } declaration ? declaration.Initializer?.Value : Property!.Declaration.Initializer?.Value;
 
     /// <summary>The struct of a <c>static</c> field, or null for a global of the module.</summary>
     public StructSymbol? Owner { get; internal set; }
@@ -269,11 +283,53 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// </summary>
     internal bool HasValueBranches { get; set; }
 
-    /// <summary>The body: the block or arrow of a function or a constructor, null for none.</summary>
+    /// <summary>The body: the block or arrow of a function, a constructor or an accessor, null for none.</summary>
     public SyntaxNode? Body => Declaration switch
     {
         FunctionDeclarationSyntax function => function.Body,
         ConstructorDeclarationSyntax constructor => constructor.Body,
+        PropertyDeclarationSyntax => AccessorBody,
+        _ => null,
+    };
+
+    /// <summary>What only an accessor has, apart, so that other functions do not grow.</summary>
+    private sealed class AccessorData
+    {
+        public PropertySymbol? Property;
+        public bool IsSetter;
+        public SyntaxNode? Body;
+        public FieldSymbol? Field;
+        public GlobalSymbol? Global;
+    }
+
+    private AccessorData? _accessor;
+
+    private AccessorData Accessor => _accessor ??= new AccessorData();
+
+    /// <summary>The <c>get</c> or <c>set</c> of a property, as a method or a static function; null for other functions.</summary>
+    public PropertySymbol? Property { get => _accessor?.Property; internal set => Accessor.Property = value; }
+
+    /// <summary>A <c>set</c>: its last parameter is <c>value</c>, and it returns nothing.</summary>
+    public bool IsSetter { get => _accessor?.IsSetter ?? false; internal set => Accessor.IsSetter = value; }
+
+    /// <summary>The written body of an accessor: a block or an arrow; null for an automatic one.</summary>
+    internal SyntaxNode? AccessorBody { get => _accessor?.Body; set => Accessor.Body = value; }
+
+    /// <summary>
+    /// An accessor that only reads or writes a field: an automatic one, or a field that implements a
+    /// property of an interface. Its body is made from the field.
+    /// </summary>
+    public FieldSymbol? AccessorField { get => _accessor?.Field; internal set => Accessor.Field = value; }
+
+    /// <summary>A static accessor that only reads or writes a global: of an automatic static property.</summary>
+    public GlobalSymbol? AccessorGlobal { get => _accessor?.Global; internal set => Accessor.Global = value; }
+
+    /// <summary>The token that names it, for messages: its name, or the name of its property.</summary>
+    public SyntaxElement? NameToken => Declaration switch
+    {
+        FunctionDeclarationSyntax function => function.Name,
+        ConstructorDeclarationSyntax constructor => constructor.ConstructorWord,
+        PropertyDeclarationSyntax property => property.Name,
         _ => null,
     };
 
@@ -290,7 +346,9 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     public int Index { get; internal set; }
 
     /// <summary>The parameters as text, for messages: <c>fib(n: int) -&gt; int</c>.</summary>
-    public string Display => $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}("
+    public string Display => Property is { } property
+        ? $"{Owner!.Name}.{(property.IsIndexer ? "this[…]" : property.Name)} {{ {(IsSetter ? "set" : "get")} }}"
+        : $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}("
         + string.Join(", ", Parameters.Select(p => $"{(p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ")}{p.Name}: {p.Type}")) + ")"
         + (ReturnType.IsVoid || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor or FunctionKind.EnumCase ? "" : $" -> {ReturnType}");
 }
@@ -452,6 +510,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>The constructor made from the fields when none is written; null until the fields have their types.</summary>
     public FunctionSymbol? AutomaticConstructor { get; internal set; }
 
+    /// <summary><c>static constructor { … }</c>, run once when the module is loaded; null for none.</summary>
+    public FunctionSymbol? StaticConstructor { get; internal set; }
+
     /// <summary>Methods, static functions and static fields.</summary>
     public List<Symbol> Members { get; } = [];
 
@@ -513,14 +574,15 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 }
 
 /// <summary>A field of a struct instance.</summary>
-public sealed class FieldSymbol(string name, SourceText source, TextSpan location, StructSymbol owner, bool isMutable, bool isPrivate, VariableDeclarationSyntax declaration)
+public sealed class FieldSymbol(string name, SourceText source, TextSpan location, StructSymbol owner, bool isMutable, bool isPrivate, VariableDeclarationSyntax? declaration)
     : Symbol(name, source, location)
 {
     public override SymbolKind Kind => SymbolKind.Field;
 
     public StructSymbol Owner { get; } = owner;
 
-    public VariableDeclarationSyntax Declaration { get; } = declaration;
+    /// <summary>The declaration; null for the storage of a property.</summary>
+    public VariableDeclarationSyntax? Declaration { get; } = declaration;
 
     public TypeSymbol Type { get; internal set; } = TypeSymbol.Error;
 
@@ -538,6 +600,12 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
 
     /// <summary>Visible inside its class and its subclasses.</summary>
     public bool IsProtected { get; internal set; }
+
+    /// <summary><c>weak</c>: it does not keep its object alive, and reads as null once the object is gone.</summary>
+    public bool IsWeak { get; internal set; }
+
+    /// <summary>The property whose storage it is, named <c>field</c> in its accessors; null for a written field.</summary>
+    public PropertySymbol? Property { get; internal set; }
 
     /// <summary>Where it is inside its struct, or inside the objects of its class, after the fields of the parents.</summary>
     public Member Member => Owner.Body.Members[Owner.FieldBase + Ordinal];
@@ -567,4 +635,40 @@ public sealed class EnumCaseSymbol(string name, SourceText source, TextSpan loca
     public FunctionSymbol? Constructor { get; internal set; }
 
     public bool HasData => Fields.Count > 0;
+}
+
+/// <summary>
+/// A property, <c>prop name: T { get; set }</c>, or an indexer, <c>prop this[i: int]: T</c>: a getter and a
+/// setter, which are methods, and the storage that <c>field</c> names in them.
+/// </summary>
+public sealed class PropertySymbol(string name, SourceText source, TextSpan location, StructSymbol owner, PropertyDeclarationSyntax declaration)
+    : Symbol(name, source, location)
+{
+    public override SymbolKind Kind => SymbolKind.Property;
+
+    public StructSymbol Owner { get; } = owner;
+
+    public PropertyDeclarationSyntax Declaration { get; } = declaration;
+
+    public TypeSymbol Type { get; internal set; } = TypeSymbol.Error;
+
+    /// <summary><c>static prop</c>: of the type, with a global for storage.</summary>
+    public bool IsStatic { get; internal set; }
+
+    /// <summary><c>prop this[…]</c>: read and written with <c>value[…]</c>.</summary>
+    public bool IsIndexer { get; internal set; }
+
+    public FunctionSymbol? Getter { get; internal set; }
+
+    public FunctionSymbol? Setter { get; internal set; }
+
+    /// <summary>The storage of an instance property that has one: automatic, or one whose accessors use <c>field</c>.</summary>
+    public FieldSymbol? Field { get; internal set; }
+
+    /// <summary>The storage of a static property that has one.</summary>
+    public GlobalSymbol? Global { get; internal set; }
+
+    public bool IsPrivate { get; internal set; }
+
+    public bool IsProtected { get; internal set; }
 }

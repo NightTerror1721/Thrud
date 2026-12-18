@@ -128,8 +128,10 @@ internal sealed partial class Binder
                     }
 
                     return new BoundFieldAccess(syntax, receiver, field.Member, field, field.Name);
-                case GlobalSymbol global:
-                    Error(Codes.StaticThroughValue, nameToken, global.Name, owner.Name);
+                case PropertySymbol { IsStatic: false } property:
+                    return BindProperty(syntax, receiver, property, [], nameToken);
+                case GlobalSymbol or PropertySymbol:
+                    Error(Codes.StaticThroughValue, nameToken, name, owner.Name);
                     return new BoundErrorExpression(syntax);
                 case FunctionSymbol:
                     Error(Codes.NotSupportedYet, syntax, "methods as values");
@@ -258,8 +260,10 @@ internal sealed partial class Binder
                 }
 
                 return new BoundVariableExpression(syntax, global);
-            case FieldSymbol field:
-                Error(Codes.InstanceThroughType, syntax.Name, field.Name, structure.Name);
+            case PropertySymbol { IsStatic: true } property:
+                return BindProperty(syntax, null, property, [], syntax.Name);
+            case FieldSymbol or PropertySymbol:
+                Error(Codes.InstanceThroughType, syntax.Name, name, structure.Name);
                 return new BoundErrorExpression(syntax);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
@@ -777,7 +781,8 @@ internal sealed partial class Binder
                     }
 
                     // Into a new object, the first store of each field: one of zero can be left out.
-                    statements.Add(new BoundExpressionStatement(field.Declaration, Assign(field, initial, field.Declaration, structure.IsClass)));
+                    SyntaxNode at = (SyntaxNode?)field.Declaration ?? field.Property!.Declaration;
+                    statements.Add(new BoundExpressionStatement(at, Assign(field, initial, at, structure.IsClass)));
                 }
             }
         }

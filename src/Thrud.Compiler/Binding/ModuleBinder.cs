@@ -94,6 +94,14 @@ internal sealed partial class ModuleBinder
 
         foreach (StructSymbol structure in module.Structs)
         {
+            if (!structure.IsEnum)
+            {
+                binder.CompletePropertyTypes(structure);
+            }
+        }
+
+        foreach (StructSymbol structure in module.Structs)
+        {
             binder.CheckContainment(structure);
         }
 
@@ -103,6 +111,11 @@ internal sealed partial class ModuleBinder
         }
 
         foreach (FunctionSymbol function in binder._abstract)
+        {
+            binder.CompleteSignature(function);
+        }
+
+        foreach (FunctionSymbol function in binder._direct)
         {
             binder.CompleteSignature(function);
         }
@@ -176,7 +189,7 @@ internal sealed partial class ModuleBinder
             {
                 bodies.Add(function, done);
             }
-            else if (function.Body is { } body || function.FunctionKind == FunctionKind.Constructor)
+            else if (function.Body is { } || function.FunctionKind == FunctionKind.Constructor || function.AccessorField is not null || function.AccessorGlobal is not null)
             {
                 bodies.Add(function, new Binder(binder, function).BindBody(function.Body));
             }
@@ -266,9 +279,9 @@ internal sealed partial class ModuleBinder
     private bool CheckModifiers(DeclarationSyntax declaration) => CheckModifiers(declaration, Modifiers.None).HasFlag(Modifiers.Public);
 
     /// <summary>The old form: visibility, static and readonly.</summary>
-    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false)
+    private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false, bool allowWeak = false)
     {
-        Modifiers allowed = (allowStatic ? Modifiers.Static : 0) | (allowReadonly ? Modifiers.Readonly : 0) | (inClass ? Modifiers.Protected : 0);
+        Modifiers allowed = (allowStatic ? Modifiers.Static : 0) | (allowReadonly ? Modifiers.Readonly : 0) | (inClass ? Modifiers.Protected : 0) | (allowWeak ? Modifiers.Weak : 0);
         Modifiers found = CheckModifiers(declaration, allowed, inClass);
         isPrivate = found.HasFlag(Modifiers.Private);
         isStatic = found.HasFlag(Modifiers.Static);
@@ -308,10 +321,6 @@ internal sealed partial class ModuleBinder
             if (flag is Modifiers.Public or Modifiers.Private or Modifiers.Internal || (flag != Modifiers.None && allowed.HasFlag(flag)))
             {
                 found |= flag;
-            }
-            else if (flag == Modifiers.Weak && inClass)
-            {
-                Error(Codes.NotSupportedYet, modifier, "'weak'");
             }
             else
             {
@@ -457,6 +466,9 @@ internal sealed partial class ModuleBinder
                 case ConstructorDeclarationSyntax constructor:
                     DeclareConstructor(structure, constructor);
                     break;
+                case PropertyDeclarationSyntax property:
+                    DeclareProperty(structure, property);
+                    break;
                 case DeclarationSyntax declaration:
                     Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + (isInterface ? "s in an interface" : isClass ? "s in a class" : "s in a struct"));
                     break;
@@ -491,7 +503,8 @@ internal sealed partial class ModuleBinder
 
     private void DeclareStructVariable(StructSymbol structure, VariableDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true, inClass: structure.IsClass);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true, inClass: structure.IsClass, allowWeak: structure.IsClass);
+        bool isWeak = HasModifier(syntax, SyntaxKind.WeakKeyword) && structure.IsClass;
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");
@@ -521,6 +534,7 @@ internal sealed partial class ModuleBinder
             {
                 Owner = structure,
                 IsPrivate = isPrivate,
+                IsWeak = isWeak,
             };
             if (AddMember(structure, global, binding.Name))
             {
@@ -531,7 +545,7 @@ internal sealed partial class ModuleBinder
         }
 
         bool isProtected = HasModifier(syntax, SyntaxKind.ProtectedKeyword);
-        AddMember(structure, new FieldSymbol(name, _module.Tree.Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected }, binding.Name);
+        AddMember(structure, new FieldSymbol(name, _module.Tree.Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected, IsWeak = isWeak }, binding.Name);
     }
 
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
@@ -614,11 +628,11 @@ internal sealed partial class ModuleBinder
 
     private void DeclareConstructor(StructSymbol structure, ConstructorDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: structure.IsClass, inClass: structure.IsClass);
+        bool isPublic = CheckModifiers(syntax, out bool isPrivate, out bool isStatic, out _, allowStatic: true, inClass: structure.IsClass);
         bool isProtected = HasModifier(syntax, SyntaxKind.ProtectedKeyword);
         if (isStatic)
         {
-            Error(Codes.NotSupportedYet, syntax.ConstructorWord, "static constructors");
+            DeclareStaticConstructor(structure, syntax);
             return;
         }
 
@@ -930,7 +944,12 @@ internal sealed partial class ModuleBinder
         var binder = new Binder(this, function: null, structure);
         foreach (FieldSymbol field in structure.Fields)
         {
-            VariableDeclarationSyntax syntax = field.Declaration;
+            if (field.Declaration is not { } syntax)
+            {
+                // The storage of a property takes the type of the property.
+                continue;
+            }
+
             if (syntax.Type is { } type)
             {
                 field.Type = binder.BindValueType(type.Type);
@@ -958,6 +977,11 @@ internal sealed partial class ModuleBinder
                 Error(Codes.NullNeedsType, syntax.Binding, field.Name);
                 field.Type = TypeSymbol.Error;
             }
+
+            if (field.IsWeak && !CanBeWeak(field.Type, syntax.Binding, field.Name))
+            {
+                field.IsWeak = false;
+            }
         }
     }
 
@@ -968,7 +992,7 @@ internal sealed partial class ModuleBinder
         {
             if (Contains(field.Type, structure, []))
             {
-                Error(Codes.StructContainsItself, field.Declaration.Binding, structure.Name, field.Name);
+                Error(Codes.StructContainsItself, Where(field), structure.Name, field.Name);
                 field.Type = TypeSymbol.Error;
             }
         }
@@ -1037,9 +1061,9 @@ internal sealed partial class ModuleBinder
         {
             if (field.IsPrivate)
             {
-                if (field.Declaration.Initializer is null)
+                if (InitialValue(field) is null)
                 {
-                    Error(Codes.PrivateFieldNeedsConstructor, field.Declaration.Binding, field.Name, structure.Name);
+                    Error(Codes.PrivateFieldNeedsConstructor, Where(field), field.Name, structure.Name);
                 }
 
                 continue;
@@ -1060,9 +1084,9 @@ internal sealed partial class ModuleBinder
     {
         foreach (FieldSymbol field in structure.Fields)
         {
-            if (field.Declaration.Initializer is null)
+            if (InitialValue(field) is null)
             {
-                Error(Codes.ClassNeedsConstructor, field.Declaration.Binding, structure.Name, field.Name);
+                Error(Codes.ClassNeedsConstructor, Where(field), structure.Name, field.Name);
             }
         }
 
@@ -1088,9 +1112,9 @@ internal sealed partial class ModuleBinder
         var binder = new Binder(this, function: null, structure);
         foreach (FieldSymbol field in structure.Fields)
         {
-            if (field.Declaration.Initializer is { } initializer)
+            if (InitialValue(field) is { } initializer)
             {
-                field.Initializer = binder.BindConverted(initializer.Value, field.Type);
+                field.Initializer = binder.BindConverted(initializer, field.Type);
             }
         }
 
@@ -1113,12 +1137,32 @@ internal sealed partial class ModuleBinder
         }
     }
 
+    /// <summary>Whether a weak variable or field may have this type: a nullable class or interface. Reports it when not.</summary>
+    internal bool CanBeWeak(TypeSymbol type, SyntaxElement at, string name)
+    {
+        if (type.IsError || (type.IsNullable && Conversions.ClassOf(type) is not null))
+        {
+            return !type.IsError;
+        }
+
+        Error(Codes.WeakNeedsNullableClass, at, name, type.Name);
+        return false;
+    }
+
+    /// <summary>The initial value written for a field, or for the property it stores; null for none.</summary>
+    internal static ExpressionSyntax? InitialValue(FieldSymbol field) =>
+        field.Declaration is { } declaration ? declaration.Initializer?.Value : field.Property!.Declaration.Initializer?.Value;
+
+    /// <summary>Where a field is written: its name, or that of its property.</summary>
+    internal static SyntaxNode Where(FieldSymbol field) =>
+        (SyntaxNode?)field.Declaration?.Binding ?? field.Property!.Declaration;
+
     /// <summary>A value that a new object already has: zero, false or null.</summary>
     internal static bool IsZero(BoundExpression value) => value.Constant is { Bits: 0 } && !value.Type.IsAggregate;
 
     private void DeclareGlobal(VariableDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax);
+        bool isPublic = CheckModifiers(syntax, Modifiers.Weak).HasFlag(Modifiers.Public);
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");
@@ -1136,7 +1180,10 @@ internal sealed partial class ModuleBinder
         }
 
         bool isMutable = syntax.Keyword.Kind == SyntaxKind.VarKeyword;
-        var global = new GlobalSymbol(name, _module.Tree.Source, binding.Name.Span, TypeSymbol.Error, isMutable, isPublic, syntax);
+        var global = new GlobalSymbol(name, _module.Tree.Source, binding.Name.Span, TypeSymbol.Error, isMutable, isPublic, syntax)
+        {
+            IsWeak = HasModifier(syntax, SyntaxKind.WeakKeyword),
+        };
         if (CheckUnique(global, binding.Name))
         {
             _module.Add(global);
@@ -1166,16 +1213,17 @@ internal sealed partial class ModuleBinder
 
     private void CompleteSignature(FunctionSymbol function)
     {
-        ParameterListSyntax? list = function.Declaration switch
+        IReadOnlyList<ParameterSyntax> list = function.Declaration switch
         {
-            FunctionDeclarationSyntax f => f.Parameters,
-            ConstructorDeclarationSyntax c => c.Parameters,
-            _ => null,
+            FunctionDeclarationSyntax f => f.Parameters.Parameters.Items,
+            ConstructorDeclarationSyntax { Parameters: { } c } => c.Parameters.Items,
+            PropertyDeclarationSyntax { Parameters: { } p } when function.Property is not null => p.Items,
+            _ => [],
         };
         var binder = new Binder(this, function: null, function.Owner);
         var parameters = new List<ParameterSymbol>();
         var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (ParameterSyntax parameter in list?.Parameters.Items ?? [])
+        foreach (ParameterSyntax parameter in list)
         {
             if (parameter.Attributes.Count > 0)
             {
@@ -1237,7 +1285,24 @@ internal sealed partial class ModuleBinder
             parameters.Add(symbol);
         }
 
+        if (function.Property is not null)
+        {
+            CompleteAccessorSignature(function, parameters);
+            return;
+        }
+
+        if (function.AccessorField is { } storage)
+        {
+            // The getter or setter that a field gives a property of an interface: made complete.
+            return;
+        }
+
         function.Parameters = parameters;
+        if (function == function.Owner?.StaticConstructor)
+        {
+            return;
+        }
+
         if (function.FunctionKind == FunctionKind.Constructor)
         {
             // A struct's constructor returns the value; a class's receives the new object as this.
@@ -1322,7 +1387,12 @@ internal sealed partial class ModuleBinder
 
     private void CompleteGlobalType(GlobalSymbol global)
     {
-        VariableDeclarationSyntax syntax = global.Declaration;
+        if (global.Declaration is not { } syntax)
+        {
+            // The storage of a static property takes the type of the property.
+            return;
+        }
+
         var binder = new Binder(this, function: null, global.Owner);
         if (syntax.Type is { } type)
         {
@@ -1340,21 +1410,26 @@ internal sealed partial class ModuleBinder
             }
             else
             {
-                Error(Codes.GlobalNeedsType, global.Declaration.Binding);
+                Error(Codes.GlobalNeedsType, syntax.Binding);
             }
         }
         else
         {
-            Error(Codes.VariableNeedsTypeOrValue, global.Declaration.Binding, global.Name);
+            Error(Codes.VariableNeedsTypeOrValue, syntax.Binding, global.Name);
+        }
+
+        if (global.IsWeak && !CanBeWeak(global.Type, syntax.Binding, global.Name))
+        {
+            global.IsWeak = false;
         }
     }
 
     private void BindGlobalInitializer(GlobalSymbol global)
     {
-        if (global.Declaration.Initializer is { } initializer)
+        if (global.InitialValue is { } initializer)
         {
             var binder = new Binder(this, function: null, global.Owner);
-            global.Initializer = binder.BindConverted(initializer.Value, global.Type);
+            global.Initializer = binder.BindConverted(initializer, global.Type);
         }
     }
 

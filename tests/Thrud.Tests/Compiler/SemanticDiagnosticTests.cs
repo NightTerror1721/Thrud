@@ -115,6 +115,15 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2101", "fn f(a: int) -> bool => a is int")]
     [InlineData("TH2102", "class A { }\nclass B : A { constructor() : super(), super() { } }")]
     [InlineData("TH2103", "class A { protected var x = 1 }\nfn f(a: A) -> int => a.x")]
+    [InlineData("TH2104", "class A { weak var x: A }")]
+    [InlineData("TH2105", "class A { prop x: int { set { } } }\nfn f(a: A) -> int => a.x")]
+    [InlineData("TH2106", "class A { prop x: int => 1 }\nfn f(a: A) { a.x = 2 }")]
+    [InlineData("TH2107", "class A { prop this[i: int]: int { get; set } }")]
+    [InlineData("TH2108", "class A { prop x: int { get => 1 } = 3 }")]
+    [InlineData("TH2109", "class A { }\nfn f(a: A) -> int => a[0]")]
+    [InlineData("TH2110", "class A { prop this[i: int]: int => i }\nfn f(a: A) -> int => a[0, 1]")]
+    [InlineData("TH2111", "class A { static constructor { }; static constructor { } }")]
+    [InlineData("TH2112", "class A { static constructor(x: int) { } }")]
     [InlineData("TH3001", "fn f(c: bool) -> int { var a: int; if c { a = 1 }; return a }")]
     [InlineData("TH3002", "fn f(c: bool) { let a: int; if c { a = 1 }; a = 2 }")]
     [InlineData("TH3003", "fn f(c: bool) -> int { if c { return 1 } }")]
@@ -128,6 +137,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9002", "fn f() -> int { return 1; let a = 2 }")]
     [InlineData("TH9003", "fn f(a: int) { a + 1 }")]
     [InlineData("TH9004", "class C { }\nfn f(c: C?) { if let d = c { } }")]
+    [InlineData("TH9005", "class A { weak var x: A? = null }\nfn f(a: A) { a.x = A() }")]
     public void MistakeGivesItsCode(string code, string source)
     {
         string[] codes = CompiledScript.Codes(source);

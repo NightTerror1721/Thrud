@@ -33,7 +33,7 @@ internal static class ModuleEmitter
             byte[] initial = global.Initializer?.Constant is { } value ? Bytes(value, global.Type.Size) : [];
             string name = global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
             int typeIndex = global.Type.IsAggregate ? types.IndexOf(global.Type) : -1;
-            global.Offset = builder.DefineGlobal(name, global.Type.FieldKind, typeIndex, global.IsPublic, initial);
+            global.Offset = builder.DefineGlobal(name, global.IsWeak ? FieldKind.Weak : global.Type.FieldKind, typeIndex, global.IsPublic, initial);
         }
 
         if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.IsReference))
@@ -163,7 +163,7 @@ internal static class ModuleEmitter
                 }
 
                 int typeIndex = part.IsAggregate ? IndexOf(part) : -1;
-                fields.Add(new FieldDefinition(names[i], part.FieldKind, typeIndex, members[i].Offset));
+                fields.Add(new FieldDefinition(names[i], KindOf(type, i, part), typeIndex, members[i].Offset));
             }
 
             return new TypeDefinition
@@ -175,6 +175,12 @@ internal static class ModuleEmitter
                 Fields = [.. fields],
             };
         }
+
+        /// <summary>The kind of a member of a type: weak for a weak field of a class.</summary>
+        private static FieldKind KindOf(TypeSymbol type, int member, TypeSymbol part) =>
+            type.Struct is { IsClass: true, IsInterface: false } owner && type.Special == SpecialType.Struct && owner.FieldAt(member) is { IsWeak: true }
+                ? FieldKind.Weak
+                : part.FieldKind;
 
         /// <summary>
         /// A class in a hierarchy: its parent, its own fields, the slots it fills and the methods behind its
@@ -206,7 +212,7 @@ internal static class ModuleEmitter
                 }
 
                 int typeIndex = part.IsAggregate ? IndexOf(part) : -1;
-                fields.Add(new FieldDefinition(names[i], part.FieldKind, typeIndex, members[i].Offset));
+                fields.Add(new FieldDefinition(names[i], KindOf(type, i, part), typeIndex, members[i].Offset));
             }
 
             // The slots this class fills: new ones, and those of the parent it overrides.
@@ -271,7 +277,7 @@ internal static class ModuleEmitter
     private static void Assemble(ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code)
     {
         List<Ir> ir = code.Code;
-        (int[] slots, int count, int strong) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned);
+        (int[] slots, int count, int strong, int weak) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned, code.Weak);
 
         // Jumps too far for their 16-bit offset, found by repeating the layout; almost always none.
         HashSet<int>? expanded = null;
@@ -279,7 +285,7 @@ internal static class ModuleEmitter
         Label[] labels = ArrayPool<Label>.Shared.Rent(Math.Max(code.Labels, 1));
         try
         {
-            Write(builder, name, signature, flags, code, slots, count, strong, positionBuffer, labels, ref expanded);
+            Write(builder, name, signature, flags, code, slots, count, strong, weak, positionBuffer, labels, ref expanded);
         }
         finally
         {
@@ -289,7 +295,7 @@ internal static class ModuleEmitter
     }
 
     private static void Write(
-        ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code, int[] slots, int count, int strong,
+        ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code, int[] slots, int count, int strong, int weak,
         int[] positionBuffer, Label[] labels, ref HashSet<int>? expanded)
     {
         List<Ir> ir = code.Code;
@@ -327,11 +333,13 @@ internal static class ModuleEmitter
 
         int scratch = expanded is not null ? 2 : 0;
         int shared = Math.Max(signature.Parameters.Length, signature.Results.Length);
-        var frame = new FrameLayout(shared, strong, 0, code.MemoryBytes, count + scratch, code.Window);
-        HashSet<int> owned = code.Owned;
+        var frame = new FrameLayout(shared, strong, weak, code.MemoryBytes, count + scratch, code.Window);
+        HashSet<int> owned = code.Owned, weakOwned = code.Weak;
         int Map(int register) =>
             Registers.IsVirtual(register)
-                ? (owned.Count > 0 && owned.Contains(register - Registers.VirtualBase) ? frame.FirstOwned : frame.FirstLocal) + slots[register - Registers.VirtualBase]
+                ? (owned.Count > 0 && owned.Contains(register - Registers.VirtualBase) ? frame.FirstOwned
+                    : weakOwned.Count > 0 && weakOwned.Contains(register - Registers.VirtualBase) ? frame.FirstWeak
+                    : frame.FirstLocal) + slots[register - Registers.VirtualBase]
             : Registers.IsWindow(register) ? frame.FirstWindow + register - Registers.WindowBase
             : register;
 

@@ -243,6 +243,71 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// The third part of phase 4: a class with automatic, computed and written properties, a virtual one, an
+    /// indexer and a weak field for every few functions, which read, assign and increment them.
+    /// </summary>
+    public static string GenerateProperties(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            interface Named {
+              prop id: int { get }
+            }
+
+            class Part : Named {
+              var raw = 0
+              weak var owner: Part? = null
+              public prop id: int { get; private set } = 0
+              prop hp: int {
+                get => field
+                set { field = value < 0 ? 0 : value }
+              } = 100
+              prop isDead: bool => hp == 0
+              virtual prop power: int { get => raw * 2 set { raw = value } }
+              prop this[i: int]: int {
+                get => i == 0 ? raw : hp
+                set { if i == 0 { raw = value } else { hp = value } }
+              }
+              static prop made: int { get; set } = 0
+              static constructor { made = 1 }
+              constructor(id: int) { this.id = id; Part.made += 1 }
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            if (f % 4 == 0)
+            {
+                text.Append($"class Kind{f} : Part {{\n")
+                    .Append($"  prop rage: int {{ get; set }} = {f % 9}\n")
+                    .Append($"  constructor(id: int) : super(id + {f % 5}) {{ }}\n")
+                    .Append($"  override prop power: int => rage + {f % 3}\n")
+                    .Append("}\n\n");
+            }
+
+            int kind = f / 4 * 4;
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(part: Part, named: Named) -> int {{\n")
+                .Append($"  var total = named.id + {f % 7}\n")
+                .Append("  part.hp -= total\n")
+                .Append("  part.hp++\n")
+                .Append($"  part[0] = part[1] + {f % 11}\n")
+                .Append("  part[1] += 2\n")
+                .Append("  part.power = part.power + total\n")
+                .Append($"  let made = Kind{kind}({f % 13})\n")
+                .Append("  made.rage += part.id\n")
+                .Append("  made.owner = part\n")
+                .Append("  if let o = made.owner { total += o.hp }\n")
+                .Append("  if part.isDead { total += 1 }\n")
+                .Append("  return total + made.power + Part.made\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     private static int CountLines(StringBuilder text)
     {
         int lines = 0;

@@ -202,6 +202,9 @@ public sealed class BoundAssignment : BoundExpression
     /// <summary>The place assigned. For a whole variable it is made when first asked for.</summary>
     public BoundExpression Target => _target as BoundExpression ?? (BoundExpression)(_target = new BoundVariableExpression(Syntax, (VariableSymbol)_target));
 
+    /// <summary>The property or indexer assigned, without making a node for a whole variable; null for others.</summary>
+    public BoundPropertyAccess? Property => _target as BoundPropertyAccess;
+
     /// <summary>The variable, when the target is a whole variable.</summary>
     public VariableSymbol? Variable => _target as VariableSymbol ?? (_target as BoundVariableExpression)?.Variable;
 
@@ -718,3 +721,21 @@ public sealed class BoundSwitch(SyntaxNode syntax, BoundExpression index, IReadO
 
 /// <summary>After lowering: a place that no value can reach, such as the end of a match that covers every value.</summary>
 public sealed class BoundUnreachable(SyntaxNode syntax) : BoundStatement(syntax);
+
+/// <summary>
+/// A property or an indexer that is assigned, <c>p.hp = v</c>, <c>p.hp += v</c> or <c>p[i]++</c>: a place that
+/// lowering turns into calls of its accessors, or into its storage. Reads are bound as those calls already.
+/// </summary>
+public sealed class BoundPropertyAccess(SyntaxNode syntax, BoundExpression? receiver, PropertySymbol property, IReadOnlyList<BoundExpression> arguments)
+    : BoundExpression(syntax, property.Type)
+{
+    /// <summary>The object or the struct; null for a static property.</summary>
+    public BoundExpression? Receiver { get; } = receiver;
+
+    public PropertySymbol Property { get; } = property;
+
+    /// <summary>The indexes of an indexer; empty for a property.</summary>
+    public IReadOnlyList<BoundExpression> Arguments { get; } = arguments;
+
+    protected override bool ComputeHasBranches() => (Receiver?.HasBranches ?? false) || AnyHasBranches(Arguments);
+}

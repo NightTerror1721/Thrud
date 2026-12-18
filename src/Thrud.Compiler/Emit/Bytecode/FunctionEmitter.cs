@@ -10,12 +10,15 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak)
 {
     public List<Ir> Code { get; } = code;
 
     /// <summary>The virtual registers, counted from 0, that hold counted references: the allocator puts them in the strong area.</summary>
     public HashSet<int> Owned { get; } = owned;
+
+    /// <summary>The virtual registers, counted from 0, that hold counted weak references, in the weak area.</summary>
+    public HashSet<int> Weak { get; } = weak;
 
     /// <summary>The labels of each <see cref="IrKind.Switch"/>: the default first, then one per index.</summary>
     public List<int[]> Tables { get; } = tables;
@@ -84,6 +87,8 @@ internal sealed partial class FunctionEmitter
         _memoryBytes = 0;
         _frame = -1;
         _owned.Clear();
+        _weak.Clear();
+        _upgraded.Clear();
         _keeps.Clear();
         _borrowedLocals.Clear();
         _function = function.Function;
@@ -121,7 +126,7 @@ internal sealed partial class FunctionEmitter
             _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
         }
 
-        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned);
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak);
     }
 
     private bool MayFallThrough()
@@ -184,7 +189,7 @@ internal sealed partial class FunctionEmitter
     {
         if (!_locals.TryGetValue(local, out int register))
         {
-            register = local.Type.IsReference && !_borrowedLocals.Contains(local) ? NewOwned() : NewVirtuals(local.Type.Slots);
+            register = local.IsWeak ? NewWeak() : local.Type.IsReference && !_borrowedLocals.Contains(local) ? NewOwned() : NewVirtuals(local.Type.Slots);
             _locals.Add(local, register);
         }
 
@@ -442,6 +447,13 @@ internal sealed partial class FunctionEmitter
         {
             case BoundStatementStart start:
                 _code.Add(new Ir { Kind = IrKind.Line, A = _source.GetLinePosition(start.Syntax.Span.Start).Line });
+                break;
+            case BoundLocalDeclaration { Local.IsWeak: true } weakDeclaration:
+                if (weakDeclaration.Initializer is { } weakValue)
+                {
+                    Instruction(OpCode.WeakFromRef, Local(weakDeclaration.Local), ObjectValue(weakValue, borrow: true));
+                }
+
                 break;
             case BoundLocalDeclaration { Initializer: BoundCall { IsConstruction: true } construction } declaration:
                 // A new local: the object is built in its register, which its own initializer cannot read.
