@@ -475,8 +475,10 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        // A nullable side is read twice; the other only once, but before the flag decides, if it has effects.
-        (BoundExpression l, BoundExpression? leftStore) = leftNullable || left.HasSideEffects ? Once(left) : (left, null);
+        // A nullable side is read twice. The other is read once, after the flag decides, so it is kept first
+        // when it has effects, or, on the left, when the right one has effects that could change it.
+        bool keepLeft = leftNullable || left.HasSideEffects || (right.HasSideEffects && left.Constant is null);
+        (BoundExpression l, BoundExpression? leftStore) = keepLeft ? Once(left) : (left, null);
         (BoundExpression r, BoundExpression? rightStore) = rightNullable || right.HasSideEffects ? Once(right) : (right, null);
         BoundExpression values = BindBinaryOperation(syntax, op, operatorToken, compound: false, leftNullable ? Narrow(l) : l, rightNullable ? Narrow(r) : r);
         if (values.Type.IsError)

@@ -103,6 +103,8 @@ public sealed class NullableValueTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { var s: Slot? = Slot(Item(3), 2); let p = s!.item.power; s = null; return p }", 3)]
     [InlineData("public fn run() -> int { let u = Unit(); u.slot = Slot(Item(4), 1); let p = u.slot?.item?.power ?? 0; u.slot = null; return p }", 4)]
     [InlineData("public fn run() -> int { let s: Slot? = null; return s?.count ?? 11 }", 11)]
+    [InlineData("var g = 1\nfn bump() -> int? { g = 5; return 5 }\npublic fn run() -> int => g == bump() ? 1 : 0", 0)]
+    [InlineData("var g = 1\nfn bump() -> int? { g = 5; return 5 }\npublic fn run() -> int => bump() == g ? 1 : 0", 1)]
     public void Values(string source, long expected) => Assert.Equal(expected, Run(source));
 
     [Theory]

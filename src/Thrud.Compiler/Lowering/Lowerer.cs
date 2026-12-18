@@ -617,13 +617,13 @@ public sealed partial class Lowerer
         return LowerSequence(new BoundSequence(syntax, effects, new BoundVariableExpression(syntax, copy)), used: true);
     }
 
+    /// <summary>A branch with nothing to run when its value is dropped: a constant.</summary>
+    private static bool IsNothing(BoundExpression value) => value is BoundLiteral or BoundSequence { SideEffects.Count: 0, Value: BoundLiteral };
+
     /// <summary>
     /// <c>if c { a } else { b }</c> as jumps. Each branch writes <paramref name="target"/>; with none, a
     /// temporary whose read is the result, or, at a return, each branch returns its value.
     /// </summary>
-    /// <summary>A branch with nothing to run when its value is dropped: a constant.</summary>
-    private static bool IsNothing(BoundExpression value) => value is BoundLiteral or BoundSequence { SideEffects.Count: 0, Value: BoundLiteral };
-
     private BoundExpression? LowerConditional(BoundConditional conditional, BoundExpression? target, bool isInitialization, bool used = false, bool discard = false)
     {
         SyntaxNode syntax = conditional.Syntax;
