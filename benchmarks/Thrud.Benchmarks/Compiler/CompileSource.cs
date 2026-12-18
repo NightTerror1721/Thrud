@@ -247,6 +247,72 @@ internal static class CompileSource
     /// The third part of phase 4: a class with automatic, computed and written properties, a virtual one, an
     /// indexer and a weak field for every few functions, which read, assign and increment them.
     /// </summary>
+    /// <summary>
+    /// Structs, tuples and enums with data that hold references, and references passed by ref, in and out:
+    /// copies, stores into objects and globals, returns, methods that change this, and matches.
+    /// </summary>
+    public static string GenerateValueReferences(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Item {
+              var power: int
+              constructor(power: int) { this.power = power }
+            }
+
+            struct Slot {
+              var item: Item
+              var count: int
+              readonly fn total() -> int => item.power * count
+              fn swap(other: Item) -> Item { let old = item; item = other; return old }
+            }
+
+            enum Loot {
+              Nothing
+              One(item: Item)
+              Many(item: Item, count: int)
+            }
+
+            class Bag {
+              var slot: Slot
+              var loot: Loot = .Nothing
+              constructor(slot: Slot) { this.slot = slot }
+            }
+
+            var held = Slot(Item(0), 0)
+
+            fn worth(loot: Loot) -> int => match loot {
+              case .Nothing => 0
+              case .One(item) => item.power
+              case .Many(item, count) => item.power * count
+            }
+
+            fn replace(ref item: Item, power: int) { item = Item(power) }
+
+            fn grow(ref slot: Slot) { slot.count += 1 }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(bag: Bag, extra: Item) -> int {{\n")
+                .Append($"  var slot = Slot(Item({f % 7}), {f % 5 + 1})\n")
+                .Append("  let copy = slot\n")
+                .Append("  let old = slot.swap(extra)\n")
+                .Append($"  let pair = (copy, Item({f % 11}))\n")
+                .Append("  bag.slot = pair.0\n")
+                .Append($"  bag.loot = .Many(old, {f % 3})\n")
+                .Append("  grow(ref bag.slot)\n")
+                .Append($"  replace(ref slot.item, {f % 13})\n")
+                .Append("  held = slot\n")
+                .Append("  return slot.total() + bag.slot.total() + worth(bag.loot) + pair.1.power\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateProperties(int lines)
     {
         var text = new StringBuilder("""

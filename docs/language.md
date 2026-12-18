@@ -1436,7 +1436,7 @@ class Node {
 ```
 
 - Reading a `weak` gives a normal `Node?`, which keeps the object alive while it is used.
-- `weak` can be used on fields, globals, locals and capture lists.
+- `weak` can be used on fields of classes, globals, locals and capture lists. A `weak` variable or field cannot be passed by `ref`, `in` or `out`.
 - The compiler reports the likely cycles it can see. In development, closing a script lists the objects that were still alive.
 - The editor can mark the lines that allocate: creating objects, closures with captures, boxing, strings and collections.
 

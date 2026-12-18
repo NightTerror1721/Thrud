@@ -295,10 +295,16 @@ internal sealed partial class Binder
                 value = Convert(value, elementTarget, elements[i].Value, isExplicit: false);
             }
 
+            if (value.Type.Special == SpecialType.Null)
+            {
+                Error(Codes.NullInTuple, value.Syntax);
+                value = new BoundErrorExpression(value.Syntax);
+            }
+
             parts[i] = value;
             types[i] = value.Type;
             names[i] = elements[i].Name is { IsMissing: false } name ? name.ValueText : null;
-            failed |= value.Type.IsError || ReferenceInTuple(value);
+            failed |= value.Type.IsError;
         }
 
         CheckDuplicateNames(names, [.. elements.Select(e => (SyntaxElement?)e.Name)]);
@@ -338,9 +344,15 @@ internal sealed partial class Binder
                 value = Convert(value, elementTarget, fields[i].Value, isExplicit: false);
             }
 
+            if (value.Type.Special == SpecialType.Null)
+            {
+                Error(Codes.NullInTuple, value.Syntax);
+                value = new BoundErrorExpression(value.Syntax);
+            }
+
             parts[i] = value;
             types[i] = value.Type;
-            failed |= value.Type.IsError || ReferenceInTuple(value);
+            failed |= value.Type.IsError;
         }
 
         CheckDuplicateNames(names, [.. fields.Select(f => (SyntaxElement?)f.Name)]);
@@ -352,17 +364,6 @@ internal sealed partial class Binder
         return new BoundAggregate(syntax, _owner.Module.TupleType(types, names), parts, []);
     }
 
-    /// <summary>Tuples do not hold references yet: their registers would have to own them.</summary>
-    private bool ReferenceInTuple(BoundExpression value)
-    {
-        if (value.Type.IsReference)
-        {
-            Error(Codes.NotSupportedYet, value.Syntax, "references in tuples");
-            return true;
-        }
-
-        return false;
-    }
 
     private static int IndexOf(IReadOnlyList<string?> names, string? name)
     {

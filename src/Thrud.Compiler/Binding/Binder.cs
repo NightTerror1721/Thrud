@@ -149,12 +149,6 @@ internal sealed partial class Binder
         for (int i = 0; i < elements.Count; i++)
         {
             types[i] = BindValueType(elements[i].Type);
-            if (types[i].IsReference)
-            {
-                Error(Codes.NotSupportedYet, elements[i].Type, "references in tuples");
-                types[i] = TypeSymbol.Error;
-            }
-
             names[i] = elements[i].Name is { IsMissing: false } name ? name.ValueText : null;
             failed |= types[i].IsError;
         }

@@ -174,7 +174,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 ## Compile-time cost
 
-What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, `--stages inheritance` one of its inheritance and interfaces, and `--stages properties` one of its properties, indexers and weak fields. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
+What the compiler costs is measured by `Thrud.Benchmarks --stages`. It reports the time and the bytes allocated by each stage, and the collections of the runtime with their reason. With `THRUD_ALLOC=1` it also samples allocations by type. With `THRUD_HASH=1` it prints a hash of the module it writes, to check that a change in the compiler leaves its output identical. `--stages values` measures a file of the structs and tuples of phase 3 instead, `--stages match` one of its enums and patterns, `--stages classes` one of the classes and null safety of phase 4, `--stages inheritance` one of its inheritance and interfaces, `--stages properties` one of its properties, indexers and weak fields, and `--stages valuerefs` one of its values that hold references. With `THRUD_HASH=1`, each kind also loads its module in a runtime, so the verifier checks every function of the file.
 
 **Decided (18 Dec 2026):** these rules keep the compiler light without changing what was decided for the trees and the stages:
 
@@ -447,6 +447,30 @@ Compile cost. On the files of phase 2, phase 3 and the first two parts of phase 
 | Emit | 5.2 ms | 442 bytes |
 
 Before the change to `WritesReferences`, emitting that file took 9.6 ms and 665 bytes per line.
+
+**Fourth part done (18 Dec 2026):** references inside structs, tuples and enums with data, in locals, parameters, results, fields of objects and globals; methods that change a struct with references; and `ref`, `in` and `out` of references and of values that hold them, including a `ref` to a field of an object. Each new diagnostic (TH2113, TH2114) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive. `CountingTests` adds the counting instructions of values with references.
+
+Decided while building it (18 Dec 2026):
+
+- **A reference inside a value is a register of its own.** A struct, a tuple or an enum with data is flattened as before, and each leaf that is a reference is an owned register wherever the value is a local or a temporary, so the frame releases it at `Ret` and on a trap. Parameters and the window borrow, as for a reference alone. A value without references takes none of these paths: its code is the same instruction for instruction (same SHA-256 on every earlier benchmark file).
+- **Copies count, stores count, results come counted.** Copying a value into owned registers is `RefCopy` for each reference and `Mov` for the rest; into the window it is a borrowed `Mov`, with its source kept to the end of the statement. Loading it from memory uses `LdFldRef`, `LdGlobRef` or `LdIndRef` into owned registers and the borrowed forms into the window; storing uses `StFldRef`, `StGlobRef` or `StIndRef`. A function returns the references of a value with `RefTake`, counting first those it only borrows, and the caller moves them out of the window with `RefMove` before anything else runs.
+- **Arguments.** A value with references is passed borrowed, like a reference, unless the function called may store references, an argument after it may release one, or a later argument assigns the local it reads: then it is counted into a temporary first.
+- **Methods that change this.** On a struct with references, such a method counts `this` into registers of its own when it starts and returns it counted. The caller moves the references back into the place, or stores them and releases the counts.
+- **What writes references.** `WritesReferences` and the borrowing checks treat an assignment of a value with references as a store unless it writes only the function's own storage: a local, or a part of one, or the `this` of a struct, reached through no object. Writing through a `ref` parameter is a store, and so is a method that changes this on a place outside the function.
+- **`ref`, `in` and `out` of references.** A pointer reads with `LdIndRefB` or `LdIndRef` and writes with `StIndRef`. A local whose address is taken lives in the memory area, and the function lists the offsets of its references, and of those of the temporaries for `in` values and `out _`, so that `Ret` and unwinding release them. A `ref` to a field of an object no longer makes the local that holds the object live in memory, and the object is counted while the call, or a later argument, may release it. A weak variable or field cannot be passed by reference (TH2114). `null` alone cannot be an element of a tuple without a type (TH2113).
+- **A constructor that gives a field a value of zeros**, such as an enum case without data, writes nothing for it: `New` already did.
+
+**Measured (18 Dec 2026).** On the files of phase 2, phase 3 and the first three parts of phase 4, the output is byte for byte the same as before this part (same SHA-256), and each module loads and passes the verifier. Every stage allocates the same bytes per line as before on them (424 for binding the file of phase 2). On a generated file of values with references (`--stages valuerefs`: 10,010 lines, 253 KiB, a struct with a reference and a method that changes it, an enum with data and a `match`, a class that holds both, a global, and functions that copy, store, return, deconstruct and pass them by `ref`):
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.9 ms | 2,074 bytes |
+| Bind | 3.5 ms | 998 bytes |
+| Lower | 0.8 ms | 272 bytes |
+| Flow analysis | 1.4 ms | 72 bytes |
+| Emit | 4.6 ms | 408 bytes |
+
+**The last part of phase 4** builds nullable value types, `??=` on a property, overloaded indexers, `super.p` for a property, and `readonly fn` in interfaces with the structs that implement them. Generic classes and interfaces go with the generics of phase 8.
 
 ### Where the rest of the roadmap fits
 

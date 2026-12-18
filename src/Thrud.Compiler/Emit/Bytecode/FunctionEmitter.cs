@@ -10,8 +10,11 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, List<int> memoryRefs)
 {
+    /// <summary>The byte offsets of the references in the memory area, which the frame owns.</summary>
+    public List<int> MemoryRefs { get; } = memoryRefs;
+
     public List<Ir> Code { get; } = code;
 
     /// <summary>The virtual registers, counted from 0, that hold counted references: the allocator puts them in the strong area.</summary>
@@ -89,6 +92,7 @@ internal sealed partial class FunctionEmitter
         _owned.Clear();
         _weak.Clear();
         _upgraded.Clear();
+        _memoryRefs.Clear();
         _keeps.Clear();
         _borrowedLocals.Clear();
         _function = function.Function;
@@ -106,6 +110,14 @@ internal sealed partial class FunctionEmitter
             {
                 _parameters.Add(parameter, register);
                 register += parameter.IsByReference ? 1 : parameter.Type.Slots;
+            }
+
+            if (owner.ChangesThis && owner.This is { Type.HasReferences: true } changed)
+            {
+                // The caller lends this, and takes it back counted: the method works on a copy that owns.
+                int copy = NewValue(changed.Type);
+                Copy(copy, 0, changed.Type);
+                _parameters[changed] = copy;
             }
         }
 
@@ -126,7 +138,7 @@ internal sealed partial class FunctionEmitter
             _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
         }
 
-        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak);
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak, _memoryRefs);
     }
 
     private bool MayFallThrough()
@@ -189,7 +201,7 @@ internal sealed partial class FunctionEmitter
     {
         if (!_locals.TryGetValue(local, out int register))
         {
-            register = local.IsWeak ? NewWeak() : local.Type.IsReference && !_borrowedLocals.Contains(local) ? NewOwned() : NewVirtuals(local.Type.Slots);
+            register = local.IsWeak ? NewWeak() : local.Type.IsReference ? (_borrowedLocals.Contains(local) ? NewVirtual() : NewOwned()) : NewValue(local.Type);
             _locals.Add(local, register);
         }
 
@@ -209,7 +221,7 @@ internal sealed partial class FunctionEmitter
     {
         if (!_memory.TryGetValue(local, out int offset))
         {
-            offset = Allocate(local.Type);
+            offset = AllocateValue(local.Type);
             _memory.Add(local, offset);
         }
 
@@ -322,27 +334,14 @@ internal sealed partial class FunctionEmitter
     {
         if (place.Kind == PlaceKind.Registers)
         {
-            MoveRange(destination, place.Register, type.Slots);
+            Copy(destination, place.Register, type);
             return;
         }
 
         IReadOnlyList<Leaf> leaves = type.Leaves;
         for (int i = 0; i < leaves.Count; i++)
         {
-            Leaf leaf = leaves[i];
-            if (place.Kind == PlaceKind.Global)
-            {
-                Instruction(LoadGlobal(leaf.Type), destination + leaf.Slot, wide: place.Offset + leaf.Offset);
-            }
-            else if (place.Kind == PlaceKind.Object)
-            {
-                Instruction(LoadField(leaf.Type), destination + leaf.Slot, place.Register, place.Offset + leaf.Offset);
-            }
-            else
-            {
-                (int pointer, int offset) = Address(place, leaf.Offset);
-                Instruction(LoadIndirect(leaf.Type), destination + leaf.Slot, pointer, offset);
-            }
+            LoadLeaf(place, leaves[i], destination + leaves[i].Slot);
         }
     }
 
@@ -351,7 +350,7 @@ internal sealed partial class FunctionEmitter
     {
         if (place.Kind == PlaceKind.Registers)
         {
-            MoveRange(place.Register, source, type.Slots);
+            Copy(place.Register, source, type);
             return;
         }
 
@@ -359,19 +358,7 @@ internal sealed partial class FunctionEmitter
         for (int i = 0; i < leaves.Count; i++)
         {
             Leaf leaf = leaves[i];
-            if (place.Kind == PlaceKind.Global)
-            {
-                Instruction(StoreGlobal(leaf.Type), source + leaf.Slot, wide: place.Offset + leaf.Offset);
-            }
-            else if (place.Kind == PlaceKind.Object)
-            {
-                Instruction(StoreField(leaf.Type), source + leaf.Slot, place.Register, place.Offset + leaf.Offset);
-            }
-            else
-            {
-                (int pointer, int offset) = Address(place, leaf.Offset);
-                Instruction(StoreIndirect(leaf.Type), source + leaf.Slot, pointer, offset);
-            }
+            StoreLeaf(place, leaf, leaf.Type.IsReference ? Kept(source + leaf.Slot) : source + leaf.Slot);
         }
     }
 
@@ -455,7 +442,7 @@ internal sealed partial class FunctionEmitter
                 }
 
                 break;
-            case BoundLocalDeclaration { Initializer: BoundCall { IsConstruction: true } construction } declaration:
+            case BoundLocalDeclaration { Local.IsAddressTaken: false, Initializer: BoundCall { IsConstruction: true } construction } declaration:
                 // A new local: the object is built in its register, which its own initializer cannot read.
                 EmitConstruction(construction, Local(declaration.Local));
                 break;
@@ -520,14 +507,20 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private void EmitReturn(BoundExpression? value)
     {
-        if (value is { Type.IsReference: true })
+        int self = _function?.ChangesThis == true ? _function.Owner!.Type.Slots : 0;
+        if (value is { Type.IsReference: true } && self == 0)
         {
             EmitReturnObject(value);
             return;
         }
 
-        int self = _function?.ChangesThis == true ? _function.Owner!.Type.Slots : 0;
         int slots = value?.Type.Slots ?? 0;
+        if (value is { Type.HasReferences: true } || (self > 0 && _function!.Owner!.Type.HasReferences))
+        {
+            EmitReturnCounted(value, slots, self);
+            return;
+        }
+
         if (self == 0 && slots <= 1)
         {
             if (value is null)
@@ -579,6 +572,53 @@ internal sealed partial class FunctionEmitter
         }
     }
 
+    /// <summary>
+    /// A return whose result, or this, holds references: built counted, then taken into the window, so the
+    /// caller receives the counts.
+    /// </summary>
+    private void EmitReturnCounted(BoundExpression? value, int slots, int self)
+    {
+        if (value is not null)
+        {
+            if (value.Type.HasReferences)
+            {
+                TakeInto(Registers.Window(0), EmitExpression(value, null), value.Type);
+            }
+            else
+            {
+                EmitExpression(value, Registers.Window(0));
+            }
+        }
+
+        if (self > 0)
+        {
+            TypeSymbol type = _function!.Owner!.Type;
+            int changed = _parameters[_function.This!];
+            if (type.HasReferences)
+            {
+                TakeInto(Registers.Window(slots), changed, type);
+            }
+            else
+            {
+                MoveRange(Registers.Window(slots), changed, self);
+            }
+        }
+
+        _window = Math.Max(_window, slots + self);
+        if (slots + self == 0)
+        {
+            Instruction(OpCode.Ret0);
+        }
+        else if (slots + self == 1)
+        {
+            Instruction(OpCode.Ret1, Registers.Window(0));
+        }
+        else
+        {
+            Instruction(OpCode.Ret, Registers.Window(0), slots + self);
+        }
+    }
+
     // Expressions.
 
     /// <summary>
@@ -610,7 +650,7 @@ internal sealed partial class FunctionEmitter
                 int part = whole + access.Member.Slot;
                 if (destination is { } d)
                 {
-                    MoveRange(d, part, access.Type.Slots);
+                    Copy(d, part, access.Type);
                     return d;
                 }
 
@@ -677,7 +717,7 @@ internal sealed partial class FunctionEmitter
             return place.Register;
         }
 
-        int target = destination ?? NewVirtuals(type.Slots);
+        int target = destination ?? NewValue(type);
         Load(place, type, target);
         return target;
     }
@@ -722,9 +762,9 @@ internal sealed partial class FunctionEmitter
         {
             // A value of several leaves is written one leaf at a time: if it reads the target, it is built apart first.
             result = place.Register;
-            if (type.Slots > 1 && Mentions(assignment.Value, whole ?? RootOf(assignment.Target)))
+            if ((type.Slots > 1 || type.HasReferences) && Mentions(assignment.Value, whole ?? RootOf(assignment.Target)))
             {
-                MoveRange(result, EmitExpression(assignment.Value, null), type.Slots);
+                Copy(result, EmitExpression(assignment.Value, null), type);
             }
             else
             {
@@ -739,7 +779,7 @@ internal sealed partial class FunctionEmitter
 
         if (destination is { } d && d != result)
         {
-            MoveRange(d, result, type.Slots);
+            Copy(d, result, type);
             return d;
         }
 
@@ -778,7 +818,7 @@ internal sealed partial class FunctionEmitter
     /// <summary>Each part straight into its registers. Built in the window, a call in a part uses the window after it.</summary>
     private int EmitAggregate(BoundAggregate aggregate, int? destination)
     {
-        int target = destination ?? NewVirtuals(aggregate.Type.Slots);
+        int target = destination ?? NewValue(aggregate.Type);
         IReadOnlyList<Member> members = aggregate.Type.Members;
         int saved = _windowBase;
         IReadOnlyList<int> order = aggregate.EvaluationOrder;
@@ -808,7 +848,7 @@ internal sealed partial class FunctionEmitter
         int value;
         if (TargetsMentioned(deconstruction.Target, deconstruction.Value))
         {
-            value = NewVirtuals(type.Slots);
+            value = NewValue(type);
             EmitExpression(deconstruction.Value, value);
         }
         else
@@ -1565,7 +1605,17 @@ internal sealed partial class FunctionEmitter
                 // The place is found once, for the value and for the store after the call; its object, if any,
                 // is borrowed only if nothing can release it before then.
                 storeBack = PlaceOf(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0))!.Value;
-                EmitRead(storeBack.Value, receiver.Type, Registers.Window(start));
+                if (receiver.Type.HasReferences && MayReleaseFrom(call, 0))
+                {
+                    // The method counts this when it starts, but the arguments come first.
+                    int counted = NewValue(receiver.Type);
+                    Load(storeBack.Value, receiver.Type, counted);
+                    Copy(Registers.Window(start), counted, receiver.Type);
+                }
+                else
+                {
+                    EmitRead(storeBack.Value, receiver.Type, Registers.Window(start));
+                }
             }
             else if (receiver.Type.IsReference)
             {
@@ -1573,7 +1623,7 @@ internal sealed partial class FunctionEmitter
             }
             else
             {
-                EmitExpression(receiver, Registers.Window(start));
+                EmitValueArgument(call, receiver, 0, Registers.Window(start));
             }
 
             k += receiver.Type.Slots;
@@ -1586,7 +1636,8 @@ internal sealed partial class FunctionEmitter
             _windowBase = start + k;
             if (parameter.IsByReference)
             {
-                EmitReference((BoundReference)arguments[i], Registers.Window(start + k));
+                // The object that holds the place keeps a count while anything after it may release it.
+                EmitReference((BoundReference)arguments[i], Registers.Window(start + k), borrow: !function.WritesReferences && !MayReleaseFrom(call, i + 1));
                 k++;
             }
             else if (parameter.Type.IsReference)
@@ -1596,7 +1647,7 @@ internal sealed partial class FunctionEmitter
             }
             else
             {
-                EmitExpression(arguments[i], Registers.Window(start + k));
+                EmitValueArgument(call, arguments[i], i + 1, Registers.Window(start + k));
                 k += parameter.Type.Slots;
             }
         }
@@ -1606,9 +1657,29 @@ internal sealed partial class FunctionEmitter
         int changed = function.ChangesThis ? function.Owner!.Type.Slots : 0;
         _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + changed), 1));
         EmitDispatch(call, Registers.Window(start));
+        TypeSymbol returned = function.ReturnType;
+        int taken = -1;
+        if (returned.HasReferences && !returned.IsReference && slots > 0)
+        {
+            // Counted results leave the window before anything else can run.
+            taken = TakeResults(Registers.Window(start), returned, destination);
+        }
+
         if (storeBack is { } place)
         {
-            Store(place, call.Receiver!.Type, Registers.Window(start + slots));
+            if (call.Receiver!.Type.HasReferences)
+            {
+                StoreBackCounted(place, call.Receiver.Type, Registers.Window(start + slots));
+            }
+            else
+            {
+                Store(place, call.Receiver.Type, Registers.Window(start + slots));
+            }
+        }
+
+        if (taken >= 0)
+        {
+            return taken;
         }
 
         int result = Registers.Window(start);
@@ -1658,15 +1729,15 @@ internal sealed partial class FunctionEmitter
     /// The pointer for a parameter by reference: to the place, or to a temporary in the memory of the frame for
     /// an <c>in</c> value or an <c>out _</c>.
     /// </summary>
-    private void EmitReference(BoundReference reference, int destination)
+    private void EmitReference(BoundReference reference, int destination, bool borrow)
     {
         if (reference.Place is { } place)
         {
-            PointerTo(PlaceOf(place)!.Value, destination);
+            PointerTo(PlaceOf(place, borrow)!.Value, destination);
             return;
         }
 
-        var temporary = new Place(PlaceKind.Memory, -1, Allocate(reference.Type));
+        var temporary = new Place(PlaceKind.Memory, -1, AllocateValue(reference.Type));
         if (reference.Value is { } value)
         {
             Store(temporary, reference.Type, EmitExpression(value, null));

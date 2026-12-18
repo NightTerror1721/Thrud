@@ -22,6 +22,13 @@ public sealed partial class CountingTests(ITestOutputHelper output)
 
         var keep: Node? = null
 
+        struct Holder {
+            var node: Node
+            var count: int
+        }
+
+        class Box { var held: Holder; constructor(held: Holder) { this.held = held } }
+
         """;
 
     [GeneratedRegex(@"^fn (?<name>[^(]+)\(", RegexOptions.Multiline)]
@@ -72,5 +79,16 @@ public sealed partial class CountingTests(ITestOutputHelper output)
     [InlineData("fn f() -> int { let n = Node(1); return n.value }", "f", "")]
     // Released before the end only when the register is reused for another object.
     [InlineData("fn f() -> int { var n = Node(1); n = Node(2); return n.value }", "f", "RefMove")]
+    // A struct with a reference: borrowed as a parameter and read in place, counted where it is copied.
+    [InlineData("fn f(h: Holder) -> int => h.node.value * h.count", "f", "")]
+    [InlineData("fn g(h: Holder) -> int => h.count\nfn f(h: Holder) -> int => g(h)", "f", "")]
+    [InlineData("fn f(b: Box) -> int => b.held.node.value", "f", "")]
+    [InlineData("fn f(b: Box, n: Node) { b.held.node = n }", "f", "")]
+    [InlineData("fn f(h: Holder) -> Holder => h", "f", "RefCopy RefTake")]
+    [InlineData("fn f(n: Node) -> int { let h = Holder(n, 1); return h.count }", "f", "RefCopy")]
+    [InlineData("fn make(n: Node) -> Holder => Holder(n, 2)\nfn f(n: Node) -> int => make(n).count", "f", "RefMove")]
+    // By reference: the pointer borrows, the store counts.
+    [InlineData("fn f(ref n: Node, m: Node) { n = m }", "f", "")]
+    [InlineData("fn f(in n: Node) -> int => n.value", "f", "")]
     public void PerCall(string source, string function, string expected) => Assert.Equal(expected, Counting(source, function));
 }

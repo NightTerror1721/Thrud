@@ -910,12 +910,6 @@ internal sealed partial class ModuleBinder
                     Error(Codes.DuplicateParameter, parameter.Name, name);
                 }
 
-                if (type.IsReference)
-                {
-                    Error(Codes.NotSupportedYet, parameter.Type!.Type, "references in enums");
-                    type = TypeSymbol.Error;
-                }
-
                 int part = enumeration.EnumParts.Count;
                 enumeration.EnumParts.Add(($"{enumCase.Name}.{name}", type));
                 enumCase.Fields.Add((name, type, part));
@@ -967,12 +961,7 @@ internal sealed partial class ModuleBinder
                 Error(syntax.Initializer is null ? Codes.VariableNeedsTypeOrValue : Codes.GlobalNeedsType, syntax.Binding, field.Name);
             }
 
-            if (field.Type.IsReference && !structure.IsClass)
-            {
-                Error(Codes.NotSupportedYet, syntax.Binding, "references in structs");
-                field.Type = TypeSymbol.Error;
-            }
-            else if (field.Type.Special == SpecialType.Null)
+            if (field.Type.Special == SpecialType.Null)
             {
                 Error(Codes.NullNeedsType, syntax.Binding, field.Name);
                 field.Type = TypeSymbol.Error;
@@ -1253,13 +1242,6 @@ internal sealed partial class ModuleBinder
             string name = parameter.Name.ValueText;
             // The parser always gives a parameter its type, or reports that it is missing.
             TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type);
-            if (refKind != RefKind.None && type.IsReference)
-            {
-                // The pointer would reach a reference that the frame or the heap owns: that needs the stores that count.
-                Error(Codes.NotSupportedYet, parameter.Modifier!, "ref, in and out parameters of reference types");
-                refKind = RefKind.None;
-            }
-
             if (refKind != RefKind.None && type.Size > 256)
             {
                 // Fields are reached through the pointer with an offset of one byte.

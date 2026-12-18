@@ -344,6 +344,11 @@ internal static class ModuleEmitter
             : register;
 
         FunctionBuilder function = builder.DefineFunction(name, signature, frame, flags);
+        if (code.MemoryRefs.Count > 0)
+        {
+            function.MemoryRefs = [.. code.MemoryRefs.Order()];
+        }
+
         for (int i = 0; i < code.Labels; i++)
         {
             labels[i] = function.DefineLabel();
