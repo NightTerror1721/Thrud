@@ -168,11 +168,14 @@ public sealed unsafe class CallTests
         using var script = new Script(Fib);
         FunctionHandle fib = script.Instance.GetFunction("test", "fib", "(i32) -> (i32)");
         Span<ulong> results = stackalloc ulong[1];
-        script.Instance.Invoke(fib, [5], results);
+        // On the stack: without optimizations, the compiler builds [5] as a new array on every call.
+        Span<ulong> arguments = stackalloc ulong[1];
+        arguments[0] = 5;
+        script.Instance.Invoke(fib, arguments, results);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
         {
-            script.Instance.Invoke(fib, [5], results);
+            script.Instance.Invoke(fib, arguments, results);
         }
 
         Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
