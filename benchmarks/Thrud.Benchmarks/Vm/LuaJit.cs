@@ -55,7 +55,9 @@ internal sealed unsafe class LuaJit : IDisposable
         Register("set_hp", &SetHp);
         if (Load(source) != 0 || s_pcall(_state, 0, 0, 0) != 0)
         {
-            throw new InvalidOperationException("LuaJIT: " + ToText(-1));
+            string error = ToText(-1);
+            Dispose();
+            throw new InvalidOperationException("LuaJIT: " + error);
         }
 
         fixed (byte* name = "run\0"u8)
