@@ -123,7 +123,7 @@ internal sealed partial class Binder
     /// A weak one never: its object can go at any call. A read gives a strong reference, which a let keeps.
     /// </summary>
     private static bool CanNarrow(VariableSymbol variable) =>
-        variable is LocalSymbol { IsAddressTaken: false, IsWeak: false } or ParameterSymbol { IsByReference: false } && variable.Type is { IsNullable: true, IsReference: true };
+        variable is LocalSymbol { IsAddressTaken: false, IsWeak: false } or ParameterSymbol { IsByReference: false } && variable.Type.IsNullable;
 
     /// <summary>A new object stored only in a weak place is freed at once: a warning.</summary>
     private void WarnIfOnlyWeak(BoundExpression value, string name)
@@ -195,7 +195,7 @@ internal sealed partial class Binder
 
     private static VariableSymbol? ComparedWithNull(BoundBinary binary)
     {
-        static bool IsNull(BoundExpression value) => value.Type.IsReference && value.Constant is { Bits: 0 };
+        static bool IsNull(BoundExpression value) => (value.Type.IsReference || value.Type.IsValueNullable) && value.Constant is { Bits: 0 };
 
         BoundExpression? other = IsNull(binary.Right) ? binary.Left : IsNull(binary.Left) ? binary.Right : null;
         return other is BoundVariableExpression { Variable: var variable } && CanNarrow(variable) ? variable : null;
@@ -297,11 +297,49 @@ internal sealed partial class Binder
             return right;
         }
 
+        if (FuseNullConditional(syntax, left, right, type) is { } fused)
+        {
+            return fused;
+        }
+
         (BoundExpression read, BoundExpression? store) = Once(left);
         BoundExpression value = type.IsNullable ? read : Narrow(read);
         MarkValueBranches();
         var conditional = new BoundConditional(syntax, NotNull(syntax, read), value, right, type);
         return store is null ? conditional : new BoundSequence(syntax, [store], conditional);
+    }
+
+    /// <summary>
+    /// <c>a?.b ?? c</c>: one test instead of two. The access gives <c>b</c> or null, so when <c>c</c> is not
+    /// nullable the result is <c>b</c> where <c>a</c> is not null and <c>c</c> where it is.
+    /// </summary>
+    private static BoundExpression? FuseNullConditional(SyntaxNode syntax, BoundExpression left, BoundExpression right, TypeSymbol type)
+    {
+        if (type.IsNullable)
+        {
+            return null;
+        }
+
+        BoundSequence? sequence = left as BoundSequence;
+        if ((sequence?.Value ?? left) is not BoundConditional { WhenFalse: BoundLiteral { Constant.Bits: 0 } } access)
+        {
+            return null;
+        }
+
+        // The access, without the conversion that made it nullable.
+        BoundExpression? value = access.WhenTrue switch
+        {
+            BoundAggregate { Type.IsValueNullable: true, Parts: [BoundLiteral { Constant.Bits: 1 }, var part] } => part,
+            BoundConversion { IsExplicit: false, Type.IsNullable: true, Operand: var operand } when operand.Type.IsReference && !operand.Type.IsNullable => operand,
+            _ => null,
+        };
+        if (value is null || !value.Type.IsSameAs(type))
+        {
+            return null;
+        }
+
+        var conditional = new BoundConditional(syntax, access.Condition, value, right, type);
+        return sequence is null ? conditional : new BoundSequence(syntax, sequence.SideEffects, conditional);
     }
 
     /// <summary>
@@ -324,11 +362,9 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (place is BoundPropertyAccess)
+        if (place is BoundPropertyAccess property)
         {
-            Error(Codes.NotSupportedYet, syntax.Target, "'??=' on a property");
-            BindValue(syntax.Value, null);
-            return new BoundErrorExpression(syntax);
+            return BindCoalesceProperty(syntax, property);
         }
 
         if (!IsStable(place))
@@ -351,8 +387,49 @@ internal sealed partial class Binder
 
         MarkValueBranches();
         var test = new BoundBinary(syntax, BinaryOperator.Equal, place, new BoundLiteral(syntax, new ConstantValue(place.Type, 0)), TypeSymbol.Bool, null);
+        if (syntax == _statement)
+        {
+            // As a statement: only the assignment, when the place is null.
+            return new BoundConditional(syntax, test, new BoundAssignment(syntax, place, value), Nothing(syntax), TypeSymbol.Void);
+        }
+
         return new BoundConditional(syntax, test, new BoundAssignment(syntax, place, value), place, place.Type);
     }
+
+    /// <summary>
+    /// <c>p ??= b</c> on a property or an indexer: its get runs once, and its set only if that gave null. The
+    /// receiver and the indexes are read again for the set, so they must have no effects.
+    /// </summary>
+    private BoundExpression BindCoalesceProperty(AssignmentExpressionSyntax syntax, BoundPropertyAccess property)
+    {
+        if ((property.Receiver is { } receiver && !IsStable(receiver)) || property.Arguments.Any(a => a.Constant is null && !IsStable(a)))
+        {
+            Error(Codes.NotSupportedYet, syntax.Target, "'??=' on a place reached through a call");
+            BindValue(syntax.Value, null);
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression value = BindConverted(syntax.Value, property.Type);
+        if (value.Type.IsError)
+        {
+            return value;
+        }
+
+        (BoundExpression read, BoundExpression? store) = Once(property);
+        MarkValueBranches();
+        var test = new BoundBinary(syntax, BinaryOperator.Equal, read, new BoundLiteral(syntax, new ConstantValue(property.Type, 0)), TypeSymbol.Bool, null);
+        if (syntax == _statement)
+        {
+            // As a statement: the get, then the set when it gave null.
+            return new BoundConditional(syntax, new BoundSequence(syntax, [store!], test), new BoundAssignment(syntax, property, value), Nothing(syntax), TypeSymbol.Void);
+        }
+
+        var conditional = new BoundConditional(syntax, test, new BoundAssignment(syntax, property, value), read, property.Type);
+        return new BoundSequence(syntax, [store!], conditional);
+    }
+
+    /// <summary>The branch of a statement that does nothing.</summary>
+    private static BoundExpression Nothing(SyntaxNode syntax) => new BoundSequence(syntax, [], new BoundLiteral(syntax, ConstantValue.False));
 
     /// <summary>A place whose evaluation has no effects and gives the same place each time.</summary>
     private static bool IsStable(BoundExpression place) => place switch
@@ -362,6 +439,75 @@ internal sealed partial class Binder
         BoundConversion { Operand: var operand } => IsStable(operand),
         _ => false,
     };
+
+    /// <summary>
+    /// <c>==</c> and <c>!=</c> with a nullable value: with null, a test of the flag; otherwise null equals only
+    /// null, and two values compare as their type does. Each side runs once, left first.
+    /// </summary>
+    private BoundExpression BindNullableEquality(SyntaxNode syntax, BinaryOperator op, SyntaxToken operatorToken, BoundExpression left, BoundExpression right)
+    {
+        if (left.Type.Special == SpecialType.Null || right.Type.Special == SpecialType.Null)
+        {
+            BoundExpression tested = left.Type.Special == SpecialType.Null ? right : left;
+            return new BoundBinary(syntax, op, tested, new BoundLiteral(syntax, new ConstantValue(tested.Type, 0)), TypeSymbol.Bool, null);
+        }
+
+        TypeSymbol nullable = left.Type.IsValueNullable ? left.Type : right.Type;
+        TypeSymbol underlying = nullable.Underlying!;
+        bool leftNullable = left.Type.IsValueNullable, rightNullable = right.Type.IsValueNullable;
+        if (leftNullable && rightNullable && !left.Type.IsSameAs(right.Type))
+        {
+            ReportOperandTypes(syntax, operatorToken.Text, left.Type, right.Type);
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!leftNullable)
+        {
+            left = Convert(left, underlying, left.Syntax, isExplicit: false);
+        }
+        else if (!rightNullable)
+        {
+            right = Convert(right, underlying, right.Syntax, isExplicit: false);
+        }
+
+        if (left.Type.IsError || right.Type.IsError)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        // A nullable side is read twice. The other is read once, after the flag decides, so it is kept first
+        // when it has effects, or, on the left, when the right one has effects that could change it.
+        bool keepLeft = leftNullable || left.HasSideEffects || (right.HasSideEffects && left.Constant is null);
+        (BoundExpression l, BoundExpression? leftStore) = keepLeft ? Once(left) : (left, null);
+        (BoundExpression r, BoundExpression? rightStore) = rightNullable || right.HasSideEffects ? Once(right) : (right, null);
+        BoundExpression values = BindBinaryOperation(syntax, op, operatorToken, compound: false, leftNullable ? Narrow(l) : l, rightNullable ? Narrow(r) : r);
+        if (values.Type.IsError)
+        {
+            return values;
+        }
+
+        bool equal = op == BinaryOperator.Equal;
+        BoundExpression Has(BoundExpression side) => NotNull(syntax, side);
+        BoundExpression Lacks(BoundExpression side) =>
+            new BoundBinary(syntax, BinaryOperator.Equal, side, new BoundLiteral(syntax, new ConstantValue(side.Type, 0)), TypeSymbol.Bool, null);
+        BoundExpression And(BoundExpression a, BoundExpression b) => new BoundBinary(syntax, BinaryOperator.LogicalAnd, a, b, TypeSymbol.Bool, null);
+        BoundExpression Or(BoundExpression a, BoundExpression b) => new BoundBinary(syntax, BinaryOperator.LogicalOr, a, b, TypeSymbol.Bool, null);
+        BoundExpression result;
+        if (leftNullable && rightNullable)
+        {
+            // Equal: the flags agree, and either both are null or the values are equal.
+            var flags = new BoundBinary(syntax, equal ? BinaryOperator.Equal : BinaryOperator.NotEqual, Has(l), Has(r), TypeSymbol.Bool, null);
+            result = equal ? And(flags, Or(Lacks(l), values)) : Or(flags, And(Has(l), values));
+        }
+        else
+        {
+            BoundExpression side = leftNullable ? l : r;
+            result = equal ? And(Has(side), values) : Or(Lacks(side), values);
+        }
+
+        BoundExpression[] stores = [.. new[] { leftStore, rightStore }.OfType<BoundExpression>()];
+        return stores.Length == 0 ? result : new BoundSequence(syntax, stores, result);
+    }
 
     // let in conditions.
 
@@ -398,6 +544,14 @@ internal sealed partial class Binder
         if (!name.Name.IsMissing)
         {
             Declare(local, name.Name);
+        }
+
+        if (value.Type.IsValueNullable)
+        {
+            // The flag is apart from the value: the local takes the value, then the flag is tested.
+            (BoundExpression read, BoundExpression? kept) = Once(value);
+            var assignment = new BoundAssignment(syntax, local, Narrow(read), isInitialization: true);
+            return new BoundSequence(syntax, kept is null ? [assignment] : [kept, assignment], NotNull(syntax, read));
         }
 
         // The local takes the value whether it is null or not, then the test: one store, one jump.
@@ -449,6 +603,15 @@ internal sealed partial class Binder
         if (value.Type.IsError)
         {
             return new BoundLocalDeclaration(syntax, local, null);
+        }
+
+        if (value.Type.IsValueNullable)
+        {
+            // let <value> = value; if <value> == null { … }; let x = <value>.value
+            var whole = new LocalSymbol("<value>", Source, name.Name.Span, value.Type, isMutable: false);
+            var held = new BoundVariableExpression(syntax, whole);
+            var isNull = new BoundBinary(syntax, BinaryOperator.Equal, held, new BoundLiteral(syntax, new ConstantValue(value.Type, 0)), TypeSymbol.Bool, null);
+            return new BoundBlock(syntax, [new BoundLocalDeclaration(syntax, whole, value), new BoundIf(syntax, isNull, otherwise, null), new BoundLocalDeclaration(syntax, local, Narrow(held))]);
         }
 
         // let x = value; if x == null { … }: the block leaves, so x is never read null.

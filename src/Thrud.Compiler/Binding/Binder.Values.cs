@@ -98,7 +98,24 @@ internal sealed partial class Binder
             return BindStaticMember(syntax, structure, name);
         }
 
-        return BindMemberOf(syntax, BindValue(syntax.Target, null), name, nameToken);
+        return BindMemberOf(syntax, BindReceiver(syntax.Target), name, nameToken);
+    }
+
+    /// <summary>What a member or an element is read from: a value, or <c>super</c>, which is this as its parent.</summary>
+    private BoundExpression BindReceiver(ExpressionSyntax target)
+    {
+        if (target is not KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } super)
+        {
+            return BindValue(target, null);
+        }
+
+        if (_struct is not { IsClass: true, Parent: { } parent } || This is not { } self)
+        {
+            Error(Codes.SuperOutsideClass, super);
+            return new BoundErrorExpression(super);
+        }
+
+        return new BoundConversion(super, new BoundVariableExpression(super, self), parent.Type, isExplicit: false, null);
     }
 
     /// <summary>A member of a value: a field of a struct or of an object, or an element of a tuple.</summary>
@@ -206,15 +223,10 @@ internal sealed partial class Binder
             // As a statement, its value is dropped: a call of anything, only when the receiver is not null.
             type = TypeSymbol.Void;
         }
-        else if (value.Type.IsReference)
+        else
         {
             type = value.Type.Nullable;
             value = Convert(value, type, syntax, isExplicit: false);
-        }
-        else
-        {
-            Error(Codes.NotSupportedYet, syntax, $"'?.' on a member of type {value.Type.Name}: nullable value types");
-            return new BoundErrorExpression(syntax);
         }
 
         MarkValueBranches();

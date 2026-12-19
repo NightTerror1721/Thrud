@@ -313,6 +313,66 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Nullable value types and the last of phase 4: <c>int?</c> and a struct <c>?</c> in locals, results, fields
+    /// and globals, with <c>??</c>, <c>?.</c>, <c>!</c>, <c>==</c>, <c>if let</c> and narrowing; <c>??=</c> on a
+    /// property; <c>super.p</c>; and overloaded indexers.
+    /// </summary>
+    public static string GenerateNullables(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec {
+              var x: int
+              var y: int
+            }
+
+            enum Side { Left, Right }
+
+            class Base {
+              var raw = 1
+              var best: int? = null
+              var at: Vec? = null
+              virtual prop power: int { get => raw * 2 set { raw = value } }
+              prop cached: int? { get => best set { best = value } }
+              prop this[i: int]: int { get => raw + i set { raw = value - i } }
+              prop this[s: Side]: int { get => s == .Left ? raw : -raw set { raw = value } }
+            }
+
+            class Hero : Base {
+              override prop power: int { get => super.power + 1 set { super.power = value } }
+            }
+
+            var record: int? = null
+
+            fn find(n: int) -> int? => n % 3 == 0 ? null : n
+            fn place(n: int) -> Vec? => n % 2 == 0 ? Vec(n, n + 1) : null
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(hero: Hero, n: int) -> int {{\n")
+                .Append($"  let a = find(n + {f % 7})\n")
+                .Append("  var total = a ?? 0\n")
+                .Append("  if a != null { total += a }\n")
+                .Append($"  if let v = place(n + {f % 5}) {{ total += v.x * v.y }}\n")
+                .Append("  hero.at = place(n)\n")
+                .Append("  total += hero.at?.y ?? 1\n")
+                .Append($"  hero.cached ??= {f % 11}\n")
+                .Append("  total += hero.cached!\n")
+                .Append($"  if a == {f % 4} {{ total -= 1 }}\n")
+                .Append("  hero[1] = total\n")
+                .Append("  hero[Side.Right] = hero[0] + hero.power\n")
+                .Append("  record = record == null ? total : null\n")
+                .Append("  return total + (record ?? 0)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateProperties(int lines)
     {
         var text = new StringBuilder("""

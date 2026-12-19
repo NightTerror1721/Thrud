@@ -93,7 +93,7 @@ public sealed partial class Lowerer
             arguments[i] = Keep(LowerExpression(place.Arguments[i], true), effects);
         }
 
-        return new BoundPropertyAccess(place.Syntax, receiver, place.Property, arguments);
+        return new BoundPropertyAccess(place.Syntax, receiver, place.Property, arguments, place.Direct);
     }
 
     private static BoundExpression Keep(BoundExpression value, List<BoundExpression>? effects)
@@ -122,8 +122,8 @@ public sealed partial class Lowerer
         effects.Count == 0 ? value : new BoundSequence(syntax, effects, value);
 
     private static BoundExpression Get(BoundPropertyAccess place) =>
-        Binder.Get(place.Syntax, place.Receiver, place.Property.Getter!, place.Arguments);
+        Binder.Get(place.Syntax, place.Receiver, place.Property.Getter!, place.Arguments, place.Direct);
 
     private static BoundExpression Set(BoundPropertyAccess place, BoundExpression value) =>
-        Binder.Set(place.Syntax, place.Receiver, place.Property.Setter!, place.Arguments, value);
+        Binder.Set(place.Syntax, place.Receiver, place.Property.Setter!, place.Arguments, value, place.Direct);
 }

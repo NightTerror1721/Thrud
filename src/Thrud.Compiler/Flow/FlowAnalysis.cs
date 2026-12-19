@@ -490,7 +490,7 @@ public sealed class FlowAnalysis
                 i--;
             }
 
-            string name = type.Struct is { } structure ? structure.PartName(i) : type.ElementNames[i] ?? i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string name = type.PartName(i);
             path += "." + name;
             slot -= members[i].Slot;
             type = members[i].Type;

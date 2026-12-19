@@ -151,7 +151,72 @@ public sealed class PropertyTests(ITestOutputHelper output)
         class B { static constructor { log = log * 10 + 3 } }
         public fn run() -> int => log
         """, 123)]
-    public void Kinds(string source, long expected) => Assert.Equal(expected, Run(source));
+    // super.p: the parent's own accessors, for reading, assigning and compound assignment.
+    [InlineData("""
+        class Base {
+            var raw = 1
+            virtual prop power: int { get => raw * 10 set { raw = value } }
+            virtual prop level: int { get; set } = 2
+            virtual prop this[i: int]: int { get => raw + i set { raw = value - i } }
+        }
+        class Hero : Base {
+            override prop power: int { get => super.power + 1 set { super.power = value * 2 } }
+            override prop level: int { get => super.level * 100 set { super.level = value } }
+            override prop this[i: int]: int { get => super[i] * 2 set { super[i] = value } }
+            fn bump() { super.power += 3; super.level++ }
+        }
+        public fn run() -> int {
+            let h = Hero()
+            let a = h.power
+            h.power = 2
+            let b = h.power
+            h.bump()
+            let c = h.level
+            h[1] = 6
+            return a * 1000000 + b * 10000 + c * 10 + h[2] % 10
+        }
+        """, 11413004)]
+    // Overloaded indexers: chosen by the types of the indexes.
+    [InlineData("""
+        enum Side { Left, Right }
+        class Grid {
+            var cells = 0
+            prop this[i: int]: int { get => i * 10 set { cells += value } }
+            prop this[s: Side]: int { get => s == .Left ? 1 : 2 set { cells += value * 100 } }
+            prop this[x: int, y: int]: int => x * y
+            prop this[f: f64]: int => 7
+        }
+        public fn run() -> int {
+            let g = Grid()
+            g[3] = 4
+            g[Side.Right] = 5
+            return g[2] + g[Side.Left] * 1000 + g[2, 3] * 100000 + g[0.5] * 10000000 + g.cells % 1000 * 0
+        }
+        """, 70000000 + 600000 + 1000 + 20)]
+        // ??= on a property and an indexer: get once, set only if it gave null.
+    [InlineData("""
+        var gets = 0
+        var sets = 0
+        class Node { var value: int; constructor(value: int) { this.value = value } }
+        class Holder {
+            var raw: Node? = null
+            var counts: int? = null
+            virtual prop node: Node? { get { gets += 1; return raw } set { sets += 1; raw = value } }
+            prop count: int? { get { gets += 1; return counts } set { sets += 1; counts = value } }
+            prop this[i: int]: int? { get { gets += 1; return i == 0 ? counts : null } set { sets += 1; counts = value } }
+        }
+        public fn run() -> int {
+            let h = Holder()
+            h.node ??= Node(5)
+            h.node ??= Node(9)
+            h.count ??= 2
+            let c = h.count ??= 7
+            var i = 0
+            h[i] ??= 8
+            return h.node!.value * 1000 + c! * 100 + gets * 10 + sets
+        }
+        """, 5262)]
+        public void Kinds(string source, long expected) => Assert.Equal(expected, Run(source));
 
     [Theory]
     [InlineData("TH2105", "class A { prop x: int { set { } } }\nfn f(a: A) -> int => a.x")]
@@ -161,6 +226,11 @@ public sealed class PropertyTests(ITestOutputHelper output)
     [InlineData("TH2108", "class A { prop x: int { get => 1 } = 3 }")]
     [InlineData("TH2109", "class A { }\nfn f(a: A) -> int => a[0]")]
     [InlineData("TH2110", "class A { prop this[i: int]: int => i }\nfn f(a: A) -> int => a[0, 1]")]
+    [InlineData("TH2005", "class A { prop this[i: int]: int => i; prop this[j: int]: int => j }")]
+    [InlineData("TH2021", "class A { prop this[i: int]: int => i; prop this[b: bool]: int => 1 }\nfn f(a: A) -> int => a[1.5]")]
+    [InlineData("TH2099", "abstract class A { abstract prop p: int { get } }\nclass B : A { override prop p: int => super.p }")]
+    [InlineData("TH2115", "class A { }\nclass B : A { fn f() { let s = super } }")]
+    [InlineData("TH2094", "class A { prop p: int => super.p }")]
     // A setter is a method of this: before the fields have their values, it could read one that has none.
     [InlineData("TH3001", "class B { var v = 1 }\nclass A { var b: B; prop p: int { get => b.v set { b.v = value } }; constructor() { p = 1; b = B() } }")]
     [InlineData("TH2111", "class A { static constructor { }; static constructor { } }")]

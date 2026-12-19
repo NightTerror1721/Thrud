@@ -139,6 +139,9 @@ internal sealed partial class Binder
                 return BindConditional(conditional, target);
             case KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression } thisExpression:
                 return BindThis(thisExpression);
+            case KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } super:
+                Error(Codes.SuperAlone, super);
+                return new BoundErrorExpression(syntax);
             case ImplicitMemberExpressionSyntax implicitMember:
                 return BindImplicitMember(implicitMember, target);
             case IsExpressionSyntax isExpression:
@@ -359,6 +362,11 @@ internal sealed partial class Binder
             return new BoundAggregate(tuple.Syntax, type, parts, tuple.EvaluationOrder);
         }
 
+        if (type.IsValueNullable && !expression.Type.IsNullable)
+        {
+            return ToNullableValue(expression, type, syntax, isExplicit);
+        }
+
         if (expression.Type.IsAggregate || type.IsAggregate)
         {
             Error(isExplicit ? Codes.NoExplicitConversion : Codes.CannotConvert, syntax, expression.Type.Name, type.Name);
@@ -396,9 +404,26 @@ internal sealed partial class Binder
         return new BoundErrorExpression(syntax);
     }
 
+    /// <summary>
+    /// A value, or null, to a nullable value type: null is a constant of zeros, a value converts to the
+    /// underlying type and gets its flag.
+    /// </summary>
+    private BoundExpression ToNullableValue(BoundExpression expression, TypeSymbol type, SyntaxNode syntax, bool isExplicit)
+    {
+        if (expression.Type.Special == SpecialType.Null)
+        {
+            return new BoundLiteral(syntax, new ConstantValue(type, 0));
+        }
+
+        BoundExpression value = Convert(expression, type.Underlying!, syntax, isExplicit);
+        return value.Type.IsError ? value : new BoundAggregate(syntax, type, [new BoundLiteral(syntax, ConstantValue.True), value], []);
+    }
+
     /// <summary>Whether the expression converts implicitly to the type, for overload resolution.</summary>
     private static bool ConvertsImplicitly(BoundExpression expression, TypeSymbol type) =>
         expression.Type.IsSameAs(type) || expression.Type.IsError || type.IsError
+        || (type.IsValueNullable && !expression.Type.IsNullable
+            && (expression.Type.Special == SpecialType.Null || ConvertsImplicitly(expression, type.Underlying!)))
         || (expression is BoundLiteral literal && Adapt(literal, type) is not null)
         || (expression is BoundAggregate { Type.IsTuple: true } tuple && type.IsTuple && tuple.Parts.Count == type.Elements.Count
             && tuple.Parts.Select((p, i) => ConvertsImplicitly(p, type.Elements[i])).All(ok => ok))
@@ -613,6 +638,25 @@ internal sealed partial class Binder
             return left.Type;
         }
 
+        bool leftNull = left.Type.Special == SpecialType.Null, rightNull = right.Type.Special == SpecialType.Null;
+        if (left.Type.IsValueNullable || right.Type.IsValueNullable
+            || (leftNull && right.Type is { IsReference: false, HasValue: true })
+            || (rightNull && left.Type is { IsReference: false, HasValue: true }))
+        {
+            // A value and null, or a value and its nullable type: both as the nullable type.
+            TypeSymbol nullable = left.Type.IsValueNullable ? left.Type
+                : right.Type.IsValueNullable ? right.Type
+                : (leftNull ? right.Type : left.Type).Nullable;
+            if (!ConvertsImplicitly(left, nullable) || !ConvertsImplicitly(right, nullable))
+            {
+                return null;
+            }
+
+            left = Convert(left, nullable, left.Syntax, isExplicit: false);
+            right = Convert(right, nullable, right.Syntax, isExplicit: false);
+            return nullable;
+        }
+
         if (left.Type.IsAggregate || right.Type.IsAggregate)
         {
             return null;
@@ -695,6 +739,12 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (op is BinaryOperator.Equal or BinaryOperator.NotEqual && (left.Type.IsValueNullable || right.Type.IsValueNullable)
+            && operatorToken.Kind is not (SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals))
+        {
+            return BindNullableEquality(syntax, op, operatorToken, left, right);
+        }
+
         TypeSymbol type;
         if (IsShift(op))
         {
@@ -711,6 +761,17 @@ internal sealed partial class Binder
             if (CommonType(ref left, ref right) is not { } common)
             {
                 ReportOperandTypes(syntax, opText(), left.Type, right.Type);
+                return new BoundErrorExpression(syntax);
+            }
+
+            if (common.IsValueNullable)
+            {
+                if (op is BinaryOperator.Equal or BinaryOperator.NotEqual)
+                {
+                    return BindNullableEquality(syntax, op, operatorToken, left, right);
+                }
+
+                Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
                 return new BoundErrorExpression(syntax);
             }
 

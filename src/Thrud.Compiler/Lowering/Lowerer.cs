@@ -326,6 +326,9 @@ public sealed partial class Lowerer
         {
             case BoundVariableExpression { Variable: LocalSymbol local } when _aliases is not null && _aliases.TryGetValue(local, out BoundExpression? part):
                 return part;
+            case BoundLiteral { Type.IsValueNullable: true } none:
+                // null for a nullable value: zeros, the flag among them.
+                return Zero(none.Syntax, none.Type);
             case BoundLiteral or BoundVariableExpression or BoundErrorExpression:
                 return expression;
             case BoundUnary unary:
@@ -343,6 +346,13 @@ public sealed partial class Lowerer
                     : new BoundConditional(logical.Syntax, logical.Left, known, logical.Right, TypeSymbol.Bool), used);
             }
 
+            case BoundBinary { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual } test when NullableValueTested(test) is { } tested:
+            {
+                // x == null on a nullable value: its flag.
+                var flag = new BoundFieldAccess(test.Syntax, LowerExpression(tested, true), tested.Type.Members[0], null, "hasValue");
+                return test.Operator == BinaryOperator.NotEqual ? flag : new BoundUnary(test.Syntax, UnaryOperator.LogicalNot, flag, null);
+            }
+
             case BoundBinary binary when !Branches(binary.Right):
                 return new BoundBinary(binary.Syntax, binary.Operator, LowerExpression(binary.Left, true), LowerExpression(binary.Right, true), binary.Type, binary.Constant);
             case BoundBinary binary:
@@ -351,6 +361,9 @@ public sealed partial class Lowerer
                 return new BoundBinary(binary.Syntax, binary.Operator, operands[0], operands[1], binary.Type, binary.Constant);
             }
 
+            case BoundConversion { IsExplicit: false, Operand.Type.IsValueNullable: true } narrowed when !narrowed.Type.IsNullable:
+                // Known not to be null: the value, without its flag.
+                return new BoundFieldAccess(narrowed.Syntax, LowerExpression(narrowed.Operand, true), narrowed.Operand.Type.Members[1], null, "value");
             case BoundConversion conversion:
                 return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check);
             case BoundTypeTest test:
@@ -379,6 +392,10 @@ public sealed partial class Lowerer
                 return new BoundAggregate(aggregate.Syntax, aggregate.Type, LowerOperands(aggregate.Parts, aggregate.EvaluationOrder), []);
             case BoundWith with:
                 return LowerWith(with);
+            case BoundConditional conditional when !used:
+                // Its value is dropped: each branch only for its effects.
+                LowerConditional(conditional, target: null, isInitialization: false, discard: true);
+                return new BoundLiteral(conditional.Syntax, ConstantValue.False);
             case BoundConditional conditional:
                 return LowerConditional(conditional, target: null, isInitialization: false, used: true)!;
             case BoundMatchExpression match:
@@ -512,6 +529,18 @@ public sealed partial class Lowerer
         _ => true,
     };
 
+    /// <summary>The nullable value that a comparison with null tests, or null for any other comparison.</summary>
+    private static BoundExpression? NullableValueTested(BoundBinary test) =>
+        test.Left.Type.IsValueNullable && test.Right is BoundLiteral { Type.IsValueNullable: true } ? test.Left
+        : test.Right.Type.IsValueNullable && test.Left is BoundLiteral { Type.IsValueNullable: true } ? test.Right
+        : null;
+
+    /// <summary>A value of zeros: null for a nullable value, and each part of it.</summary>
+    private static BoundExpression Zero(SyntaxNode syntax, TypeSymbol type) =>
+        type.IsAggregate
+            ? new BoundAggregate(syntax, type, [.. type.Members.Select(m => Zero(syntax, m.Type))], [])
+            : new BoundLiteral(syntax, new ConstantValue(type, 0));
+
     /// <summary>Computes a value now, into a temporary, and gives the read of it.</summary>
     private BoundExpression Spill(BoundExpression value)
     {
@@ -588,6 +617,9 @@ public sealed partial class Lowerer
         return LowerSequence(new BoundSequence(syntax, effects, new BoundVariableExpression(syntax, copy)), used: true);
     }
 
+    /// <summary>A branch with nothing to run when its value is dropped: a constant.</summary>
+    private static bool IsNothing(BoundExpression value) => value is BoundLiteral or BoundSequence { SideEffects.Count: 0, Value: BoundLiteral };
+
     /// <summary>
     /// <c>if c { a } else { b }</c> as jumps. Each branch writes <paramref name="target"/>; with none, a
     /// temporary whose read is the result, or, at a return, each branch returns its value.
@@ -603,7 +635,19 @@ public sealed partial class Lowerer
             isInitialization = true;
         }
 
-        LabelSymbol otherwise = NewLabel("else"), end = NewLabel("endif");
+        LabelSymbol end;
+        if (discard && IsNothing(conditional.WhenFalse))
+        {
+            // if c { a }: no else to jump over.
+            end = NewLabel("endif");
+            LowerBranch(syntax, conditional.Condition, end, jumpIfTrue: false);
+            Branch(conditional.WhenTrue);
+            _output.Add(new BoundLabelStatement(syntax, end));
+            return null;
+        }
+
+        LabelSymbol otherwise = NewLabel("else");
+        end = NewLabel("endif");
         LowerBranch(syntax, conditional.Condition, otherwise, jumpIfTrue: false);
         Branch(conditional.WhenTrue);
         if (!returns)
@@ -624,7 +668,10 @@ public sealed partial class Lowerer
             }
             else if (discard)
             {
-                LowerExpressionStatement(new BoundExpressionStatement(value.Syntax, value));
+                if (!IsNothing(value))
+                {
+                    LowerExpressionStatement(new BoundExpressionStatement(value.Syntax, value));
+                }
             }
             else if (IsValueBranch(value))
             {

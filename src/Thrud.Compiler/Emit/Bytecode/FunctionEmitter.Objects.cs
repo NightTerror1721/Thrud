@@ -470,7 +470,7 @@ internal sealed partial class FunctionEmitter
     private bool IsZeroInitialization(BoundAssignment assignment) =>
         assignment.IsInitialization && _function is { IsClassConstructor: true } constructor
             && assignment.Target is BoundFieldAccess { Receiver: BoundVariableExpression { Variable: var receiver } }
-            && receiver == constructor.This && (ModuleBinder.IsZero(assignment.Value) || (assignment.Type.HasReferences && IsZeroValue(assignment.Value)));
+            && receiver == constructor.This && (ModuleBinder.IsZero(assignment.Value) || ((assignment.Type.HasReferences || assignment.Type.IsValueNullable) && IsZeroValue(assignment.Value)));
 
     /// <summary>A value with references whose every part is zero or null, such as an enum case without data.</summary>
     private static bool IsZeroValue(BoundExpression value) => value switch

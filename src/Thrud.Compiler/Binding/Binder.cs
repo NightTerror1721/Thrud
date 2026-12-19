@@ -122,12 +122,6 @@ internal sealed partial class Binder
                 return underlying;
             }
 
-            if (!underlying.IsReference)
-            {
-                Error(Codes.NotSupportedYet, syntax, "nullable value types");
-                return TypeSymbol.Error;
-            }
-
             return underlying.Nullable;
         }
 
