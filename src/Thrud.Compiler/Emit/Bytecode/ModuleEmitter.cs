@@ -36,7 +36,10 @@ internal static class ModuleEmitter
             global.Offset = builder.DefineGlobal(name, global.IsWeak ? FieldKind.Weak : global.Type.FieldKind, typeIndex, global.IsPublic, initial);
         }
 
-        if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.IsReference))
+        // A function can release what a caller borrows only through storage that others reach: objects, arrays
+        // and globals, which come in as a parameter or a result if not through a class or a global.
+        if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.IsReference)
+            || module.Functions.Any(f => f.ReturnType.HasReferences || f.Parameters.Any(p => p.Type.HasReferences) || f.This is { Type.HasReferences: true }))
         {
             ReferenceWrites.Compute(functions);
         }
@@ -146,6 +149,17 @@ internal static class ModuleEmitter
 
         private TypeDefinition Definition(TypeSymbol type, string name, string[] names)
         {
+            if (type.ElementType is { } element)
+            {
+                return new TypeDefinition
+                {
+                    Name = name,
+                    Kind = TypeKind.Array,
+                    ElementKind = element.FieldKind,
+                    ElementType = element.IsAggregate ? IndexOf(element) : -1,
+                };
+            }
+
             if (type.Struct is { IsClass: true } owner && (owner.IsInterface || owner.Parent is not null || owner.VTableLength > 0 || owner.AllInterfaces.Count > 0))
             {
                 return ClassDefinition(type, owner, name, names);

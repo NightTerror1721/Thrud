@@ -175,6 +175,9 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2113 | error | null alone gives no type to an element of a tuple: give the tuple its type, as in 'let t: (Node?, int) = (null, 1)'. |
 | TH2114 | error | '{0}' is weak: a pointer to it would read and store strong references, so it cannot be passed as {1}. |
 | TH2115 | error | 'super' reaches a member of the parent, as in 'super.name': it is not a value of its own. |
+| TH2116 | error | {0} has no zero value to start an array of it with: give every element, or 'fill:'. |
+| TH2117 | error | {0} is not a position of an array: positions are constants from 0, each once. |
+| TH2118 | error | The type of the elements is unknown here: write it, as in Array<int>(n), or give the type of the array. |
 
 ## Flow
 

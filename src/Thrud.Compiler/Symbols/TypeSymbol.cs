@@ -29,6 +29,9 @@ public enum SpecialType : byte
     /// <summary>A class declared in the module: a reference to an object, <see cref="TypeSymbol.Class"/> says which.</summary>
     Class,
 
+    /// <summary><c>T[]</c>: a reference to an array of <see cref="TypeSymbol.ElementType"/>, its length fixed when made.</summary>
+    Array,
+
     /// <summary><c>T?</c>: <see cref="TypeSymbol.Underlying"/> or null. For a reference, the same pointer, 0 for null.</summary>
     Nullable,
 
@@ -108,6 +111,12 @@ public sealed class TypeSymbol
         Underlying = underlying;
     }
 
+    private TypeSymbol(TypeSymbol element, SpecialType special)
+    {
+        Special = special;
+        ElementType = element;
+    }
+
     internal TypeSymbol(TypeSymbol[] elements, string?[] names)
     {
         Special = SpecialType.Tuple;
@@ -162,6 +171,14 @@ public sealed class TypeSymbol
     /// <summary><c>T?</c> of this type, made once. A nullable type is its own nullable.</summary>
     public TypeSymbol Nullable => Special is SpecialType.Nullable or SpecialType.Null or SpecialType.Error ? this : field ??= new TypeSymbol(this);
 
+    /// <summary><c>T[]</c> of this type, made once.</summary>
+    public TypeSymbol ArrayOf => Special == SpecialType.Error ? this : field ??= new TypeSymbol(this, SpecialType.Array);
+
+    /// <summary>The type of the elements of an array.</summary>
+    public TypeSymbol? ElementType { get; }
+
+    public bool IsArray => Special == SpecialType.Array;
+
     /// <summary>The type without its <c>?</c>.</summary>
     public TypeSymbol NonNull => Underlying ?? this;
 
@@ -176,7 +193,7 @@ public sealed class TypeSymbol
     public bool IsClass => Special == SpecialType.Class;
 
     /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
-    public bool IsReference => Special is SpecialType.Class or SpecialType.Null || (Special == SpecialType.Nullable && Underlying!.IsReference);
+    public bool IsReference => Special is SpecialType.Class or SpecialType.Array or SpecialType.Null || (Special == SpecialType.Nullable && Underlying!.IsReference);
 
     /// <summary>The types of the elements of a tuple; empty for other types.</summary>
     public IReadOnlyList<TypeSymbol> Elements { get; } = [];
@@ -218,6 +235,7 @@ public sealed class TypeSymbol
         SpecialType.Struct or SpecialType.Enum or SpecialType.DataEnum => Struct!.Name,
         SpecialType.Class => Class!.Name,
         SpecialType.Nullable => Underlying!.Name + "?",
+        SpecialType.Array => ElementType!.Name + "[]",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         _ => Special.ToString().ToLowerInvariant(),
     };
@@ -385,7 +403,7 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.Bits,
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
-        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.Class or SpecialType.Nullable => 64,
+        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.Class or SpecialType.Array or SpecialType.Nullable => 64,
         _ => 32,
     };
 

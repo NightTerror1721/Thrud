@@ -435,6 +435,16 @@ public sealed class FlowAnalysis
                 Visit(deconstruction.Value, state);
                 AssignTargets(deconstruction.Target, deconstruction.IsInitialization, state);
                 break;
+            case BoundElementAccess element:
+                Visit(element.Array, state);
+                Visit(element.Index, state);
+                break;
+            case BoundArrayLength length:
+                Visit(length.Array, state);
+                break;
+            case BoundNewArray array:
+                Visit(array.Length, state);
+                break;
         }
     }
 
@@ -507,6 +517,11 @@ public sealed class FlowAnalysis
             {
                 // A part of something that is not tracked: its receiver is only read.
                 Visit(access.Receiver, state);
+            }
+            else if (place is BoundElementAccess element)
+            {
+                // An element: the array and the index are read.
+                Visit(element, state);
             }
 
             return;

@@ -150,6 +150,8 @@ internal sealed partial class Binder
                 return BindCast(cast);
             case MatchExpressionSyntax match:
                 return BindMatchExpression(match, target);
+            case CollectionExpressionSyntax or MapExpressionSyntax:
+                return BindCollectionLiteral(syntax, target);
             case MissingExpressionSyntax:
                 return new BoundErrorExpression(syntax);
             default:
@@ -953,6 +955,9 @@ internal sealed partial class Binder
                 return access.Receiver.Type.IsClass || CanChange(access.Receiver, wholeVariable: false, action);
             case BoundPropertyAccess property:
                 return CanAssign(property, action);
+            case BoundElementAccess:
+                // The elements of an array change through any reference to it.
+                return true;
             default:
                 Error(Codes.ChangeReadonlyValue, place.Syntax, action);
                 return false;
@@ -1058,7 +1063,6 @@ internal sealed partial class Binder
 
     private BoundExpression BindInvocation(InvocationSyntax syntax, TypeSymbol? target)
     {
-        _ = target;
         ExpressionSyntax callee = Unparenthesize(syntax.Target);
         IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
         switch (callee)
@@ -1069,6 +1073,11 @@ internal sealed partial class Binder
                 if (found is null && TypeSymbol.FromName(name.ValueText) is { } type)
                 {
                     return BindConversionCall(syntax, type);
+                }
+
+                if (found is null && name.ValueText == "Array")
+                {
+                    return BindArrayCreation(syntax, null, target);
                 }
 
                 switch (found)
@@ -1095,6 +1104,9 @@ internal sealed partial class Binder
                 break;
             }
 
+            case GenericNameExpressionSyntax { Name.ValueText: "Array", TypeArguments.Arguments.Items: [TypeSyntax element] } generic when Lookup("Array") is null:
+                _ = generic;
+                return BindArrayCreation(syntax, element, target);
             case ImplicitMemberExpressionSyntax implicitMember when !implicitMember.Name.IsMissing:
             {
                 if (ImplicitCase(implicitMember, target) is { } enumCase)
@@ -1734,7 +1746,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (place is not (BoundVariableExpression or BoundFieldAccess))
+        if (place is not (BoundVariableExpression or BoundFieldAccess or BoundElementAccess))
         {
             Error(Codes.NotAPlace, syntax, kind.ToString().ToLowerInvariant());
             return new BoundErrorExpression(syntax);
@@ -1791,6 +1803,8 @@ internal sealed partial class Binder
         switch (root)
         {
             case BoundVariableExpression { Variable: LocalSymbol or GlobalSymbol }:
+            case BoundElementAccess:
+                // An element: a pointer into the array, which keeps no count, while the array lives.
                 return null;
             case BoundVariableExpression { Variable: ParameterSymbol { IsByReference: true } } when offset == 0:
                 return null;

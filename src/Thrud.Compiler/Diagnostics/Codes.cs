@@ -173,6 +173,9 @@ public static class Codes
     public static readonly DiagnosticDescriptor NullInTuple = E(2113, "null alone gives no type to an element of a tuple: give the tuple its type, as in 'let t: (Node?, int) = (null, 1)'.");
     public static readonly DiagnosticDescriptor WeakByReference = E(2114, "'{0}' is weak: a pointer to it would read and store strong references, so it cannot be passed as {1}.");
     public static readonly DiagnosticDescriptor SuperAlone = E(2115, "'super' reaches a member of the parent, as in 'super.name': it is not a value of its own.");
+    public static readonly DiagnosticDescriptor ArrayNeedsZero = E(2116, "{0} has no zero value to start an array of it with: give every element, or 'fill:'.");
+    public static readonly DiagnosticDescriptor BadArrayPosition = E(2117, "{0} is not a position of an array: positions are constants from 0, each once.");
+    public static readonly DiagnosticDescriptor ArrayElementType = E(2118, "The type of the elements is unknown here: write it, as in Array<int>(n), or give the type of the array.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -225,7 +228,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

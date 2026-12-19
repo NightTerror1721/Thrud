@@ -109,6 +109,19 @@ public sealed class LocalSymbol(string name, SourceText source, TextSpan locatio
     /// the frame instead of in registers.
     /// </summary>
     public bool IsAddressTaken { get; internal set; }
+
+    /// <summary>
+    /// One more than how many loops were open where the lowerer met its declaration, or 0 before then and for
+    /// locals declared by patterns: the loops it is outside of may read its length once. A byte, which fits in
+    /// the padding of the symbol.
+    /// </summary>
+    internal byte LoopDepth { get; set; }
+
+    /// <summary>
+    /// The variable of a <c>for</c> over an array: it lives for one run of the body, from its declaration to the
+    /// increment of the index.
+    /// </summary>
+    internal bool IsElementOfFor { get; set; }
 }
 
 public sealed class GlobalSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, bool isMutable, bool isPublic, VariableDeclarationSyntax? declaration)

@@ -44,8 +44,7 @@ internal static class CompiledQuickRun
                 $"{workload,-12}{csharp,10:F1}{lua,10:F1}{QuickRun.Cell(luaJit, 10, "F1")}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}{thrud / csharp,8:F1}{lua / thrud,8:F2}{QuickRun.Cell(luaJit / thrud, 8, "F2")}"));
         }
 
-        // Dispatch: the hand-written programs walk an array, which the compiler cannot build yet; the compiled
-        // ones walk a list of the same objects, which adds a counted load of the next one to each call.
+        // Dispatch: calls through an abstract class and an interface, over an array of 300 objects.
         foreach (Workload workload in Vm.Dispatch.All)
         {
             using var handWritten = new LoadedProgram(Assembler.Assemble("module bench\n" + workload.Bytecode));
@@ -59,7 +58,7 @@ internal static class CompiledQuickRun
             Console.WriteLine(FormattableString.Invariant($"{workload + "*",-12}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}"));
         }
 
-        Console.WriteLine("* The compiled program walks a list instead of an array.");
+        Console.WriteLine("* Only the bytecode and the compiled program: C# and Lua have no version of it.");
         Console.WriteLine();
         string text = CompileSource.Generate(10_000);
         var sourceText = SourceText.From(text, "generated.thrud");
@@ -74,23 +73,20 @@ internal static class CompiledQuickRun
         Report(lines, () => Compilation.Create(sourceText).Emit().Modules.Count);
     }
 
-    /// <summary>The dispatch workloads of <see cref="Vm.Dispatch"/> in Thrud, over a list of 300 shapes.</summary>
+    /// <summary>The dispatch workloads of <see cref="Vm.Dispatch"/> in Thrud, over an array of 300 shapes.</summary>
     private static string DispatchSource(string name)
     {
         bool isInterface = name.StartsWith("iface", StringComparison.Ordinal);
         string[] kinds = name.EndsWith('1') ? ["Sq", "Sq", "Sq"] : ["Sq", "Rect", "Tri"];
         string fill = string.Concat(kinds.Select((kind, j) => $"""
-                    let shape{j} = {kind}()
-                    shape{j}.next = first
-                    first = shape{j}
+                    shapes[i + {j}] = {kind}()
 
             """));
-        string call = isInterface ? "sum += (node as! Shape).area()" : "sum += node.area()";
+        string type = isInterface ? "Shape" : "Base";
         return $$"""
             interface Shape { fn area() -> int }
 
             abstract class Base : Shape {
-                var next: Base? = null
                 abstract fn area() -> int
             }
 
@@ -112,22 +108,17 @@ internal static class CompiledQuickRun
             }
 
             public fn run() -> i64 {
-                var first: Base? = null
+                let shapes: {{type}}[] = Array(300, fill: Sq())
                 var i = 0
-                while i < 100 {
-            {{fill}}        i += 1
+                while i < shapes.length {
+            {{fill}}        i += 3
                 }
 
                 var sum: i64 = 0
-                var round = 0
-                while round < 3334 {
-                    var node = first
-                    while node != null {
-                        {{call}}
-                        node = node.next
+                for round in 0..3334 {
+                    for shape in shapes {
+                        sum += shape.area()
                     }
-
-                    round += 1
                 }
 
                 return sum
