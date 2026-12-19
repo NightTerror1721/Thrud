@@ -73,6 +73,8 @@ public sealed class ArrayTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { let a = Array<int>(3); var i = 0; a[i++] += 5; a[i++] = 6; return a[0] * 10 + a[1] + i * 100 }", 256)]
     [InlineData("public fn run() -> int { let a = Array<int>(3); var i = 1; let old = a[i]++; return old * 10 + a[1] }", 1)]
     [InlineData("public fn run() -> int { let a = Array<int>(2); bump(ref a[1]); return a[1] }", 100)]
+    [InlineData("public fn run() -> int { let a = Array<int>(3); var i = 0; a[i] = i++ + 5; a[i] = (i = 2) + 10; return a[0] * 100 + a[1] * 10 + a[2] + i }", 622)]
+    [InlineData("public fn run() -> int { let a = Array<Vec>(3); var i = 0; a[i] = Vec(float(i++), 1.0, 2.0); return int(a[0].y) * 10 + i }", 11)]
     // Structs and values with parts.
     [InlineData("public fn run() -> int { let a = Array<Vec>(2); a[1].y = 2.5; a[1].x += 1.0; let v = a[1]; return int(v.x * 10.0 + v.y) }", 12)]
     [InlineData("public fn run() -> int { let a: Vec[] = [Vec(1.0, 2.0, 3.0), Vec(4.0, 5.0, 6.0)]; a[0] = a[1]; return int(a[0].z + a[1].x) }", 10)]

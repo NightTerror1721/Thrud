@@ -404,9 +404,11 @@ public sealed partial class Lowerer
                 return LowerPropertyAssignment(assignment, property, used);
             case BoundAssignment assignment when assignment.Variable is null && HasElement(assignment.Target):
             {
-                // The array and the index, then the value.
-                BoundExpression target = LowerPlace(assignment.Target);
-                return new BoundAssignment(assignment.Syntax, target, HoistedConstant(target, LowerExpression(assignment.Value, true)), assignment.IsInitialization);
+                // The array and the index, then the value; a variable that the value may change is read first.
+                var effects = new List<BoundExpression>();
+                BoundExpression target = MayWrite(assignment.Value) ? PrepareElement(assignment.Target, effects, mayWrite: true) : LowerPlace(assignment.Target);
+                var store = new BoundAssignment(assignment.Syntax, target, HoistedConstant(target, LowerExpression(assignment.Value, true)), assignment.IsInitialization);
+                return effects.Count == 0 ? store : new BoundSequence(assignment.Syntax, effects, store);
             }
 
             case BoundAssignment assignment:
