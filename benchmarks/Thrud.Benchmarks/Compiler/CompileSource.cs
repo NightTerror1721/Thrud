@@ -318,6 +318,52 @@ internal static class CompileSource
     /// and globals, with <c>??</c>, <c>?.</c>, <c>!</c>, <c>==</c>, <c>if let</c> and narrowing; <c>??=</c> on a
     /// property; <c>super.p</c>; and overloaded indexers.
     /// </summary>
+    /// <summary>Phase 5a: arrays of numbers, structs and objects, literals, fills, elements and for over them.</summary>
+    public static string GenerateArrays(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec {
+              var x: f64
+              var y: f64
+            }
+
+            class Item {
+              var power = 1
+            }
+
+            var table: int[] = [1, 2, 3, 4]
+
+            fn total(xs: int[]) -> int {
+              var sum = 0
+              for x in xs { sum += x }
+              return sum
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let counts = Array<int>(n + {f % 7})\n")
+                .Append($"  let points: Vec[] = [Vec({f}.0, 1.0), Vec(2.0, {f % 5}.0)]\n")
+                .Append($"  let items = Array(3, fill: Item())\n")
+                .Append($"  let sparse: int[] = [0: {f}, 4: n]\n")
+                .Append("  for i in 0..counts.length { counts[i] = i * 2 }\n")
+                .Append("  points[1].x += points[0].y\n")
+                .Append("  counts[n % counts.length]++\n")
+                .Append($"  items[{f % 3}].power += n\n")
+                .Append($"  table[{f % 4}] = counts[0]\n")
+                .Append("  var sum = total(counts) + total(sparse)\n")
+                .Append("  for p in points { sum += int(p.x) }\n")
+                .Append("  return sum + items[0].power + points.length\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateNullables(int lines)
     {
         var text = new StringBuilder("""

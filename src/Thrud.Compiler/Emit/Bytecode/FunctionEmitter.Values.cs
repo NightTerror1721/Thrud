@@ -142,6 +142,12 @@ internal sealed partial class FunctionEmitter
             case PlaceKind.Object:
                 Instruction(reference ? OpCode.StFldRef : StoreField(leaf.Type), source, place.Register, place.Offset + leaf.Offset);
                 break;
+            case PlaceKind.Element:
+                Instruction(reference ? OpCode.StElemRef : StoreElement(leaf.Type), source, place.Register, place.Index);
+                break;
+            case PlaceKind.ElementParts:
+                Instruction(reference ? OpCode.StIndRef : StoreIndirect(leaf.Type), source, ElementPointer(place, place.Offset + leaf.Offset), 0);
+                break;
             default:
             {
                 (int pointer, int offset) = Address(place, leaf.Offset);
@@ -162,6 +168,12 @@ internal sealed partial class FunctionEmitter
                 break;
             case PlaceKind.Object:
                 Instruction(!reference ? LoadField(leaf.Type) : counted ? OpCode.LdFldRef : OpCode.LdFldRefB, destination, place.Register, place.Offset + leaf.Offset);
+                break;
+            case PlaceKind.Element:
+                Instruction(!reference ? LoadElement(leaf.Type) : counted ? OpCode.LdElemRef : OpCode.LdElemRefB, destination, place.Register, place.Index);
+                break;
+            case PlaceKind.ElementParts:
+                Instruction(!reference ? LoadIndirect(leaf.Type) : counted ? OpCode.LdIndRef : OpCode.LdIndRefB, destination, ElementPointer(place, place.Offset + leaf.Offset), 0);
                 break;
             default:
             {

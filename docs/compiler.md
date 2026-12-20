@@ -495,6 +495,52 @@ Decided while building it (18 Dec 2026):
 
 Phase 4 is done with this part, except what moved to phase 8: structs that implement interfaces, `readonly fn` in interfaces, and generic classes and interfaces.
 
+### Phase 5: data
+
+Phase 5 is built in four parts, each a pull request:
+
+1. **Arrays:** `T[]`, `Array<T>(n)`, `Array(n, fill: v)`, array literals and indexed literals, elements, `length` and `for` over arrays.
+2. **Strings and `char`:** literals, interpolation, the members of `string` that the VM has as intrinsics, `for` over characters, and `std` basics (`print`, `assert`).
+3. **`List`, `Map` and `Set`:** the collections of the library with their literals, and `for` over them.
+4. **Views:** spans and memory views, fixed arrays `T[N]`, `stack struct`, slices and `for ref`.
+
+`Array(n, i => …)` needs functions as values and comes with phase 6.
+
+**First part done (20 Dec 2026):** arrays of numbers, `bool`, enums, structs, tuples, nullable values, references and arrays, in locals, parameters, results, fields of objects and globals; `Array<T>(n)`, `Array(n, fill: v)`, `[a, b]` and `[0: a, 3: b]` where the expected type is an array; reading and writing elements and parts of them, `+=` and `++` on them, `ref` to an element, `length`, `==` as identity, and `for` over an array. Each new diagnostic (TH2116 to TH2118) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (20 Dec 2026):
+
+- **`T[]` is a reference type** with its element type. Its type definition in the module has the element kind and, for a struct or a tuple, the index of its layout, so elements of structs are packed inline as the VM lays them out.
+- **Elements.** A scalar element is read with `LdElem…` and written with `StElem…`, which check the index. An element with parts is reached through the address that `ElemPtr` checks and gives, once for each part read or written, with the stride and the offset of the part in the instruction. A reference element is read without a count where nothing can release it before its use, and stored with `StElemRef`. `ref a[i]` is `ElemPtr`, a pointer into the array that keeps no count, as for a field of an object.
+- **Making arrays.** `Array<T>(n)` is `NewArray`, which gives zeros; its type needs a zero value, as language.md says (TH2116). `Array(n, fill: v)` evaluates `v` once and stores it in each element in a loop; a fill of zeros is dropped. A literal is `NewArray` of its length, then a store for each element that is not zero, in the order written. An indexed literal needs constant positions from 0, each once (TH2117), and gaps need a zero value. The element type comes from `<T>`, from the expected type, or from the fill (TH2118 without any). `[a, b]` without an expected array type is a list (part 3).
+- **Compound assignments of elements** evaluate the array and the index once: a part that a call computes, or that the operation may change, goes to a temporary first; a local, a parameter or a constant is read again. `a[i]++` used as a value keeps the old value in a temporary. In `a[i] = v`, when `v` may change a variable that the array or the index reads, as in `a[i] = i++`, that variable is read into a temporary before `v`, so the element is the one written.
+- **`for` over an array** is a counter from 0 to the length and an element load at the start of the body. The array is evaluated once; one that a `let` or a parameter holds is walked as it is, any other one is held in a temporary. In a function that stores references, the variable of such a loop still borrows its element when the body stores none: the array cannot change while it is walked.
+- **Values that a loop cannot change are computed once, before it.** The length of an array that a `let` or a parameter holds is read before the outermost loop inside its scope, and a constant that a store into memory needs in a register (an element, a field of an object, a global) is loaded before the outermost loop, at most four for each outermost loop. The end of a `for` over a range that is a `let` or a parameter is read where it is, without a copy. This is the minimum that phase 14 extends; sieve needed it to match its bytecode version.
+- **Not built yet** gives TH2001: slices, spreads in literals, `for ref`, destructuring in `for`, fixed arrays, lists and maps without an expected array type, and the members of arrays other than `length`.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, two runs; this machine varies by up to about 15 % between runs, so the ratios are ranges:
+
+| Program | Compiled ÷ hand-written bytecode |
+|---|---|
+| `sieve` (`Array<bool>`, a `for` and a `while`) | 0.91 to 1.05 |
+| `nbody` (its bodies in an array of structs, each pair changed through `ref` to two elements) | 1.05 to 1.12 |
+| `virtual1`, over an array | 1.23 to 1.31 |
+| `virtual3`, over an array | 1.01 to 1.04 |
+| `iface1`, over an array | 1.11 to 1.28 |
+| `iface3`, over an array | 1.07 to 1.21 |
+
+Before loops computed their constants and lengths once, `sieve` was 1.25. The dispatch programs now walk an array, as their hand-written versions do, instead of a list. Their compiled loop is the hand-written one plus one `Mov` per call, from the variable of the `for` to the window, which copy propagation (phase 14) removes. `nbody` calls two functions per pair where the hand-written version has the code inline.
+
+Compile cost. On the files of phase 3 and phase 4, the output is byte for byte the same as before this part. The file of phase 2 goes from 226,243 to 221,795 bytes, since `for i in 0..n` no longer copies `n` when it is a parameter or a `let`. Binding allocates the same 424 bytes per line on the file of phase 2. On a generated file of arrays (`--stages arrays`: 10,010 lines, 308 KiB, arrays of numbers, structs and objects made by `Array`, a fill, literals and an indexed literal, with element writes, `+=` and `++`, a global array, and `for` over arrays), in a run where the file of nullable values took 9.9 ms to parse and 5.8 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 16.4 ms | 2,652 bytes |
+| Bind | 8.4 ms | 958 bytes |
+| Lower | 4.7 ms | 882 bytes |
+| Flow analysis | 7.7 ms | 193 bytes |
+| Emit | 15.0 ms | 464 bytes |
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

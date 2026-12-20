@@ -130,6 +130,18 @@ internal sealed partial class Binder
             return BindType(parenthesized.Type);
         }
 
+        if (syntax is ArrayTypeSyntax { Length: null } array)
+        {
+            TypeSymbol element = BindValueType(array.ElementType);
+            return element.IsError ? element : element.ArrayOf;
+        }
+
+        if (syntax is ArrayTypeSyntax fixedArray)
+        {
+            Error(Codes.NotSupportedYet, fixedArray, "fixed arrays");
+            return TypeSymbol.Error;
+        }
+
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
         return TypeSymbol.Error;
     }
@@ -650,9 +662,28 @@ internal sealed partial class Binder
             inclusive = range.Operator.Kind == SyntaxKind.DotDotEquals;
             (start, end, type) = BindRangeEnds(startSyntax, endSyntax, range);
         }
+        else if (collection is RangeExpressionSyntax)
+        {
+            Error(Codes.NotSupportedYet, syntax.Collection, "open ranges");
+            start = end = new BoundErrorExpression(syntax.Collection);
+        }
         else
         {
-            Error(Codes.NotSupportedYet, syntax.Collection, collection is RangeExpressionSyntax ? "open ranges" : "for over values other than ranges");
+            BoundExpression value = BindValue(collection, null);
+            if (value.Type.IsArray)
+            {
+                return BindForArray(syntax, value);
+            }
+
+            if (value.Type is { IsNullable: true, Underlying.IsArray: true })
+            {
+                Error(Codes.MaybeNull, syntax.Collection, value.Type.Name);
+            }
+            else if (!value.Type.IsError)
+            {
+                Error(Codes.NotSupportedYet, syntax.Collection, $"for over {value.Type.Name}");
+            }
+
             start = end = new BoundErrorExpression(syntax.Collection);
         }
 

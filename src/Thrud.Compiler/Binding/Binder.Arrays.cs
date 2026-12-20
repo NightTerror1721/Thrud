@@ -1,0 +1,276 @@
+using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Symbols;
+using Thrud.Compiler.Syntax;
+
+namespace Thrud.Compiler.Binding;
+
+/// <summary>Arrays: their creation, their literals and <c>for</c> over them.</summary>
+internal sealed partial class Binder
+{
+    /// <summary>
+    /// <c>Array&lt;T&gt;(n)</c>, <c>Array(n, fill: v)</c>: an array of <c>n</c> zeros, or of <c>v</c>. Without
+    /// <c>&lt;T&gt;</c>, the type comes from <c>fill</c> or from the type expected.
+    /// </summary>
+    private BoundExpression BindArrayCreation(InvocationSyntax syntax, TypeSyntax? elementSyntax, TypeSymbol? target)
+    {
+        TypeSymbol? element = elementSyntax is null ? null : BindValueType(elementSyntax);
+        if (element is null && target?.NonNull is { IsArray: true } expected)
+        {
+            element = expected.ElementType;
+        }
+
+        IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
+        ArgumentSyntax? length = null, fill = null;
+        bool failed = false;
+        foreach (ArgumentSyntax argument in arguments)
+        {
+            if (argument.Modifier is not null || argument.Value is not ExpressionSyntax)
+            {
+                Error(Codes.NotSupportedYet, argument, "this argument of Array");
+                failed = true;
+            }
+            else if (argument.Name is null && length is null && fill is null)
+            {
+                length = argument;
+            }
+            else if (argument.Name is { ValueText: "fill" } && fill is null)
+            {
+                fill = argument;
+            }
+            else if (argument.Name is null && argument.Value is LambdaExpressionSyntax)
+            {
+                Error(Codes.NotSupportedYet, argument, "functions as values");
+                failed = true;
+            }
+            else
+            {
+                Error(Codes.NoMatchingOverload, argument, "Array", "(int, fill: T)");
+                failed = true;
+            }
+        }
+
+        BoundExpression count = length is null ? new BoundErrorExpression(syntax) : BindConverted((ExpressionSyntax)length.Value, TypeSymbol.I32);
+        if (length is null && !failed)
+        {
+            Error(Codes.NoMatchingOverload, syntax, "Array", "()");
+            failed = true;
+        }
+
+        BoundExpression? value = null;
+        if (fill is not null)
+        {
+            var fillSyntax = (ExpressionSyntax)fill.Value;
+            value = element is null ? BindValue(fillSyntax, null) : BindConverted(fillSyntax, element);
+            element ??= value.Type;
+            if (value.Type is { HasValue: false, IsError: false })
+            {
+                Error(Codes.TypeNotValid, fillSyntax, value.Type.Name);
+                failed = true;
+            }
+        }
+
+        if (element is null)
+        {
+            Error(Codes.ArrayElementType, syntax.Target);
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (failed || element.IsError || count.Type.IsError || value is { Type.IsError: true })
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (value is null && !HasZeroValue(element))
+        {
+            Error(Codes.ArrayNeedsZero, syntax, element.Name);
+            return new BoundErrorExpression(syntax);
+        }
+
+        // A fill of zeros is what the VM does already.
+        if (value is not null && IsZeroConstant(value))
+        {
+            value = null;
+        }
+
+        if (value is not null)
+        {
+            MarkValueBranches();
+        }
+
+        return new BoundNewArray(syntax, element.ArrayOf, count, value);
+    }
+
+    private static bool IsZeroConstant(BoundExpression value) =>
+        value is BoundLiteral { Constant.Bits: 0 } && !value.Type.IsAggregate || value is BoundLiteral { Type.IsValueNullable: true, Constant.Bits: 0 };
+
+    /// <summary>
+    /// Whether zero bytes are a valid value of the type, as for a new array: numbers, <c>bool</c>, <c>char</c>,
+    /// any <c>T?</c>, enums with a case 0 without data, and structs and tuples of those whose fields are not private.
+    /// </summary>
+    internal static bool HasZeroValue(TypeSymbol type) => type.Special switch
+    {
+        SpecialType.Nullable => true,
+        SpecialType.Enum => type.Struct!.Cases.Exists(c => c.Value.Bits == 0),
+        SpecialType.DataEnum => type.Struct!.Cases.Exists(c => c.Value.Bits == 0 && !c.HasData),
+        SpecialType.Struct => type.Struct!.Fields.TrueForAll(f => !f.IsPrivate && HasZeroValue(f.Type)),
+        SpecialType.Tuple => type.Elements.All(HasZeroValue),
+        SpecialType.Class or SpecialType.Array => false,
+        _ => type.HasValue || type.IsError,
+    };
+
+    /// <summary>
+    /// <c>[a, b]</c> or <c>[0: a, 3: b]</c> where an array is expected. Without one, it is a <c>List</c> or a
+    /// <c>Map</c>, which come later.
+    /// </summary>
+    private BoundExpression BindCollectionLiteral(ExpressionSyntax syntax, TypeSymbol? target)
+    {
+        if (target?.NonNull is not { IsArray: true } array)
+        {
+            Error(Codes.NotSupportedYet, syntax, syntax is MapExpressionSyntax ? "maps" : "lists");
+            BindElementsForErrors(syntax);
+            return new BoundErrorExpression(syntax);
+        }
+
+        TypeSymbol element = array.ElementType!;
+        var elements = new List<(int Position, BoundExpression Value)>();
+        bool failed = false;
+        int length = 0;
+        if (syntax is CollectionExpressionSyntax sequence)
+        {
+            foreach (SyntaxNode item in sequence.Elements.Items)
+            {
+                if (item is SpreadElementSyntax spread)
+                {
+                    Error(Codes.NotSupportedYet, spread, "spreads");
+                    BindValue(spread.Value, null);
+                    failed = true;
+                    continue;
+                }
+
+                BoundExpression value = BindConverted((ExpressionSyntax)item, element);
+                failed |= value.Type.IsError;
+                elements.Add((length++, value));
+            }
+        }
+        else
+        {
+            var map = (MapExpressionSyntax)syntax;
+            var used = new HashSet<int>();
+            foreach (SyntaxNode item in map.Entries.Items)
+            {
+                if (item is SpreadElementSyntax spread)
+                {
+                    Error(Codes.NotSupportedYet, spread, "spreads");
+                    BindValue(spread.Value, null);
+                    failed = true;
+                    continue;
+                }
+
+                var entry = (MapEntrySyntax)item;
+                BoundExpression key = BindConverted(entry.Key, TypeSymbol.I32);
+                BoundExpression value = BindConverted(entry.Value, element);
+                if (key.Type.IsError || value.Type.IsError)
+                {
+                    failed = true;
+                    continue;
+                }
+
+                if (key.Constant is not { } position || (int)position.Bits < 0 || !used.Add((int)position.Bits))
+                {
+                    Error(Codes.BadArrayPosition, entry.Key, TextOf(entry.Key));
+                    failed = true;
+                    continue;
+                }
+
+                elements.Add(((int)position.Bits, value));
+                length = Math.Max(length, (int)position.Bits + 1);
+            }
+
+            if (!failed && elements.Count < length && !HasZeroValue(element))
+            {
+                Error(Codes.ArrayNeedsZero, syntax, element.Name);
+                failed = true;
+            }
+        }
+
+        return failed ? new BoundErrorExpression(syntax) : new BoundArrayLiteral(syntax, array, length, elements);
+    }
+
+    /// <summary>
+    /// <c>for x in array</c>: <c>let &lt;array&gt; = array; for &lt;i&gt; in 0..&lt;array&gt;.length { let x = &lt;array&gt;[&lt;i&gt;]; … }</c>.
+    /// The array is read once; each element is copied into <c>x</c> when its turn comes.
+    /// </summary>
+    private BoundStatement BindForArray(ForStatementSyntax syntax, BoundExpression array)
+    {
+        // An array that a let or a parameter holds is walked as it is; any other one is held first, so the body
+        // cannot replace it.
+        LocalSymbol? held = array is BoundVariableExpression { Variable: ParameterSymbol { IsByReference: false, IsMutable: false } or LocalSymbol { IsMutable: false }, Variable.IsWeak: false }
+            ? null
+            : new LocalSymbol("<array>", Source, syntax.Collection.Span, array.Type, isMutable: false);
+        BoundExpression heldRead = held is null ? array : new BoundVariableExpression(syntax.Collection, held);
+        var index = new LocalSymbol("<i>", Source, syntax.Collection.Span, TypeSymbol.I32, isMutable: false);
+        TypeSymbol element = array.Type.ElementType!;
+
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
+        LocalSymbol variable;
+        switch (syntax.Binding)
+        {
+            case NameBindingSyntax name:
+                variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, element, isMutable: false);
+                if (!name.Name.IsMissing)
+                {
+                    Declare(variable, name.Name);
+                }
+
+                break;
+            default:
+                if (syntax.Binding is not DiscardBindingSyntax)
+                {
+                    Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
+                }
+
+                variable = new LocalSymbol("_", Source, syntax.Binding.Span, element, isMutable: false);
+                break;
+        }
+
+        ForgetAssignedIn(syntax);
+        LoopContext loop = EnterLoop(syntax.Label);
+        BoundStatement body = BindEmbedded(syntax.Body);
+        LeaveLoop();
+        _scope = saved;
+
+        if (syntax.RefKeyword is { } refKeyword)
+        {
+            Error(Codes.NotSupportedYet, refKeyword, "for ref");
+        }
+
+        variable.IsElementOfFor = true;
+        var take = new BoundLocalDeclaration(syntax.Binding, variable, new BoundElementAccess(syntax.Binding, heldRead, new BoundVariableExpression(syntax.Binding, index)));
+        var each = new BoundBlock(syntax.Body, [take, body]);
+        var zero = new BoundLiteral(syntax.Collection, ConstantValue.Integer(TypeSymbol.I32, 0));
+        var loopStatement = new BoundForRange(syntax, index, zero, new BoundArrayLength(syntax.Collection, heldRead), isInclusive: false, each, loop.Break, loop.Continue);
+        return held is null ? loopStatement : new BoundBlock(syntax, [new BoundLocalDeclaration(syntax.Collection, held, array), loopStatement]);
+    }
+
+    private void BindElementsForErrors(ExpressionSyntax syntax)
+    {
+        IEnumerable<SyntaxNode> items = syntax is CollectionExpressionSyntax sequence ? sequence.Elements.Items : ((MapExpressionSyntax)syntax).Entries.Items;
+        foreach (SyntaxNode item in items)
+        {
+            switch (item)
+            {
+                case SpreadElementSyntax spread:
+                    BindValue(spread.Value, null);
+                    break;
+                case MapEntrySyntax entry:
+                    BindValue(entry.Key, null);
+                    BindValue(entry.Value, null);
+                    break;
+                case ExpressionSyntax value:
+                    BindValue(value, null);
+                    break;
+            }
+        }
+    }
+}

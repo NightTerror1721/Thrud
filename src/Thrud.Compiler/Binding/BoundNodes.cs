@@ -274,6 +274,61 @@ public sealed class BoundFieldAccess(SyntaxNode syntax, BoundExpression receiver
     protected override bool ComputeHasBranches() => Receiver.HasBranches;
 }
 
+/// <summary><c>array[index]</c>: an element, a place. The index is an <c>int</c>; the VM checks it.</summary>
+public sealed class BoundElementAccess(SyntaxNode syntax, BoundExpression array, BoundExpression index)
+    : BoundExpression(syntax, array.Type.ElementType!)
+{
+    public BoundExpression Array { get; } = array;
+
+    public BoundExpression Index { get; } = index;
+
+    /// <summary>An index out of range throws.</summary>
+    public override bool HasSideEffects => true;
+
+    protected override bool ComputeHasBranches() => Array.HasBranches || Index.HasBranches;
+}
+
+/// <summary><c>array.length</c>.</summary>
+public sealed class BoundArrayLength(SyntaxNode syntax, BoundExpression array) : BoundExpression(syntax, TypeSymbol.I32)
+{
+    public BoundExpression Array { get; } = array;
+
+    public override bool HasSideEffects => Array.HasSideEffects;
+
+    protected override bool ComputeHasBranches() => Array.HasBranches;
+}
+
+/// <summary>
+/// An array made from its elements, each at its position: <c>[a, b]</c>, or <c>[0: a, 3: b]</c>, where the
+/// positions left out are zero.
+/// </summary>
+public sealed class BoundArrayLiteral(SyntaxNode syntax, TypeSymbol type, int length, IReadOnlyList<(int Position, BoundExpression Value)> elements)
+    : BoundExpression(syntax, type)
+{
+    public int Length { get; } = length;
+
+    public IReadOnlyList<(int Position, BoundExpression Value)> Elements { get; } = elements;
+
+    public override bool HasSideEffects => true;
+
+    protected override bool ComputeHasBranches() => Elements.Any(e => e.Value.HasBranches);
+}
+
+/// <summary>A new array of <c>length</c> elements, all zero.</summary>
+public sealed class BoundNewArray(SyntaxNode syntax, TypeSymbol type, BoundExpression length, BoundExpression? fill = null) : BoundExpression(syntax, type)
+{
+    public BoundExpression Length { get; } = length;
+
+    /// <summary>The value of every element, evaluated once; null for zeros.</summary>
+    public BoundExpression? Fill { get; } = fill;
+
+    /// <summary>A negative length throws, and the array counts against the budget.</summary>
+    public override bool HasSideEffects => true;
+
+    /// <summary>A fill is a loop.</summary>
+    protected override bool ComputeHasBranches() => Fill is not null || Length.HasBranches;
+}
+
 /// <summary>
 /// A struct made by its automatic constructor, or a tuple: one value per part, in the order of the parts, and
 /// the order in which the source evaluates them.

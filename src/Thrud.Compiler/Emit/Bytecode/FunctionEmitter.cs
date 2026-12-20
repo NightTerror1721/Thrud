@@ -275,9 +275,18 @@ internal sealed partial class FunctionEmitter
 
         /// <summary>The data of the object that <see cref="Place.Register"/> points to, at <see cref="Place.Offset"/> after its header.</summary>
         Object,
+
+        /// <summary>A scalar element of the array in <see cref="Place.Register"/>, whose index is in <see cref="Place.Index"/>.</summary>
+        Element,
+
+        /// <summary>
+        /// Bytes at <see cref="Place.Offset"/> in an element with parts of the array in <see cref="Place.Register"/>,
+        /// whose index is in <see cref="Place.Index"/>: reached through the address that ElemPtr checks and gives.
+        /// </summary>
+        ElementParts,
     }
 
-    private readonly record struct Place(PlaceKind Kind, int Register, int Offset)
+    private readonly record struct Place(PlaceKind Kind, int Register, int Offset, int Index = -1, int Stride = 0)
     {
         public Place Field(Member member) => Kind == PlaceKind.Registers
             ? this with { Register = Register + member.Slot }
@@ -293,8 +302,38 @@ internal sealed partial class FunctionEmitter
         BoundVariableExpression { Variable: var variable } => PlaceOfVariable(variable),
         BoundFieldAccess access when access.Receiver.Type.IsClass => new Place(PlaceKind.Object, ObjectValue(access.Receiver, borrow), access.Member.Offset),
         BoundFieldAccess access when PlaceOf(access.Receiver, borrow) is { } receiver => receiver.Field(access.Member),
+        BoundElementAccess element => PlaceOfElement(element, borrow),
         _ => null,
     };
+
+    /// <summary>
+    /// An element: the array, then the index. A scalar is reached by its index; a value with parts, by its
+    /// address, which ElemPtr checks once.
+    /// </summary>
+    private Place PlaceOfElement(BoundElementAccess element, bool borrow)
+    {
+        int array = ObjectValue(element.Array, borrow);
+        int index = EmitExpression(element.Index, null);
+        TypeSymbol type = element.Type;
+        if (!type.IsAggregate)
+        {
+            return new Place(PlaceKind.Element, array, 0, index, type.Size);
+        }
+
+        return new Place(PlaceKind.ElementParts, array, 0, index, type.Size);
+    }
+
+    /// <summary>The address of bytes at <paramref name="offset"/> in an element with parts, with the check of its index.</summary>
+    private int ElementPointer(Place place, int offset)
+    {
+        int pointer = NewVirtual();
+        Instruction(OpCode.ElemPtr, pointer, place.Register, place.Index, wide: (long)(uint)place.Stride | ((long)offset << 32));
+        return pointer;
+    }
+
+    /// <summary>An element with parts as memory at its address, checked once for all the parts read or written.</summary>
+    private Place AtAddress(Place place) =>
+        place.Kind == PlaceKind.ElementParts ? new Place(PlaceKind.Memory, ElementPointer(place, place.Offset), 0) : place;
 
     private Place PlaceOfVariable(VariableSymbol variable)
     {
@@ -339,6 +378,11 @@ internal sealed partial class FunctionEmitter
         }
 
         IReadOnlyList<Leaf> leaves = type.Leaves;
+        if (leaves.Count > 1)
+        {
+            place = AtAddress(place);
+        }
+
         for (int i = 0; i < leaves.Count; i++)
         {
             LoadLeaf(place, leaves[i], destination + leaves[i].Slot);
@@ -355,6 +399,11 @@ internal sealed partial class FunctionEmitter
         }
 
         IReadOnlyList<Leaf> leaves = type.Leaves;
+        if (leaves.Count > 1)
+        {
+            place = AtAddress(place);
+        }
+
         for (int i = 0; i < leaves.Count; i++)
         {
             Leaf leaf = leaves[i];
@@ -379,6 +428,12 @@ internal sealed partial class FunctionEmitter
             case PlaceKind.Object:
                 Instruction(OpCode.FldPtr, destination, place.Register, place.Offset);
                 break;
+            case PlaceKind.Element:
+                Instruction(OpCode.ElemPtr, destination, place.Register, place.Index, wide: (long)(uint)place.Stride);
+                break;
+            case PlaceKind.ElementParts:
+                Instruction(OpCode.ElemPtr, destination, place.Register, place.Index, wide: (long)(uint)place.Stride | ((long)place.Offset << 32));
+                break;
             default:
                 throw new InvalidOperationException("The binder only lets memory places be passed by reference.");
         }
@@ -400,6 +455,24 @@ internal sealed partial class FunctionEmitter
         2 => OpCode.StInd16,
         4 => OpCode.StInd32,
         _ => OpCode.StInd64,
+    };
+
+    private static OpCode LoadElement(TypeSymbol type) => type.Special switch
+    {
+        SpecialType.Bool or SpecialType.U8 => OpCode.LdElem8U,
+        SpecialType.I8 => OpCode.LdElem8S,
+        SpecialType.I16 => OpCode.LdElem16S,
+        SpecialType.U16 => OpCode.LdElem16U,
+        _ when type.Is64 => OpCode.LdElem64,
+        _ => OpCode.LdElem32,
+    };
+
+    private static OpCode StoreElement(TypeSymbol type) => type.Size switch
+    {
+        1 => OpCode.StElem8,
+        2 => OpCode.StElem16,
+        4 => OpCode.StElem32,
+        _ => OpCode.StElem64,
     };
 
     private static OpCode LoadField(TypeSymbol type) => type.Special switch
@@ -654,8 +727,16 @@ internal sealed partial class FunctionEmitter
 
         switch (expression)
         {
-            case BoundVariableExpression or BoundFieldAccess when PlaceOf(expression) is { } place:
+            case BoundVariableExpression or BoundFieldAccess or BoundElementAccess when PlaceOf(expression) is { } place:
                 return EmitRead(place, expression.Type, destination);
+            case BoundArrayLength length:
+            {
+                int array = ObjectValue(length.Array, borrow: true);
+                int target = destination ?? NewVirtual();
+                Instruction(OpCode.ArrayLen, target, array);
+                return target;
+            }
+
             case BoundFieldAccess access:
             {
                 // A part of a value that is no place, such as a call result.
@@ -820,6 +901,8 @@ internal sealed partial class FunctionEmitter
         BoundBinary binary => Mentions(binary.Left, variable) || Mentions(binary.Right, variable),
         BoundConversion conversion => Mentions(conversion.Operand, variable),
         BoundFieldAccess access => Mentions(access.Receiver, variable),
+        BoundElementAccess element => Mentions(element.Array, variable) || Mentions(element.Index, variable),
+        BoundArrayLength length => Mentions(length.Array, variable),
         BoundAggregate aggregate => aggregate.Parts.Any(p => Mentions(p, variable)),
         BoundAssignment assignment => assignment.Variable == variable || (assignment.Variable is null && Mentions(assignment.Target, variable)) || Mentions(assignment.Value, variable),
         BoundCall call => (call.Receiver is { } r && Mentions(r, variable)) || call.Arguments.Any(a => Mentions(a, variable)),

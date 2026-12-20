@@ -279,6 +279,15 @@ internal sealed partial class FunctionEmitter
                 return Deliver(counted, into);
             }
 
+            case BoundElementAccess element:
+                return LoadReference(PlaceOfElement(element, borrow: true), expression.Type, borrow, into);
+            case BoundNewArray array:
+            {
+                int created = NewOwned();
+                EmitNewArray(array, created);
+                return Deliver(created, into);
+            }
+
             case BoundConversion { Check: TypeCheck.OrNull } cast:
                 return EmitAsOrNull(cast, borrow, into);
             case BoundConversion conversion:
@@ -406,6 +415,13 @@ internal sealed partial class FunctionEmitter
             case BoundCall call:
                 Instruction(OpCode.RefMove, owned, EmitCall(call, null, raw: true));
                 return;
+            case BoundElementAccess element:
+                // The element is read before the register is released, so a = a[i] is one instruction.
+                LoadLeaf(PlaceOfElement(element, borrow: true), new Leaf(0, 0, expression.Type), owned);
+                return;
+            case BoundNewArray array:
+                EmitNewArray(array, owned);
+                return;
             case BoundConversion { Check: TypeCheck.OrNull } cast:
             {
                 EmitObjectInto(cast.Operand, owned);
@@ -461,6 +477,13 @@ internal sealed partial class FunctionEmitter
                 return;
             }
         }
+    }
+
+    /// <summary>A new array of zeros, into an owned register. The length is computed first, so it can read the register.</summary>
+    private void EmitNewArray(BoundNewArray array, int owned)
+    {
+        int length = EmitExpression(array.Length, null);
+        Instruction(OpCode.NewArray, owned, length, TypeIndexOf(array.Type));
     }
 
     /// <summary>
@@ -679,8 +702,14 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private void FindBorrowedLocals(IReadOnlyList<BoundStatement> statements)
     {
-        if (_function is null || _function.WritesReferences && !_function.IsClassConstructor)
+        if (_function is null)
         {
+            return;
+        }
+
+        if (_function.WritesReferences && !_function.IsClassConstructor)
+        {
+            FindBorrowedElements(statements);
             return;
         }
 
@@ -713,11 +742,59 @@ internal sealed partial class FunctionEmitter
         }
     }
 
-    /// <summary>A load from a field of an object that keeps its owner, or from a global.</summary>
+    /// <summary>
+    /// In a function that stores references: the variables of <c>for</c> loops over arrays whose bodies store none.
+    /// The array cannot change while the loop walks it, since a <c>let</c> or a parameter holds it, and nothing
+    /// in the body can replace the element, so it keeps the object for the whole run of the body.
+    /// </summary>
+    private void FindBorrowedElements(IReadOnlyList<BoundStatement> statements)
+    {
+        for (int i = 0; i < statements.Count; i++)
+        {
+            if (statements[i] is not BoundLocalDeclaration
+                {
+                    Local: { IsElementOfFor: true, IsAddressTaken: false, Type.IsReference: true } local,
+                    Initializer: BoundElementAccess { Array: BoundVariableExpression { Variable: var array }, Index: BoundVariableExpression { Variable: LocalSymbol index } },
+                }
+                || array is not (ParameterSymbol { IsByReference: false } or LocalSymbol { IsMutable: false }) || array.IsWeak)
+            {
+                continue;
+            }
+
+            // The body: up to the increment of the index, which only the loop writes.
+            bool stores = false;
+            int end = i + 1;
+            for (; end < statements.Count; end++)
+            {
+                if (statements[end] is BoundExpressionStatement { Expression: BoundAssignment { Variable: var written } } && written == index)
+                {
+                    break;
+                }
+
+                if (StatementStores(statements[end]))
+                {
+                    stores = true;
+                    break;
+                }
+            }
+
+            if (!stores && end < statements.Count)
+            {
+                _borrowedLocals.Add(local);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A load from a field or an element of an object that keeps its owner, or from a global; or an array that
+    /// a parameter or another such local already holds, as the one that a <c>for</c> walks.
+    /// </summary>
     private bool IsBorrowedRoot(BoundExpression value) => value switch
     {
         BoundVariableExpression { Variable: GlobalSymbol { IsWeak: false } } => true,
         BoundFieldAccess { Field.IsWeak: false, Receiver: var receiver } when receiver.Type.IsReference => IsOwnerKept(Unchecked(receiver)),
+        BoundElementAccess element => IsOwnerKept(Unchecked(element.Array)),
+        BoundVariableExpression { Variable: ParameterSymbol { IsByReference: false } or LocalSymbol } when value.Type.IsArray => IsOwnerKept(value),
         _ => false,
     };
 
@@ -752,6 +829,9 @@ internal sealed partial class FunctionEmitter
         BoundBinary binary => Stores(binary.Left) || Stores(binary.Right),
         BoundConversion conversion => Stores(conversion.Operand),
         BoundFieldAccess access => Stores(access.Receiver),
+        BoundElementAccess element => Stores(element.Array) || Stores(element.Index),
+        BoundArrayLength length => Stores(length.Array),
+        BoundNewArray array => Stores(array.Length),
         BoundAggregate aggregate => aggregate.Parts.Any(Stores),
         BoundAssignment assignment => (assignment.Type.HasReferences && !IsOwnStorage(assignment, null)) || Stores(assignment.Value)
             || (assignment.Variable is null && Stores(assignment.Target)),
@@ -803,6 +883,9 @@ internal sealed partial class FunctionEmitter
         BoundBinary binary => MayRelease(binary.Left) || MayRelease(binary.Right),
         BoundConversion conversion => MayRelease(conversion.Operand),
         BoundFieldAccess access => MayRelease(access.Receiver),
+        BoundElementAccess element => MayRelease(element.Array) || MayRelease(element.Index),
+        BoundArrayLength length => MayRelease(length.Array),
+        BoundNewArray array => MayRelease(array.Length),
         BoundAggregate aggregate => aggregate.Parts.Any(MayRelease),
         BoundAssignment assignment => assignment.Type.HasReferences || MayRelease(assignment.Value) || (assignment.Variable is null && MayRelease(assignment.Target)),
         BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
@@ -851,6 +934,9 @@ internal sealed partial class FunctionEmitter
         BoundBinary binary => Assigns(binary.Left, variable) || Assigns(binary.Right, variable),
         BoundConversion conversion => Assigns(conversion.Operand, variable),
         BoundFieldAccess access => Assigns(access.Receiver, variable),
+        BoundElementAccess element => Assigns(element.Array, variable) || Assigns(element.Index, variable),
+        BoundArrayLength length => Assigns(length.Array, variable),
+        BoundNewArray array => Assigns(array.Length, variable),
         BoundAggregate aggregate => aggregate.Parts.Any(p => Assigns(p, variable)),
         BoundCall call => (call.Receiver is { } receiver && Assigns(receiver, variable)) || call.Arguments.Any(a => Assigns(a, variable)),
         BoundSequence sequence => sequence.SideEffects.Any(e => Assigns(e, variable)) || Assigns(sequence.Value, variable),
@@ -1037,6 +1123,12 @@ internal static class ReferenceWrites
                 return Visit(conversion.Operand, function, callees);
             case BoundFieldAccess access:
                 return Visit(access.Receiver, function, callees);
+            case BoundElementAccess element:
+                return Visit(element.Array, function, callees) | Visit(element.Index, function, callees);
+            case BoundArrayLength length:
+                return Visit(length.Array, function, callees);
+            case BoundNewArray array:
+                return Visit(array.Length, function, callees);
             case BoundSequence sequence:
             {
                 bool writes = Visit(sequence.Value, function, callees);

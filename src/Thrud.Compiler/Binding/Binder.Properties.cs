@@ -130,6 +130,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (type.IsArray)
+        {
+            return BindArrayElement(syntax, receiver);
+        }
+
         List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. owner.Lookup(ModuleBinder.IndexerName).OfType<PropertySymbol>()] : [];
         if (indexers.Count == 0)
         {
@@ -159,6 +164,31 @@ internal sealed partial class Binder
         }
 
         return BindProperty(syntax, receiver, indexer, arguments, syntax.OpenBracket);
+    }
+
+    /// <summary><c>array[i]</c>: one index, an <c>int</c>.</summary>
+    private BoundExpression BindArrayElement(ElementAccessSyntax syntax, BoundExpression array)
+    {
+        IReadOnlyList<ExpressionSyntax> indexes = syntax.Indexes.Items;
+        if (indexes.Count != 1)
+        {
+            Error(Codes.IndexCount, syntax, array.Type.Name, 1, indexes.Count);
+            foreach (ExpressionSyntax extra in indexes)
+            {
+                BindValue(extra, null);
+            }
+
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (indexes[0] is RangeExpressionSyntax)
+        {
+            Error(Codes.NotSupportedYet, indexes[0], "slices");
+            return new BoundErrorExpression(syntax);
+        }
+
+        BoundExpression index = BindConverted(indexes[0], TypeSymbol.I32);
+        return index.Type.IsError ? index : new BoundElementAccess(syntax, array, index);
     }
 
     /// <summary>The indexes of an accessor, without the value of a setter.</summary>

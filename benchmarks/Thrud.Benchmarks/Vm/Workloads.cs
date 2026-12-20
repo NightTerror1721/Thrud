@@ -100,7 +100,7 @@ internal static class Workloads
                 """,
         },
 
-        new("nbody", NBody, NBodyInLua(), NBodyInThrud()) { IsFloat = true },
+        new("nbody", NBody, NBodyInLua(), NBodyInThrud()) { IsFloat = true, Source = NBodySource() },
 
         // The same simulation with the bodies in five struct locals, which helpers change through ref.
         new("nbody-local", NBody, NBodyInLua(), NBodyLocalBytecode()) { IsFloat = true, Source = NBodyLocalSource() },
@@ -414,7 +414,26 @@ internal static class Workloads
               JmpLtS32 i, n, next
               Ret1 count
             }
-            """),
+            """)
+        {
+            Source = """
+                public fn run() -> i64 {
+                  let composite = Array<bool>(100000)
+                  var count = 0
+                  for i in 2..composite.length {
+                    if !composite[i] {
+                      count += 1
+                      var j = i + i
+                      while j < composite.length {
+                        composite[j] = true
+                        j += i
+                      }
+                    }
+                  }
+                  return count
+                }
+                """,
+        },
 
         new("trees", () => Count(Build(14)),
             """
@@ -904,6 +923,64 @@ internal static class Workloads
     }
 
     /// <summary>Always with a decimal point, because without one Lua and the assembler read an integer.</summary>
+    /// <summary><see cref="NBody"/> in Thrud: the bodies in an array of structs, each pair changed through ref to its elements.</summary>
+    private static string NBodySource()
+    {
+        string bodies = string.Join(",\n", s_bodies.Select(b => $"    Body({string.Join(", ", b.Select(Text))})"));
+        return $$"""
+            struct Body {
+              var x: f64
+              var y: f64
+              var z: f64
+              var vx: f64
+              var vy: f64
+              var vz: f64
+              let mass: f64
+            }
+
+            fn pair(ref a: Body, ref b: Body) {
+              let dx = a.x - b.x
+              let dy = a.y - b.y
+              let dz = a.z - b.z
+              let square = dx * dx + dy * dy + dz * dz
+              let force = 0.01 / (square * square.sqrt())
+              let fa = b.mass * force
+              let fb = a.mass * force
+              a.vx -= dx * fa
+              a.vy -= dy * fa
+              a.vz -= dz * fa
+              b.vx += dx * fb
+              b.vy += dy * fb
+              b.vz += dz * fb
+            }
+
+            fn advance(ref b: Body) {
+              b.x += 0.01 * b.vx
+              b.y += 0.01 * b.vy
+              b.z += 0.01 * b.vz
+            }
+
+            public fn run() -> f64 {
+              let bodies: Body[] = [
+            {{bodies}}
+              ]
+              for step in 0..1000 {
+                for i in 0..bodies.length {
+                  for j in i + 1..bodies.length {
+                    pair(ref bodies[i], ref bodies[j])
+                  }
+                }
+
+                for i in 0..bodies.length {
+                  advance(ref bodies[i])
+                }
+              }
+
+              return bodies[0].x + bodies[1].y
+            }
+            """;
+    }
+
     /// <summary>Each pair of bodies once, in the order of the loops of <see cref="NBody"/>.</summary>
     private static IEnumerable<(int A, int B)> Pairs() =>
         Enumerable.Range(0, 5).SelectMany(i => Enumerable.Range(i + 1, 4 - i).Select(j => (i, j)));

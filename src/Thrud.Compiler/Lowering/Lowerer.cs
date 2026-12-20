@@ -127,12 +127,14 @@ public sealed partial class Lowerer
                 break;
             case BoundLocalDeclaration { Initializer: { } branching } declaration when IsValueBranch(branching):
                 // Each branch writes the local itself.
+                NoteDeclaration(declaration.Local);
                 _output.Add(new BoundLocalDeclaration(declaration.Syntax, declaration.Local, null));
                 LowerValueBranch(branching, new BoundVariableExpression(declaration.Syntax, declaration.Local), isInitialization: true);
                 break;
             case BoundLocalDeclaration declaration:
             {
                 BoundExpression? value = declaration.Initializer is { } initializer ? LowerExpression(initializer, used: true) : null;
+                NoteDeclaration(declaration.Local);
                 _output.Add(new BoundLocalDeclaration(declaration.Syntax, declaration.Local, value));
                 break;
             }
@@ -223,29 +225,33 @@ public sealed partial class Lowerer
     private void LowerWhile(BoundWhile loop)
     {
         LabelSymbol top = NewLabel("top");
+        EnterLoop();
         _output.Add(new BoundGoto(loop.Syntax, loop.ContinueLabel));
         _output.Add(new BoundLabelStatement(loop.Syntax, top));
         LowerStatement(loop.Body);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.ContinueLabel));
         LowerBranch(loop.Condition.Syntax, loop.Condition, top, jumpIfTrue: true);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.BreakLabel));
+        ExitLoop();
     }
 
     private void LowerDoWhile(BoundDoWhile loop)
     {
         LabelSymbol top = NewLabel("top");
+        EnterLoop();
         _output.Add(new BoundLabelStatement(loop.Syntax, top));
         LowerStatement(loop.Body);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.ContinueLabel));
         LowerBranch(loop.Condition.Syntax, loop.Condition, top, jumpIfTrue: true);
         _output.Add(new BoundLabelStatement(loop.Syntax, loop.BreakLabel));
+        ExitLoop();
     }
 
     /// <summary>
     /// A counter. Exclusive: <c>i = start; if !(i &lt; end) goto break; top: body; continue: i += 1; if i &lt; end goto top; break:</c>.
     /// Inclusive, written so that the counter never passes the end, which may be the largest value of its type:
     /// <c>i = start; if !(i &lt;= end) goto break; goto top; next: i += 1; top: body; continue: if i &lt; end goto next; break:</c>.
-    /// The end is computed once, before the loop.
+    /// The end is computed once, before the loop, unless it is a <c>let</c> or a parameter, which cannot change.
     /// </summary>
     private void LowerForRange(BoundForRange loop)
     {
@@ -254,9 +260,12 @@ public sealed partial class Lowerer
         TypeSymbol type = counter.Type;
         BoundExpression start = LowerExpression(loop.Start, used: true);
         BoundExpression end = LowerExpression(loop.End, used: true);
+        EnterLoop();
+        NoteDeclaration(counter);
         _output.Add(new BoundLocalDeclaration(syntax, counter, null));
         Assign(syntax, counter, start);
-        if (end.Constant is not { } constant || !HasCompareImmediate(type, constant))
+        bool steady = end is BoundVariableExpression { Variable: LocalSymbol { IsMutable: false } or ParameterSymbol { IsMutable: false, IsByReference: false } };
+        if (!steady && (end.Constant is not { } constant || !HasCompareImmediate(type, constant)))
         {
             var limit = new LocalSymbol("<end>", counter.Source!, counter.Location, type, isMutable: false);
             _output.Add(new BoundLocalDeclaration(syntax, limit, null));
@@ -291,6 +300,7 @@ public sealed partial class Lowerer
         }
 
         _output.Add(new BoundLabelStatement(syntax, loop.BreakLabel));
+        ExitLoop();
     }
 
     private void Assign(SyntaxNode syntax, LocalSymbol local, BoundExpression value) =>
@@ -322,6 +332,12 @@ public sealed partial class Lowerer
             return new BoundLiteral(expression.Syntax, constant);
         }
 
+        if (_prepared is not null && _prepared.TryGetValue(expression, out BoundExpression? prepared))
+        {
+            // The place of the compound assignment being lowered, its parts evaluated once.
+            return prepared;
+        }
+
         switch (expression)
         {
             case BoundVariableExpression { Variable: LocalSymbol local } when _aliases is not null && _aliases.TryGetValue(local, out BoundExpression? part):
@@ -331,6 +347,22 @@ public sealed partial class Lowerer
                 return Zero(none.Syntax, none.Type);
             case BoundLiteral or BoundVariableExpression or BoundErrorExpression:
                 return expression;
+            case BoundElementAccess element:
+            {
+                BoundExpression[] parts = LowerOperands([element.Array, element.Index], []);
+                return new BoundElementAccess(element.Syntax, parts[0], parts[1]);
+            }
+
+            case BoundArrayLength length:
+                return HoistedLength(length) ?? new BoundArrayLength(length.Syntax, LowerExpression(length.Array, true));
+            case BoundNewArray array:
+                return LowerNewArray(array);
+            case BoundArrayLiteral literal:
+                return LowerArrayLiteral(literal);
+            case BoundCompoundAssignment compound when HasElement(compound.Target):
+                return LowerElementCompound(compound);
+            case BoundIncrement increment when HasElement(increment.Target):
+                return LowerElementIncrement(increment, used);
             case BoundUnary unary:
                 return new BoundUnary(unary.Syntax, unary.Operator, LowerExpression(unary.Operand, true), unary.Constant);
             case BoundBinary { Operator: BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr } logical when Branches(logical.Left):
@@ -370,8 +402,22 @@ public sealed partial class Lowerer
                 return new BoundTypeTest(test.Syntax, LowerExpression(test.Operand, true), test.Tested);
             case BoundAssignment { Property: { } property } assignment:
                 return LowerPropertyAssignment(assignment, property, used);
+            case BoundAssignment assignment when assignment.Variable is null && HasElement(assignment.Target):
+            {
+                // The array and the index, then the value; a variable that the value may change is read first.
+                var effects = new List<BoundExpression>();
+                BoundExpression target = MayWrite(assignment.Value) ? PrepareElement(assignment.Target, effects, mayWrite: true) : LowerPlace(assignment.Target);
+                var store = new BoundAssignment(assignment.Syntax, target, HoistedConstant(target, LowerExpression(assignment.Value, true)), assignment.IsInitialization);
+                return effects.Count == 0 ? store : new BoundSequence(assignment.Syntax, effects, store);
+            }
+
             case BoundAssignment assignment:
-                return assignment.WithValue(LowerExpression(assignment.Value, true));
+            {
+                BoundExpression stored = LowerExpression(assignment.Value, true);
+                return assignment.WithValue(assignment.Variable is null ? HoistedConstant(assignment.Target, stored)
+                    : assignment.Variable is GlobalSymbol ? HoistedConstant(new BoundVariableExpression(assignment.Syntax, assignment.Variable), stored)
+                    : stored);
+            }
             case BoundCompoundAssignment { Target: BoundPropertyAccess property } compound:
                 return LowerPropertyCompound(compound, property, used);
             case BoundCompoundAssignment compound:
@@ -524,6 +570,8 @@ public sealed partial class Lowerer
         BoundBinary binary => MayWrite(binary.Left) || MayWrite(binary.Right),
         BoundConversion conversion => MayWrite(conversion.Operand),
         BoundFieldAccess access => MayWrite(access.Receiver),
+        BoundElementAccess element => MayWrite(element.Array) || MayWrite(element.Index),
+        BoundArrayLength length => MayWrite(length.Array),
         BoundAggregate aggregate => aggregate.Parts.Any(MayWrite),
         BoundIsPattern isPattern => isPattern.Pattern.HasBindings || MayWrite(isPattern.Value) || PatternMayWrite(isPattern.Pattern),
         _ => true,
@@ -597,6 +645,7 @@ public sealed partial class Lowerer
 
     private BoundExpression LowerPlace(BoundExpression place) => place switch
     {
+        BoundElementAccess element => LowerExpression(element, true),
         BoundFieldAccess access => new BoundFieldAccess(access.Syntax, LowerPlace(access.Receiver), access.Member, access.Field, access.Name),
         _ => LowerExpression(place, true),
     };

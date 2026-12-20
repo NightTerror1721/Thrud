@@ -133,6 +133,17 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (type.IsArray)
+        {
+            if (name == "length")
+            {
+                return new BoundArrayLength(syntax, receiver);
+            }
+
+            Error(Codes.NotSupportedYet, nameToken, $"members of {type.Name}");
+            return new BoundErrorExpression(syntax);
+        }
+
         if ((type.Struct ?? type.Class) is { } owner)
         {
             IReadOnlyList<Symbol> found = owner.Lookup(name);
