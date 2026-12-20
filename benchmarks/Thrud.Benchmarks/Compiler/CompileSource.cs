@@ -364,6 +364,45 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    public static string GenerateStrings(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Named {
+              var name = "nobody"
+            }
+
+            var title = "Sir"
+
+            fn vowels(s: string) -> int {
+              var count = 0
+              for c in s.chars() {
+                if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' { count += 1 }
+              }
+              return count
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(who: Named, n: int) -> int {{\n")
+                .Append($"  let label = $\"{{title}} {{who.name}} #{{n}}: {f}\"\n")
+                .Append($"  let path = \"maps/\" + who.name + \"/level{f % 9}.map\"\n")
+                .Append("  var score = label.byteLength + path.charCount()\n")
+                .Append($"  if label == \"Sir Grom #{f}: {f}\" || path < \"maps/m\" {{ score += 1 }}\n")
+                .Append("  if path.startsWith(\"maps/\") && label.contains(\"Grom\") { score += vowels(label) }\n")
+                .Append("  let tail = path.slice(5..)\n")
+                .Append("  score += (tail.indexOf(\"/\") ?? 0) + (tail.endsWith(\".map\") ? 1 : 0)\n")
+                .Append("  assert(score > 0, \"the score is positive\")\n")
+                .Append("  return score\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateNullables(int lines)
     {
         var text = new StringBuilder("""

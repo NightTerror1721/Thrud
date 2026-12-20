@@ -36,7 +36,7 @@ From the repository root, Release:
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
-| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
 
 The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
 

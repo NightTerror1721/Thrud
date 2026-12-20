@@ -26,6 +26,9 @@ public enum SpecialType : byte
     /// <summary>The type of <c>null</c>, which converts to every nullable reference.</summary>
     Null,
 
+    /// <summary>An immutable UTF-8 text: a reference to a string object of the VM.</summary>
+    String,
+
     /// <summary>A class declared in the module: a reference to an object, <see cref="TypeSymbol.Class"/> says which.</summary>
     Class,
 
@@ -74,6 +77,7 @@ public sealed class TypeSymbol
     {
         ["bool"] = Bool,
         ["char"] = Char,
+        ["string"] = String,
         ["int"] = I32,
         ["i8"] = I8,
         ["i16"] = I16,
@@ -157,6 +161,10 @@ public sealed class TypeSymbol
     /// <summary>The type of the literal <c>null</c>.</summary>
     public static TypeSymbol Null => s_special[(int)SpecialType.Null];
 
+    public static TypeSymbol String => s_special[(int)SpecialType.String];
+
+    public bool IsString => Special == SpecialType.String;
+
     public SpecialType Special { get; }
 
     /// <summary>The struct, for a struct type; the enum, for an enum type.</summary>
@@ -193,7 +201,7 @@ public sealed class TypeSymbol
     public bool IsClass => Special == SpecialType.Class;
 
     /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
-    public bool IsReference => Special is SpecialType.Class or SpecialType.Array or SpecialType.Null || (Special == SpecialType.Nullable && Underlying!.IsReference);
+    public bool IsReference => Special is SpecialType.Class or SpecialType.Array or SpecialType.String or SpecialType.Null || (Special == SpecialType.Nullable && Underlying!.IsReference);
 
     /// <summary>The types of the elements of a tuple; empty for other types.</summary>
     public IReadOnlyList<TypeSymbol> Elements { get; } = [];
@@ -403,7 +411,7 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.Bits,
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
-        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.Class or SpecialType.Array or SpecialType.Nullable => 64,
+        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.String or SpecialType.Class or SpecialType.Array or SpecialType.Nullable => 64,
         _ => 32,
     };
 

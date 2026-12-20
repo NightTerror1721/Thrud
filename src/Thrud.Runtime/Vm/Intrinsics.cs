@@ -55,6 +55,12 @@ public static unsafe class Intrinsics
         new("string.copy_to", "(ref, ref, i32) -> ()", &StringCopyTo),
         new("array.copy", "(ref, i32, ref, i32, i32) -> ()", &ArrayCopy),
         new("coroutine.state", "(ref) -> (i32)", &CoroutineStateOf),
+        new("string.concat3", "(ref, ref, ref) -> (ref)", &StringConcat3),
+        new("string.concat4", "(ref, ref, ref, ref) -> (ref)", &StringConcat4),
+        new("string.starts_with", "(ref, ref) -> (bool)", &StringStartsWith),
+        new("string.ends_with", "(ref, ref) -> (bool)", &StringEndsWith),
+        new("string.char_count", "(ref) -> (i32)", &StringCharCount),
+        new("std.print", "(ref) -> ()", &Print),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -172,11 +178,95 @@ public static unsafe class Intrinsics
         return Return(w, result);
     }
 
+    private static Status StringConcat3(ExecState* s, ulong* w) => Concat(s, w, 3);
+
+    private static Status StringConcat4(ExecState* s, ulong* w) => Concat(s, w, 4);
+
+    /// <summary>Joins the strings of the first <paramref name="count"/> arguments into one, sized ahead.</summary>
+    private static Status Concat(ExecState* s, ulong* w, int count)
+    {
+        long length = 0;
+        bool isAscii = true;
+        for (int i = 0; i < count; i++)
+        {
+            length += ((ObjectHeader*)w[i])->Length;
+            isAscii &= Strings.IsAscii(w[i]);
+        }
+
+        if (length > int.MaxValue)
+        {
+            return Status.OutOfMemory;
+        }
+
+        Charge(s, length);
+        ObjectHeader* result = Strings.CreateUninitialized(s, (int)length, isAscii);
+        if (result != null)
+        {
+            var target = new Span<byte>(result + 1, (int)length);
+            for (int i = 0; i < count; i++)
+            {
+                ReadOnlySpan<byte> part = Strings.Bytes(w[i]);
+                part.CopyTo(target);
+                target = target[part.Length..];
+            }
+        }
+
+        return Return(w, result);
+    }
+
+    private static Status StringStartsWith(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> prefix = Strings.Bytes(w[1]);
+        Charge(s, prefix.Length);
+        return Return(w, Strings.Bytes(w[0]).StartsWith(prefix));
+    }
+
+    private static Status StringEndsWith(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> suffix = Strings.Bytes(w[1]);
+        Charge(s, suffix.Length);
+        return Return(w, Strings.Bytes(w[0]).EndsWith(suffix));
+    }
+
+    /// <summary>The characters, which in valid UTF-8 are the bytes that do not continue one.</summary>
+    private static Status StringCharCount(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
+        if (Strings.IsAscii(w[0]))
+        {
+            return Return(w, bytes.Length);
+        }
+
+        Charge(s, bytes.Length);
+        int count = 0;
+        foreach (byte b in bytes)
+        {
+            count += (b & 0xC0) != 0x80 ? 1 : 0;
+        }
+
+        return Return(w, count);
+    }
+
+    /// <summary>A line to <see cref="Instance.Output"/>, which drops it when the host gives none.</summary>
+    private static Status Print(ExecState* s, ulong* w)
+    {
+        ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
+        Charge(s, bytes.Length);
+        s->Host.Instance.Print(bytes);
+        return Status.Ok;
+    }
+
+    /// <summary>Either side may be null, which equals only null: <c>string?</c> compares with no test before.</summary>
     private static Status StringEquals(ExecState* s, ulong* w)
     {
         if (w[0] == w[1])
         {
             return Return(w, true);
+        }
+
+        if (w[0] == 0 || w[1] == 0)
+        {
+            return Return(w, false);
         }
 
         ReadOnlySpan<byte> left = Strings.Bytes(w[0]);

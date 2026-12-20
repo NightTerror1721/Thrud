@@ -114,7 +114,7 @@ internal sealed partial class Binder
         SpecialType.DataEnum => type.Struct!.Cases.Exists(c => c.Value.Bits == 0 && !c.HasData),
         SpecialType.Struct => type.Struct!.Fields.TrueForAll(f => !f.IsPrivate && HasZeroValue(f.Type)),
         SpecialType.Tuple => type.Elements.All(HasZeroValue),
-        SpecialType.Class or SpecialType.Array => false,
+        SpecialType.Class or SpecialType.Array or SpecialType.String => false,
         _ => type.HasValue || type.IsError,
     };
 

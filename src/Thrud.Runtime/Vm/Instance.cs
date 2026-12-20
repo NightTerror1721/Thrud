@@ -103,6 +103,14 @@ public sealed unsafe partial class Instance : IDisposable
     /// <summary>Called when a script reaches a breakpoint, with the script stopped until it returns.</summary>
     public Action<Instance, BreakpointHit>? BreakpointReached { get; set; }
 
+    /// <summary>
+    /// Receives the lines that scripts write with <c>print</c>. Null, the default, drops them: scripts reach no
+    /// console or file unless the host gives them one.
+    /// </summary>
+    public Action<Instance, string>? Output { get; set; }
+
+    internal void Print(ReadOnlySpan<byte> utf8) => Output?.Invoke(this, Encoding.UTF8.GetString(utf8));
+
     internal NativeBlocks Blocks { get; } = new();
 
     internal ExecState* State

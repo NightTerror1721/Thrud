@@ -200,6 +200,9 @@ public enum FunctionKind : byte
 
     /// <summary>A case of an enum with data, called with its values. Like the automatic constructor, its call is a value, not a call.</summary>
     EnumCase,
+
+    /// <summary>A function of the runtime, called with <c>CallIntrinsic</c>; its name is the one of the intrinsic.</summary>
+    Intrinsic,
 }
 
 public sealed class FunctionSymbol(string name, SourceText source, TextSpan location, DeclarationSyntax? declaration, bool isPublic)

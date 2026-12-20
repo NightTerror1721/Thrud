@@ -445,6 +445,9 @@ public sealed class FlowAnalysis
             case BoundNewArray array:
                 Visit(array.Length, state);
                 break;
+            case BoundNextChar next:
+                Visit(next.Text, state);
+                break;
         }
     }
 

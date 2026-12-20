@@ -44,7 +44,7 @@ internal static class ModuleEmitter
             ReferenceWrites.Compute(functions);
         }
 
-        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf };
+        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf, LiteralIndexOf = builder.AddLiteral };
         var signature = new System.Text.StringBuilder();
         foreach (LoweredFunction function in functions)
         {
