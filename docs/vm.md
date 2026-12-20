@@ -432,6 +432,8 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - **`ViewPtr A, B, C, W`** gives the address of element `r[C]` of view B, with a bounds check against its length; the loads and stores through pointers read and write it.
 - The verifier checks that both registers of a pair are in the frame and outside the memory area, that the register written by `ArrayView` and `ViewSlice` is not an owned one, and that the start and end of `ViewSlice` are numbers.
 
+**Decided (20 Dec 2026)**, for fixed arrays, span literals and `params`: a view of memory that is not an array is built with the instructions that exist, with no new opcode. Its pointer comes from `FramePtr` (a local, a literal or the values of `params` in the memory area of the frame), `GlobPtr` (a global), `FldPtr` (a field of an object), `ElemPtr` (an element of an array) or a `ref` parameter, and its length from `LoadK32`. A view of no elements points to eight bytes of the memory area that nothing reads. The bounds checks of `ViewPtr` and `ViewSlice` are the same for every source.
+
 ## Generics
 
 **Decided 16 December 2026** (Marc): as in .NET.

@@ -509,6 +509,8 @@ Phase 5 is built in five parts, each a pull request:
 
 **Decided (20 Dec 2026):** the fifth part is split in two pull requests too. The first has `Span<T>`, made from arrays and lists, slices, `for` and `for ref` over arrays, lists and spans, and the members of spans that need no functions as values. The second has fixed arrays `T[N]`, `stack struct`, `params` and spans over memory of the frame, which all need memory in the frame that the first does not.
 
+**Decided (20 Dec 2026):** the second pull request has fixed arrays, span literals and `params`, and `stack struct` moves to a third one. A `stack struct` holds spans and `ref` fields, so it needs pairs of registers inside a struct and scopes for its fields, which nothing else in this part needs; until then it gives TH2001.
+
 `Array(n, i => …)` needs functions as values and comes with phase 6.
 
 **First part done (20 Dec 2026):** arrays of numbers, `bool`, enums, structs, tuples, nullable values, references and arrays, in locals, parameters, results, fields of objects and globals; `Array<T>(n)`, `Array(n, fill: v)`, `[a, b]` and `[0: a, 3: b]` where the expected type is an array; reading and writing elements and parts of them, `+=` and `++` on them, `ref` to an element, `length`, `==` as identity, and `for` over an array. Each new diagnostic (TH2116 to TH2118) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
@@ -678,6 +680,39 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 | Emit | 18.7 ms | 765 bytes |
 
 Each line of this file makes or walks a span, and most hold an array or a list in a hidden local, so binding allocates more per line than the file of lists; it is less than the file of maps on every stage after parsing.
+
+**Fifth part, second pull request, done (20 Dec 2026):** fixed arrays `T[N]` of any element type, nested ones included, in locals, parameters, results, fields of structs and objects, globals, elements of arrays and tuples; their literals, exact or by position; their zero value when they have no initial one; elements read and written by a constant or a variable index, with `+=`, `++` and `ref`; `length`; slices; `for` and `for ref` over them; a fixed array where a span is expected; span literals, `[]` included, with nothing allocated; and `params`. Each new diagnostic (TH2129 to TH2133) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (20 Dec 2026):
+
+- **A fixed array is a value of N parts,** flattened like a tuple of N elements: in registers while nothing needs its address, copied part by part, and returned in registers. The size of its value is limited to 4,096 registers (TH2130), so that it fits in a frame. Its length is a constant `int` of at least 1 (TH2129), and its literal must have exactly N elements (TH2132); with positions, `[0: a, 3: b]`, the others are zero, if the element type has a zero value.
+- **A constant index is a part,** checked while compiling (TH2131), with no instruction. A variable index, a slice, `for`, `for ref` and a span reach the elements through a view of their memory (`ViewPtr`, which checks the index): a local whose elements are reached that way lives in the memory area of the frame, like a local passed by `ref`. A field of an object, an element of an array and a global are reached where they are, with the object or the array held for the block. A parameter is copied to the memory area once, when the function starts.
+- **The `this` of a method that changes it** is stored in the memory area when the method starts, when a view reaches its fixed arrays, and read back into its registers when it returns. A struct with references does not do this yet (TH2001), since its counts would have to move with it.
+- **A fixed array of a `let` or a parameter seen as a span** is a copy in the memory area for the block, since a span can be written through and the value cannot change. Read-only spans will let these read the value where it is.
+- **Span literals and `params`.** `[a, b, c]` where a span is expected is a fixed array in the memory area of the frame, for the block: no allocation, where the first pull request made a list. The values that `params` receives are the same. A call with no values passes a span of no elements; a single value that is already a span is passed as it is. In overload resolution, a function that does not spread values into `params` is better than one that does, with the same fit. A literal too large for a frame, or one with spreads, is still made as a list.
+- **A fixed array in an item of a list or a value of a map** is reached through the collection, held for the block, with its array read when the view is made. `l[i].a[j] = v` and `l[i].a[j] op= v`, when `v` runs code, run the list, the indexes and `v` in that order, and only then make the view, since `v` may make the list grow and replace its array. A view made before the list grows, such as that of a `for ref` whose body adds to the list, stays on the old array, as a span of a list does.
+- **`s[i] op= v`** checks the address of the element once: the read and the write of a compound assignment to an element of a span share the pointer of one `ViewPtr`. This helps spans as well, and changes no program of earlier parts.
+- **Not built yet** gives TH2001: `stack struct`, which comes with the third pull request, and views of the fixed arrays of `this` in a method that changes a struct with references. `T?[N]` does not parse yet, as `T?[]` does not.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `fixed` (100,000 turns that add to one of eight counters in a struct with `int[8]`, by a method that takes the slot, and sum three values with a `params` function) | 1.02 to 1.11 | 1.91 to 2.08 | 31.1 to 31.5 |
+
+The compiled program is close to its bytecode version, which is what the compiler could write with the same calling convention. Most of the cost is that convention: the method that changes the inventory receives its eight counters in registers, stores them in memory to index them, and loads them back to return them, sixteen instructions for one addition. C# passes `this` by reference. Passing large structs by reference to methods that change them is for the optimizer of phase 14 to measure.
+
+Compile cost. On every file of earlier parts, spans included, the output is byte for byte the same as before this pull request. On a generated file of fixed arrays (`--stages fixed`: 10,013 lines, 279 KiB, fixed array locals with literals and a variable index, a nested fixed array, `for ref` and `for` over them, a struct with an `int[8]` and its methods, and calls with span literals and `params`), with `DOTNET_gcConcurrent=0`, in a run where the file of lists took 6.8 ms to parse and 7.6 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 7.7 ms | 2,554 bytes |
+| Bind | 6.3 ms | 1,629 bytes |
+| Lower | 4.5 ms | 813 bytes |
+| Flow analysis | 4.7 ms | 213 bytes |
+| Emit | 9.9 ms | 650 bytes |
+
+Fixed arrays are values with nothing to hold or count, so every stage after parsing allocates less per line than the file of lists.
 
 ### Where the rest of the roadmap fits
 

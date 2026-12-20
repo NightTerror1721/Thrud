@@ -60,6 +60,12 @@ public enum SpecialType : byte
     /// registers. It lives only in locals, parameters and results.
     /// </summary>
     Span,
+
+    /// <summary>
+    /// <c>T[N]</c>: <see cref="TypeSymbol.FixedLength"/> elements of <see cref="TypeSymbol.ElementType"/>, a value
+    /// flattened like a tuple of them, packed one after another in memory.
+    /// </summary>
+    FixedArray,
 }
 
 /// <summary>
@@ -130,6 +136,13 @@ public sealed class TypeSymbol
     {
         Special = special;
         ElementType = element;
+    }
+
+    private TypeSymbol(TypeSymbol element, int length)
+    {
+        Special = SpecialType.FixedArray;
+        ElementType = element;
+        FixedLength = length;
     }
 
     internal TypeSymbol(TypeSymbol[] elements, string?[] names)
@@ -218,6 +231,38 @@ public sealed class TypeSymbol
     }
 
     public bool IsSpan => Special == SpecialType.Span;
+
+    private Dictionary<int, TypeSymbol>? _fixed;
+
+    /// <summary><c>T[N]</c> of this type, made once for each length.</summary>
+    public TypeSymbol FixedArrayOf(int length)
+    {
+        if (IsError)
+        {
+            return this;
+        }
+
+        if (_fixed is null)
+        {
+            Interlocked.CompareExchange(ref _fixed, [], null);
+        }
+
+        lock (_fixed)
+        {
+            if (!_fixed.TryGetValue(length, out TypeSymbol? type))
+            {
+                type = new TypeSymbol(this, length);
+                _fixed.Add(length, type);
+            }
+
+            return type;
+        }
+    }
+
+    public bool IsFixedArray => Special == SpecialType.FixedArray;
+
+    /// <summary>The number of elements of a <c>T[N]</c>; 0 for other types.</summary>
+    public int FixedLength { get; }
 
     /// <summary>A type that can only be a local, a parameter or a result: a span.</summary>
     public bool IsStackOnly => Special == SpecialType.Span;
@@ -368,6 +413,7 @@ public sealed class TypeSymbol
         SpecialType.Nullable => Underlying!.Name + "?",
         SpecialType.Array => ElementType!.Name + "[]",
         SpecialType.Span => "Span<" + ElementType!.Name + ">",
+        SpecialType.FixedArray => ElementType!.Name + "[" + FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]",
         SpecialType.Pointer => "ptr",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         _ => Special.ToString().ToLowerInvariant(),
@@ -467,6 +513,7 @@ public sealed class TypeSymbol
             SpecialType.DataEnum => Struct!.EnumParts.Select(p => p.Type),
             SpecialType.Nullable => [Bool, Underlying!],
             SpecialType.Span => [Pointer, I32],
+            SpecialType.FixedArray => Enumerable.Repeat(ElementType!, FixedLength),
             _ => Elements,
         };
         var members = new List<Member>();
@@ -513,6 +560,7 @@ public sealed class TypeSymbol
         Struct is { } structure ? structure.PartName(index)
         : IsValueNullable ? (index == 0 ? "hasValue" : "value")
         : IsSpan ? (index == 0 ? "first" : "length")
+        : IsFixedArray ? index.ToString(System.Globalization.CultureInfo.InvariantCulture)
         : ElementNames[index] ?? index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public bool IsError => Special == SpecialType.Error;
@@ -584,7 +632,7 @@ public sealed class TypeSymbol
     /// <summary>How a global or field of this type is stored.</summary>
     public FieldKind FieldKind => Special switch
     {
-        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum => FieldKind.Struct,
+        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum or SpecialType.FixedArray => FieldKind.Struct,
         SpecialType.Nullable when IsValueNullable => FieldKind.Struct,
         SpecialType.Enum => Struct!.EnumBase.FieldKind,
         SpecialType.Bool => FieldKind.Bool,

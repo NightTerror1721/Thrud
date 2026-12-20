@@ -57,6 +57,15 @@ internal sealed partial class FunctionEmitter
     private readonly Dictionary<LocalSymbol, int> _locals = [];
     private readonly Dictionary<LocalSymbol, int> _memory = [];
     private readonly Dictionary<ParameterSymbol, int> _parameters = [];
+
+    /// <summary>Where in the memory area this lives, when a view reaches its elements.</summary>
+    private int _thisMemory;
+
+    /// <summary>
+    /// The element of a span an assignment writes, while its value is emitted: <c>s[i] op= v</c> reads the same
+    /// element, whose address ViewPtr checked once.
+    /// </summary>
+    private (BoundElementAccess Element, Place Place)? _viewTarget;
     private readonly Dictionary<LabelSymbol, int> _labels = [];
     private readonly SourceText _source;
     private FunctionSymbol? _function;
@@ -122,6 +131,13 @@ internal sealed partial class FunctionEmitter
                 int copy = NewValue(changed.Type);
                 Copy(copy, 0, changed.Type);
                 _parameters[changed] = copy;
+            }
+
+            if (owner.This is { IsInMemory: true } inMemory)
+            {
+                // A view reaches the elements of this: it lives in memory, and goes back to its registers to return.
+                _thisMemory = AllocateValue(inMemory.Type);
+                Store(new Place(PlaceKind.Memory, -1, _thisMemory), inMemory.Type, _parameters[inMemory]);
             }
         }
 
@@ -319,6 +335,11 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private Place PlaceOfElement(BoundElementAccess element, bool borrow)
     {
+        if (_viewTarget is { } target && ReferenceEquals(target.Element, element))
+        {
+            return target.Place;
+        }
+
         if (element.Array.Type.IsSpan)
         {
             // An element of a span: its address, which ViewPtr checks against the length, then memory there.
@@ -360,6 +381,8 @@ internal sealed partial class FunctionEmitter
                 return new Place(PlaceKind.Memory, Local(reference), 0);
             case LocalSymbol local:
                 return local.IsAddressTaken ? new Place(PlaceKind.Memory, -1, MemoryOf(local)) : new Place(PlaceKind.Registers, Local(local), 0);
+            case ParameterSymbol { IsInMemory: true }:
+                return new Place(PlaceKind.Memory, -1, _thisMemory);
             case ParameterSymbol parameter:
                 int register = _parameters[parameter];
                 return parameter.IsByReference ? new Place(PlaceKind.Memory, register, 0) : new Place(PlaceKind.Registers, register, 0);
@@ -444,6 +467,17 @@ internal sealed partial class FunctionEmitter
             case PlaceKind.Memory when place.Offset == 0:
                 Move(destination, place.Register);
                 break;
+            case PlaceKind.Memory:
+            {
+                // A pointer plus an offset: the address of element 0 of a view of one element there, with the offset.
+                int view = NewPair();
+                Move(view, place.Register);
+                Instruction(OpCode.LoadK32, view + 1, wide: 1);
+                int zero = NewVirtual();
+                Instruction(OpCode.LoadK32, zero, wide: 0);
+                Instruction(OpCode.ViewPtr, destination, view, zero, wide: (long)place.Offset << 32);
+                break;
+            }
             case PlaceKind.Object:
                 Instruction(OpCode.FldPtr, destination, place.Register, place.Offset);
                 break;
@@ -651,6 +685,16 @@ internal sealed partial class FunctionEmitter
             return;
         }
 
+        if (value is not null)
+        {
+            EmitExpression(value, Registers.Window(0));
+        }
+
+        if (_function!.This is { IsInMemory: true } inMemory)
+        {
+            Load(new Place(PlaceKind.Memory, -1, _thisMemory), inMemory.Type, _parameters[inMemory]);
+        }
+
         if (value is null && slots == 0)
         {
             // this is already in the first registers.
@@ -664,11 +708,6 @@ internal sealed partial class FunctionEmitter
             }
 
             return;
-        }
-
-        if (value is not null)
-        {
-            EmitExpression(value, Registers.Window(0));
         }
 
         MoveRange(Registers.Window(slots), 0, self);
@@ -718,6 +757,11 @@ internal sealed partial class FunctionEmitter
         {
             TypeSymbol type = _function!.Owner!.Type;
             int changed = _parameters[_function.This!];
+            if (_function.This!.IsInMemory)
+            {
+                Load(new Place(PlaceKind.Memory, -1, _thisMemory), type, changed);
+            }
+
             if (type.HasReferences)
             {
                 TakeInto(Registers.Window(slots), changed, type);
@@ -925,7 +969,14 @@ internal sealed partial class FunctionEmitter
         }
         else
         {
+            (BoundElementAccess, Place)? outer = _viewTarget;
+            if (assignment.Target is BoundElementAccess { Array.Type.IsSpan: true } element)
+            {
+                _viewTarget = (element, place);
+            }
+
             result = EmitExpression(assignment.Value, destination);
+            _viewTarget = outer;
             Store(place, type, result);
         }
 
@@ -1931,6 +1982,20 @@ internal sealed partial class FunctionEmitter
             EmitExpression(arguments[1], range);
             EmitExpression(arguments[2], range + 1);
             Instruction(OpCode.ViewSlice, target, view, range, wide: (uint)call.Type.ElementType!.Size);
+            return target;
+        }
+
+        if (call.Function == IntrinsicFunctions.SpanOfFixed)
+        {
+            EmitReference((BoundReference)arguments[0], target, borrow: true);
+            EmitExpression(arguments[1], target + 1);
+            return target;
+        }
+
+        if (call.Function == IntrinsicFunctions.SpanEmpty)
+        {
+            Instruction(OpCode.FramePtr, target, wide: Allocate(TypeSymbol.I64));
+            Instruction(OpCode.LoadK32, target + 1, wide: 0);
             return target;
         }
 

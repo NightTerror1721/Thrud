@@ -494,6 +494,46 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>Functions with fixed arrays in locals and structs, read and written by index, span literals and params.</summary>
+    public static string GenerateFixed(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Inventory {
+              var slots: int[8]
+              var count: int = 0
+              fn put(i: int, v: int) { slots[i] = v; count += 1 }
+              readonly fn get(i: int) -> int => slots[i]
+            }
+
+            fn total(params xs: Span<int>) -> int {
+              var sum = 0
+              for x in xs { sum += x }
+              return sum
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  var cells: int[4] = [{f}, n, {f % 7}, 4]\n")
+                .Append("  var grid: int[3][3]\n")
+                .Append($"  cells[n % 4] += {f % 5}\n")
+                .Append("  for ref c in cells { c *= 2 }\n")
+                .Append($"  grid[{f % 3}][n % 3] = cells[{f % 4}]\n")
+                .Append("  var inv = Inventory()\n")
+                .Append($"  inv.put(n % 8, {f})\n")
+                .Append($"  var sum = total(cells) + total(1, n, {f % 9}) + total([n, n])\n")
+                .Append("  for row in grid { sum += total(row) }\n")
+                .Append("  return sum + inv.get(n % 8) + cells.length + inv.count\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

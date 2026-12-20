@@ -79,6 +79,16 @@ public sealed class ParameterSymbol(string name, SourceText source, TextSpan loc
     public int Index { get; internal set; } = -1;
 
     /// <summary>
+    /// Whether the function keeps it in the memory area of its frame, so that a view reaches its elements:
+    /// the <c>this</c> of a method that changes it, stored there when the function starts and read back when it
+    /// returns.
+    /// </summary>
+    public bool IsInMemory { get; internal set; }
+
+    /// <summary><c>params</c>: the last parameter, a span, which the arguments from its position fill.</summary>
+    public bool IsParams { get; internal set; }
+
+    /// <summary>
     /// The value of an optional parameter of an automatic constructor whose field has an initial value that
     /// is not a constant.
     /// </summary>

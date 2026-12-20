@@ -147,6 +147,15 @@ internal static class IntrinsicFunctions
     /// <summary>The part of a span from a start to an end that is not in it: <c>ViewSlice</c>, which checks both.</summary>
     public static FunctionSymbol SpanSlice { get; } = Inline(Make("span.slice", s_span, s_span, TypeSymbol.I32, TypeSymbol.I32));
 
+    /// <summary>
+    /// A span of a fixed array: the address of a place, from its reference, and the number of its elements. A
+    /// value that is no place is copied to the memory of the frame first.
+    /// </summary>
+    public static FunctionSymbol SpanOfFixed { get; } = Inline(Make("span.of_fixed", s_span, TypeSymbol.Pointer, TypeSymbol.I32));
+
+    /// <summary>A span of no elements, whose pointer is a place of the frame that no one reads.</summary>
+    public static FunctionSymbol SpanEmpty { get; } = Inline(Make("span.empty", s_span));
+
     private static FunctionSymbol Inline(FunctionSymbol function)
     {
         function.FunctionKind = FunctionKind.Inline;

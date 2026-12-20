@@ -27,7 +27,7 @@ internal sealed partial class Binder
 
     /// <summary>Whether a value of <paramref name="from"/> converts to the span <paramref name="to"/>: an array or a list of the same elements.</summary>
     private static bool IsSpanSource(TypeSymbol from, TypeSymbol to) =>
-        to.IsSpan && ((from.IsArray && from.ElementType!.IsSameAs(to.ElementType!)) || (from.IsList && from.ListElement!.IsSameAs(to.ElementType!)));
+        to.IsSpan && (((from.IsArray || from.IsFixedArray) && from.ElementType!.IsSameAs(to.ElementType!)) || (from.IsList && from.ListElement!.IsSameAs(to.ElementType!)));
 
     /// <summary>Reports a span where only locals, parameters and results can have one.</summary>
     private bool RejectStackOnly(TypeSymbol type, SyntaxNode syntax)
@@ -174,6 +174,11 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression MakeSpan(BoundExpression source, SyntaxNode syntax)
     {
+        if (source.Type.IsFixedArray)
+        {
+            return MakeFixedSpan(source, syntax);
+        }
+
         TypeSymbol span = (source.Type.IsArray ? source.Type.ElementType! : source.Type.ListElement!).SpanOf;
         var statements = new List<BoundStatement>();
         BoundCall view;
