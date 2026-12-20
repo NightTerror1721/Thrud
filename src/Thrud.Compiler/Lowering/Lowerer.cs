@@ -740,6 +740,11 @@ public sealed partial class Lowerer
         }
 
         BoundExpression[] arguments = LowerOperands(call.Arguments, call.EvaluationOrder);
+        if (call is BoundValueCall { KeepsCallee: true } && receiver is BoundElementAccess)
+        {
+            return new BoundValueCall(call.Syntax, call.Function, arguments, [], receiver) { KeepsCallee = true };
+        }
+
         return call is BoundDirectCall
             ? new BoundDirectCall(call.Syntax, call.Function, arguments, [], receiver!)
             : receiver is null

@@ -1505,6 +1505,161 @@ internal static class Workloads
                 }
                 """,
         },
+        // Subscribers: four that change a shared var, raised 250,000 times by the class that declares
+        // the event. Each raise reads the array of subscribers and calls each one through its value.
+        new("subscribers", Subscribers,
+            """
+            local function newTicker() return { subs = {} } end
+            local function tick(t, n)
+              local subs = t.subs
+              for k = 1, #subs do subs[k](n) end
+            end
+            function run()
+              local t = newTicker()
+              local sum = 1
+              local subs = t.subs
+              subs[#subs + 1] = function(n) sum = (sum * 31 + n) % 1000003 end
+              subs[#subs + 1] = function(n) sum = (sum + n * 7) % 1000003 end
+              subs[#subs + 1] = function(n) sum = (sum * 17 + 5) % 1000003 end
+              subs[#subs + 1] = function(n) sum = (sum + n) % 1000003 end
+              for i = 0, 249999 do tick(t, i) end
+              return sum
+            end
+            """,
+            """
+            struct Func {
+              f: fn
+              env: ref
+            }
+            array Funcs = Func
+            class Box {
+              value: i32
+            }
+            class Ticker {
+              subs: ref
+            }
+            fn s0(n: i32) -> () {
+              var e, t, k
+              LdEnv e
+              LdFld32 t, e, Box.value
+              MulK32 t, t, 31
+              Add32 t, t, n
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              StFld32 t, e, Box.value
+              Ret0
+            }
+            fn s1(n: i32) -> () {
+              var e, t, k
+              LdEnv e
+              LdFld32 t, e, Box.value
+              MulK32 k, n, 7
+              Add32 t, t, k
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              StFld32 t, e, Box.value
+              Ret0
+            }
+            fn s2(n: i32) -> () {
+              var e, t, k
+              LdEnv e
+              LdFld32 t, e, Box.value
+              MulK32 t, t, 17
+              AddK32 t, t, 5
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              StFld32 t, e, Box.value
+              Ret0
+            }
+            fn s3(n: i32) -> () {
+              var e, t, k
+              LdEnv e
+              LdFld32 t, e, Box.value
+              Add32 t, t, n
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              StFld32 t, e, Box.value
+              Ret0
+            }
+            fn tick(t: ref, n: i32) -> () {
+              strong a
+              var f, fe, p, i, len
+              LdFldRef a, t, Ticker.subs
+              JmpIfNull a, done
+              ArrayLen len, a
+              LoadK32 i, 0
+              JmpLeS32 len, i, done
+            loop:
+              ElemPtr p, a, i, 16, 0
+              LdInd64 f, p, 0
+              LdIndRefB fe, p, 8
+              Mov w0, n
+              CallFunc w0, f
+              AddK32 i, i, 1
+              JmpLtS32 i, len, loop
+            done:
+              Ret0
+            }
+            public fn run() -> (i32) {
+              strong t, box, subs
+              var f, p, i, n
+              New t, Ticker
+              New box, Box
+              LoadK32 i, 1
+              StFld32 i, box, Box.value
+              LoadK32 n, 4
+              NewArray subs, n, Funcs
+              LoadK32 i, 0
+              ElemPtr p, subs, i, 16, 0
+              LoadFunc f, s0
+              StInd64 f, p, 0
+              StIndRef box, p, 8
+              LoadK32 i, 1
+              ElemPtr p, subs, i, 16, 0
+              LoadFunc f, s1
+              StInd64 f, p, 0
+              StIndRef box, p, 8
+              LoadK32 i, 2
+              ElemPtr p, subs, i, 16, 0
+              LoadFunc f, s2
+              StInd64 f, p, 0
+              StIndRef box, p, 8
+              LoadK32 i, 3
+              ElemPtr p, subs, i, 16, 0
+              LoadFunc f, s3
+              StInd64 f, p, 0
+              StIndRef box, p, 8
+              StFldRef subs, t, Ticker.subs
+              LoadK32 i, 0
+              LoadK32 n, 250000
+            loop:
+              Mov w0, t
+              Mov w1, i
+              Call w0, tick
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              LdFld32 i, box, Box.value
+              Ret1 i
+            }
+            """)
+        {
+            Source = """
+                class Ticker {
+                  public event ticked(n: int)
+                  fn tick(n: int) { ticked(n) }
+                }
+                public fn run() -> int {
+                  let t = Ticker()
+                  var sum = 1
+                  t.ticked += n => { sum = (sum * 31 + n) % 1_000_003 }
+                  t.ticked += n => { sum = (sum + n * 7) % 1_000_003 }
+                  t.ticked += n => { sum = (sum * 17 + 5) % 1_000_003 }
+                  t.ticked += n => { sum = (sum + n) % 1_000_003 }
+                  for i in 0..250_000 { t.tick(i) }
+                  return sum
+                }
+                """,
+        },
     ];
 
     private static readonly Func<long, long, long>[] s_funcs =
@@ -1541,6 +1696,30 @@ internal static class Workloads
         }
 
         return sum + calls;
+    }
+
+    private sealed class Ticker
+    {
+        public event Action<long>? Ticked;
+
+        public void Tick(long n) => Ticked?.Invoke(n);
+    }
+
+    /// <summary>The C# version raises a C# event, whose subscribers are lambdas that change a captured local.</summary>
+    private static long Subscribers()
+    {
+        var t = new Ticker();
+        long sum = 1;
+        t.Ticked += n => sum = ((sum * 31) + n) % 1_000_003;
+        t.Ticked += n => sum = (sum + (n * 7)) % 1_000_003;
+        t.Ticked += n => sum = ((sum * 17) + 5) % 1_000_003;
+        t.Ticked += n => sum = (sum + n) % 1_000_003;
+        for (long i = 0; i < 250_000; i++)
+        {
+            t.Tick(i);
+        }
+
+        return sum;
     }
 
     private static readonly string[] s_keys = [.. Enumerable.Range(0, 100).Select(i => "item " + i)];

@@ -695,7 +695,7 @@ let act = enemy.attack                   // a method with its object
 - In a block, the result is given with `return`.
 - `Array(n, i => i * i)` makes an array from a function of the index.
 - A closure captures `let` variables by copy and shares `var` variables with the function that declares them, as in C#.
-- It captures objects **strongly**. An object that keeps a closure that uses the object is a cycle that is never freed, so the compiler warns when a closure that uses `this` is stored in `this`. A capture list avoids it:
+- It captures objects **strongly**. An object that keeps a closure that uses the object is a cycle that is never freed, so the compiler warns when a closure that uses `this` is stored in `this` or subscribed to an event of `this`. A capture list avoids it:
 
 ```thrud
 timer.elapsed += [weak this] () => this?.refresh()

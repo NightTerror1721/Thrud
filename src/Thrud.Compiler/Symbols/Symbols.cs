@@ -15,6 +15,7 @@ public enum SymbolKind : byte
     Field,
     EnumCase,
     Property,
+    Event,
 }
 
 /// <summary>How a parameter receives its argument.</summary>
@@ -165,11 +166,14 @@ public sealed class GlobalSymbol(string name, SourceText source, TextSpan locati
     /// <summary>The static property whose storage it is; null for a written global.</summary>
     public PropertySymbol? Property { get; internal set; }
 
-    /// <summary>Where it is written: its declaration, or that of its property.</summary>
-    public SyntaxNode Syntax => (SyntaxNode?)Declaration ?? Property!.Declaration;
+    /// <summary>The static event or the event of the module whose subscribers it holds; null for others.</summary>
+    public EventSymbol? Event { get; internal set; }
 
-    /// <summary>The initial value as written, or that of its property; null for none.</summary>
-    public ExpressionSyntax? InitialValue => Declaration is { } declaration ? declaration.Initializer?.Value : Property!.Declaration.Initializer?.Value;
+    /// <summary>Where it is written: its declaration, or that of its property or event.</summary>
+    public SyntaxNode Syntax => (SyntaxNode?)Declaration ?? (SyntaxNode?)Event?.Declaration ?? Property!.Declaration;
+
+    /// <summary>The initial value as written, or that of its property; null for none, and for an event.</summary>
+    public ExpressionSyntax? InitialValue => Declaration is { } declaration ? declaration.Initializer?.Value : Event is not null ? null : Property!.Declaration.Initializer?.Value;
 
     /// <summary>The struct of a <c>static</c> field, or null for a global of the module.</summary>
     public StructSymbol? Owner { get; internal set; }
@@ -374,6 +378,8 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
         public SyntaxNode? Body;
         public FieldSymbol? Field;
         public GlobalSymbol? Global;
+        public EventSymbol? Event;
+        public bool Removes;
     }
 
     private AccessorData? _accessor;
@@ -397,6 +403,12 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     /// <summary>A static accessor that only reads or writes a global: of an automatic static property.</summary>
     public GlobalSymbol? AccessorGlobal { get => _accessor?.Global; internal set => Accessor.Global = value; }
+
+    /// <summary>The function that subscribes to an event, or with <see cref="Removes"/> unsubscribes; null for others.</summary>
+    public EventSymbol? Event { get => _accessor?.Event; internal set => Accessor.Event = value; }
+
+    /// <summary>The function of an event that removes a subscriber.</summary>
+    public bool Removes { get => _accessor?.Removes ?? false; internal set => Accessor.Removes = value; }
 
     /// <summary>The token that names it, for messages: its name, or the name of its property.</summary>
     public SyntaxElement? NameToken => Declaration switch
@@ -425,6 +437,47 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
         : $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}("
         + string.Join(", ", Parameters.Select(p => $"{(p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ")}{p.Name}: {p.Type}")) + ")"
         + (ReturnType.IsVoid || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor or FunctionKind.EnumCase ? "" : $" -> {ReturnType}");
+}
+
+/// <summary>
+/// <c>event damaged(amount: int)</c>: functions that anyone can join with <c>+=</c> and leave with <c>-=</c>, and
+/// that only the declaring type raises. Its subscribers are an array of function values, null without any, that
+/// each change replaces: a raise walks the array it read, so changes during it count from the next one.
+/// </summary>
+public sealed class EventSymbol(string name, SourceText source, TextSpan location, EventDeclarationSyntax declaration, bool isPublic)
+    : Symbol(name, source, location)
+{
+    public override SymbolKind Kind => SymbolKind.Event;
+
+    public EventDeclarationSyntax Declaration { get; } = declaration;
+
+    public bool IsPublic { get; } = isPublic;
+
+    /// <summary>Visible only inside its type.</summary>
+    public bool IsPrivate { get; internal set; }
+
+    /// <summary>The type that declares it; null for an event of the module.</summary>
+    public StructSymbol? Owner { get; internal set; }
+
+    /// <summary>Of its type, not of each object: always so for an event of the module.</summary>
+    public bool IsStatic { get; internal set; }
+
+    /// <summary>The type of its subscribers: <c>fn(amount: int)</c>, with no result.</summary>
+    public TypeSymbol Handler { get; internal set; } = TypeSymbol.Error;
+
+    /// <summary>The field of an instance event; null for a static one and in an interface.</summary>
+    public FieldSymbol? Field { get; internal set; }
+
+    /// <summary>The global of a static event or one of the module.</summary>
+    public GlobalSymbol? Global { get; internal set; }
+
+    /// <summary><c>+=</c>: a method, or a static function, that takes the subscriber.</summary>
+    public FunctionSymbol Subscribe { get; internal set; } = null!;
+
+    /// <summary><c>-=</c>: removes the last subscriber equal to the one given.</summary>
+    public FunctionSymbol Unsubscribe { get; internal set; } = null!;
+
+    public string Display => Owner is null ? Name : $"{Owner.Name}.{Name}";
 }
 
 /// <summary>A struct or an enum declared in the module, with its members.</summary>
@@ -808,6 +861,9 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
 
     /// <summary>The property whose storage it is, named <c>field</c> in its accessors; null for a written field.</summary>
     public PropertySymbol? Property { get; internal set; }
+
+    /// <summary>The event whose subscribers it holds; null for others.</summary>
+    public EventSymbol? Event { get; internal set; }
 
     /// <summary>Where it is inside its struct, or inside the objects of its class, after the fields of the parents.</summary>
     public Member Member => Owner.Body.Members[Owner.FieldBase + Ordinal];

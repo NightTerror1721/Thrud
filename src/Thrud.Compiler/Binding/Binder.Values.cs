@@ -218,6 +218,9 @@ internal sealed partial class Binder
                 case FunctionSymbol:
                     Error(Codes.StaticThroughValue, nameToken, name, owner.Name);
                     return new BoundErrorExpression(syntax);
+                case EventSymbol:
+                    Error(Codes.NotSupportedYet, nameToken, "events as values");
+                    return new BoundErrorExpression(syntax);
                 default:
                     Error(Codes.NoMember, nameToken, owner.Name, name);
                     return new BoundErrorExpression(syntax);
@@ -875,7 +878,7 @@ internal sealed partial class Binder
                     }
 
                     // Into a new object, the first store of each field: one of zero can be left out.
-                    SyntaxNode at = (SyntaxNode?)field.Declaration ?? field.Property!.Declaration;
+                    SyntaxNode at = ModuleBinder.Where(field);
                     statements.Add(new BoundExpressionStatement(at, Assign(field, initial, at, structure.IsClass)));
                 }
             }

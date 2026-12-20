@@ -514,6 +514,9 @@ internal sealed partial class Binder
             case StructSymbol:
                 Error(Codes.NotSupportedYet, syntax, "types as values");
                 return new BoundErrorExpression(syntax);
+            case EventSymbol:
+                Error(Codes.NotSupportedYet, syntax, "events as values");
+                return new BoundErrorExpression(syntax);
             default:
                 if (TypeSymbol.FromName(name.ValueText) is not null)
                 {
@@ -1058,6 +1061,11 @@ internal sealed partial class Binder
             return BindTupleAssignment(syntax, tupleTarget);
         }
 
+        if (syntax.Operator.Kind is SyntaxKind.PlusEquals or SyntaxKind.MinusEquals && EventTarget(syntax.Target) is { } subscribed)
+        {
+            return BindSubscription(syntax, subscribed.Symbol, subscribed.Receiver);
+        }
+
         BoundExpression? place = BindAssignablePlace(syntax.Target, isIncrement: false);
         if (syntax.Operator.Kind == SyntaxKind.Equals)
         {
@@ -1187,6 +1195,8 @@ internal sealed partial class Binder
                 {
                     case StructSymbol structure:
                         return BindConstruction(syntax, structure, Inputs(arguments));
+                    case EventSymbol raised:
+                        return BindRaise(syntax, raised, raised.IsStatic ? null : ImplicitEventReceiver(callee, raised));
                     case IReadOnlyList<Symbol> overloads:
                     {
                         // A method of the struct around is called on this; a static one, as it is.
@@ -1235,6 +1245,11 @@ internal sealed partial class Binder
                         return BindCaseCall(syntax, enumCase, arguments);
                     }
 
+                    if (structure.Lookup(name) is [EventSymbol { IsStatic: true } raisedStatic, ..])
+                    {
+                        return BindRaise(syntax, raisedStatic, null);
+                    }
+
                     List<FunctionSymbol> functions = [.. structure.Lookup(name).OfType<FunctionSymbol>()];
                     if (functions.Count > 0)
                     {
@@ -1281,6 +1296,11 @@ internal sealed partial class Binder
                 {
                     // t.0(x): an element of a tuple, called.
                     return BindValueCall(syntax, BindMemberOf(member, receiver, member.Name.Text, member.Name));
+                }
+
+                if ((receiver.Type.Struct ?? receiver.Type.Class) is { } eventOwner && eventOwner.Lookup(name) is [EventSymbol { IsStatic: false } raisedMember, ..])
+                {
+                    return BindRaise(syntax, raisedMember, receiver);
                 }
 
                 if ((receiver.Type.Struct ?? receiver.Type.Class) is { } owner && owner.Lookup(name) is [FieldSymbol or PropertySymbol, ..])
@@ -1334,8 +1354,8 @@ internal sealed partial class Binder
             case MissingExpressionSyntax:
             case NameExpressionSyntax:
                 break;
-            case ElementAccessSyntax or InvocationSyntax or PostfixUnarySyntax:
-                // handlers[i](x), make()(x): the value of the expression is called.
+            case ElementAccessSyntax or InvocationSyntax or PostfixUnarySyntax or KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression }:
+                // handlers[i](x), make()(x), this(x): the value of the expression is called.
                 return BindValueCall(syntax, BindValue(callee, null));
             default:
                 Error(Codes.NotSupportedYet, syntax.Target, "calls of this kind");

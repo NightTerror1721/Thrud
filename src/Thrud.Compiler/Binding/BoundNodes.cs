@@ -541,6 +541,13 @@ public sealed class BoundValueCall(SyntaxNode syntax, FunctionSymbol invoker, IR
     : BoundCall(syntax, invoker, arguments, order, invoker.ReturnType)
 {
     public override BoundExpression Receiver { get; } = callee;
+
+    /// <summary>
+    /// The memory that holds the value does not change while the call runs, and something else keeps it alive:
+    /// an element of the array of an event's subscribers, which no one writes once it is made. Its environment
+    /// is borrowed rather than counted.
+    /// </summary>
+    public bool KeepsCallee { get; init; }
 }
 
 /// <summary>A call of a method on a struct.</summary>

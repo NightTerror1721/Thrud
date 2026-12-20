@@ -715,6 +715,49 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>Callers and events: a class with an event, a caller and a method that raises it per function, which subscribes and leaves.</summary>
+    public static string GenerateEvents(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Curve {
+              var k: int
+              readonly fn this(t: int) -> int => t * k
+            }
+
+            event step(n: int)
+            var steps = 0
+            fn count(n: int) { steps += n }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Ticker{f} {{\n")
+                .Append("  var hits: int = 0\n")
+                .Append("  public event ticked(n: int, by: int)\n")
+                .Append($"  fn this(n: int) -> int => n + {f % 7}\n")
+                .Append($"  fn tick(n: int) {{ hits += 1; ticked(n, {f % 3}) }}\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let t = Ticker{f}()\n")
+                .Append($"  let c = Curve(k: {f % 5 + 1})\n")
+                .Append("  var total = 0\n")
+                .Append("  let add = (a: int, b: int) => { total += a * b }\n")
+                .Append("  t.ticked += add\n")
+                .Append("  t.ticked += (a, b) => { total -= a }\n")
+                .Append("  step += count\n")
+                .Append("  for i in 0..n { t.tick(i); step(i) }\n")
+                .Append("  t.ticked -= add\n")
+                .Append("  step -= count\n")
+                .Append("  return total + t(n) + c(n) + t.hits\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

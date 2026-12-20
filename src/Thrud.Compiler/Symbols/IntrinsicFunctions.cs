@@ -52,6 +52,9 @@ internal static class IntrinsicFunctions
 
     public static FunctionSymbol ListRemoveSwap { get; } = Writing(Make("list.remove_swap", TypeSymbol.Void, s_list, TypeSymbol.I32));
 
+    /// <summary><c>array.copy(source, from, target, to, count)</c>: the two arrays are of the same type, which the runtime checks.</summary>
+    public static FunctionSymbol ArrayCopy { get; } = Writing(Make("array.copy", TypeSymbol.Void, TypeSymbol.I32.ArrayOf, TypeSymbol.I32, TypeSymbol.I32.ArrayOf, TypeSymbol.I32, TypeSymbol.I32));
+
     /// <summary>Gives an array of the list's element type: the call is bound with that type as its own.</summary>
     public static FunctionSymbol ListToArray { get; } = Make("list.to_array", TypeSymbol.I32.ArrayOf, s_list);
 

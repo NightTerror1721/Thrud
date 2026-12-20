@@ -111,6 +111,11 @@ internal sealed partial class ModuleBinder
             binder.CheckContainment(structure);
         }
 
+        foreach (EventSymbol symbol in binder._events)
+        {
+            binder.CompleteEvent(symbol);
+        }
+
         foreach (FunctionSymbol function in module.Functions)
         {
             binder.CompleteSignature(function);
@@ -202,7 +207,7 @@ internal sealed partial class ModuleBinder
             {
                 bodies.Add(function, done);
             }
-            else if (function.Body is { } || function.FunctionKind == FunctionKind.Constructor || function.AccessorField is not null || function.AccessorGlobal is not null)
+            else if (function.Body is { } || function.FunctionKind == FunctionKind.Constructor || function.AccessorField is not null || function.AccessorGlobal is not null || function.Event is not null)
             {
                 bodies.Add(function, new Binder(binder, function).BindBody(function.Body));
             }
@@ -316,6 +321,9 @@ internal sealed partial class ModuleBinder
                     break;
                 case EnumDeclarationSyntax enumeration:
                     DeclareEnum(enumeration);
+                    break;
+                case EventDeclarationSyntax eventDeclaration:
+                    DeclareEvent(null, eventDeclaration);
                     break;
                 case DeclarationSyntax declaration:
                     Error(Codes.NotSupportedYet, declaration, Binder.Describe(declaration.Kind));
@@ -690,6 +698,9 @@ internal sealed partial class ModuleBinder
                 case PropertyDeclarationSyntax property:
                     DeclareProperty(structure, property);
                     break;
+                case EventDeclarationSyntax eventDeclaration:
+                    DeclareEvent(structure, eventDeclaration);
+                    break;
                 case DeclarationSyntax declaration:
                     Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + (isInterface ? "s in an interface" : isClass ? "s in a class" : "s in a struct"));
                     break;
@@ -788,6 +799,14 @@ internal sealed partial class ModuleBinder
         if (isStatic && isReadonly)
         {
             Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.ReadonlyKeyword), "readonly");
+        }
+
+        if (isStatic && syntax.Name.Kind == SyntaxKind.ThisKeyword)
+        {
+            // A caller is called on a value; Curve(…) is a constructor.
+            Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.StaticKeyword), "static");
+            isStatic = false;
+            modifiers &= ~Modifiers.Static;
         }
 
         if (isStatic && (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed)) != 0)
@@ -1300,7 +1319,7 @@ internal sealed partial class ModuleBinder
     {
         foreach (FieldSymbol field in structure.Fields)
         {
-            if (InitialValue(field) is null && !(field.Type.IsFixedArray && Binder.HasZeroValue(field.Type)))
+            if (InitialValue(field) is null && field.Event is null && !(field.Type.IsFixedArray && Binder.HasZeroValue(field.Type)))
             {
                 Error(Codes.ClassNeedsConstructor, Where(field), structure.Name, field.Name);
             }
@@ -1331,6 +1350,11 @@ internal sealed partial class ModuleBinder
             if (InitialValue(field) is { } initializer)
             {
                 field.Initializer = binder.BindInitializer(initializer, field.Type);
+            }
+            else if (field.Event is not null)
+            {
+                // No subscribers yet: no array.
+                field.Initializer = binder.ZeroOf(field.Type, Where(field));
             }
             else if (field.Type.IsFixedArray && Binder.HasZeroValue(field.Type))
             {
@@ -1372,11 +1396,11 @@ internal sealed partial class ModuleBinder
 
     /// <summary>The initial value written for a field, or for the property it stores; null for none.</summary>
     internal static ExpressionSyntax? InitialValue(FieldSymbol field) =>
-        field.Declaration is { } declaration ? declaration.Initializer?.Value : field.Property!.Declaration.Initializer?.Value;
+        field.Declaration is { } declaration ? declaration.Initializer?.Value : field.Event is not null ? null : field.Property!.Declaration.Initializer?.Value;
 
     /// <summary>Where a field is written: its name, or that of its property.</summary>
     internal static SyntaxNode Where(FieldSymbol field) =>
-        (SyntaxNode?)field.Declaration?.Binding ?? field.Property!.Declaration;
+        (SyntaxNode?)field.Declaration?.Binding ?? (SyntaxNode?)field.Event?.Declaration ?? field.Property!.Declaration;
 
     /// <summary>A value that a new object already has: zero, false or null.</summary>
     internal static bool IsZero(BoundExpression value) => value.Constant is { Bits: 0 } && !value.Type.IsAggregate;
@@ -1439,6 +1463,12 @@ internal sealed partial class ModuleBinder
 
     private void CompleteSignature(FunctionSymbol function)
     {
+        if (function.Event is not null)
+        {
+            // Made complete with its event.
+            return;
+        }
+
         IReadOnlyList<ParameterSyntax> list = function.Declaration switch
         {
             FunctionDeclarationSyntax f => f.Parameters.Parameters.Items,
