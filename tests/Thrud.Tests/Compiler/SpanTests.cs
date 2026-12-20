@@ -78,6 +78,7 @@ public sealed class SpanTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { let l: List<int> = [1, 2]; let s: Span<int> = l; l.add(3); return s.length }", 2)]
     [InlineData("public fn run() -> int { var n = 0; for x in [1, 2, 3][1..] { n += x }; return n }", 5)]
     [InlineData("fn g(ref x: int) { x = 9 }\npublic fn run() -> int { let a = [1, 2]; let s: Span<int> = a; g(ref s[1]); return a[1] }", 9)]
+    [InlineData("fn both(a: Span<int>, b: Span<int>) -> int => sum(a) * 10 + sum(b)\nfn make(n: int) -> int[] => [n, n]\nvar g: int = both(make(1), make(2))\nclass C { var total: int = both(make(3)[1..], make(4)) }\npublic fn run() -> int => g * 1000 + C().total", 24038)]
     public void Values(string source, long expected) => Assert.Equal(expected, Run(source));
 
     [Theory]

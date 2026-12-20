@@ -1104,7 +1104,7 @@ internal sealed partial class ModuleBinder
         {
             if (InitialValue(field) is { } initializer)
             {
-                field.Initializer = binder.BindConverted(initializer, field.Type);
+                field.Initializer = binder.BindInitializer(initializer, field.Type);
             }
         }
 
@@ -1418,7 +1418,7 @@ internal sealed partial class ModuleBinder
         if (global.InitialValue is { } initializer)
         {
             var binder = new Binder(this, function: null, global.Owner);
-            global.Initializer = binder.BindConverted(initializer, global.Type);
+            global.Initializer = binder.BindInitializer(initializer, global.Type);
         }
     }
 

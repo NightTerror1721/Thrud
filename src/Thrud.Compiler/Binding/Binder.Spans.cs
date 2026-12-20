@@ -58,6 +58,30 @@ internal sealed partial class Binder
         return statements;
     }
 
+    /// <summary>
+    /// The value of a field or a global, which no block holds: when it makes spans, it is computed into a hidden
+    /// variable, and the arrays of the spans are kept until then.
+    /// </summary>
+    internal BoundExpression BindInitializer(ExpressionSyntax syntax, TypeSymbol type)
+    {
+        List<BoundStatement>? saved = _keepAlive;
+        _keepAlive = null;
+        _blockDepth++;
+        BoundExpression value = BindConverted(syntax, type);
+        _blockDepth--;
+        List<BoundStatement>? keeps = _keepAlive;
+        _keepAlive = saved;
+        if (keeps is null || value.Type.IsError)
+        {
+            return value;
+        }
+
+        var statements = new List<BoundStatement>();
+        BoundExpression held = Held(statements, value, "<value>");
+        statements.AddRange(keeps);
+        return Block(syntax, statements, held);
+    }
+
     /// <summary>The variable that holds the array of a span lives to the end of the block.</summary>
     private void KeepAlive(SyntaxNode syntax, LocalSymbol local)
     {
