@@ -15,7 +15,7 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
         string text = kind switch
@@ -34,17 +34,29 @@ internal static class StageQuickRun
             "spans" => CompileSource.GenerateSpans(10_000),
             "fixed" => CompileSource.GenerateFixed(10_000),
             "stackstructs" => CompileSource.GenerateStackStructs(10_000),
+            "host" => CompileSource.GenerateHostCalls(10_000),
             _ => CompileSource.Generate(10_000),
         };
         var source = SourceText.From(text, "generated.thrud");
+
+        // The host module is the host's, bound once: what is measured is the script that imports it.
+        var api = SourceText.From(CompileSource.HostApi, "game/api.d.thrud");
+        s_context = kind == "host"
+            ? new ModuleContext(new Dictionary<string, Thrud.Compiler.Symbols.ModuleSymbol> { ["game.api"] = ModuleBinder.Bind(SyntaxTree.Parse(api), "game.api", new DiagnosticBag(), isHost: true).Module }, new HashSet<string>())
+            : null;
         int lines = source.LineStarts.Length;
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");
         Console.WriteLine($"{"Stage",-10}{"ms",9}{"lines/s",14}{"bytes/line",12}{"total MB",10}");
 
         if (Environment.GetEnvironmentVariable("THRUD_HASH") is not null)
         {
-            byte[] file = Thrud.Compiler.Compilation.Create(source).Emit().Modules[0].File;
+            byte[] file = (s_context is null ? Thrud.Compiler.Compilation.Create(source) : Thrud.Compiler.Compilation.Create([source], [api])).Emit().Modules[0].File;
             Console.WriteLine($"Module {file.Length} bytes, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))}");
+            if (s_context is not null)
+            {
+                // Its imports need the functions of a host.
+                return;
+            }
 
             // Loading verifies every function, as a game would.
             using Thrud.Runtime.Instance instance = new Thrud.Runtime.ThrudRuntime().CreateInstance();
@@ -88,11 +100,13 @@ internal static class StageQuickRun
 
     private static readonly Dictionary<string, int> s_gen2 = [];
 
+    private static ModuleContext? s_context;
+
     private static void Once(SourceText source, Dictionary<string, List<(double, long)>> samples)
     {
         SyntaxTree tree = Measure(samples, "Parse", () => SyntaxTree.Parse(source));
         var bag = new DiagnosticBag();
-        BoundModule module = Measure(samples, "Bind", () => ModuleBinder.Bind(tree, "generated", bag));
+        BoundModule module = Measure(samples, "Bind", () => ModuleBinder.Bind(tree, "generated", bag, s_context));
         List<LoweredFunction> functions = Measure(samples, "Lower", () =>
             module.Module.Functions.Select(f => Lowerer.Lower(f, module.Bodies[f])).ToList());
         Measure(samples, "Flow", () =>
@@ -111,7 +125,7 @@ internal static class StageQuickRun
         // module emitter does, then register allocation on copies of the IR made outside the measure.
         Measure(samples, " IR", () =>
         {
-            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, LiteralIndexOf = _ => 0 };
+            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 };
             foreach (LoweredFunction function in functions)
             {
                 emitter.Emit(function);
@@ -119,7 +133,7 @@ internal static class StageQuickRun
 
             return 0;
         });
-        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, LiteralIndexOf = _ => 0 }.Emit(f))];
+        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 }.Emit(f))];
         Measure(samples, " Registers", () =>
         {
             foreach (FunctionCode function in code)

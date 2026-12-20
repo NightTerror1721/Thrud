@@ -36,7 +36,8 @@ From the repository root, Release:
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed. With the variable `THRUD_ONLY` set to a program's name, only that program |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
-| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs\|host]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `dotnet run -c Release --project benchmarks/Thrud.HostPrototype -- [bodies]` | The prototype host: one frame of moving bodies in C#, in a Thrud script crossing the boundary in three ways, and in Lua 5.4 in two (see [Prototype host](#prototype-host)). Published with NativeAOT (`dotnet publish -c Release -r win-x64`), the same |
 
 The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
 
@@ -104,3 +105,37 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
 
 `dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).
+
+## Prototype host
+
+Step 4 of the [roadmap](architecture.md#roadmap): `benchmarks/Thrud.HostPrototype`, a plain .NET program with no engine. The host keeps 10,000 bodies, each a position and a velocity of three `f32`, in one array that the GC does not move. One frame moves every body, bounces it off the ground and lets it fall; every version does exactly that work and must leave the same bodies as C# (the Thrud ones bit for bit, Lua within 10⁻⁴, since it computes in doubles). The script is compiled by the host from source against a host module, `game.world`, with `extern fn count`, `body` and `setBody`.
+
+| Version | How it crosses the boundary |
+|---|---|
+| C# | It does not: a loop over the array |
+| Thrud, batched entry | One call into the script per frame, `update(bodies: Span<Body>, dt)`, which changes the host's memory in place with `for ref` |
+| Thrud, host calls per body | One call into the script per frame, which calls the host twice per body: `body(i)` returns six `f32` and `setBody(i, b)` takes them |
+| Thrud, entry per body | The host calls `step(b, dt) -> Body` once per body, with `Instance.Invoke` |
+| Lua, host calls per body | As the second Thrud version, with C functions of the Lua API that return and take six numbers |
+| Lua, bodies in tables | Lua's own tables, with no crossing: what the interpreter costs alone |
+
+**Measured 20 December 2026**, same machine, 10,000 bodies, median frame of the second half of 0.8 s of frames, two runs on CoreCLR and three on NativeAOT, which differ by under 3 %:
+
+| Version | CoreCLR µs/frame | ns/body | ÷ C# | NativeAOT µs/frame | ns/body | ÷ C# |
+|---|---:|---:|---:|---:|---:|---:|
+| C# | 8.9 | 0.9 | 1.0 | 13.4 | 1.3 | 1.0 |
+| Thrud, batched entry | 238 | 23.8 | 26.7 | 244 | 24.4 | 18.2 |
+| Thrud, host calls per body | 400 | 40.0 | 44.9 | 401 | 40.1 | 30.0 |
+| Thrud, entry per body | 470 | 47.0 | 52.8 | 500 | 50.0 | 37.3 |
+| Lua, host calls per body | 1,140 | 114 | 128 | 1,463 | 146 | 109 |
+| Lua, bodies in tables | 526 | 52.7 | 59.2 | 500 | 50.0 | 37.3 |
+
+Reading it:
+
+- **Batched entry is the fastest way, and the one to design for.** Thrud's batched script is twice as fast as Lua with its bodies in its own tables, and 4.8 to 6 times as fast as Lua crossing to the host. Its 24 ns per body are the interpreter's: about 30 instructions per body, half of them loads and stores of the body's fields, plus a call to `advance` that is not inlined (inlining is phase 14). That is the same ratio to C# as the other compiled programs (`stackstructs` 21×), and the gap the IL and C# backends exist for.
+- **A call to the host costs about 8 ns**, with six `f32` in or out: the version with two per body takes 16 ns more per body than the batched one. In Lua the same call costs about 31 ns on CoreCLR and 48 ns on NativeAOT, where KeraLua's callbacks into .NET are slower. So calls to the host one object at a time stay usable in Thrud, though here they add two thirds to the script's own work.
+- **A call from the host into the script costs about 23 ns**, more than two calls to the host: the entry per body takes that much more per body than the batched one, where the work in the script is the same plus a copy of the body in and out. `Invoke` saves and restores the state of the caller, resets the instruction budget, checks the queue of deferred releases and copies the arguments and results; most of that is needed once per entry, not once per object. So per-object entries from the host are the slow path, and batched entry points stay the design (see [compiler.md](compiler.md#prototype-host)).
+- **NativeAOT** runs Thrud at the same speed as CoreCLR (within 3 % in the batched version, 6 % in the entry per body). C#'s own loop is 1.5 times slower there, without the JIT's dynamic optimizations, so the ratios to C# are lower on NativeAOT.
+- **Compiling the script** takes 115 to 160 ms the first time on CoreCLR, almost all of it the JIT compiling the compiler, and 1.5 ms on NativeAOT, where the compiler is already machine code. A game that compiles mods at load time on CoreCLR pays that start once.
+
+These numbers are derived from differences between versions, not measured on their own, so they are approximate.
