@@ -105,6 +105,7 @@ public sealed class EventTests
     [InlineData("public fn run() -> int { var s = 0; let f = (n: int) => { s += n }; Clock.ticked += f; Clock.tick(42); Clock.ticked -= f; Clock.tick(1); return s }", 42)]
     [InlineData("public fn run() -> int { let b = Bell(); let n: Noisy = b; var s = 0; let f = (l: int) => { s += l }; n.noise += f; b.ring(21); b.ring(21); n.noise -= f; b.ring(5); return s }", 42)]
     [InlineData("fn fn0() { step(1) }\npublic fn run() -> int { fn0(); return 42 }", 42)]
+    [InlineData("class K {\n var v: int\n public event e(x: int)\n constructor(v: int) { this.v = v }\n fn fire() { e(v) } }\npublic fn run() -> int { let k = K(21); var s = 0; let f = (x: int) => { s += x }; k.e += f; k.fire(); k.fire(); k.e -= f; return s }", 42)]
     public void Runs(string source, long expected) => Assert.Equal(expected, Run(source));
 
     [Theory]

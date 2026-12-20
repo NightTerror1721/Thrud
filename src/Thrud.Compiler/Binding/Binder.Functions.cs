@@ -131,16 +131,16 @@ internal sealed partial class Binder
         from.IsFunctionValue && to.IsFunctionValue && (to.IsNullable || !from.IsNullable)
         && (from.NonNull.IsSameAs(to.NonNull) || ConvertsAsFunction(from.NonNull, to.NonNull));
 
-    /// <summary>
-    /// <c>f(x)</c> on a value of a function type: the arguments bind against its parameters as for any call,
-    /// positionally, since a function type has no names and no defaults.
-    /// </summary>
     /// <summary>The callers, <c>fn this</c>, of a struct, a class or an interface; null for other types.</summary>
     private static List<FunctionSymbol>? CallersOf(TypeSymbol type) =>
         (type.Struct ?? type.Class) is { } owner && owner.Lookup("this") is { Count: > 0 } found && found.Any(s => s is FunctionSymbol)
             ? [.. found.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)]
             : null;
 
+    /// <summary>
+    /// <c>f(x)</c> on a value of a function type: the arguments bind against its parameters as for any call,
+    /// positionally, since a function type has no names and no defaults.
+    /// </summary>
     private BoundExpression BindValueCall(InvocationSyntax syntax, BoundExpression callee)
     {
         if (callee.Type.IsError)
@@ -149,7 +149,7 @@ internal sealed partial class Binder
             return callee;
         }
 
-        if (callee.Type.IsNullableFunction || callee.Type.IsNullable && CallersOf(callee.Type.NonNull) is { Count: > 0 })
+        if (callee.Type.IsNullableFunction || (callee.Type.IsNullable && CallersOf(callee.Type.NonNull) is { Count: > 0 }))
         {
             Error(Codes.MaybeNull, syntax.Target, callee.Type.Name);
             BindArgumentsForErrors(syntax.Arguments);
