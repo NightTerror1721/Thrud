@@ -512,6 +512,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>A <c>readonly struct</c>: its fields are <c>let</c> and its methods <c>readonly</c>.</summary>
     public bool IsReadonly { get; internal set; }
 
+    /// <summary>A <c>stack struct</c>: a value of the stack only, which can have fields of spans and other stack structs.</summary>
+    public bool IsStack { get; internal set; }
+
     /// <summary>An enum: it has cases instead of fields. Set before its type is made.</summary>
     public bool IsEnum { get; internal set; }
 

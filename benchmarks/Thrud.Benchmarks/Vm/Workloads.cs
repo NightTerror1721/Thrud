@@ -1022,6 +1022,99 @@ internal static class Workloads
                 """,
         },
 
+        // A reader over an array: a stack struct with a span and a position, advanced by a method that changes it.
+        new("stackstructs", StackStructs,
+            """
+            local function more(r) return r.pos < #r.data end
+            local function next(r)
+              local x = r.data[r.pos + 1]
+              r.pos = r.pos + 1
+              return x
+            end
+            function run()
+              local a = {}
+              for i = 0, 99999 do a[i + 1] = i * 7 % 1000 end
+              local r = { data = a, pos = 0 }
+              local total = 0
+              while more(r) do total = total + next(r) * next(r) end
+              return total
+            end
+            """,
+            """
+            array Ints = i32
+            fn more(p: ptr, n: i32, pos: i32) -> (bool) {
+              var r
+              LtS32 r, pos, n
+              Ret1 r
+            }
+            fn next(p: ptr, n: i32, pos: i32) -> (i32, i32) {
+              var x, v, q
+              ViewPtr x, p, pos, 4
+              LdInd32 v, x, 0
+              AddK32 q, pos, 1
+              Ret v, 2
+            }
+            public fn run() -> (i64) {
+              strong a
+              var n, i, v, t, view, length, pos, x, y, wide, total
+              LoadK32 n, 100000
+              NewArray a, n, Ints
+              LoadK32 i, 0
+            fill:
+              MulK32 v, i, 7
+              LoadK32 t, 1000
+              RemS32 v, v, t
+              StElem32 v, a, i
+              AddK32 i, i, 1
+              JmpLtS32 i, n, fill
+              ArrayView view, a
+              LoadK32 pos, 0
+              LoadKS64 total, 0
+              Jmp test
+            loop:
+              Mov w0, view
+              Mov w1, length
+              Mov w2, pos
+              Call w0, next
+              Mov x, w0
+              Mov pos, w1
+              Mov w0, view
+              Mov w1, length
+              Mov w2, pos
+              Call w0, next
+              Mov y, w0
+              Mov pos, w1
+              Mul32 x, x, y
+              ExtS32To64 wide, x
+              Add64 total, total, wide
+            test:
+              Mov w0, view
+              Mov w1, length
+              Mov w2, pos
+              Call w0, more
+              JmpIf w0, loop
+              Ret1 total
+            }
+            """)
+        {
+            Source = """
+                stack struct Reader {
+                  let data: Span<int>
+                  var pos: int
+                  readonly fn more() -> bool => pos < data.length
+                  fn next() -> int { let x = data[pos]; pos += 1; return x }
+                }
+                public fn run() -> i64 {
+                  let a = Array<int>(100_000)
+                  for i in 0..a.length { a[i] = i * 7 % 1000 }
+                  var r = Reader(a, 0)
+                  var total: i64 = 0
+                  while r.more() { total += r.next() * r.next() }
+                  return total
+                }
+                """,
+        },
+
         new("trees", () => Count(Build(14)),
             """
             local function build(depth)
@@ -1377,6 +1470,24 @@ internal static class Workloads
         }
 
         return total + SumSpan(a);
+    }
+
+    private static long StackStructs()
+    {
+        var a = new int[100_000];
+        for (int i = 0; i < a.Length; i++)
+        {
+            a[i] = i * 7 % 1000;
+        }
+
+        var r = new Reader(a);
+        long total = 0;
+        while (r.More())
+        {
+            total += r.Next() * r.Next();
+        }
+
+        return total;
     }
 
     private static long FixedArrays()
@@ -1860,6 +1971,16 @@ internal static class Workloads
     }
 
     private sealed record Node(Node? Left, Node? Right);
+
+    private ref struct Reader(Span<int> data)
+    {
+        private readonly Span<int> _data = data;
+        private int _pos;
+
+        public readonly bool More() => _pos < _data.Length;
+
+        public int Next() => _data[_pos++];
+    }
 
     [InlineArray(8)]
     private struct Counts

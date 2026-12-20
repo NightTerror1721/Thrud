@@ -19,12 +19,32 @@ internal sealed partial class FunctionEmitter
     private readonly List<int> _memoryRefs = [];
 
     /// <summary>Consecutive virtual registers for a new value, owned for the leaves that are references.</summary>
+    private void MarkPairs(TypeSymbol type, int first)
+    {
+        foreach (Member member in type.Members)
+        {
+            if (member.Type.IsSpan)
+            {
+                _pairs.Add(first + member.Slot);
+            }
+            else if (member.Type.IsStackOnly && member.Type.IsAggregate)
+            {
+                MarkPairs(member.Type, first + member.Slot);
+            }
+        }
+    }
+
     private int NewValue(TypeSymbol type)
     {
         int first = NewVirtuals(type.Slots);
         if (type.IsSpan)
         {
             _pairs.Add(first - Registers.VirtualBase);
+        }
+        else if (type.IsStackOnly && type.IsAggregate)
+        {
+            // The spans inside a stack struct: each one two adjacent registers, as the instructions of views need.
+            MarkPairs(type, first - Registers.VirtualBase);
         }
 
         if (type.HasReferences)

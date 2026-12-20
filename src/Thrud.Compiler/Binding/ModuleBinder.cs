@@ -324,7 +324,7 @@ internal sealed partial class ModuleBinder
             }
             else if (modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "stack" && declaration is TypeDeclarationSyntax { Keyword.Kind: SyntaxKind.StructKeyword })
             {
-                Error(Codes.NotSupportedYet, modifier, "'stack struct'");
+                // A stack struct: read by DeclareStruct.
             }
             else
             {
@@ -438,6 +438,7 @@ internal sealed partial class ModuleBinder
         var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
         {
             IsReadonly = modifiers.HasFlag(Modifiers.Readonly),
+            IsStack = !isClass && !isInterface && syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "stack"),
             IsClass = isClass,
             IsInterface = isInterface,
             IsAbstract = modifiers.HasFlag(Modifiers.Abstract) || isInterface,
@@ -951,7 +952,12 @@ internal sealed partial class ModuleBinder
 
             if (syntax.Type is { } type)
             {
-                field.Type = binder.BindValueType(type.Type);
+                // Only a stack struct has fields of spans and other stack structs.
+                field.Type = binder.BindValueType(type.Type, allowStackOnly: structure.IsStack);
+                if (field.Type.IsStackOnly && syntax.Initializer is { } initial)
+                {
+                    Error(Codes.NotSupportedYet, initial.Value, "initial values of fields of stack-only types");
+                }
             }
             else if (syntax.Initializer is { } initializer && Binder.IsLiteral(initializer.Value))
             {
@@ -1258,7 +1264,7 @@ internal sealed partial class ModuleBinder
             TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type, allowStackOnly: true);
             if (refKind != RefKind.None && type.IsStackOnly)
             {
-                Error(Codes.NotSupportedYet, parameter.Name, "a ref, in or out span");
+                Error(Codes.NotSupportedYet, parameter.Name, type.IsSpan ? "a ref, in or out span" : "a ref, in or out stack struct");
                 type = TypeSymbol.Error;
             }
 

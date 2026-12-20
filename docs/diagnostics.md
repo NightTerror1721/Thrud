@@ -185,8 +185,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2123 | error | The key {0} is already in this literal. |
 | TH2124 | error | {0} is not written with this literal: {1}. |
 | TH2125 | error | {0} can only be the type of a local, a parameter or a result. |
-| TH2126 | error | This span cannot be assigned to '{0}': the memory it points to lives less than the variable. |
-| TH2127 | error | A function can only return a span made from its span parameters. |
+| TH2126 | error | This value cannot be assigned to '{0}': the memory its spans point to lives less than the variable. |
+| TH2127 | error | A function can only return a span, or a stack struct with spans, made from its stack-only parameters. |
 | TH2128 | error | for ref needs an array, a list, a fixed array or a span, not {0}. |
 | TH2129 | error | The length of a fixed array must be a constant integer of at least 1. |
 | TH2130 | error | {0} is too large: a fixed array can take at most {1} registers, and this one takes {2}. |
