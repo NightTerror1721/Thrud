@@ -1281,7 +1281,134 @@ internal static class Workloads
                 }
                 """,
         },
+        // Functions as values: an array of four, one called per iteration. A plain function allocates nothing.
+        new("funcs", Funcs,
+            """
+            local function f0(s, i) return (s * 31 + i) % 1000003 end
+            local function f1(s, i) return (s + i * 7) % 1000003 end
+            local function f2(s, i) return (s * 17 + 5) % 1000003 end
+            local function f3(s, i) return (s + i) % 1000003 end
+            function run()
+              local ops = { f0, f1, f2, f3 }
+              local sum = 1
+              for i = 0, 999999 do
+                sum = ops[i % 4 + 1](sum, i)
+              end
+              return sum
+            end
+            """,
+            """
+            struct Func {
+              f: fn
+              env: ref
+            }
+            array Funcs = Func
+            fn f0(s: i32, i: i32) -> (i32) {
+              var t, k
+              MulK32 t, s, 31
+              Add32 t, t, i
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              Ret1 t
+            }
+            fn f1(s: i32, i: i32) -> (i32) {
+              var t, k
+              MulK32 t, i, 7
+              Add32 t, s, t
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              Ret1 t
+            }
+            fn f2(s: i32, i: i32) -> (i32) {
+              var t, k
+              MulK32 t, s, 17
+              AddK32 t, t, 5
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              Ret1 t
+            }
+            fn f3(s: i32, i: i32) -> (i32) {
+              var t, k
+              Add32 t, s, i
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              Ret1 t
+            }
+            public fn run() -> (i32) {
+              strong ops
+              var f, e, p, n, i, j, k, sum
+              LoadK32 n, 4
+              NewArray ops, n, Funcs
+              LoadK32 i, 0
+              ElemPtr p, ops, i, 16, 0
+              LoadFunc f, f0
+              StInd64 f, p, 0
+              LoadK32 i, 1
+              ElemPtr p, ops, i, 16, 0
+              LoadFunc f, f1
+              StInd64 f, p, 0
+              LoadK32 i, 2
+              ElemPtr p, ops, i, 16, 0
+              LoadFunc f, f2
+              StInd64 f, p, 0
+              LoadK32 i, 3
+              ElemPtr p, ops, i, 16, 0
+              LoadFunc f, f3
+              StInd64 f, p, 0
+              LoadK32 sum, 1
+              LoadK32 i, 0
+              LoadK32 n, 1000000
+            loop:
+              LoadK32 k, 4
+              RemS32 j, i, k
+              ElemPtr p, ops, j, 16, 0
+              LdInd64 f, p, 0
+              LdIndRefB e, p, 8
+              Mov w0, sum
+              Mov w1, i
+              CallFunc w0, f
+              Mov sum, w0
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              Ret1 sum
+            }
+            """)
+        {
+            Source = """
+                fn f0(s: int, i: int) -> int => (s * 31 + i) % 1_000_003
+                fn f1(s: int, i: int) -> int => (s + i * 7) % 1_000_003
+                fn f2(s: int, i: int) -> int => (s * 17 + 5) % 1_000_003
+                fn f3(s: int, i: int) -> int => (s + i) % 1_000_003
+                public fn run() -> int {
+                  let ops: (fn(int, int) -> int)[] = [f0, f1, f2, f3]
+                  var sum = 1
+                  for i in 0..1_000_000 { sum = ops[i % 4](sum, i) }
+                  return sum
+                }
+                """,
+        },
     ];
+
+    private static readonly Func<long, long, long>[] s_funcs =
+    [
+        (s, i) => ((s * 31) + i) % 1_000_003,
+        (s, i) => (s + (i * 7)) % 1_000_003,
+        (s, i) => ((s * 17) + 5) % 1_000_003,
+        (s, i) => (s + i) % 1_000_003,
+    ];
+
+    /// <summary>The C# version calls delegates, as C# code that keeps functions in an array does.</summary>
+    private static long Funcs()
+    {
+        Func<long, long, long>[] ops = s_funcs;
+        long sum = 1;
+        for (long i = 0; i < 1_000_000; i++)
+        {
+            sum = ops[i % 4](sum, i);
+        }
+
+        return sum;
+    }
 
     private static readonly string[] s_keys = [.. Enumerable.Range(0, 100).Select(i => "item " + i)];
     private static readonly Dictionary<string, Item> s_items = s_keys.ToDictionary(k => k, _ => new Item());

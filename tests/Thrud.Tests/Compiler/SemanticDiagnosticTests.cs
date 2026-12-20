@@ -151,6 +151,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2133", "fn f(params xs: Span<int>, y: int) { }")]
     [InlineData("TH2134", "extern fn f()")]
     [InlineData("TH2136", "import game.api.{spawn}")]
+    [InlineData("TH2140", "fn h(x: int) -> int => x\nfn h(x: f64) -> f64 => x\nfn f() { let g = h }")]
     [InlineData("TH3001", "fn f(c: bool) -> int { var a: int; if c { a = 1 }; return a }")]
     [InlineData("TH3002", "fn f(c: bool) { let a: int; if c { a = 1 }; a = 2 }")]
     [InlineData("TH3003", "fn f(c: bool) -> int { if c { return 1 } }")]

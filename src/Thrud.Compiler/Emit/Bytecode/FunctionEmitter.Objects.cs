@@ -860,7 +860,7 @@ internal sealed partial class FunctionEmitter
     /// <summary>Whether the expression stores a reference to a field or a global, or calls what may.</summary>
     private static bool Stores(BoundExpression expression) => expression switch
     {
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer => false,
         BoundUnary unary => Stores(unary.Operand),
         BoundTypeTest test => Stores(test.Operand),
         BoundBinary binary => Stores(binary.Left) || Stores(binary.Right),
@@ -915,7 +915,7 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private static bool MayRelease(BoundExpression expression) => expression switch
     {
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer => false,
         BoundUnary unary => MayRelease(unary.Operand),
         BoundTypeTest test => MayRelease(test.Operand),
         BoundBinary binary => MayRelease(binary.Left) || MayRelease(binary.Right),
@@ -967,7 +967,7 @@ internal sealed partial class FunctionEmitter
     private static bool Assigns(BoundExpression expression, VariableSymbol variable) => expression switch
     {
         BoundNextChar next => next.Position == variable,
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer => false,
         BoundAssignment assignment => assignment.Variable == variable || Assigns(assignment.Value, variable),
         BoundUnary unary => Assigns(unary.Operand, variable),
         BoundTypeTest test => Assigns(test.Operand, variable),

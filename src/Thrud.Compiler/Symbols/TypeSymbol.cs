@@ -66,6 +66,44 @@ public enum SpecialType : byte
     /// flattened like a tuple of them, packed one after another in memory.
     /// </summary>
     FixedArray,
+
+    /// <summary>
+    /// <c>fn(A, B) -&gt; R</c>: a function value, two registers, the descriptor of the function and its
+    /// environment. <see cref="TypeSymbol.Signature"/> says what it takes and gives.
+    /// </summary>
+    Function,
+
+    /// <summary>The descriptor of a function, the first part of a function value. Programs cannot name it.</summary>
+    FunctionPointer,
+
+    /// <summary>
+    /// A counted reference to an object of any class, or null: the environment of a function value. Programs
+    /// cannot name it.
+    /// </summary>
+    Environment,
+}
+
+/// <summary>What a function type takes and gives: its parameters, each with how it is passed, and its result.</summary>
+public sealed record FunctionSignature(IReadOnlyList<TypeSymbol> Parameters, IReadOnlyList<RefKind> Kinds, TypeSymbol Result)
+{
+    /// <summary>The same parameters, passed the same way, and the same result.</summary>
+    public bool IsSameAs(FunctionSignature other)
+    {
+        if (Parameters.Count != other.Parameters.Count || !Result.IsSameAs(other.Result))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Parameters.Count; i++)
+        {
+            if (Kinds[i] != other.Kinds[i] || !Parameters[i].IsSameAs(other.Parameters[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }
 
 /// <summary>
@@ -145,6 +183,12 @@ public sealed class TypeSymbol
         FixedLength = length;
     }
 
+    internal TypeSymbol(FunctionSignature signature)
+    {
+        Special = SpecialType.Function;
+        Signature = signature;
+    }
+
     internal TypeSymbol(TypeSymbol[] elements, string?[] names)
     {
         Special = SpecialType.Tuple;
@@ -189,6 +233,33 @@ public sealed class TypeSymbol
 
     /// <summary>The pointer of a span.</summary>
     public static TypeSymbol Pointer => s_special[(int)SpecialType.Pointer];
+
+    /// <summary>The descriptor of a function value.</summary>
+    public static TypeSymbol FunctionPointer => s_special[(int)SpecialType.FunctionPointer];
+
+    /// <summary>The environment of a function value.</summary>
+    public static TypeSymbol Environment => s_special[(int)SpecialType.Environment];
+
+    /// <summary>What a function type takes and gives; null for other types.</summary>
+    public FunctionSignature? Signature { get; }
+
+    public bool IsFunction => Special == SpecialType.Function;
+
+    /// <summary>The signature of a function type as a function without a body, for binding the calls of its values.</summary>
+    internal FunctionSymbol Invoker => field ??= MakeInvoker();
+
+    private FunctionSymbol MakeInvoker()
+    {
+        var invoker = new FunctionSymbol(Name, null!, default, null, isPublic: true) { FunctionKind = FunctionKind.Value, ReturnType = Signature!.Result };
+        invoker.Parameters = [.. Signature.Parameters.Select((p, i) => new ParameterSymbol($"#{i + 1}", null!, default, p, i, Signature.Kinds[i]))];
+
+        // What it calls is not known, so it may write any reference.
+        invoker.WritesReferences = true;
+        return invoker;
+    }
+
+    /// <summary>A function value or a nullable one: the same two registers, null when the descriptor is 0.</summary>
+    public bool IsFunctionValue => NonNull.Special == SpecialType.Function;
 
     public bool IsString => Special == SpecialType.String;
 
@@ -364,12 +435,15 @@ public sealed class TypeSymbol
     /// <c>T?</c> of a value type: a presence flag, a <c>bool</c>, then the value, flattened like a tuple of the
     /// two. The flag is 0 for null.
     /// </summary>
-    public bool IsValueNullable => Special == SpecialType.Nullable && !Underlying!.IsReference;
+    public bool IsValueNullable => Special == SpecialType.Nullable && !Underlying!.IsReference && !Underlying.IsFunction;
+
+    /// <summary><c>(fn() -&gt; R)?</c>: a function value without a flag, whose descriptor is 0 for null.</summary>
+    public bool IsNullableFunction => Special == SpecialType.Nullable && Underlying!.IsFunction;
 
     public bool IsClass => Special == SpecialType.Class;
 
     /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
-    public bool IsReference => Special is SpecialType.Class or SpecialType.Array or SpecialType.String or SpecialType.Null || (Special == SpecialType.Nullable && Underlying!.IsReference);
+    public bool IsReference => Special is SpecialType.Class or SpecialType.Array or SpecialType.String or SpecialType.Null or SpecialType.Environment || (Special == SpecialType.Nullable && Underlying!.IsReference);
 
     /// <summary>The types of the elements of a tuple; empty for other types.</summary>
     public IReadOnlyList<TypeSymbol> Elements { get; } = [];
@@ -392,7 +466,7 @@ public sealed class TypeSymbol
     public TypeSymbol Scalar => Special == SpecialType.Enum ? Struct!.EnumBase : this;
 
     /// <summary>A struct or a tuple: a value made of several registers, flattened.</summary>
-    public bool IsAggregate => Special >= SpecialType.Struct || IsValueNullable;
+    public bool IsAggregate => Special is >= SpecialType.Struct and <= SpecialType.Function || IsValueNullable || IsNullableFunction;
 
     /// <summary>
     /// A reference, or a value with a reference among its leaves: its registers own counts, and copying,
@@ -410,12 +484,17 @@ public sealed class TypeSymbol
         SpecialType.F32 => "float",
         SpecialType.Struct or SpecialType.Enum or SpecialType.DataEnum => Struct!.Name,
         SpecialType.Class => Class!.Name,
+        SpecialType.Nullable when Underlying!.IsFunction => "(" + Underlying.Name + ")?",
         SpecialType.Nullable => Underlying!.Name + "?",
         SpecialType.Array => ElementType!.Name + "[]",
         SpecialType.Span => "Span<" + ElementType!.Name + ">",
         SpecialType.FixedArray => ElementType!.Name + "[" + FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]",
         SpecialType.Pointer => "ptr",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
+        SpecialType.Function => "fn(" + string.Join(", ", Signature!.Parameters.Select((p, i) => Signature.Kinds[i] == RefKind.None ? p.Name : $"{Signature.Kinds[i].ToString().ToLowerInvariant()} {p.Name}")) + ")"
+            + (Signature.Result.IsVoid ? "" : " -> " + Signature.Result.Name),
+        SpecialType.FunctionPointer => "fn",
+        SpecialType.Environment => "environment",
         _ => Special.ToString().ToLowerInvariant(),
     };
 
@@ -425,6 +504,16 @@ public sealed class TypeSymbol
         if (ReferenceEquals(this, other))
         {
             return true;
+        }
+
+        if (IsFunction && other.IsFunction)
+        {
+            return Signature!.IsSameAs(other.Signature!);
+        }
+
+        if (IsNullableFunction && other.IsNullableFunction)
+        {
+            return Underlying!.IsSameAs(other.Underlying!);
         }
 
         if (!IsTuple || !other.IsTuple || Elements.Count != other.Elements.Count)
@@ -511,7 +600,9 @@ public sealed class TypeSymbol
         {
             SpecialType.Struct => Struct!.Fields.Select(f => f.Type),
             SpecialType.DataEnum => Struct!.EnumParts.Select(p => p.Type),
+            SpecialType.Nullable when Underlying!.IsFunction => [FunctionPointer, Environment],
             SpecialType.Nullable => [Bool, Underlying!],
+            SpecialType.Function => [FunctionPointer, Environment],
             SpecialType.Span => [Pointer, I32],
             SpecialType.FixedArray => Enumerable.Repeat(ElementType!, FixedLength),
             _ => Elements,
@@ -559,6 +650,7 @@ public sealed class TypeSymbol
     public string PartName(int index) =>
         Struct is { } structure ? structure.PartName(index)
         : IsValueNullable ? (index == 0 ? "hasValue" : "value")
+        : IsFunctionValue ? (index == 0 ? "function" : "environment")
         : IsSpan ? (index == 0 ? "first" : "length")
         : IsFixedArray ? index.ToString(System.Globalization.CultureInfo.InvariantCulture)
         : ElementNames[index] ?? index.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -586,7 +678,8 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.Bits,
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
-        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.String or SpecialType.Class or SpecialType.Array or SpecialType.Nullable or SpecialType.Pointer => 64,
+        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.String or SpecialType.Class or SpecialType.Array or SpecialType.Nullable or SpecialType.Pointer
+            or SpecialType.FunctionPointer or SpecialType.Environment => 64,
         _ => 32,
     };
 
@@ -625,6 +718,7 @@ public sealed class TypeSymbol
         SpecialType.Bool => "bool",
         SpecialType.Char => "char",
         SpecialType.Pointer => "ptr",
+        SpecialType.FunctionPointer => "fn",
         _ when IsReference => "ref",
         _ => Special.ToString().ToLowerInvariant(),
     };
@@ -632,7 +726,9 @@ public sealed class TypeSymbol
     /// <summary>How a global or field of this type is stored.</summary>
     public FieldKind FieldKind => Special switch
     {
-        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum or SpecialType.FixedArray or SpecialType.Span => FieldKind.Struct,
+        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum or SpecialType.FixedArray or SpecialType.Span or SpecialType.Function => FieldKind.Struct,
+        SpecialType.Nullable when IsNullableFunction => FieldKind.Struct,
+        SpecialType.FunctionPointer => FieldKind.Function,
         // A borrowed pointer counts nothing: in memory it is 64 bits.
         SpecialType.Pointer => FieldKind.U64,
         SpecialType.Nullable when IsValueNullable => FieldKind.Struct,

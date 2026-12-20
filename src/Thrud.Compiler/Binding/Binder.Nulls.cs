@@ -109,7 +109,7 @@ internal sealed partial class Binder
 
         (_killed ??= []).Add(variable);
         _typed?.Remove(variable);
-        if (variable.Type.IsNullable && value.Type.IsReference && !value.Type.IsNullable && value.Type.Special != SpecialType.Null)
+        if (variable.Type.IsNullable && (value.Type.IsReference || value.Type.IsFunction) && !value.Type.IsNullable && value.Type.Special != SpecialType.Null)
         {
             (_narrowed ??= []).Add(variable);
         }
@@ -195,7 +195,7 @@ internal sealed partial class Binder
 
     private static VariableSymbol? ComparedWithNull(BoundBinary binary)
     {
-        static bool IsNull(BoundExpression value) => (value.Type.IsReference || value.Type.IsValueNullable) && value.Constant is { Bits: 0 };
+        static bool IsNull(BoundExpression value) => (value.Type.IsReference || value.Type.IsValueNullable || value.Type.IsNullableFunction) && value.Constant is { Bits: 0 };
 
         BoundExpression? other = IsNull(binary.Right) ? binary.Left : IsNull(binary.Left) ? binary.Right : null;
         return other is BoundVariableExpression { Variable: var variable } && CanNarrow(variable) ? variable : null;
@@ -564,7 +564,7 @@ internal sealed partial class Binder
             Declare(local, name.Name);
         }
 
-        if (value.Type.IsValueNullable)
+        if (value.Type.IsValueNullable || value.Type.IsNullableFunction)
         {
             // The flag is apart from the value: the local takes the value, then the flag is tested.
             (BoundExpression read, BoundExpression? kept) = Once(value);
@@ -623,7 +623,7 @@ internal sealed partial class Binder
             return new BoundLocalDeclaration(syntax, local, null);
         }
 
-        if (value.Type.IsValueNullable)
+        if (value.Type.IsValueNullable || value.Type.IsNullableFunction)
         {
             // let <value> = value; if <value> == null { … }; let x = <value>.value
             var whole = new LocalSymbol("<value>", Source, name.Name.Span, value.Type, isMutable: false);

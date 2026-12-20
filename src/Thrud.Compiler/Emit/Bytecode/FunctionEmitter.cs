@@ -855,6 +855,21 @@ internal sealed partial class FunctionEmitter
 
             case BoundAggregate aggregate:
                 return EmitAggregate(aggregate, destination);
+            case BoundFunctionPointer pointer:
+            {
+                int target = destination ?? NewVirtual();
+                if (pointer.Function.FunctionKind == FunctionKind.Extern)
+                {
+                    Instruction(OpCode.LoadHostFunc, target, wide: HostIndexOf(pointer.Function));
+                }
+                else
+                {
+                    Instruction(OpCode.LoadFunc, target, wide: pointer.Function.Index);
+                }
+
+                return target;
+            }
+
             case BoundDeconstruction deconstruction:
                 EmitDeconstruction(deconstruction);
                 return destination ?? 0;
@@ -1003,7 +1018,7 @@ internal sealed partial class FunctionEmitter
     private static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
     {
         _ when variable is null => true,
-        BoundLiteral or BoundStringLiteral or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundErrorExpression or BoundFunctionPointer => false,
         BoundNextChar next => next.Position == variable || Mentions(next.Text, variable),
         BoundVariableExpression read => read.Variable == variable,
         BoundUnary unary => Mentions(unary.Operand, variable),
@@ -1632,6 +1647,24 @@ internal sealed partial class FunctionEmitter
 
     private int EmitConversion(BoundConversion conversion, int? destination)
     {
+        if (conversion.Operand.Type.IsFunctionValue)
+        {
+            // The same two registers; x! checks the function, which is zero for null.
+            int whole = EmitExpression(conversion.Operand, null);
+            if (conversion.IsExplicit && conversion.Operand.Type.IsNullable && !conversion.Type.IsNullable)
+            {
+                Instruction(OpCode.CheckNotNull, whole);
+            }
+
+            if (destination is { } d)
+            {
+                Copy(d, whole, conversion.Type);
+                return d;
+            }
+
+            return whole;
+        }
+
         if (conversion.Operand.Type.IsValueNullable)
         {
             // x!: the flag checked, then the value after it.
@@ -1829,7 +1862,12 @@ internal sealed partial class FunctionEmitter
         int start = _windowBase;
         int k = 0;
         Place? storeBack = null;
-        if (self >= 0)
+        int callee = call is BoundValueCall value ? EmitCallee(value) : -1;
+        if (callee >= 0)
+        {
+            // The function value is not passed: it stays outside the window, where CallFunc reads it.
+        }
+        else if (self >= 0)
         {
             Instruction(OpCode.Mov, Registers.Window(start), Kept(self));
             k++;
@@ -1892,7 +1930,15 @@ internal sealed partial class FunctionEmitter
         int slots = function.ReturnType.Slots;
         int changed = function.ChangesThis ? function.Owner!.Type.Slots : 0;
         _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + changed), 1));
-        EmitDispatch(call, Registers.Window(start));
+        if (callee >= 0)
+        {
+            Instruction(OpCode.CallFunc, Registers.Window(start), callee);
+        }
+        else
+        {
+            EmitDispatch(call, Registers.Window(start));
+        }
+
         TypeSymbol returned = function.ReturnType;
         int taken = -1;
         if (returned.HasReferences && !returned.IsReference && slots > 0)
@@ -1926,6 +1972,43 @@ internal sealed partial class FunctionEmitter
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The function value that a call runs, in two adjacent registers outside the window, where CallFunc reads
+    /// it. CallFunc borrows the environment, so a value read from storage that the arguments or the call could
+    /// change is counted first; a local or a parameter in registers keeps its own count, unless an argument may
+    /// assign it. The environment's register is owned and lives apart, so the pair borrows a copy of both.
+    /// </summary>
+    private int EmitCallee(BoundValueCall call)
+    {
+        BoundExpression callee = call.Receiver;
+        int pair = NewPair();
+        if (callee is BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol } variable
+            && PlaceOfVariable(variable.Variable) is { Kind: PlaceKind.Registers } own
+            && !call.Arguments.Any(a => a.HasSideEffects))
+        {
+            Instruction(OpCode.Mov, pair, own.Register);
+            Instruction(OpCode.Mov, pair + 1, Kept(own.Register + 1));
+            return pair;
+        }
+
+        if (callee is BoundFieldAccess or BoundElementAccess or BoundVariableExpression && PlaceOf(callee) is { Kind: not PlaceKind.Registers } stored)
+        {
+            // From memory: the function straight into the pair, the environment counted, before anything runs.
+            int environment = NewOwned();
+            stored = AtAddress(stored);
+            LoadLeaf(stored, callee.Type.Leaves[0], pair);
+            LoadLeaf(stored, callee.Type.Leaves[1], environment);
+            Instruction(OpCode.Mov, pair + 1, Kept(environment));
+            return pair;
+        }
+
+        int value = NewValue(callee.Type);
+        EmitExpression(callee, value);
+        Instruction(OpCode.Mov, pair, value);
+        Instruction(OpCode.Mov, pair + 1, Kept(value + 1));
+        return pair;
     }
 
     /// <summary>

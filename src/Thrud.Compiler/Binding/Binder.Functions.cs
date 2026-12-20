@@ -1,0 +1,153 @@
+using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Symbols;
+using Thrud.Compiler.Syntax;
+
+namespace Thrud.Compiler.Binding;
+
+/// <summary>
+/// Functions as values: a function named as a value, the conversions between function types, and the calls of
+/// a function value. A value is two registers, the descriptor and the environment, null for a plain function.
+/// </summary>
+internal sealed partial class Binder
+{
+    /// <summary>The type of a function as a value: its parameters, how each is passed, and its result.</summary>
+    private TypeSymbol FunctionTypeOf(FunctionSymbol function)
+    {
+        if (function.ValueType is { } known)
+        {
+            return known;
+        }
+
+        IReadOnlyList<ParameterSymbol> parameters = function.Parameters;
+        var types = new TypeSymbol[parameters.Count];
+        var kinds = new RefKind[parameters.Count];
+        for (int i = 0; i < types.Length; i++)
+        {
+            types[i] = parameters[i].Type;
+            kinds[i] = parameters[i].RefKind;
+        }
+
+        return function.ValueType = _owner.Module.FunctionType(types, kinds, function.ReturnType);
+    }
+
+    /// <summary>
+    /// A function named without a call: <c>let op: fn(int, int) -&gt; int = add</c>. With overloads, the
+    /// expected type chooses one. A plain function as a value allocates nothing: its environment is null.
+    /// </summary>
+    private BoundExpression BindFunctionValue(SyntaxNode syntax, string name, IReadOnlyList<Symbol> overloads, TypeSymbol? target)
+    {
+        foreach (Symbol symbol in overloads)
+        {
+            if (symbol is not FunctionSymbol { FunctionKind: FunctionKind.Function or FunctionKind.Extern })
+            {
+                Error(Codes.NotSupportedYet, syntax, "methods as values");
+                return new BoundErrorExpression(syntax);
+            }
+        }
+
+        var chosen = overloads.Count == 1 ? (FunctionSymbol)overloads[0] : null;
+        if (chosen is null)
+        {
+            TypeSymbol? expected = target is { IsFunctionValue: true } ? target.NonNull : null;
+            List<FunctionSymbol> fitting = expected is null ? [] : [.. overloads.Cast<FunctionSymbol>().Where(f => ConvertsAsFunction(FunctionTypeOf(f), expected))];
+            if (fitting.Count != 1)
+            {
+                Error(Codes.OverloadNeedsType, syntax, name, expected is null ? "no function type is expected" : fitting.Count == 0 ? $"none fits {expected.Name}" : $"several fit {expected.Name}");
+                return new BoundErrorExpression(syntax);
+            }
+
+            chosen = fitting[0];
+        }
+
+        if (chosen.Parameters.Any(p => p.IsParams))
+        {
+            Error(Codes.NotSupportedYet, syntax, "functions with params as values");
+            return new BoundErrorExpression(syntax);
+        }
+
+        TypeSymbol type = FunctionTypeOf(chosen);
+        return new BoundAggregate(syntax, type, [new BoundFunctionPointer(syntax, chosen), new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Environment, 0))], []);
+    }
+
+    /// <summary>
+    /// Whether a function value of one type can stand for one of another with nothing run: the same way of
+    /// passing each parameter, parameters that accept more and a result that gives less, through the
+    /// conversions that keep the representation. <c>ref</c> and <c>out</c> parameters must be the same type.
+    /// </summary>
+    internal static bool ConvertsAsFunction(TypeSymbol from, TypeSymbol to)
+    {
+        FunctionSignature a = from.Signature!, b = to.Signature!;
+        if (a.Parameters.Count != b.Parameters.Count || !KeepsRepresentation(a.Result, b.Result))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < a.Parameters.Count; i++)
+        {
+            if (a.Kinds[i] != b.Kinds[i])
+            {
+                return false;
+            }
+
+            bool fits = a.Kinds[i] is RefKind.Ref or RefKind.Out
+                ? a.Parameters[i].IsSameAs(b.Parameters[i])
+                : KeepsRepresentation(b.Parameters[i], a.Parameters[i]);
+            if (!fits)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The same type, or a conversion that changes nothing in the registers: of a reference or of a function value.</summary>
+    private static bool KeepsRepresentation(TypeSymbol from, TypeSymbol to) =>
+        from.IsSameAs(to)
+        || (from.IsReference && to.IsReference && from.Special != SpecialType.Null && Conversions.IsImplicit(from, to))
+        || FunctionValueConverts(from, to);
+
+    /// <summary>A function value to another function type, or to a nullable one; a nullable one only to a nullable one.</summary>
+    internal static bool FunctionValueConverts(TypeSymbol from, TypeSymbol to) =>
+        from.IsFunctionValue && to.IsFunctionValue && (to.IsNullable || !from.IsNullable)
+        && (from.NonNull.IsSameAs(to.NonNull) || ConvertsAsFunction(from.NonNull, to.NonNull));
+
+    /// <summary>
+    /// <c>f(x)</c> on a value of a function type: the arguments bind against its parameters as for any call,
+    /// positionally, since a function type has no names and no defaults.
+    /// </summary>
+    private BoundExpression BindValueCall(InvocationSyntax syntax, BoundExpression callee)
+    {
+        if (callee.Type.IsError)
+        {
+            BindArgumentsForErrors(syntax.Arguments);
+            return callee;
+        }
+
+        if (callee.Type.IsNullableFunction)
+        {
+            Error(Codes.MaybeNull, syntax.Target, callee.Type.Name);
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (!callee.Type.IsFunction)
+        {
+            Error(Codes.NotAFunction, syntax.Target, TextOf(syntax.Target));
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
+        foreach (ArgumentSyntax argument in syntax.Arguments.Arguments.Items)
+        {
+            if (argument.Name is { IsMissing: false } named)
+            {
+                Error(Codes.NotSupportedYet, named, "named arguments of function values");
+                BindArgumentsForErrors(syntax.Arguments);
+                return new BoundErrorExpression(syntax);
+            }
+        }
+
+        return BindCall(syntax, TextOf(syntax.Target), [callee.Type.Invoker], Inputs(syntax.Arguments.Arguments.Items), callee);
+    }
+}

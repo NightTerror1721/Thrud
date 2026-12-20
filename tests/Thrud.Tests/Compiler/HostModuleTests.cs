@@ -144,6 +144,11 @@ public sealed unsafe class HostModuleTests
     [InlineData("import game.api.{bump}\npublic fn run() -> int { var v = 5; bump(ref v, 3); return v }", 8)]
     [InlineData("import game.api.{total}\npublic fn run() -> i64 { let a = [1, 2, 3]; return total(a) + total([4, 5]) + total(a[1..]) }", 20)]
     [InlineData("import game.api.{Limit, Team, teamOf}\npublic fn run() -> int { var n = 0; for i in 0..Limit { if teamOf(i) == Team.Blue { n += 1 } }; return n }", 2)]
+    // Extern functions as values: LoadHostFunc, then CallFunc, which runs the host function as CallHost would.
+    [InlineData("import game.api.{count}\npublic fn run() -> int { let f: fn() -> int = count; return f() * 2 }", 6)]
+    [InlineData("import game.api.{teamOf, Team}\nfn countOf(of: fn(int) -> Team, t: Team) -> int { var n = 0; for i in 0..4 { if of(i) == t { n += 1 } }; return n }\npublic fn run() -> int => countOf(teamOf, Team.Red)", 2)]
+    [InlineData("import game.api.{bump}\npublic fn run() -> int { let f = bump; var v = 1; f(ref v, 4); return v }", 5)]
+    [InlineData("import game.api.{count}\nfn local() -> int => 3\npublic fn run() -> int { let f = count; let g: fn() -> int = local; return f == g ? 0 : f() + g() }", 6)]
     public void Calls(string script, long expected) => Assert.Equal(expected, Run(script, out _));
 
     [Fact]
@@ -193,6 +198,15 @@ public sealed unsafe class HostModuleTests
         CompileResult result = Compile("import game.api.{count}\npublic fn run() -> int => count()");
         string listing = Disassembler.Disassemble(ThrudModule.Load(result.Modules[0].File));
         Assert.Contains("CallHost", listing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ListingLoadsTheHostFunction()
+    {
+        CompileResult result = Compile("import game.api.{count}\npublic fn run() -> int { let f = count; return f() }");
+        string listing = Disassembler.Disassemble(ThrudModule.Load(result.Modules[0].File));
+        Assert.Contains("LoadHostFunc", listing, StringComparison.Ordinal);
+        Assert.Contains("CallFunc", listing, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -349,12 +349,12 @@ public sealed partial class Lowerer
         {
             case BoundVariableExpression { Variable: LocalSymbol local } when _aliases is not null && _aliases.TryGetValue(local, out BoundExpression? part):
                 return part;
-            case BoundLiteral { Type.IsValueNullable: true } none:
+            case BoundLiteral none when none.Type.IsValueNullable || none.Type.IsNullableFunction:
                 // null for a nullable value: zeros, the flag among them.
                 return Zero(none.Syntax, none.Type);
             case BoundStringLiteral text when _loops is { Count: > 0 }:
                 return HoistedString(text);
-            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar:
+            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer:
                 return expression;
             case BoundElementAccess element:
             {
@@ -401,6 +401,8 @@ public sealed partial class Lowerer
                 return test.Operator == BinaryOperator.NotEqual ? flag : new BoundUnary(test.Syntax, UnaryOperator.LogicalNot, flag, null);
             }
 
+            case BoundBinary { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual, Left.Type.IsFunctionValue: true } test:
+                return LowerFunctionEquality(test);
             case BoundBinary binary when !Branches(binary.Right):
                 return new BoundBinary(binary.Syntax, binary.Operator, LowerExpression(binary.Left, true), LowerExpression(binary.Right, true), binary.Type, binary.Constant);
             case BoundBinary binary:
@@ -592,7 +594,7 @@ public sealed partial class Lowerer
         // An intrinsic that stores no references, such as finding a key, changes no variable and no collection.
         BoundCall { Function: { FunctionKind: FunctionKind.Intrinsic or FunctionKind.Inline, WritesReferences: false }, Receiver: null } call => call.Arguments.Any(MayWrite),
         BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer => false,
         BoundUnary unary => MayWrite(unary.Operand),
         BoundTypeTest test => MayWrite(test.Operand),
         BoundBinary binary => MayWrite(binary.Left) || MayWrite(binary.Right),
@@ -605,6 +607,32 @@ public sealed partial class Lowerer
         BoundIsPattern isPattern => isPattern.Pattern.HasBindings || MayWrite(isPattern.Value) || PatternMayWrite(isPattern.Pattern),
         _ => true,
     };
+
+    /// <summary>
+    /// <c>f == g</c> on function values: the same function and the same environment. Against null, only the
+    /// function is tested: a null value has none.
+    /// </summary>
+    private BoundExpression LowerFunctionEquality(BoundBinary test)
+    {
+        bool equal = test.Operator == BinaryOperator.Equal;
+        SyntaxNode syntax = test.Syntax;
+        BoundExpression? tested = test.Right is BoundLiteral { Constant.Bits: 0 } ? test.Left : test.Left is BoundLiteral { Constant.Bits: 0 } ? test.Right : null;
+        if (tested is not null)
+        {
+            BoundExpression function = Part(LowerExpression(tested, true), 0);
+            return new BoundBinary(syntax, test.Operator, function, new BoundLiteral(syntax, new ConstantValue(TypeSymbol.FunctionPointer, 0)), TypeSymbol.Bool, null);
+        }
+
+        BoundExpression[] operands = LowerOperands([test.Left, test.Right], []);
+        BoundExpression left = operands[0] is BoundVariableExpression ? operands[0] : Spill(operands[0]);
+        BoundExpression right = operands[1] is BoundVariableExpression ? operands[1] : Spill(operands[1]);
+        var functions = new BoundBinary(syntax, test.Operator, Part(left, 0), Part(right, 0), TypeSymbol.Bool, null);
+        var environments = new BoundBinary(syntax, test.Operator, Part(left, 1), Part(right, 1), TypeSymbol.Bool, null);
+        return new BoundBinary(syntax, equal ? BinaryOperator.LogicalAnd : BinaryOperator.LogicalOr, functions, environments, TypeSymbol.Bool, null);
+
+        static BoundExpression Part(BoundExpression value, int index) =>
+            new BoundFieldAccess(value.Syntax, value, value.Type.Members[index], null, index == 0 ? "function" : "environment");
+    }
 
     /// <summary>The nullable value that a comparison with null tests, or null for any other comparison.</summary>
     private static BoundExpression? NullableValueTested(BoundBinary test) =>

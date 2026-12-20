@@ -706,8 +706,11 @@ public sealed class TupleTypeElementSyntax(SyntaxToken? name, SyntaxToken? colon
     public TypeSyntax Type { get; } = type;
 }
 
-/// <summary><c>[co] fn(int, string) [-&gt; bool]</c>.</summary>
-public sealed class FunctionTypeSyntax(SyntaxToken? coKeyword, SyntaxToken fnKeyword, SyntaxToken open, SeparatedList<TypeSyntax> parameters, SyntaxToken close, ReturnClauseSyntax? returnType)
+/// <summary>
+/// <c>[co] fn(int, string) [-&gt; bool]</c>. A parameter may have a name, <c>fn(amount: int)</c>, and be
+/// passed by reference, <c>fn(ref int, out bool)</c>: <c>ref</c>, <c>in</c> or <c>out</c> before its type.
+/// </summary>
+public sealed class FunctionTypeSyntax(SyntaxToken? coKeyword, SyntaxToken fnKeyword, SyntaxToken open, SeparatedList<TupleTypeElementSyntax> parameters, SyntaxToken close, ReturnClauseSyntax? returnType)
     : TypeSyntax(SyntaxKind.FunctionType, coKeyword, fnKeyword, open, parameters, close, returnType)
 {
     public SyntaxToken? CoKeyword { get; } = coKeyword;
@@ -716,7 +719,7 @@ public sealed class FunctionTypeSyntax(SyntaxToken? coKeyword, SyntaxToken fnKey
 
     public SyntaxToken OpenParen { get; } = open;
 
-    public SeparatedList<TypeSyntax> Parameters { get; } = parameters;
+    public SeparatedList<TupleTypeElementSyntax> Parameters { get; } = parameters;
 
     public SyntaxToken CloseParen { get; } = close;
 

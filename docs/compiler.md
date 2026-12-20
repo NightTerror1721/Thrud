@@ -779,6 +779,43 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 
 Compile cost, measured with `--stages host` on a generated file of 10,001 lines whose functions call a host module (structs in and out, enums, defaults, `out`, span literals, imported constants), CoreCLR, two runs: Parse 10.6 to 10.8 ms, Bind 9.2 to 10.0 ms, Lower 3.8 to 3.9 ms, Flow 5.1 to 5.3 ms, Emit 8.2 to 8.5 ms, with 1,362 bytes per line in Bind, against 1,449 in the file of lists. The host module is bound once outside the measure, as a host does; looking up imported names costs nothing visible. On every file of earlier parts the output is byte for byte the same as before this pull request.
 
+### Phase 6: functions as values
+
+**Decided (20 Dec 2026):** the phase is built in three pull requests. The first gives function types, functions named as values (those of the module and `extern fn`), calls of a function value, nullable function values, `==`, and function values in every place a value can be. The second adds lambdas, closures, bound methods and `Array(n, i => …)`. The third adds `fn this` callers and events with `+=` and `-=`.
+
+**First pull request, done (20 Dec 2026):** function types `fn(int, ref T) -> R`, with names in them allowed and ignored and `in`, `ref` and `out` part of the type; a function of the module or an `extern fn` named without a call, the expected type choosing among overloads (TH2140 when there is none or it fits none or several); conversions between function types; `(fn(…) -> R)?` with `null`, narrowing, `if let`, `let … else`, `??` and `!`; `==` and `!=`; and calls of a function value read from a local, a parameter, a field, a property, a global, an element of an array, list or map, a tuple, a call's result or `x!`. The programs run on the VM with the check that no object is left alive, host functions included.
+
+Decided while building it (20 Dec 2026):
+
+- **A function value is two registers**, as [vm.md](vm.md) gives it: the descriptor, from `LoadFunc` or `LoadHostFunc`, and the environment, a counted reference that is null for a plain function. In memory it is 16 bytes, the function first. A nullable one has no flag: the same two registers, null when the function is zero. So naming a plain function allocates nothing, and storing it is two stores.
+- **A function type is interned per module** by its parameters, how each is passed, and its result. Each type has an invoker, a function symbol with its signature, so a call of a value binds its arguments with the same code as any call and is a call whose receiver is the value.
+- **A call of a value is `CallFunc`** with the value in two adjacent registers outside the window. The environment's register is owned and lives apart from the descriptor's, so the call borrows a copy of both: a local or a parameter is used where it is unless an argument may assign it; a value in memory has its function loaded straight into the pair and its environment counted first, since the function called may change the place it came from. For counting, a call of a value writes references, as a call of the host does: nothing the caller borrows stays borrowed across it.
+- **Conversions of function types change nothing in the registers**, so they run no code: a parameter may accept a class's parent or an interface, a result may give a subclass, a non-nullable reference or a function type that converts in turn. A conversion that changes the representation, such as `int` to `i64`, does not make one function type fit another, since it would need a function in between.
+- **`==` compares the function and the environment**, two comparisons; against `null`, the function only.
+- **A method wins over a field.** `x.f(…)` calls the method `f` if the type has one; otherwise a field or a property of function type is read and its value called.
+- **Not built yet** gives TH2001: methods and static methods as values (bound methods are the second pull request), functions with a `params` parameter as values, named arguments in a call of a value, and coroutine function types, which come with phase 10. Function types in the signature of an `extern fn` are refused as any type with references is.
+- **Reference counting now runs for globals of value types that hold references**, such as a global function value, and not only for globals of reference types. No program of earlier parts has one, so their output is unchanged.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, two runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `funcs` (an array of four function values, one called per iteration, 1,000,000 times) | 1.02 to 1.03 | 1.56 | 4.3 |
+
+The hand-written version borrows the environment of the element it calls, since it knows that nothing changes the array; the compiled one counts it, which for a null environment costs a test, and copies it into the pair. C# calls delegates from an array. A plain function value allocates nothing: a test runs a loop of calls and assignments of function values and checks that the managed heap and the script's heap are unchanged, and that the function has no instruction that allocates.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of function values (`--stages functions`: 10,002 lines, 264 KiB, function values in locals, parameters, class fields with initial values, nullable fields with `if let`, struct fields in an array literal walked with `for`, compared and called), CoreCLR, in a run where the file of classes took 6.2 ms to parse and 4.5 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 9.0 ms | 2,562 bytes |
+| Bind | 9.3 ms | 1,525 bytes |
+| Lower | 5.7 ms | 814 bytes |
+| Flow analysis | 8.6 ms | 318 bytes |
+| Emit | 15.7 ms | 629 bytes |
+
+Its lines are denser than those of the file of classes, with a call or a function value in almost every one, which is why each stage takes longer per line. The binder keeps the type of a function as a value on the function, so a function named many times interns its type once.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

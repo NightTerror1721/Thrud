@@ -436,6 +436,9 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 // Function values are stored with the same instructions as 64-bit numbers.
                 Require(_held[register] is < Held.Pointer, $"r{register} does not hold a value that can be stored as bits");
                 break;
+            case Operand.Src when ins.Op is OpCode.Eq64 or OpCode.Ne64 or OpCode.JmpEq64 or OpCode.JmpNe64 && _held[register] == Held.Function:
+                // Two function values are the same when their descriptors are: comparing pointers reads nothing.
+                break;
             case Operand.Src or Operand.SrcDst:
                 RequireHeld(register, Held.Scalar);
                 break;
