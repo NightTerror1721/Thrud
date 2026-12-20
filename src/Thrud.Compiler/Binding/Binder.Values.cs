@@ -73,10 +73,10 @@ internal sealed partial class Binder
     private BoundExpression BindMemberAccess(MemberAccessSyntax syntax, TypeSymbol? target)
     {
         TypeSymbol? saved = _memberTarget;
-        _memberTarget = target is { IsFunctionValue: true } ? target : null;
+        _memberTarget = null;
         try
         {
-            return BindMemberAccessCore(syntax);
+            return BindMemberAccessCore(syntax, target is { IsFunctionValue: true } ? target : null);
         }
         finally
         {
@@ -84,7 +84,7 @@ internal sealed partial class Binder
         }
     }
 
-    private BoundExpression BindMemberAccessCore(MemberAccessSyntax syntax)
+    private BoundExpression BindMemberAccessCore(MemberAccessSyntax syntax, TypeSymbol? target)
     {
         if (syntax.Dot.Kind == SyntaxKind.QuestionDot && syntax.TypeArguments is null && !syntax.Name.IsMissing)
         {
@@ -113,10 +113,14 @@ internal sealed partial class Binder
         string name = nameToken.Kind == SyntaxKind.IntegerLiteral ? nameToken.Text : nameToken.ValueText;
         if (StaticTarget(syntax.Target) is { } structure)
         {
+            _memberTarget = target;
             return BindStaticMember(syntax, structure, name);
         }
 
-        return BindMemberOf(syntax, BindReceiver(syntax.Target), name, nameToken);
+        // The type expected chooses among methods of the member only: the receiver is bound without it.
+        BoundExpression receiver = BindReceiver(syntax.Target);
+        _memberTarget = target;
+        return BindMemberOf(syntax, receiver, name, nameToken);
     }
 
     /// <summary>What a member or an element is read from: a value, or <c>super</c>, which is this as its parent.</summary>

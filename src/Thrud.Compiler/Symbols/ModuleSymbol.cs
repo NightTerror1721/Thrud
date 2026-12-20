@@ -72,7 +72,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         return made;
     }
 
-    private Dictionary<string, StructSymbol>? _closures;
+    private List<StructSymbol>? _closures;
 
     /// <summary>
     /// The class of the environments of closures that keep these values: one field for each, in order. Closures
@@ -80,27 +80,45 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// </summary>
     internal StructSymbol ClosureClass(IReadOnlyList<CaptureSlot> slots)
     {
-        var key = new System.Text.StringBuilder("<closure");
-        for (int i = 0; i < slots.Count; i++)
+        _closures ??= [];
+        foreach (StructSymbol known in _closures)
         {
-            key.Append(i == 0 ? " " : ", ").Append(slots[i].IsWeak ? "weak " : "").Append(slots[i].Type.Name);
+            if (Fits(known))
+            {
+                return known;
+            }
         }
 
-        string name = key.Append('>').ToString();
-        _closures ??= new Dictionary<string, StructSymbol>(StringComparer.Ordinal);
-        if (!_closures.TryGetValue(name, out StructSymbol? made))
+        var name = new System.Text.StringBuilder("<closure");
+        var fields = new (string, TypeSymbol, bool)[slots.Count];
+        for (int i = 0; i < fields.Length; i++)
         {
-            var fields = new (string, TypeSymbol, bool)[slots.Count];
-            for (int i = 0; i < fields.Length; i++)
+            fields[i] = ($"v{i}", slots[i].Type, slots[i].IsWeak);
+            name.Append(i == 0 ? " " : ", ").Append(slots[i].IsWeak ? "weak " : "").Append(slots[i].Type.Name);
+        }
+
+        // The name is for listings only: two types of different modules may share theirs.
+        StructSymbol made = StructSymbol.MakeHidden(name.Append(' ').Append(_closures.Count).Append('>').ToString(), fields);
+        _closures.Add(made);
+        return made;
+
+        bool Fits(StructSymbol known)
+        {
+            if (known.Fields.Count != slots.Count)
             {
-                fields[i] = ($"v{i}", slots[i].Type, slots[i].IsWeak);
+                return false;
             }
 
-            made = StructSymbol.MakeHidden(name, fields);
-            _closures.Add(name, made);
-        }
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (known.Fields[i].IsWeak != slots[i].IsWeak || !known.Fields[i].Type.IsSameAs(slots[i].Type))
+                {
+                    return false;
+                }
+            }
 
-        return made;
+            return true;
+        }
     }
 
     private Dictionary<TypeSymbol, StructSymbol>? _boxes;

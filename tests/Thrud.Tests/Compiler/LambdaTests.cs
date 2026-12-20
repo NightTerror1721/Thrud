@@ -38,6 +38,7 @@ public sealed class LambdaTests
             fn scaled(k: int) -> fn(int) -> int => x => x * k + hp
             fn weakly() -> fn() -> int => [weak this] () => this?.hp ?? -1
             fn own() -> fn(int) -> int => damage
+            fn self() -> fn() -> Unit => () => this
             static fn make(hp: int) -> Unit { let u = Unit(); u.hp = hp; return u }
             static fn twice(x: int) -> int => x * 2
         }
@@ -81,6 +82,13 @@ public sealed class LambdaTests
     [InlineData("public fn run() -> int { var n = 40; run0(() => { n += 1 }); run0(() => { n += 1 }); return n }", 42)]
     [InlineData("public fn run() -> int { var total = 0; let k = 2; times(21, i => { total += k }); return total }", 42)]
     [InlineData("fn len(s: string) -> int => s.byteLength\npublic fn run() -> int { var s = \"abc\"; let f = () => { s = \"a long text that is new\" }; let t = s; f(); return len(t) + len(s) + 16 }", 42)]
+    [InlineData("fn bump(ref x: int) { x += 1 }\npublic fn run() -> int { var n = 40; let f = () => n; bump(ref n); bump(ref n); return f() }", 42)]
+    [InlineData("public fn run() -> int { var fs: (fn() -> int)[] = Array(3, i => () => i); var s = 0; for f in fs { s += f() }; return s * 14 }", 42)]
+    [InlineData("public fn run() -> int { let fs = Array(3, i => { var c = i; return () => { c += 10; return c } }); return fs[0]() + fs[1]() + fs[2]() + 9 }", 42)]
+    [InlineData("public fn run() -> int { var s = 0; for i in 0..4 { run0(() => { s += i }) }; return s * 7 }", 42)]
+    [InlineData("public fn run() -> int { let u: Unit? = Unit(); if u != null { let f = () => u.hp; return f() + 32 }; return 0 }", 42)]
+    [InlineData("public fn run() -> int { let u = Unit(); let f = () => u; u.hp = 42; return f().hp }", 42)]
+    [InlineData("public fn run() -> int { let u = Unit(); let me = u.self(); u.hp = 42; return me().hp }", 42)]
     // Nested lambdas.
     [InlineData("public fn run() -> int { let k = 40; let f = (x: int) => apply(y => y + k, x); return f(2) }", 42)]
     [InlineData("public fn run() -> int { var n = 0; let f = () => run0(() => { n += 42 }); f(); return n }", 42)]
