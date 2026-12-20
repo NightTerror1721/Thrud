@@ -34,6 +34,15 @@ internal sealed class LuaScripts : IDisposable
           end
         end
 
+        function tables_checksum()
+          local sum = 0
+          for i = 1, #bodies do
+            local b = bodies[i]
+            sum = sum + b.px + b.py + b.pz + b.vx + b.vy + b.vz
+          end
+          return sum
+        end
+
         function update_tables(dt)
           for i = 1, #bodies do
             local b = bodies[i]
@@ -90,6 +99,19 @@ internal sealed class LuaScripts : IDisposable
         Call(1);
     }
 
+    public double TablesChecksum()
+    {
+        _lua.GetGlobal("tables_checksum");
+        if (_lua.PCall(0, 1, 0) != LuaStatus.OK)
+        {
+            throw new InvalidOperationException(_lua.ToString(-1));
+        }
+
+        double sum = _lua.ToNumber(-1);
+        _lua.Pop(1);
+        return sum;
+    }
+
     public void Dispose() => _lua.Dispose();
 
     private void Call(int arguments)
@@ -103,7 +125,14 @@ internal sealed class LuaScripts : IDisposable
     private int GetBody(IntPtr state)
     {
         Lua lua = Lua.FromIntPtr(state);
-        ref Body b = ref _world.Bodies[(int)lua.ToInteger(1)];
+        // An exception must not cross Lua's C frames: an index out of range is a Lua error.
+        long i = lua.ToInteger(1);
+        if ((ulong)i >= (ulong)_world.Count)
+        {
+            return lua.Error("no such body");
+        }
+
+        ref Body b = ref _world.Bodies[i];
         lua.PushNumber(b.Position.X);
         lua.PushNumber(b.Position.Y);
         lua.PushNumber(b.Position.Z);
@@ -116,7 +145,13 @@ internal sealed class LuaScripts : IDisposable
     private int SetBody(IntPtr state)
     {
         Lua lua = Lua.FromIntPtr(state);
-        ref Body b = ref _world.Bodies[(int)lua.ToInteger(1)];
+        long i = lua.ToInteger(1);
+        if ((ulong)i >= (ulong)_world.Count)
+        {
+            return lua.Error("no such body");
+        }
+
+        ref Body b = ref _world.Bodies[i];
         b.Position.X = (float)lua.ToNumber(2);
         b.Position.Y = (float)lua.ToNumber(3);
         b.Position.Z = (float)lua.ToNumber(4);

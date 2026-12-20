@@ -24,14 +24,14 @@ FunctionHandle updateEach = instance.GetFunction("sim", "updateEach");
 FunctionHandle step = instance.GetFunction("sim", "step");
 using var lua = new LuaScripts(world);
 
-var variants = new (string Name, string Crossings, Action Frame, Action? Setup, Func<double>? Checksum)[]
+var variants = new (string Name, string Crossings, Action Frame, Action? Setup)[]
 {
-    ("C#", "none", CSharp, null, null),
-    ("Thrud, batched entry", "1 call into the script", Batched, null, null),
-    ("Thrud, host calls per body", "2 host calls per body", Each, null, null),
-    ("Thrud, entry per body", "1 call into the script per body", PerBody, null, null),
-    ("Lua, host calls per body", "2 C calls per body", () => lua.UpdateEach(Dt), null, null),
-    ("Lua, bodies in tables", "none", () => lua.UpdateTables(Dt), lua.LoadTables, null),
+    ("C#", "none", CSharp, null),
+    ("Thrud, batched entry", "1 call into the script", Batched, null),
+    ("Thrud, host calls per body", "2 host calls per body", Each, null),
+    ("Thrud, entry per body", "1 call into the script per body", PerBody, null),
+    ("Lua, host calls per body", "2 C calls per body", () => lua.UpdateEach(Dt), null),
+    ("Lua, bodies in tables", "none", () => lua.UpdateTables(Dt), lua.LoadTables),
 };
 
 // PublishAot turns IsDynamicCodeSupported off in every build; only a NativeAOT program has compiled no method.
@@ -46,7 +46,7 @@ for (int f = 0; f < CheckFrames; f++)
 }
 
 double expected = world.Checksum();
-foreach ((string name, _, Action frame, Action? setup, _) in variants)
+foreach ((string name, _, Action frame, Action? setup) in variants)
 {
     world.Reset();
     setup?.Invoke();
@@ -55,10 +55,10 @@ foreach ((string name, _, Action frame, Action? setup, _) in variants)
         frame();
     }
 
-    // Lua computes in doubles and the others in f32; the tables are copied back to be compared.
-    double sum = name == "Lua, bodies in tables" ? double.NaN : world.Checksum();
-    bool exact = name.StartsWith("Lua", StringComparison.Ordinal) ? Math.Abs(sum - expected) <= Math.Abs(expected) * 1e-4 : sum == expected;
-    if (!exact && !double.IsNaN(sum))
+    // Lua computes in doubles and the others in f32. Its tables stay in Lua: it gives their checksum.
+    double sum = setup is null ? world.Checksum() : lua.TablesChecksum();
+    bool same = name.StartsWith("Lua", StringComparison.Ordinal) ? Math.Abs(sum - expected) <= Math.Abs(expected) * 1e-4 : sum == expected;
+    if (!same)
     {
         throw new InvalidOperationException($"{name} gives {sum}, C# {expected}.");
     }
@@ -66,7 +66,7 @@ foreach ((string name, _, Action frame, Action? setup, _) in variants)
 
 Console.WriteLine($"{"Version",-28} {"µs/frame",10} {"ns/body",9} {"÷ C#",7}  Crossings");
 double csharp = 0;
-foreach ((string name, string crossings, Action frame, Action? setup, _) in variants)
+foreach ((string name, string crossings, Action frame, Action? setup) in variants)
 {
     world.Reset();
     setup?.Invoke();
