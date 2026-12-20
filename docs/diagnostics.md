@@ -200,6 +200,10 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2138 | error | '{0}' is imported twice. |
 | TH2139 | error | Two host modules are named '{0}'. |
 | TH2140 | error | '{0}' has several overloads and {1}: the function type expected where it is used chooses one. |
+| TH2141 | error | The lambda takes {0} parameters, but {1} takes {2}. |
+| TH2142 | error | The type of '{0}' is not known: write it, as in '({0}: int) => …', or use the lambda where a function type is expected. |
+| TH2143 | error | A lambda cannot capture '{0}': {1}. |
+| TH2144 | error | '{0}' is a let that the lambda captured, a copy taken when the lambda was made, so it cannot be assigned here. |
 
 ## Flow
 
@@ -229,3 +233,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9003 | warning | The value of this expression is not used. |
 | TH9004 | warning | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |
 | TH9005 | warning | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |
+| TH9006 | warning | The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this]. |

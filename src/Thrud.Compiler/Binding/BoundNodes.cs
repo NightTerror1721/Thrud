@@ -356,18 +356,21 @@ public sealed class BoundArrayLiteral(SyntaxNode syntax, TypeSymbol type, int le
 }
 
 /// <summary>A new array of <c>length</c> elements, all zero.</summary>
-public sealed class BoundNewArray(SyntaxNode syntax, TypeSymbol type, BoundExpression length, BoundExpression? fill = null) : BoundExpression(syntax, type)
+public sealed class BoundNewArray(SyntaxNode syntax, TypeSymbol type, BoundExpression length, BoundExpression? fill = null, BoundExpression? generator = null) : BoundExpression(syntax, type)
 {
     public BoundExpression Length { get; } = length;
 
     /// <summary>The value of every element, evaluated once; null for zeros.</summary>
     public BoundExpression? Fill { get; } = fill;
 
+    /// <summary><c>Array(n, i =&gt; …)</c>: the function that gives each element from its index; null for others.</summary>
+    public BoundExpression? Generator { get; } = generator;
+
     /// <summary>A negative length throws, and the array counts against the budget.</summary>
     public override bool HasSideEffects => true;
 
     /// <summary>A fill is a loop.</summary>
-    protected override bool ComputeHasBranches() => Fill is not null || Length.HasBranches;
+    protected override bool ComputeHasBranches() => Fill is not null || Generator is not null || Length.HasBranches;
 }
 
 /// <summary>
@@ -508,6 +511,25 @@ public sealed class BoundFunctionPointer(SyntaxNode syntax, FunctionSymbol funct
 {
     public FunctionSymbol Function { get; } = function;
 
+    public override bool HasSideEffects => false;
+}
+
+/// <summary>
+/// A value a lambda captured, read inside it: a slot of its environment. Lowering makes it a read of the
+/// environment, once the class of the environment is known. For a shared <c>var</c>, the object it lives in.
+/// </summary>
+public sealed class BoundCapture(SyntaxNode syntax, FunctionSymbol lambda, int slot, TypeSymbol type) : BoundExpression(syntax, type)
+{
+    public FunctionSymbol Lambda { get; } = lambda;
+
+    public int Slot { get; } = slot;
+
+    public override bool HasSideEffects => false;
+}
+
+/// <summary>The environment of the function value being run, borrowed from its call: <c>LdEnv</c>. Made by lowering.</summary>
+public sealed class BoundEnvironment(SyntaxNode syntax, TypeSymbol type) : BoundExpression(syntax, type)
+{
     public override bool HasSideEffects => false;
 }
 

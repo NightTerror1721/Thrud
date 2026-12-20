@@ -172,6 +172,9 @@ public abstract class SyntaxNode : SyntaxElement
     private protected SyntaxNode(SyntaxKind kind, params SyntaxElement?[] slots)
         : base(kind) => _slots = slots;
 
+    /// <summary>The children, with null for the optional ones that are absent: a walk that allocates nothing.</summary>
+    internal ReadOnlySpan<SyntaxElement?> Slots => _slots;
+
     /// <summary>The children, without the optional ones that are absent.</summary>
     public IEnumerable<SyntaxElement> Children
     {

@@ -93,6 +93,7 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | fixed | 20 Dec 2026 | 100,000 turns that add to one of eight counters of an inventory, a struct with an `int[8]`, through a method that takes the slot, and sum three values with a function that takes `params`. In Lua, a table of eight numbers and a function of `...`; in C#, an `[InlineArray(8)]` struct and `params ReadOnlySpan<int>` |
 | stackstructs | 20 Dec 2026 | A reader over an `int[]` of 100,000 elements, a `stack struct` with a `Span<int>` and a position, advanced by a method that changes it, multiplying the elements two by two. In Lua, a table with the array and the position; in C#, a `ref struct` |
 | funcs | 20 Dec 2026 | An array of four function values, one called per iteration with the running sum and the index, 1,000,000 times. In Lua, a table of four local functions; in C#, an array of `Func<long, long, long>` |
+| closures | 20 Dec 2026 | An array of four closures, three that keep a number and one that changes a shared variable, one called per iteration with the running sum plus the index, 1,000,000 times. In Lua, a table of four closures with an upvalue; in C#, an array of `Func<long, long>` of lambdas |
 
 **Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs (five for `stackstructs`), µs, the median of each column:
 
@@ -104,9 +105,12 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | fixed | 231.2 | 13,990.8 | 6,674.0 | 7,211.7 | 1.08 | 31.1 | 1.94 |
 | stackstructs | 103.7 | 4,825.6 | 1,738.8 | 2,216.9 | 1.27 | 21.4 | 2.17 |
 | funcs ¹ | 2,504.6 | 17,922.8 | 10,702.3 | 11,162.5 | 1.04 | 4.5 | 1.61 |
+| closures ² | 2,495.0 | 16,675.8 | 11,662.0 | 15,199.0 | 1.30 | 6.1 | 1.10 |
 | dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
 
 ¹ Measured the same day, four runs, after the others. Calling a value costs C# a delegate call; the 4.5 is the smallest gap to C# of these programs, since C# pays for the indirect calls too.
+
+² Measured the same day, four runs, after `funcs`. The compiled version counts the environment of each closure it calls, which the hand-written one borrows; that is the 1.30 ([compiler.md](compiler.md#phase-6-functions-as-values) has why).
 
 `dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).
 

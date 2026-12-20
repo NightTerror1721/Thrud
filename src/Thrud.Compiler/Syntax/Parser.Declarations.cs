@@ -62,7 +62,7 @@ internal sealed partial class Parser
         }
 
         WarnDocComment(Current);
-        return new CompilationUnitSyntax(List(items), Take());
+        return new CompilationUnitSyntax(List(items), Take()) { HasLambdas = _lambdas > 0 };
     }
 
     /// <summary>Reads the items of a block, a type or a conditional, up to '}'.</summary>

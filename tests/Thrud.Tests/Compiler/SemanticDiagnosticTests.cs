@@ -152,6 +152,10 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2134", "extern fn f()")]
     [InlineData("TH2136", "import game.api.{spawn}")]
     [InlineData("TH2140", "fn h(x: int) -> int => x\nfn h(x: f64) -> f64 => x\nfn f() { let g = h }")]
+    [InlineData("TH2141", "fn f() { let g: fn(int) -> int = (a, b) => a }")]
+    [InlineData("TH2142", "fn f() { let g = x => x }")]
+    [InlineData("TH2143", "fn f(ref x: int) { let g = () => x }")]
+    [InlineData("TH2144", "fn f() { let k = 1; let g = () => { k = 2 } }")]
     [InlineData("TH3001", "fn f(c: bool) -> int { var a: int; if c { a = 1 }; return a }")]
     [InlineData("TH3002", "fn f(c: bool) { let a: int; if c { a = 1 }; a = 2 }")]
     [InlineData("TH3003", "fn f(c: bool) -> int { if c { return 1 } }")]
@@ -166,6 +170,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9003", "fn f(a: int) { a + 1 }")]
     [InlineData("TH9004", "class C { }\nfn f(c: C?) { if let d = c { } }")]
     [InlineData("TH9005", "class A { weak var x: A? = null }\nfn f(a: A) { a.x = A() }")]
+    [InlineData("TH9006", "class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }")]
     public void MistakeGivesItsCode(string code, string source)
     {
         string[] codes = CompiledScript.Codes(source);

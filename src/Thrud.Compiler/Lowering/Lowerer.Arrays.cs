@@ -19,6 +19,11 @@ public sealed partial class Lowerer
     /// </summary>
     private BoundExpression LowerNewArray(BoundNewArray array)
     {
+        if (array.Generator is { } generator)
+        {
+            return LowerGeneratedArray(array, generator);
+        }
+
         if (array.Fill is not { } fill)
         {
             return new BoundNewArray(array.Syntax, array.Type, LowerExpression(array.Length, true));
@@ -32,6 +37,31 @@ public sealed partial class Lowerer
         var made_ = new BoundVariableExpression(syntax, made);
         var index = new LocalSymbol("<i>", syntax.FirstToken!.Source, syntax.Span, TypeSymbol.I32, isMutable: false);
         var store = new BoundExpressionStatement(syntax, new BoundAssignment(syntax, new BoundElementAccess(syntax, made_, new BoundVariableExpression(syntax, index)), value));
+        var zero = new BoundLiteral(syntax, ConstantValue.Integer(TypeSymbol.I32, 0));
+        LowerForRange(new BoundForRange(syntax, index, zero, length, isInclusive: false, store, NewLabel("break"), NewLabel("continue")));
+        return made_;
+    }
+
+    /// <summary>
+    /// <c>Array(n, f)</c>: the length and the function once, the array, then <c>a[i] = f(i)</c> for each index.
+    /// A function that needs no environment, such as a lambda that captures nothing, is called directly.
+    /// </summary>
+    private BoundExpression LowerGeneratedArray(BoundNewArray array, BoundExpression generator)
+    {
+        SyntaxNode syntax = array.Syntax;
+        BoundExpression length = Hold(LowerExpression(array.Length, true), TypeSymbol.I32, "<length>");
+        FunctionSymbol? direct = generator is BoundAggregate { Parts: [BoundFunctionPointer pointer, BoundLiteral { Constant.Bits: 0 }] }
+            && pointer.Function.FunctionKind == FunctionKind.Function ? pointer.Function : null;
+        BoundExpression? function = direct is null ? Hold(LowerExpression(generator, true), generator.Type, "<generator>") : null;
+        var made = new LocalSymbol("<array>", syntax.FirstToken!.Source, syntax.Span, array.Type, isMutable: false);
+        Assign(syntax, made, new BoundNewArray(syntax, array.Type, length));
+        var made_ = new BoundVariableExpression(syntax, made);
+        var index = new LocalSymbol("<i>", syntax.FirstToken!.Source, syntax.Span, TypeSymbol.I32, isMutable: false);
+        BoundExpression[] arguments = [new BoundVariableExpression(syntax, index)];
+        BoundExpression call = direct is not null
+            ? new BoundCall(syntax, direct, arguments, [])
+            : BoundCall.Create(syntax, generator.Type.Invoker, arguments, [], function);
+        var store = new BoundExpressionStatement(syntax, new BoundAssignment(syntax, new BoundElementAccess(syntax, made_, arguments[0]), call));
         var zero = new BoundLiteral(syntax, ConstantValue.Integer(TypeSymbol.I32, 0));
         LowerForRange(new BoundForRange(syntax, index, zero, length, isInclusive: false, store, NewLabel("break"), NewLabel("continue")));
         return made_;

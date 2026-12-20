@@ -735,6 +735,7 @@ internal sealed partial class Parser
 
     private LambdaExpressionSyntax ParseLambda()
     {
+        _lambdas++;
         LambdaCaptureListSyntax? captures = null;
         if (Kind == SyntaxKind.OpenBracket)
         {

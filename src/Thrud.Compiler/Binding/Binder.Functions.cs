@@ -39,24 +39,41 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindFunctionValue(SyntaxNode syntax, string name, IReadOnlyList<Symbol> overloads, TypeSymbol? target)
     {
+        if (overloads.Count > 0 && overloads.All(o => o is FunctionSymbol { FunctionKind: FunctionKind.Method }) && This is { } self)
+        {
+            // A method named alone: this one, with this.
+            BoundExpression receiver = ThisRead(syntax, self, implicitUse: true);
+            return receiver.Type.IsError ? receiver : BindMethodValue(syntax, receiver, name, overloads, target);
+        }
+
         foreach (Symbol symbol in overloads)
         {
-            if (symbol is not FunctionSymbol { FunctionKind: FunctionKind.Function or FunctionKind.Extern })
+            if (symbol is not FunctionSymbol { FunctionKind: FunctionKind.Function or FunctionKind.Extern or FunctionKind.Static })
             {
-                Error(Codes.NotSupportedYet, syntax, "methods as values");
+                Error(Codes.NotSupportedYet, syntax, "this kind of function as a value");
                 return new BoundErrorExpression(syntax);
             }
         }
 
+        return ChooseFunction(syntax, name, overloads, target) is { } chosen ? PlainFunctionValue(syntax, chosen) : new BoundErrorExpression(syntax);
+    }
+
+    /// <summary>A function that needs no environment as a value: its descriptor, and null.</summary>
+    private BoundAggregate PlainFunctionValue(SyntaxNode syntax, FunctionSymbol function) =>
+        new(syntax, FunctionTypeOf(function), [new BoundFunctionPointer(syntax, function), new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Environment, 0))], []);
+
+    /// <summary>The function a name stands for as a value: the only one, or among overloads the one the expected type fits; null after an error.</summary>
+    private FunctionSymbol? ChooseFunction(SyntaxNode syntax, string name, IReadOnlyList<Symbol> overloads, TypeSymbol? target)
+    {
         var chosen = overloads.Count == 1 ? (FunctionSymbol)overloads[0] : null;
         if (chosen is null)
         {
             TypeSymbol? expected = target is { IsFunctionValue: true } ? target.NonNull : null;
-            List<FunctionSymbol> fitting = expected is null ? [] : [.. overloads.Cast<FunctionSymbol>().Where(f => ConvertsAsFunction(FunctionTypeOf(f), expected))];
+            List<FunctionSymbol> fitting = expected is null ? [] : [.. overloads.OfType<FunctionSymbol>().Where(f => ConvertsAsFunction(FunctionTypeOf(f), expected))];
             if (fitting.Count != 1)
             {
                 Error(Codes.OverloadNeedsType, syntax, name, expected is null ? "no function type is expected" : fitting.Count == 0 ? $"none fits {expected.Name}" : $"several fit {expected.Name}");
-                return new BoundErrorExpression(syntax);
+                return null;
             }
 
             chosen = fitting[0];
@@ -65,11 +82,10 @@ internal sealed partial class Binder
         if (chosen.Parameters.Any(p => p.IsParams))
         {
             Error(Codes.NotSupportedYet, syntax, "functions with params as values");
-            return new BoundErrorExpression(syntax);
+            return null;
         }
 
-        TypeSymbol type = FunctionTypeOf(chosen);
-        return new BoundAggregate(syntax, type, [new BoundFunctionPointer(syntax, chosen), new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Environment, 0))], []);
+        return chosen;
     }
 
     /// <summary>

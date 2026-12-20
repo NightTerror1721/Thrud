@@ -679,6 +679,42 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>Lambdas and closures: no captures, copies, shared vars, this, nested lambdas, methods with their object and Array(n, f).</summary>
+    public static string GenerateLambdas(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            fn apply(f: fn(int) -> int, x: int) -> int => f(x)
+            fn each(n: int, f: fn(int)) { for i in 0..n { f(i) } }
+            fn adder(k: int) -> fn(int) -> int => x => x + k
+
+            class Unit {
+              var hp: int = 10
+              fn damage(x: int) -> int { hp -= x; return hp }
+              fn healer() -> fn(int) -> int => x => { hp += x; return hp }
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let k = n + {f % 7}\n")
+                .Append("  var total = 0\n")
+                .Append("  each(n, i => { total += i * k })\n")
+                .Append("  let u = Unit()\n")
+                .Append("  let hit = u.damage\n")
+                .Append($"  let sq = Array(n, i => i * {f % 5 + 1})\n")
+                .Append("  let nested = (x: int) => apply(y => y + k + x, x)\n")
+                .Append($"  total += apply(x => x * 2, n) + adder({f % 9})(n) + hit(1) + u.healer()(2) + nested(n)\n")
+                .Append("  return total + sq.length\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

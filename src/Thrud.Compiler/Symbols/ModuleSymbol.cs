@@ -72,6 +72,55 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         return made;
     }
 
+    private Dictionary<string, StructSymbol>? _closures;
+
+    /// <summary>
+    /// The class of the environments of closures that keep these values: one field for each, in order. Closures
+    /// that keep the same types share it, so a module has few such classes however many lambdas it has.
+    /// </summary>
+    internal StructSymbol ClosureClass(IReadOnlyList<CaptureSlot> slots)
+    {
+        var key = new System.Text.StringBuilder("<closure");
+        for (int i = 0; i < slots.Count; i++)
+        {
+            key.Append(i == 0 ? " " : ", ").Append(slots[i].IsWeak ? "weak " : "").Append(slots[i].Type.Name);
+        }
+
+        string name = key.Append('>').ToString();
+        _closures ??= new Dictionary<string, StructSymbol>(StringComparer.Ordinal);
+        if (!_closures.TryGetValue(name, out StructSymbol? made))
+        {
+            var fields = new (string, TypeSymbol, bool)[slots.Count];
+            for (int i = 0; i < fields.Length; i++)
+            {
+                fields[i] = ($"v{i}", slots[i].Type, slots[i].IsWeak);
+            }
+
+            made = StructSymbol.MakeHidden(name, fields);
+            _closures.Add(name, made);
+        }
+
+        return made;
+    }
+
+    private Dictionary<TypeSymbol, StructSymbol>? _boxes;
+
+    /// <summary>The class of the objects that shared <c>var</c>s of this type live in: one field, <c>value</c>.</summary>
+    internal StructSymbol BoxOf(TypeSymbol type)
+    {
+        _boxes ??= [];
+        if (!_boxes.TryGetValue(type, out StructSymbol? box))
+        {
+            box = StructSymbol.MakeHidden($"<var {type.Name}>", [("value", type, false)]);
+            _boxes.Add(type, box);
+        }
+
+        return box;
+    }
+
+    /// <summary>How many lambdas the module has made so far, which names the next one.</summary>
+    internal int LambdaCount { get; set; }
+
     /// <summary>The tuple types made so far, for the types of the module file.</summary>
     public IReadOnlyList<TypeSymbol> Tuples => _tuples;
 

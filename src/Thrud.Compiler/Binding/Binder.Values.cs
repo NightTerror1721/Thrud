@@ -13,7 +13,7 @@ internal sealed partial class Binder
     {
         if (This is { } self)
         {
-            return new BoundVariableExpression(syntax, self);
+            return ThisRead(syntax, self);
         }
 
         Error(Codes.ThisOutsideMember, syntax);
@@ -34,7 +34,8 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        return new BoundFieldAccess(syntax, new BoundVariableExpression(syntax, self), field.Member, field, field.Name);
+        BoundExpression receiver = ThisRead(syntax, self, implicitUse: true);
+        return receiver.Type.IsError ? receiver : new BoundFieldAccess(syntax, receiver, field.Member, field, field.Name);
     }
 
     /// <summary>
@@ -66,7 +67,24 @@ internal sealed partial class Binder
         return BindNullConditional(syntax, syntax.Target, value => BindMemberOf(syntax, value, member, syntax.Name));
     }
 
-    private BoundExpression BindMemberAccess(MemberAccessSyntax syntax)
+    /// <summary>The type expected of the member access being bound: it chooses among overloaded methods.</summary>
+    private TypeSymbol? _memberTarget;
+
+    private BoundExpression BindMemberAccess(MemberAccessSyntax syntax, TypeSymbol? target)
+    {
+        TypeSymbol? saved = _memberTarget;
+        _memberTarget = target is { IsFunctionValue: true } ? target : null;
+        try
+        {
+            return BindMemberAccessCore(syntax);
+        }
+        finally
+        {
+            _memberTarget = saved;
+        }
+    }
+
+    private BoundExpression BindMemberAccessCore(MemberAccessSyntax syntax)
     {
         if (syntax.Dot.Kind == SyntaxKind.QuestionDot && syntax.TypeArguments is null && !syntax.Name.IsMissing)
         {
@@ -115,7 +133,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(super);
         }
 
-        return new BoundConversion(super, new BoundVariableExpression(super, self), parent.Type, isExplicit: false, null);
+        return new BoundConversion(super, ThisRead(super, self), parent.Type, isExplicit: false, null);
     }
 
     /// <summary>A member of a value: a field of a struct or of an object, or an element of a tuple.</summary>
@@ -186,8 +204,15 @@ internal sealed partial class Binder
                 case GlobalSymbol or PropertySymbol:
                     Error(Codes.StaticThroughValue, nameToken, name, owner.Name);
                     return new BoundErrorExpression(syntax);
+                case FunctionSymbol { FunctionKind: FunctionKind.Method } method:
+                    if (!CanSee(method, method.Owner!, method.IsPrivate, method.IsProtected, nameToken))
+                    {
+                        return new BoundErrorExpression(syntax);
+                    }
+
+                    return BindMethodValue(syntax, receiver, name, found, _memberTarget);
                 case FunctionSymbol:
-                    Error(Codes.NotSupportedYet, syntax, "methods as values");
+                    Error(Codes.StaticThroughValue, nameToken, name, owner.Name);
                     return new BoundErrorExpression(syntax);
                 default:
                     Error(Codes.NoMember, nameToken, owner.Name, name);
@@ -315,8 +340,15 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
+            case FunctionSymbol { FunctionKind: FunctionKind.Static } function:
+                if (!CanSee(function, structure, function.IsPrivate, function.IsProtected, syntax.Name))
+                {
+                    return new BoundErrorExpression(syntax);
+                }
+
+                return ChooseFunction(syntax, name, found, _memberTarget) is { } chosen ? PlainFunctionValue(syntax, chosen) : new BoundErrorExpression(syntax);
             case FunctionSymbol:
-                Error(Codes.NotSupportedYet, syntax, "functions as values");
+                Error(Codes.InstanceThroughType, syntax.Name, name, structure.Name);
                 return new BoundErrorExpression(syntax);
             default:
                 Error(Codes.NoMember, syntax.Name, structure.Name, name);

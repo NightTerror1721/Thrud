@@ -193,9 +193,12 @@ internal sealed partial class ModuleBinder
         }
 
         var bodies = new Dictionary<FunctionSymbol, BoundBlock>();
-        foreach (FunctionSymbol function in module.Functions)
+
+        // By index: binding a body adds the lambdas in it, whose bodies are bound with it.
+        for (int i = 0; i < module.Functions.Count; i++)
         {
-            if (bound.TryGetValue(function, out BoundBlock? done))
+            FunctionSymbol function = module.Functions[i];
+            if (bound.TryGetValue(function, out BoundBlock? done) || binder.LambdaBodies.TryGetValue(function, out done))
             {
                 bodies.Add(function, done);
             }
@@ -209,6 +212,59 @@ internal sealed partial class ModuleBinder
     }
 
     public ModuleSymbol Module => _module;
+
+    /// <summary>The bodies of the lambdas, bound with the code they are in.</summary>
+    internal Dictionary<FunctionSymbol, BoundBlock> LambdaBodies { get; } = [];
+
+    private Dictionary<FunctionSymbol, FunctionSymbol>? _thunks;
+
+    /// <summary>
+    /// The function that a method taken as a value calls: one for each method, whose environment is the object,
+    /// or for a struct a copy of it, and which calls the method with it.
+    /// </summary>
+    internal FunctionSymbol ThunkOf(FunctionSymbol method, SyntaxNode syntax)
+    {
+        _thunks ??= [];
+        if (_thunks.TryGetValue(method, out FunctionSymbol? known))
+        {
+            return known;
+        }
+
+        var parameters = new ParameterSymbol[method.Parameters.Count];
+        var arguments = new BoundExpression[parameters.Length];
+        for (int i = 0; i < parameters.Length; i++)
+        {
+            ParameterSymbol parameter = method.Parameters[i];
+            parameters[i] = new ParameterSymbol(parameter.Name, parameter.Source!, parameter.Location, parameter.Type, i);
+            arguments[i] = new BoundVariableExpression(syntax, parameters[i]);
+        }
+
+        var thunk = new FunctionSymbol($"<value of {method.Name}>", method.Source!, method.Location, null, isPublic: false)
+        {
+            FunctionKind = FunctionKind.Function,
+            IsLambda = true,
+            ExportName = $"{method.ExportName}.<value>",
+            Parameters = parameters,
+            ReturnType = method.ReturnType,
+        };
+        TypeSymbol selfType = method.Owner!.Type;
+        var self = new LocalSymbol("this", method.Source!, method.Location, selfType, isMutable: false);
+        var closure = new Closure();
+        closure.Slots.Add(new CaptureSlot(self, selfType, isBox: false, isWeak: false));
+        thunk.Closure = closure;
+        if (!closure.IsDirect)
+        {
+            closure.Class = _module.ClosureClass(closure.Slots);
+            closure.Slots[0].Field = closure.Class.Fields[0];
+        }
+
+        BoundExpression call = BoundCall.Create(syntax, method, arguments, [], new BoundCapture(syntax, thunk, 0, selfType));
+        BoundStatement body = method.ReturnType.IsVoid ? new BoundExpressionStatement(syntax, call) : new BoundReturn(syntax, call);
+        _module.AddMember(thunk);
+        LambdaBodies.Add(thunk, new BoundBlock(syntax, [body]));
+        _thunks.Add(method, thunk);
+        return thunk;
+    }
 
     public DiagnosticBag Diagnostics => _diagnostics;
 

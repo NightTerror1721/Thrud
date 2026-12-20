@@ -199,6 +199,10 @@ public static class Codes
     public static readonly DiagnosticDescriptor DuplicateModule = E(2139, "Two host modules are named '{0}'.");
 
     public static readonly DiagnosticDescriptor OverloadNeedsType = E(2140, "'{0}' has several overloads and {1}: the function type expected where it is used chooses one.");
+    public static readonly DiagnosticDescriptor LambdaParameterCount = E(2141, "The lambda takes {0} parameters, but {1} takes {2}.");
+    public static readonly DiagnosticDescriptor LambdaNeedsTypes = E(2142, "The type of '{0}' is not known: write it, as in '({0}: int) => …', or use the lambda where a function type is expected.");
+    public static readonly DiagnosticDescriptor CannotCapture = E(2143, "A lambda cannot capture '{0}': {1}.");
+    public static readonly DiagnosticDescriptor AssignCaptured = E(2144, "'{0}' is a let that the lambda captured, a copy taken when the lambda was made, so it cannot be assigned here.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -218,6 +222,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor UnreachableCode = W(9002, "This code is never reached.");
     public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "The value of this expression is not used.");
     public static readonly DiagnosticDescriptor WeakOfNew = W(9005, "Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null.");
+    public static readonly DiagnosticDescriptor ClosureCycle = W(9006, "The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this].");
     public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
@@ -252,8 +257,9 @@ public static class Codes
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
+        LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle,
     ];
 }

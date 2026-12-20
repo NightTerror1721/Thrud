@@ -816,6 +816,40 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 
 Its lines are denser than those of the file of classes, with a call or a function value in almost every one, which is why each stage takes longer per line. The binder keeps the type of a function as a value on the function, with the module it was made in, so a function named many times interns its type once.
 
+**Second pull request, done (20 Dec 2026):** lambdas with an expression, a statement or a block as body; captures of `let` variables, parameters and `this` by copy, and of `var` variables by sharing; nested lambdas, which capture through the lambdas around them; `[weak x]` and `[weak this]`; a method with its object (`unit.damage`, `shape.area` through an interface, a method named alone inside its class) and static functions (`Unit.make`) as values, the expected type choosing among overloads; and `Array(n, i => …)`. The programs run on the VM with the check that no object is left alive, environments included.
+
+Decided while building it (20 Dec 2026):
+
+- **A lambda is a function of the module**, with its own body bound by a binder whose names fall back on those of the code around it. A local or parameter found that way is captured where it is used; `this` in a lambda is the `this` of the code around, captured too. Its name in the file is `{function}.<lambda N>`.
+- **A shared `var` is chosen by name, before it is declared.** When the file has a lambda, each body is searched once for the names used inside its lambdas; a `var` with one of those names lives in an object of one field, `<var T>`, made where it is declared, so each run of a loop body gets its own. The search may choose a `var` that no lambda captures, which costs that object and nothing else. A shared `var` is read and written through its object everywhere, so it is not narrowed: stricter than narrowing a `var` that a lambda can change, and simpler to explain.
+- **The environment** is null when the lambda captures nothing, so the value is a plain function's. When it captures a single strong reference, `this` of a class, an object or one shared `var`, the environment is that reference and nothing is allocated. Otherwise it is an object with a field per capture. Those classes are shared by the types of their fields: a module with a thousand lambdas that keep an `int` has one class for them.
+- **Inside the lambda** the environment is read once, with `LdEnv`, into a local that borrows it from the call, and each captured value is a field of it or the local itself.
+- **A captured value is the value as it reads where the lambda is made**, so a `let` that was narrowed there is not null inside. A `[weak x]` capture is a weak field, nullable inside; a member named alone after `[weak this]` is an error (TH2079), since it reads `this` without checking it.
+- **A method with its object calls a function made once per method**, whose environment is the object. Taking a class or interface method as a value allocates nothing, and calling it is one call more than calling the method. A `readonly` struct method keeps a copy of the struct in an environment object; one that can change the struct cannot be taken (TH2143), nor can a method with `ref`, `in` or `out` parameters yet (TH2001).
+- **The types of a lambda's parameters** come from the expected function type, from what is written, or for `Array(n, …)` from the index, `int`. Among overloads, a lambda argument takes the function type that every candidate has at its position. Without any, TH2142. The result is the expected type's, else deduced from the expression or from the first `return` of a block, which later ones must convert to.
+- **`Array(n, f)` is a loop of `a[i] = f(i)`.** When `f` is a function with no environment, such as a lambda that captures nothing, the loop calls it directly with `Call`; otherwise it holds the value once and calls it with `CallFunc`.
+- **Errors:** TH2141 when a lambda has more or fewer parameters than the type expected; TH2143 for capturing `ref`, `in`, `out`, a span, a `for ref` variable or the `this` of a struct in a method that can change it; TH2144 for assigning a captured `let`; and the warning TH9006 when a lambda that keeps `this` strongly is stored in a field of `this`. Coroutine lambdas give TH2001 until phase 10.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, four runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `closures` (an array of four closures, three that keep a number and one that changes a shared `var`, one called per iteration, 1,000,000 times) | 1.26 to 1.35 | 1.03 to 1.29 | 5.9 to 6.3 |
+
+The gap to the hand-written version is the environment of the element called: the compiled code counts it, an increment and a release per call now that the environment is not null, since the function called could change the array; the hand-written one borrows it, knowing that nothing does. Reading what was captured is one `LdEnv` and a field load, as in the hand-written version. A test checks that a lambda that captures nothing, a method with its object and a lambda that captures only `this` leave no object alive while kept in globals, and that one that keeps an `int` leaves exactly one.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of lambdas (`--stages lambdas`: 10,009 lines, 269 KiB; in each function of about ten lines, a lambda that changes a shared `var`, a method with its object, `Array(n, i => …)`, a nested lambda that captures through another, a lambda without captures, a closure returned by a function and one returned by a method), CoreCLR, five runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 7.5 to 19 ms | 2,561 bytes |
+| Bind | 11 to 57 ms | 2,303 bytes |
+| Lower | 6.7 to 8.2 ms | 1,021 bytes |
+| Flow analysis | 6.7 to 9.5 ms | 422 bytes |
+| Emit | 19 to 23 ms | 1,519 bytes |
+
+Each lambda is a function, so a file with five of them in every ten lines has six times the functions of an ordinary one, and binding and emitting cost what that many functions cost. Binding takes about 11 ms when no full collection falls in it and 40 to 57 ms when one does; the file is large enough that the trees of earlier runs are still alive. Two choices keep it down: the search for captured names walks the slots of each node without an enumerator and is made once per body, the lambdas inside inheriting it; and the classes of environments are shared, which also keeps the module's table of types small.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

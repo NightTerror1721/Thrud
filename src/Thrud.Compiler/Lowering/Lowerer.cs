@@ -33,6 +33,39 @@ public sealed partial class Lowerer
     /// <summary>The names of patterns that read a part of a value that cannot change, in place of a copy.</summary>
     private Dictionary<LocalSymbol, BoundExpression>? _aliases;
 
+    /// <summary>In a lambda that captures: the local that holds its environment.</summary>
+    private LocalSymbol? _environment;
+
+    /// <summary>A captured value, read from the environment: the environment itself, or one of its fields.</summary>
+    private BoundExpression Captured(BoundCapture capture)
+    {
+        Closure closure = capture.Lambda.Closure!;
+        var environment = new BoundVariableExpression(capture.Syntax, _environment!);
+        if (closure.IsDirect)
+        {
+            return environment;
+        }
+
+        FieldSymbol field = closure.Slots[capture.Slot].Field!;
+        return new BoundFieldAccess(capture.Syntax, environment, field.Member, field, field.Name);
+    }
+
+    /// <summary>Whether a place is a field reached from a captured value, in a lambda.</summary>
+    private bool HasCapture(BoundExpression place) => _environment is not null && place switch
+    {
+        BoundCapture => true,
+        BoundFieldAccess access => HasCapture(access.Receiver),
+        _ => false,
+    };
+
+    /// <summary>A place whose fields are reached from a captured value: that value read from the environment.</summary>
+    private BoundExpression CapturedPlace(BoundExpression place) => !HasCapture(place) ? place : place switch
+    {
+        BoundCapture capture => Captured(capture),
+        BoundFieldAccess access => new BoundFieldAccess(access.Syntax, CapturedPlace(access.Receiver), access.Member, access.Field, access.Name),
+        _ => place,
+    };
+
     private Lowerer(FunctionSymbol? function)
     {
         _function = function;
@@ -44,6 +77,14 @@ public sealed partial class Lowerer
     public static LoweredFunction Lower(FunctionSymbol function, BoundBlock body)
     {
         var lowerer = new Lowerer(function);
+        if (function.Closure is { } closure)
+        {
+            // The environment, borrowed from the call for the whole body: the captured values are read from it.
+            lowerer._environment = new LocalSymbol("<environment>", function.Source!, function.Location, closure.EnvironmentType, isMutable: false);
+            lowerer.NoteDeclaration(lowerer._environment);
+            lowerer._output.Add(new BoundLocalDeclaration(body.Syntax, lowerer._environment, new BoundEnvironment(body.Syntax, closure.EnvironmentType)));
+        }
+
         lowerer.LowerStatement(body);
         if (function.ConstructorThis is { } self)
         {
@@ -354,8 +395,10 @@ public sealed partial class Lowerer
                 return Zero(none.Syntax, none.Type);
             case BoundStringLiteral text when _loops is { Count: > 0 }:
                 return HoistedString(text);
-            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer:
+            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment:
                 return expression;
+            case BoundCapture capture:
+                return Captured(capture);
             case BoundElementAccess element:
             {
                 // The array of a list or a map is read after the index, which may make it grow.
@@ -439,6 +482,8 @@ public sealed partial class Lowerer
                 return effects.Count == 0 ? store : new BoundSequence(assignment.Syntax, effects, store);
             }
 
+            case BoundAssignment { Variable: null, Target: var place } assignment when HasCapture(place):
+                return new BoundAssignment(assignment.Syntax, CapturedPlace(place), LowerExpression(assignment.Value, true), assignment.IsInitialization);
             case BoundAssignment assignment:
             {
                 BoundExpression stored = LowerExpression(assignment.Value, true);
@@ -449,7 +494,7 @@ public sealed partial class Lowerer
             case BoundCompoundAssignment { Target: BoundPropertyAccess property } compound:
                 return LowerPropertyCompound(compound, property, used);
             case BoundCompoundAssignment compound:
-                return new BoundAssignment(compound.Syntax, compound.Target, LowerExpression(compound.Operation, true));
+                return new BoundAssignment(compound.Syntax, CapturedPlace(compound.Target), LowerExpression(compound.Operation, true));
             case BoundIncrement { Target: BoundPropertyAccess property } increment:
                 return LowerPropertyIncrement(increment, property, used);
             case BoundIncrement increment:
@@ -594,7 +639,7 @@ public sealed partial class Lowerer
         // An intrinsic that stores no references, such as finding a key, changes no variable and no collection.
         BoundCall { Function: { FunctionKind: FunctionKind.Intrinsic or FunctionKind.Inline, WritesReferences: false }, Receiver: null } call => call.Arguments.Any(MayWrite),
         BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer or BoundCapture or BoundEnvironment => false,
         BoundUnary unary => MayWrite(unary.Operand),
         BoundTypeTest test => MayWrite(test.Operand),
         BoundBinary binary => MayWrite(binary.Left) || MayWrite(binary.Right),
@@ -657,7 +702,7 @@ public sealed partial class Lowerer
     private BoundExpression LowerIncrement(BoundIncrement increment, bool used)
     {
         SyntaxNode syntax = increment.Syntax;
-        BoundExpression target = increment.Target;
+        BoundExpression target = CapturedPlace(increment.Target);
         BoundExpression updated = Arithmetic(
             syntax, increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract,
             target, One(syntax, target.Type));

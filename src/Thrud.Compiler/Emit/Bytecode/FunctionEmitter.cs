@@ -855,6 +855,13 @@ internal sealed partial class FunctionEmitter
 
             case BoundAggregate aggregate:
                 return EmitAggregate(aggregate, destination);
+            case BoundEnvironment:
+            {
+                int target = destination ?? NewVirtual();
+                Instruction(OpCode.LdEnv, target);
+                return target;
+            }
+
             case BoundFunctionPointer pointer:
             {
                 int target = destination ?? NewVirtual();
@@ -1018,7 +1025,7 @@ internal sealed partial class FunctionEmitter
     private static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
     {
         _ when variable is null => true,
-        BoundLiteral or BoundStringLiteral or BoundErrorExpression or BoundFunctionPointer => false,
+        BoundLiteral or BoundStringLiteral or BoundErrorExpression or BoundFunctionPointer or BoundEnvironment => false,
         BoundNextChar next => next.Position == variable || Mentions(next.Text, variable),
         BoundVariableExpression read => read.Variable == variable,
         BoundUnary unary => Mentions(unary.Operand, variable),

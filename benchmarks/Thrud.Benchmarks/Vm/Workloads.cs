@@ -1387,6 +1387,124 @@ internal static class Workloads
                 }
                 """,
         },
+        // Closures: three that keep a number and one that changes a shared var, called from an array. The values
+        // are made once; each call reads what it captured from its environment.
+        new("closures", Closures,
+            """
+            local function adder(k) return function(x) return (x + k) % 1000003 end end
+            function run()
+              local calls = 0
+              local ops = { adder(3), adder(7), function(x) calls = calls + 1; return (x * 3) % 1000003 end, adder(11) }
+              local sum = 1
+              for i = 0, 999999 do
+                sum = ops[i % 4 + 1](sum + i)
+              end
+              return sum + calls
+            end
+            """,
+            """
+            struct Func {
+              f: fn
+              env: ref
+            }
+            array Funcs = Func
+            class Adder {
+              k: i32
+            }
+            class Box {
+              value: i32
+            }
+            fn add(x: i32) -> (i32) {
+              var e, t, k
+              LdEnv e
+              LdFld32 k, e, Adder.k
+              Add32 t, x, k
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              Ret1 t
+            }
+            fn count(x: i32) -> (i32) {
+              var e, t, k
+              LdEnv e
+              LdFld32 t, e, Box.value
+              AddK32 t, t, 1
+              StFld32 t, e, Box.value
+              MulK32 t, x, 3
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              Ret1 t
+            }
+            fn adder(k: i32) -> (fn, ref) {
+              strong e
+              New e, Adder
+              StFld32 k, e, Adder.k
+              LoadFunc w0, add
+              RefTake w1, e
+              Ret w0, 2
+            }
+            public fn run() -> (i32) {
+              strong ops, box, e
+              var f, fe, p, n, i, j, k, sum
+              New box, Box
+              LoadK32 n, 4
+              NewArray ops, n, Funcs
+              LoadK32 i, 0
+              ElemPtr p, ops, i, 16, 0
+              LoadK32 w0, 3
+              Call w0, adder
+              StInd64 w0, p, 0
+              RefMove e, w1
+              StIndRef e, p, 8
+              LoadK32 i, 1
+              ElemPtr p, ops, i, 16, 0
+              LoadK32 w0, 7
+              Call w0, adder
+              StInd64 w0, p, 0
+              RefMove e, w1
+              StIndRef e, p, 8
+              LoadK32 i, 2
+              ElemPtr p, ops, i, 16, 0
+              LoadFunc f, count
+              StInd64 f, p, 0
+              StIndRef box, p, 8
+              LoadK32 i, 3
+              ElemPtr p, ops, i, 16, 0
+              LoadK32 w0, 11
+              Call w0, adder
+              StInd64 w0, p, 0
+              RefMove e, w1
+              StIndRef e, p, 8
+              LoadK32 sum, 1
+              LoadK32 i, 0
+              LoadK32 n, 1000000
+            loop:
+              LoadK32 k, 4
+              RemS32 j, i, k
+              ElemPtr p, ops, j, 16, 0
+              LdInd64 f, p, 0
+              LdIndRefB fe, p, 8
+              Add32 w0, sum, i
+              CallFunc w0, f
+              Mov sum, w0
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              LdFld32 k, box, Box.value
+              Add32 sum, sum, k
+              Ret1 sum
+            }
+            """)
+        {
+            Source = """
+                fn adder(k: int) -> fn(int) -> int => x => (x + k) % 1_000_003
+                public fn run() -> int {
+                  var calls = 0
+                  let ops: (fn(int) -> int)[] = [adder(3), adder(7), x => { calls += 1; return (x * 3) % 1_000_003 }, adder(11)]
+                  var sum = 1
+                  for i in 0..1_000_000 { sum = ops[i % 4](sum + i) }
+                  return sum + calls
+                }
+                """,
+        },
     ];
 
     private static readonly Func<long, long, long>[] s_funcs =
@@ -1408,6 +1526,21 @@ internal static class Workloads
         }
 
         return sum;
+    }
+
+    /// <summary>The C# version calls delegates of lambdas that capture, as C# code that keeps them in an array does.</summary>
+    private static long Closures()
+    {
+        static Func<long, long> Adder(long k) => x => (x + k) % 1_000_003;
+        long calls = 0;
+        Func<long, long>[] ops = [Adder(3), Adder(7), x => { calls++; return (x * 3) % 1_000_003; }, Adder(11)];
+        long sum = 1;
+        for (long i = 0; i < 1_000_000; i++)
+        {
+            sum = ops[i % 4](sum + i);
+        }
+
+        return sum + calls;
     }
 
     private static readonly string[] s_keys = [.. Enumerable.Range(0, 100).Select(i => "item " + i)];
