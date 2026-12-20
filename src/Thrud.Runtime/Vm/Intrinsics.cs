@@ -10,7 +10,7 @@ namespace Thrud.Runtime;
 /// Arguments are borrowed and results counted, as in any call. Those whose cost depends on their input
 /// take it from the instruction budget.
 /// </summary>
-public static unsafe class Intrinsics
+public static unsafe partial class Intrinsics
 {
     private static readonly Entry[] s_table =
     [
@@ -69,6 +69,19 @@ public static unsafe class Intrinsics
         new("list.to_array", "(ref) -> (ref)", &ListToArray),
         new("std.index_out_of_range", "() -> ()", &IndexOutOfRange),
         new("std.collection_modified", "() -> ()", &CollectionModified),
+        new("map.find", "(ref, u64) -> (i32)", &MapFind),
+        new("map.find_ref", "(ref, ref) -> (i32)", &MapFind),
+        new("map.at", "(ref, u64) -> (i32)", &MapAt),
+        new("map.at_ref", "(ref, ref) -> (i32)", &MapAt),
+        new("map.insert", "(ref, u64) -> (i32)", &MapInsert),
+        new("map.insert_ref", "(ref, ref) -> (i32)", &MapInsert),
+        new("map.add", "(ref, u64) -> (i32)", &MapAdd),
+        new("map.add_ref", "(ref, ref) -> (i32)", &MapAdd),
+        new("map.remove", "(ref, u64) -> (bool)", &MapRemove),
+        new("map.remove_ref", "(ref, ref) -> (bool)", &MapRemove),
+        new("map.remove_at", "(ref, i32) -> ()", &MapRemoveAt),
+        new("map.clear", "(ref) -> ()", &MapClear),
+        new("map.reserve", "(ref, i32) -> ()", &MapReserve),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -294,20 +307,7 @@ public static unsafe class Intrinsics
     {
         ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
         Charge(s, bytes.Length);
-        uint hash = 2166136261u ^ (uint)bytes.Length;
-        while (bytes.Length >= 4)
-        {
-            hash = (hash ^ System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes)) * 16777619u;
-            hash ^= hash >> 15;
-            bytes = bytes[4..];
-        }
-
-        foreach (byte b in bytes)
-        {
-            hash = (hash ^ b) * 16777619u;
-        }
-
-        return Return(w, (int)(hash ^ (hash >> 16)));
+        return Return(w, (int)Strings.Hash(bytes));
     }
 
     /// <summary>Positions are in bytes and must not split a character.</summary>

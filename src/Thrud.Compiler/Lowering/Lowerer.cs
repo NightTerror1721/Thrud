@@ -351,8 +351,8 @@ public sealed partial class Lowerer
                 return expression;
             case BoundElementAccess element:
             {
-                // The array of a list is read after the index, which may make it grow.
-                BoundExpression[] parts = LowerOperands([element.Array, element.Index], IsListItems(element.Array) ? s_indexFirst : []);
+                // The array of a list or a map is read after the index, which may make it grow.
+                BoundExpression[] parts = LowerOperands([element.Array, element.Index], IsCollectionItems(element.Array) ? s_indexFirst : []);
                 return new BoundElementAccess(element.Syntax, parts[0], parts[1]);
             }
 
@@ -411,6 +411,8 @@ public sealed partial class Lowerer
                 return new BoundTypeTest(test.Syntax, LowerExpression(test.Operand, true), test.Tested);
             case BoundAssignment { Property: { } property } assignment:
                 return LowerPropertyAssignment(assignment, property, used);
+            case BoundAssignment assignment when assignment.Variable is null && IsMapStore(assignment.Target, out BoundFieldAccess mapValue, out BoundElementAccess entry, out BoundCall at):
+                return LowerMapStore(assignment, mapValue, entry, at);
             case BoundAssignment assignment when assignment.Variable is null && HasElement(assignment.Target):
             {
                 // The array and the index, then the value; a variable that the value may change is read first.
@@ -421,6 +423,7 @@ public sealed partial class Lowerer
                 if (mayWrite)
                 {
                     stored = HeldForListItem(target, stored, effects);
+                    (target, stored) = HeldForMapValue(target, stored, effects);
                 }
 
                 var store = new BoundAssignment(assignment.Syntax, target, stored, assignment.IsInitialization);
@@ -579,6 +582,8 @@ public sealed partial class Lowerer
     /// <summary>Whether evaluating it may assign a variable: an assignment, an increment or a call.</summary>
     private static bool MayWrite(BoundExpression expression) => expression switch
     {
+        // An intrinsic that stores no references, such as finding a key, changes no variable and no collection.
+        BoundCall { Function: { FunctionKind: FunctionKind.Intrinsic, WritesReferences: false }, Receiver: null } call => call.Arguments.Any(MayWrite),
         BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
         BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundUnary unary => MayWrite(unary.Operand),

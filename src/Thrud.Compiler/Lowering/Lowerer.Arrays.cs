@@ -103,10 +103,16 @@ public sealed partial class Lowerer
     /// <summary>The array of a list: a field of a class that the compiler made for it.</summary>
     private static bool IsListItems(BoundExpression array) => array is BoundFieldAccess { Field.Owner.ListElement: not null };
 
-    /// <summary>Whether a place is an item of a list, or a part of one.</summary>
+    /// <summary>The array of entries of a map or a set: a field of a class that the compiler made for it.</summary>
+    private static bool IsMapEntries(BoundExpression array) => array is BoundFieldAccess { Field.Owner.MapKey: not null };
+
+    /// <summary>An array that a list or a map replaces when it grows: read after the index, which may make it grow.</summary>
+    private static bool IsCollectionItems(BoundExpression array) => IsListItems(array) || IsMapEntries(array);
+
+    /// <summary>Whether a place is an item of a list or a value of a map, or a part of one.</summary>
     private static bool HasListItem(BoundExpression place) => place switch
     {
-        BoundElementAccess element => IsListItems(element.Array) || HasListItem(element.Array),
+        BoundElementAccess element => IsCollectionItems(element.Array) || HasListItem(element.Array),
         BoundFieldAccess access => HasListItem(access.Receiver),
         _ => false,
     };
@@ -142,6 +148,113 @@ public sealed partial class Lowerer
         return value;
     }
 
+    /// <summary>
+    /// The place and value of a store into a value of a map, when the value may run code: the value first, in a
+    /// temporary, then the entry found again, since that code may have moved or removed it. A store into the value
+    /// itself adds the key again if it is gone; into a part of it, it throws <c>KeyNotFoundException</c>.
+    /// </summary>
+    private static (BoundExpression Place, BoundExpression Value) HeldForMapValue(BoundExpression place, BoundExpression value, List<BoundExpression> effects)
+    {
+        if (MapEntryOf(place) is not { } element || element.Index is not BoundVariableExpression { Variable: LocalSymbol found }
+            || FindAssigned(effects, found) is not BoundCall { Arguments: [var map, var key] } call)
+        {
+            return (place, value);
+        }
+
+        if (value is not (BoundLiteral or BoundVariableExpression))
+        {
+            var held = new LocalSymbol("<value>", value.Syntax.FirstToken!.Source, value.Syntax.Span, value.Type, isMutable: false);
+            effects.Add(new BoundAssignment(value.Syntax, held, value, isInitialization: true));
+            value = new BoundVariableExpression(value.Syntax, held);
+        }
+
+        TypeSymbol keyType = map.Type.Class!.MapKey!;
+        bool whole = place is BoundFieldAccess { Receiver: BoundElementAccess };
+        FunctionSymbol again = whole ? IntrinsicFunctions.MapInsert(keyType) : IntrinsicFunctions.MapAt(keyType);
+        var index = new LocalSymbol("<entry>", call.Syntax.FirstToken!.Source, call.Syntax.Span, TypeSymbol.I32, isMutable: false);
+        effects.Add(new BoundAssignment(call.Syntax, index, new BoundCall(call.Syntax, again, [map, key], []), isInitialization: true));
+        return (WithIndex(place, new BoundVariableExpression(call.Syntax, index)), value);
+    }
+
+    /// <summary>The entry of a map that a place is in, through the parts of a value.</summary>
+    private static BoundElementAccess? MapEntryOf(BoundExpression place)
+    {
+        BoundExpression item = place;
+        while (item is BoundFieldAccess { Receiver.Type.IsReference: false } access)
+        {
+            item = access.Receiver;
+        }
+
+        return item is BoundElementAccess { Array: BoundFieldAccess entries } element && IsMapEntries(entries) ? element : null;
+    }
+
+    private static BoundExpression? FindAssigned(List<BoundExpression> effects, LocalSymbol local)
+    {
+        for (int i = effects.Count - 1; i >= 0; i--)
+        {
+            if (effects[i] is BoundAssignment { Variable: { } variable } assignment && variable == local)
+            {
+                return assignment.Value;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The same place, at another index of its array.</summary>
+    private static BoundExpression WithIndex(BoundExpression place, BoundExpression index) => place switch
+    {
+        BoundFieldAccess { Receiver.Type.IsReference: false } access =>
+            new BoundFieldAccess(access.Syntax, WithIndex(access.Receiver, index), access.Member, access.Field, access.Name),
+        BoundElementAccess element => new BoundElementAccess(element.Syntax, element.Array, index),
+        _ => place,
+    };
+
+    /// <summary>
+    /// <c>map[k] = v</c>: the map and the key, then the value, then the key added if it is new and the value stored
+    /// in its entry. The value comes before the insertion, so a value that throws leaves the map as it was.
+    /// </summary>
+    private BoundExpression LowerMapStore(BoundAssignment assignment, BoundFieldAccess target, BoundElementAccess element, BoundCall call)
+    {
+        var effects = new List<BoundExpression>();
+        bool mayWrite = MayWrite(assignment.Value);
+        var entries = (BoundFieldAccess)element.Array;
+        BoundExpression map = Steady(LowerExpression(call.Arguments[0], true), effects, mayWrite);
+        BoundExpression key = Steady(LowerExpression(call.Arguments[1], true), effects, mayWrite);
+        BoundExpression value = LowerExpression(assignment.Value, true);
+        if (value is not (BoundLiteral or BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol { IsByReference: false } }))
+        {
+            var held = new LocalSymbol("<value>", value.Syntax.FirstToken!.Source, value.Syntax.Span, value.Type, isMutable: false);
+            effects.Add(new BoundAssignment(value.Syntax, held, value, isInitialization: true));
+            value = new BoundVariableExpression(value.Syntax, held);
+        }
+
+        var index = new LocalSymbol("<entry>", call.Syntax.FirstToken!.Source, call.Syntax.Span, TypeSymbol.I32, isMutable: false);
+        effects.Add(new BoundAssignment(call.Syntax, index, new BoundCall(call.Syntax, IntrinsicFunctions.MapInsert(map.Type.Class!.MapKey!), [map, key], []), isInitialization: true));
+        var place = new BoundFieldAccess(target.Syntax,
+            new BoundElementAccess(element.Syntax, new BoundFieldAccess(entries.Syntax, map, entries.Member, entries.Field, entries.Name), new BoundVariableExpression(call.Syntax, index)),
+            target.Member, target.Field, target.Name);
+        return new BoundSequence(assignment.Syntax, effects, new BoundAssignment(assignment.Syntax, place, value, assignment.IsInitialization));
+    }
+
+    /// <summary>Whether an assignment stores a whole value of a map, <c>map[k] = v</c>, as the binder gives it.</summary>
+    private static bool IsMapStore(BoundExpression target, out BoundFieldAccess value, out BoundElementAccess element, out BoundCall call)
+    {
+        if (target is BoundFieldAccess { Receiver: BoundElementAccess { Array: BoundFieldAccess entries, Index: BoundCall { Arguments.Count: 2 } at } entry } access
+            && IsMapEntries(entries) && at.Function.Name is "map.at" or "map.at_ref")
+        {
+            value = access;
+            element = entry;
+            call = at;
+            return true;
+        }
+
+        value = null!;
+        element = null!;
+        call = null!;
+        return false;
+    }
+
     /// <summary>Whether a place is an element, or a part of one.</summary>
     private static bool HasElement(BoundExpression place) => place switch
     {
@@ -163,6 +276,7 @@ public sealed partial class Lowerer
         if (mayWrite)
         {
             value = HeldForListItem(place, value, effects);
+            (place, value) = HeldForMapValue(place, value, effects);
         }
 
         var store = new BoundAssignment(compound.Syntax, place, value);
@@ -230,6 +344,16 @@ public sealed partial class Lowerer
                 }
 
                 return new BoundElementAccess(element.Syntax, new BoundFieldAccess(items.Syntax, list, items.Member, items.Field, items.Name), index);
+            }
+
+            case BoundElementAccess { Array: BoundFieldAccess entries, Index: BoundCall { Arguments: [var map, var key] } call } element when IsMapEntries(entries):
+            {
+                // A value of a map: the map and the key once, then the index of the entry, which may move when the
+                // map grows, so its array is read where it is used.
+                BoundExpression held = Steady(LowerExpression(map, true), effects, mayWrite);
+                BoundExpression probe = Steady(LowerExpression(key, true), effects, mayWrite);
+                BoundExpression index = Steady(new BoundCall(call.Syntax, call.Function, [held, probe], []), effects, mayWrite);
+                return new BoundElementAccess(element.Syntax, new BoundFieldAccess(entries.Syntax, held, entries.Member, entries.Field, entries.Name), index);
             }
 
             case BoundElementAccess element:

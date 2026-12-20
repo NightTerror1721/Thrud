@@ -34,9 +34,9 @@ From the repository root, Release:
 | Command | What it measures |
 |---|---|
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
-| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed |
+| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed. With the variable `THRUD_ONLY` set to a program's name, only that program |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
-| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
 
 The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
 
@@ -76,7 +76,7 @@ Compiled programs (`--compiled`, same machine, median of three runs). "Compiled 
 
 The four languages fall in this order: C#, then LuaJIT, then Thrud, then Lua 5.4.
 
-- **Against Lua 5.4**, Thrud's interpreter is 1.7 to 4.7 times as fast in every program but `dictionary`, whose hash table is written in bytecode while Lua's is C; the standard library's `Map` will be native (see [vm.md](vm.md#measured-results)).
+- **Against Lua 5.4**, Thrud's interpreter is 1.7 to 4.7 times as fast in every program but `dictionary`, whose hash table is written in bytecode while Lua's is C. The native `Map` of phase 5 makes it a quarter faster, still below Lua (see [Programs added later](#programs-added-later)).
 - **Against LuaJIT**, the interpreter is faster only where the work crosses into the host or allocates: `host` (2.8×), `events` (2.5×) and `trees` (1.2×). Those are the cases the design optimizes, and the ones LuaJIT's trace compiler does not compile: calls to C functions through the Lua API run interpreted. Everywhere else LuaJIT is 1.6 to 16 times faster than the interpreter: `states` 16×, `dictionary` 14×, `nbody` 10×, `fib` 4×, `loop` 3.6×.
 - **LuaJIT against C#**: LuaJIT takes 0.7 to 1.3 times C#'s time in `fib`, `dictionary`, `states`, `loop` and `iface1`, and 2 to 13 times elsewhere, most in host calls (`events` 13×, `host` 12×) and allocation (`trees` 10×). So LuaJIT's speed is reachable only by compiling to machine code: the IL backend and the C# backend are what can match or pass it, as an interpreter cannot. The interpreter's target stays Lua 5.4 and the host crossings.
 - C# is 3 to 23 times faster than the interpreter. That gap is what the IL and C# backends exist for.
@@ -87,9 +87,14 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | Program | Added | What it does |
 |---|---|---|
 | lists | 20 Dec 2026 | A list grown from empty with 100,000 `add`, walked with `for`, changed in place through its indexes and emptied with `pop`. In Lua, a table with `#t + 1`, `ipairs` and `t[#t] = nil`; in C#, `List<int>` |
+| maps | 20 Dec 2026 | 100,000 counts into a map of 1,000 integer keys, a walk over its keys and values, 500 removals, then 100,000 additions to a set of 4,096 integers. In Lua, tables with `pairs`; in C#, `Dictionary<int, int>` and `HashSet<int>` |
 
 **Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs, µs, the median of each column:
 
 | Program | C# | Lua | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | lists | 298.1 | 10,533.6 | 3,084.1 | 3,671.6 | 1.19 | 12.3 | 2.87 |
+| maps | 417.5 | 1,794.2 | 6,842.5 | 6,822.9 | 1.00 | 16.3 | 0.26 |
+| dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
+
+`dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).

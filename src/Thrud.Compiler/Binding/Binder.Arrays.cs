@@ -129,6 +129,16 @@ internal sealed partial class Binder
             return BindListLiteral(syntax, list);
         }
 
+        if (target?.NonNull is { IsMap: true } or { IsSet: true })
+        {
+            return BindMapLiteral(syntax, target.NonNull);
+        }
+
+        if (target?.NonNull is not { IsArray: true } && syntax is MapExpressionSyntax sequenceOfMap)
+        {
+            return BindInferredMap(sequenceOfMap);
+        }
+
         if (target?.NonNull is not { IsArray: true } && syntax is CollectionExpressionSyntax sequenceOfList)
         {
             return BindInferredList(sequenceOfList);

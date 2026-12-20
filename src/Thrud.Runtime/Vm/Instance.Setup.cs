@@ -181,6 +181,7 @@ public sealed unsafe partial class Instance
                 Status.InvalidChar => "The number or the bytes are not valid Unicode.",
                 Status.InvalidHandle => "The game object no longer exists.",
                 Status.InvalidOperation => "The collection changed while it was being walked.",
+                Status.KeyNotFound => "The map has no such key.",
                 _ => "The coroutine cannot be resumed or suspended here.",
             });
         }

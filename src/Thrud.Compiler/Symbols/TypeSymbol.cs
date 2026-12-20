@@ -203,6 +203,62 @@ public sealed class TypeSymbol
         }
     }
 
+    private TypeSymbol? _set;
+    private Dictionary<TypeSymbol, TypeSymbol>? _maps;
+
+    /// <summary><c>Set&lt;T&gt;</c> of this type, made once.</summary>
+    public TypeSymbol SetOf
+    {
+        get
+        {
+            if (Special == SpecialType.Error)
+            {
+                return this;
+            }
+
+            if (_set is null)
+            {
+                Interlocked.CompareExchange(ref _set, StructSymbol.MakeMap(this, null).Type, null);
+            }
+
+            return _set;
+        }
+    }
+
+    /// <summary><c>Map&lt;K, V&gt;</c> with this type as the key, made once for each value type.</summary>
+    public TypeSymbol MapOf(TypeSymbol value)
+    {
+        if (IsError || value.IsError)
+        {
+            return Error;
+        }
+
+        if (_maps is null)
+        {
+            Interlocked.CompareExchange(ref _maps, [], null);
+        }
+
+        lock (_maps)
+        {
+            if (!_maps.TryGetValue(value, out TypeSymbol? map))
+            {
+                map = StructSymbol.MakeMap(this, value).Type;
+                _maps.Add(value, map);
+            }
+
+            return map;
+        }
+    }
+
+    /// <summary><c>Map&lt;K, V&gt;</c>: a class of the compiler.</summary>
+    public bool IsMap => Class is { MapKey: not null, MapValue: not null };
+
+    /// <summary><c>Set&lt;T&gt;</c>: a class of the compiler.</summary>
+    public bool IsSet => Class is { IsSet: true };
+
+    /// <summary>The type of the keys of a map, or of the elements of a set.</summary>
+    public TypeSymbol? MapKey => Class?.MapKey;
+
     /// <summary><c>List&lt;T&gt;</c>: a class of the compiler.</summary>
     public bool IsList => Class?.ListElement is not null;
 

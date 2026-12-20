@@ -23,7 +23,7 @@ internal static class CompiledQuickRun
         Console.WriteLine($"{"Program",-12}{"C#",10}{"Lua",10}{"LuaJIT",10}{"Bytecode",10}{"Compiled",10}{"Ratio",8}{"/C#",8}{"Lua/",8}{"JIT/",8}");
         foreach (Workload workload in Workloads.All)
         {
-            if (workload.Source is not { } source)
+            if (workload.Source is not { } source || (Environment.GetEnvironmentVariable("THRUD_ONLY") is { } only && only != workload.ToString()))
             {
                 continue;
             }

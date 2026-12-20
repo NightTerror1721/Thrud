@@ -519,7 +519,7 @@ Decided while building it (20 Dec 2026):
 - **Compound assignments of elements** evaluate the array and the index once: a part that a call computes, or that the operation may change, goes to a temporary first; a local, a parameter or a constant is read again. `a[i]++` used as a value keeps the old value in a temporary. In `a[i] = v`, when `v` may change a variable that the array or the index reads, as in `a[i] = i++`, that variable is read into a temporary before `v`, so the element is the one written.
 - **`for` over an array** is a counter from 0 to the length and an element load at the start of the body. The array is evaluated once; one that a `let` or a parameter holds is walked as it is, any other one is held in a temporary. In a function that stores references, the variable of such a loop still borrows its element when the body stores none: the array cannot change while it is walked.
 - **Values that a loop cannot change are computed once, before it.** The length of an array that a `let` or a parameter holds is read before the outermost loop inside its scope, and a constant that a store into memory needs in a register (an element, a field of an object, a global) is loaded before the outermost loop, at most four for each outermost loop. The end of a `for` over a range that is a `let` or a parameter is read where it is, without a copy. This is the minimum that phase 14 extends; sieve needed it to match its bytecode version.
-- **Not built yet** gives TH2001: slices, spreads in literals, `for ref`, destructuring in `for`, fixed arrays, lists and maps without an expected array type, and the members of arrays other than `length`.
+- **Not built yet** gives TH2001: slices, spreads in literals, `for ref`, destructuring in `for`, fixed arrays, lists and maps without an expected array type (since built, in parts 3 and 4), and the members of arrays other than `length`.
 
 **Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, two runs; this machine varies by up to about 15 % between runs, so the ratios are ranges:
 
@@ -607,6 +607,41 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 | Emit | 15.0 ms | 688 bytes |
 
 Each line of this file does more than one of the file of arrays: most are a member of a list, which the binder writes as several loads, stores and a test. Before the check of an index was one node, binding took 8.5 ms and 1,595 bytes per line, and lowering 13.0 ms and 1,619 bytes per line.
+
+**Fourth part done (20 Dec 2026):** `Map<K, V>` and `Set<T>` with keys of numbers, `bool`, `char`, enums, strings, classes and arrays, in locals, parameters, results, fields of objects and globals; `Map<K, V>()`, `Map()`, `Set<T>()`, `Set()` and `[:]` or `[]` where the type is known; `[k: v]` literals, with or without an expected type, and `[a, b]` where a set is expected; `m[k]` read and written, parts of a value written, `+=` and `++` on them; `length`, `containsKey`, `get`, `add`, `remove` and `clear` of maps, and `length`, `contains`, `add`, `remove` and `clear` of sets; and `for (k, v) in m`, `for e in m` and `for x in s`. Each new diagnostic (TH2121 to TH2124) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (20 Dec 2026):
+
+- **`Map<K, V>` and `Set<T>` are classes that the compiler makes** for each key and value type, until the library can declare them, as for lists: five fields, `entries`, an array of a struct `Entry` that the compiler also makes, `buckets`, `count`, `used` and `version`. An entry holds the link to the next entry of its bucket, the hash, the key and, in a map, the value. The hash table is native: finding, adding and removing a key are intrinsics of the runtime ([vm.md](vm.md#maps-and-sets)), which give the index of an entry; reading and writing a value are loads and stores of that entry in the script. A set is the same class without values.
+- **Order.** Entries are added at the end of the array, so a `for` walks them in the order their keys were added, as language.md says, whatever their hashes. Removing a key leaves a hole that the next growth closes; removing one and adding it again moves it to the end.
+- **Keys.** A key of numbers, `bool`, `char` or an enum compares by its bits, with `0.0` and `-0.0` one key and every NaN one key; a string by its bytes; any other reference by identity. Keys of structs, tuples and nullable types give TH2001: they need the `equals` and `hash` of phase 9. Each key intrinsic has a version that takes the key in a value register and one that takes it in a reference register, since the verifier checks the kind of every register.
+- **Making maps.** `Map<K, V>()` is `New` and an empty array of entries; the buckets come with the first key. A literal is the array of its exact size, then one insertion per entry in the order written, so a key computed twice keeps the last value. A constant or string key written twice in a literal is an error (TH2123), and a set literal keeps the first of each value. Without an expected type, `[k: v]` is a `Map` of the closest common type of its keys and of its values (TH2121 when there is none to infer from, such as `[:]`, TH2122 when they have no common type). `[a, b]` where a map is expected, and `[k: v]` where a set is, give TH2124.
+- **Values.** `m[k]` calls `map.at`, which gives the index of the entry or throws `KeyNotFoundException`, and reads the value from the entry at that index. `m[k] = v` evaluates the map, the key and the value, then calls `map.insert`, which finds or adds the entry, and stores the value: a value that throws leaves the map as it was, and a value that changes the map is stored in the entry as it is after the change. `m[k] += v` and `m[k]++` find the entry once with `map.at`; when the value may run code, the value is computed first and the entry found again. A store into a field of an object in a map reads the object before the value, as for lists. `ref m[k]` is not allowed (TH2001), because the entries move when the map grows.
+- **Members.** `get` is `map.find` and a read of the value, giving `V?`, and `m.get(k) ?? d` is one test. `containsKey` and `contains` compare the index with -1. `add` of a set gives whether the value was new; `add(k, v)` of a map adds only a new key and gives whether it did. `remove` of a set gives whether the value was there; `remove(k)` of a map gives the value, as `V?`: `map.find`, a copy of the value, then `map.remove_at` of that index. `clear` keeps the capacity.
+- **`for` over a map or a set** walks the array of entries from 0 to `used`, read once before the loop, and skips removed entries. When the body may change the map, because it calls code or assigns to a key, each turn compares the version with the one at the start and throws `InvalidOperationException` when they differ. Changing the value of a key that is there does not change the version.
+- **Intrinsics that store no references change no variable.** Lowering treated every call as one that may write, so `m[k] += 1` held the map and the key in temporaries and found the entry twice. A call of an intrinsic that is not marked as writing references, with arguments that do not write, is now treated as a read. No program of earlier parts changes.
+- **Not built yet** gives TH2001: `keys`, `values`, `getOrAdd`, `contentEquals`, the set operations (`union`…), keys of structs, tuples and nullable types, spreads, `for ref`, an assignment to a value of a map that is not in a variable or a field of one, and `ref` to a value.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `maps` (100,000 counts into a `Map<int, int>` with `get` and `m[k] =`, a `for (k, v)`, 500 `remove`, then 100,000 `add` into a `Set<int>`) | 0.98 to 1.01 | 0.26 to 0.27 | 15.4 to 16.6 |
+| `dictionary` (100,000 reads of a `Map<string, Item>` of 100 keys), now compiled from Thrud | 0.74 to 0.77 | 0.59 to 0.64 | 6.0 to 6.5 |
+
+The compiled programs match their bytecode versions, and `dictionary`, whose hand-written version has its own hash table in bytecode, is a quarter faster with the native one. Lua is still faster: about 4 times in `maps` and 1.6 in `dictionary`. A lookup in a loop costs about 19 ns, of which the native function is about 7 (checking the map, the key and the chain); the rest is the call and the ten instructions around it, where Lua reads a table in one instruction. Closing that gap is for the IL and C# backends and the optimizer of phase 14, or for instructions that find a key and read its value at once, which would need their own measurement.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this part. Binding allocates the same 426 bytes per line on the file of phase 2. On a generated file of maps (`--stages maps`: 10,004 lines, 355 KiB, maps and sets made empty and from literals of numbers, structs, objects and strings, counts with `get` and `m[k] =`, values written with `+=`, a global map, `remove`, `containsKey` and `for` over maps), in a run where the file of nullable values took 6.6 ms to parse and 3.4 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 8.2 ms | 3,226 bytes |
+| Bind | 5.8 ms | 1,810 bytes |
+| Lower | 6.6 ms | 1,651 bytes |
+| Flow analysis | 11.2 ms | 396 bytes |
+| Emit | 17.8 ms | 859 bytes |
+
+Parsing takes 8.2 ms with `DOTNET_gcConcurrent=0`. With the default background collector, a gen2 collection lands in the parse of nearly every run and the median is 70 ms; on the other files those collections land in other stages and cost little. Most lines of this file are a key lookup, which the binder writes as a call and the loads and stores of an entry, so it emits more per line than the file of lists.
 
 ### Where the rest of the roadmap fits
 
