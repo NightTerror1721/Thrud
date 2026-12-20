@@ -38,7 +38,7 @@ internal static class ModuleEmitter
 
         // A function can release what a caller borrows only through storage that others reach: objects, arrays
         // and globals, which come in as a parameter or a result if not through a class or a global.
-        if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.IsReference)
+        if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.HasReferences)
             || module.Functions.Any(f => f.ReturnType.HasReferences || f.Parameters.Any(p => p.Type.HasReferences) || f.This is { Type.HasReferences: true }))
         {
             ReferenceWrites.Compute(functions);

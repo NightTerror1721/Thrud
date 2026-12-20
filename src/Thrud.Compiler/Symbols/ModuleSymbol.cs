@@ -53,6 +53,25 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         }
     }
 
+    private readonly List<TypeSymbol> _functionTypes = [];
+
+    /// <summary>A function type, made once in the module for each signature.</summary>
+    public TypeSymbol FunctionType(TypeSymbol[] parameters, RefKind[] kinds, TypeSymbol result)
+    {
+        var signature = new FunctionSignature(parameters, kinds, result);
+        foreach (TypeSymbol type in _functionTypes)
+        {
+            if (type.Signature!.IsSameAs(signature))
+            {
+                return type;
+            }
+        }
+
+        var made = new TypeSymbol(signature);
+        _functionTypes.Add(made);
+        return made;
+    }
+
     /// <summary>The tuple types made so far, for the types of the module file.</summary>
     public IReadOnlyList<TypeSymbol> Tuples => _tuples;
 

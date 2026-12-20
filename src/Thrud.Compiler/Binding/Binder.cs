@@ -155,6 +155,11 @@ internal sealed partial class Binder
             return BindType(parenthesized.Type);
         }
 
+        if (syntax is FunctionTypeSyntax function)
+        {
+            return BindFunctionType(function);
+        }
+
         if (syntax is ArrayTypeSyntax { Length: null } array)
         {
             TypeSymbol element = BindValueType(array.ElementType);
@@ -168,6 +173,50 @@ internal sealed partial class Binder
 
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
         return TypeSymbol.Error;
+    }
+
+    /// <summary>
+    /// <c>fn(int, ref Vec2) -&gt; bool</c>: the parameters, each with how it is passed, and the result. Names do
+    /// not belong to the type.
+    /// </summary>
+    private TypeSymbol BindFunctionType(FunctionTypeSyntax syntax)
+    {
+        if (syntax.CoKeyword is { } co)
+        {
+            Error(Codes.NotSupportedYet, co, "coroutine function types");
+            return TypeSymbol.Error;
+        }
+
+        IReadOnlyList<TupleTypeElementSyntax> parameters = syntax.Parameters.Items;
+        var types = new TypeSymbol[parameters.Count];
+        var kinds = new RefKind[parameters.Count];
+        bool failed = false;
+        for (int i = 0; i < parameters.Count; i++)
+        {
+            TypeSyntax type = parameters[i].Type;
+            if (type is ModifiedTypeSyntax { Modifier.Kind: SyntaxKind.RefKeyword or SyntaxKind.InKeyword or SyntaxKind.OutKeyword } modified)
+            {
+                kinds[i] = modified.Modifier.Kind switch
+                {
+                    SyntaxKind.RefKeyword => RefKind.Ref,
+                    SyntaxKind.InKeyword => RefKind.In,
+                    _ => RefKind.Out,
+                };
+                type = modified.Type;
+            }
+
+            types[i] = BindValueType(type, allowStackOnly: kinds[i] == RefKind.None);
+            failed |= types[i].IsError;
+        }
+
+        TypeSymbol result = syntax.ReturnType is { } returned ? BindReturnType(returned.Type) : TypeSymbol.Void;
+        if (result.IsStackOnly)
+        {
+            Error(Codes.NotSupportedYet, syntax.ReturnType!.Type, $"function types that return {result.Name}");
+            return TypeSymbol.Error;
+        }
+
+        return failed || result.IsError ? TypeSymbol.Error : _owner.Module.FunctionType(types, kinds, result);
     }
 
     private TypeSymbol BindTupleType(TupleTypeSyntax syntax)

@@ -198,6 +198,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor ImportedTwice = E(2138, "'{0}' is imported twice.");
     public static readonly DiagnosticDescriptor DuplicateModule = E(2139, "Two host modules are named '{0}'.");
 
+    public static readonly DiagnosticDescriptor OverloadNeedsType = E(2140, "'{0}' has several overloads and {1}: the function type expected where it is used chooses one.");
+
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
     public static readonly DiagnosticDescriptor LetAssignedTwice = E(3002, "'{0}' is a let and may already have a value here.");
@@ -249,7 +251,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

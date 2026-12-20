@@ -378,6 +378,17 @@ internal sealed partial class Binder
             return ToNullableValue(expression, type, syntax, isExplicit);
         }
 
+        if (type.IsNullableFunction && expression.Type.Special == SpecialType.Null)
+        {
+            return new BoundLiteral(syntax, new ConstantValue(type, 0));
+        }
+
+        if (FunctionValueConverts(expression.Type, type))
+        {
+            // The same two registers: nothing runs.
+            return new BoundConversion(syntax, expression, type, isExplicit, null);
+        }
+
         if (expression.Type.IsAggregate || type.IsAggregate)
         {
             Error(isExplicit ? Codes.NoExplicitConversion : Codes.CannotConvert, syntax, expression.Type.Name, type.Name);
@@ -434,6 +445,8 @@ internal sealed partial class Binder
     private static bool ConvertsImplicitly(BoundExpression expression, TypeSymbol type) =>
         expression.Type.IsSameAs(type) || expression.Type.IsError || type.IsError
         || IsSpanSource(expression.Type, type)
+        || FunctionValueConverts(expression.Type, type)
+        || (type.IsNullableFunction && expression.Type.Special == SpecialType.Null)
         || (type.IsValueNullable && !expression.Type.IsNullable
             && (expression.Type.Special == SpecialType.Null || ConvertsImplicitly(expression, type.Underlying!)))
         || (expression is BoundLiteral literal && Adapt(literal, type) is not null)
@@ -494,9 +507,8 @@ internal sealed partial class Binder
                 return BindImplicitProperty(syntax, property);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
-            case IReadOnlyList<Symbol>:
-                Error(Codes.NotSupportedYet, syntax, "functions as values");
-                return new BoundErrorExpression(syntax);
+            case IReadOnlyList<Symbol> overloads:
+                return BindFunctionValue(syntax, name.ValueText, overloads, target);
             case StructSymbol:
                 Error(Codes.NotSupportedYet, syntax, "types as values");
                 return new BoundErrorExpression(syntax);
@@ -650,6 +662,25 @@ internal sealed partial class Binder
             return left.Type;
         }
 
+        if (left.Type.IsFunctionValue || right.Type.IsFunctionValue)
+        {
+            // Function values compare as the type that the other converts to: a nullable one, or null.
+            BoundExpression other = left.Type.IsFunctionValue ? right : left;
+            TypeSymbol function = left.Type.IsFunctionValue ? left.Type : right.Type;
+            TypeSymbol? common = other.Type.Special == SpecialType.Null ? function.Nullable
+                : FunctionValueConverts(other.Type, function) ? function
+                : FunctionValueConverts(function, other.Type) ? other.Type
+                : null;
+            if (common is null)
+            {
+                return null;
+            }
+
+            left = Convert(left, common, left.Syntax, isExplicit: false);
+            right = Convert(right, common, right.Syntax, isExplicit: false);
+            return common;
+        }
+
         bool leftNull = left.Type.Special == SpecialType.Null, rightNull = right.Type.Special == SpecialType.Null;
         if (left.Type.IsValueNullable || right.Type.IsValueNullable
             || (leftNull && right.Type is { IsReference: false, HasValue: true })
@@ -791,6 +822,18 @@ internal sealed partial class Binder
 
                 Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
                 return new BoundErrorExpression(syntax);
+            }
+
+            if (common.IsFunctionValue)
+            {
+                // The same function with the same environment: both registers compared.
+                if (op is not (BinaryOperator.Equal or BinaryOperator.NotEqual) || operatorToken.Kind is SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals)
+                {
+                    Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
+                    return new BoundErrorExpression(syntax);
+                }
+
+                return new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, null);
             }
 
             if (common.IsAggregate)
@@ -1150,8 +1193,8 @@ internal sealed partial class Binder
                         Error(Codes.UndefinedName, callee, name.ValueText);
                         break;
                     default:
-                        Error(Codes.NotAFunction, callee, name.ValueText);
-                        break;
+                        // A variable, a field or a property: its value is called.
+                        return BindValueCall(syntax, BindValue(callee, null));
                 }
 
                 break;
@@ -1226,6 +1269,18 @@ internal sealed partial class Binder
                     return BindMapCall(syntax, receiver, member, arguments);
                 }
 
+                if (member.Name.Kind == SyntaxKind.IntegerLiteral)
+                {
+                    // t.0(x): an element of a tuple, called.
+                    return BindValueCall(syntax, BindMemberOf(member, receiver, member.Name.Text, member.Name));
+                }
+
+                if ((receiver.Type.Struct ?? receiver.Type.Class) is { } owner && owner.Lookup(name) is [FieldSymbol or PropertySymbol, ..])
+                {
+                    // A method of the name wins; a field or property is read and its value called.
+                    return BindValueCall(syntax, BindMemberOf(member, receiver, name, member.Name));
+                }
+
                 if (MethodsOf(receiver, member) is { } methods)
                 {
                     if (methods.Count > 0)
@@ -1271,6 +1326,9 @@ internal sealed partial class Binder
             case MissingExpressionSyntax:
             case NameExpressionSyntax:
                 break;
+            case ElementAccessSyntax or InvocationSyntax or PostfixUnarySyntax:
+                // handlers[i](x), make()(x): the value of the expression is called.
+                return BindValueCall(syntax, BindValue(callee, null));
             default:
                 Error(Codes.NotSupportedYet, syntax.Target, "calls of this kind");
                 break;
@@ -1705,7 +1763,7 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             }
         }
-        else if (receiver is not null && !(function.IsClassConstructor && !implicitReceiver))
+        else if (receiver is not null && function.FunctionKind != FunctionKind.Value && !(function.IsClassConstructor && !implicitReceiver))
         {
             if (!implicitReceiver)
             {

@@ -637,6 +637,48 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>Functions as values: in locals, parameters, fields, arrays and nullables, compared and called.</summary>
+    public static string GenerateFunctionValues(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            fn twice(x: int) -> int => x * 2
+            fn neg(x: int) -> int => -x
+            fn add(a: int, b: int) -> int => a + b
+            fn apply(f: fn(int) -> int, x: int) -> int => f(x)
+
+            class Handler {
+              var on: fn(int) -> int = twice
+              var maybe: (fn(int) -> int)? = null
+            }
+
+            struct Rule {
+              var weight: int
+              var check: fn(int) -> int
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append("  let op: fn(int, int) -> int = add\n")
+                .Append($"  var g = {(f % 2 == 0 ? "twice" : "neg")}\n")
+                .Append("  var sum = op(n, g(n)) + apply(g, n)\n")
+                .Append("  let h = Handler()\n")
+                .Append($"  if n > {f % 5} {{ h.maybe = neg }}\n")
+                .Append("  if let m = h.maybe { sum += m(n) }\n")
+                .Append($"  let rules = [Rule({f % 7}, twice), Rule(2, neg)]\n")
+                .Append("  for r in rules { sum += r.check(r.weight) }\n")
+                .Append("  if g == twice { g = neg }\n")
+                .Append("  return sum + h.on(g(n))\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

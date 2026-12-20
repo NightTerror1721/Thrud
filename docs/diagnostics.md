@@ -199,6 +199,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2137 | error | Module '{0}' has no public '{1}'. |
 | TH2138 | error | '{0}' is imported twice. |
 | TH2139 | error | Two host modules are named '{0}'. |
+| TH2140 | error | '{0}' has several overloads and {1}: the function type expected where it is used chooses one. |
 
 ## Flow
 

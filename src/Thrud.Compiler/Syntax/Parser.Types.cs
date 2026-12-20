@@ -117,7 +117,7 @@ internal sealed partial class Parser
                 SyntaxToken? co = TakeIf(SyntaxKind.CoKeyword);
                 SyntaxToken fn = Expect(SyntaxKind.FnKeyword);
                 SyntaxToken open = Expect(SyntaxKind.OpenParen);
-                SeparatedList<TypeSyntax> parameters = Group(true, () => ParseSeparated(() => ParseType(), SyntaxKind.CloseParen));
+                SeparatedList<TupleTypeElementSyntax> parameters = Group(true, () => ParseSeparated(ParseFunctionTypeParameter, SyntaxKind.CloseParen));
                 SyntaxToken close = Expect(SyntaxKind.CloseParen);
                 return new FunctionTypeSyntax(co, fn, open, parameters, close, ParseReturnClause());
             }
@@ -146,6 +146,22 @@ internal sealed partial class Parser
         }
 
         return new TupleTypeElementSyntax(null, null, ParseType());
+    }
+
+    /// <summary>A parameter of a function type: an optional name, then <c>in</c> or <c>out</c> if any, as <c>ref</c> is, then its type.</summary>
+    private TupleTypeElementSyntax ParseFunctionTypeParameter()
+    {
+        SyntaxToken? name = null, colon = null;
+        if (Kind == SyntaxKind.Identifier && PeekKind(1) == SyntaxKind.Colon)
+        {
+            name = Take();
+            colon = Take();
+        }
+
+        TypeSyntax type = Kind is SyntaxKind.InKeyword or SyntaxKind.OutKeyword
+            ? new ModifiedTypeSyntax(Take(), ParseType())
+            : ParseType();
+        return new TupleTypeElementSyntax(name, colon, type);
     }
 
     private TypeArgumentListSyntax ParseTypeArgumentList()

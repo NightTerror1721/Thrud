@@ -238,6 +238,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 ## Function values
 
 - A function name is a value. With overloads, the expected type chooses; without one, it is an error.
+- A function value is called like a function, with its arguments in order: a function type has no parameter names or defaults, so a call of a value takes no named arguments. A nullable one is called after checking it, with a narrowing test, `if let`, `let … else`, `??` or `!`; there is no `?.(…)`. A method of the receiver's type wins over a field of the same name; otherwise `x.f(…)` calls the value of the field or property `f`.
 - `enemy.attack` keeps `enemy` alive; on a struct it keeps a copy. A struct method that is not `readonly` cannot be taken as a value.
 - Lambda parameter types come from the context or are written; the result type is always deduced. `return` leaves the lambda only.
 - A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a method that is not `readonly`.

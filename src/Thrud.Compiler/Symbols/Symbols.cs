@@ -234,6 +234,12 @@ public enum FunctionKind : byte
 
     /// <summary>An <c>extern fn</c> of a host module: the host implements it, and a call is <c>CallHost</c>.</summary>
     Extern,
+
+    /// <summary>
+    /// The signature of a function type as a function, so that a call of a function value binds its arguments
+    /// as any call does; the call is <c>CallFunc</c> on the value.
+    /// </summary>
+    Value,
 }
 
 public sealed class FunctionSymbol(string name, SourceText source, TextSpan location, DeclarationSyntax? declaration, bool isPublic)
@@ -317,6 +323,12 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     /// <summary>The host module of an <c>extern fn</c>, which the host registers it under.</summary>
     public string? HostModule { get; internal set; }
+
+    /// <summary>
+    /// Its type as a value, once a module names it as one, with that module: function types are interned per
+    /// module, and an <c>extern fn</c> can be named by several.
+    /// </summary>
+    internal (ModuleSymbol Module, TypeSymbol Type)? ValueType { get; set; }
 
     /// <summary>A constructor of a class: it receives the new object as <c>this</c> and returns nothing.</summary>
     public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };

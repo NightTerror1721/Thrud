@@ -855,6 +855,21 @@ internal sealed partial class FunctionEmitter
 
             case BoundAggregate aggregate:
                 return EmitAggregate(aggregate, destination);
+            case BoundFunctionPointer pointer:
+            {
+                int target = destination ?? NewVirtual();
+                if (pointer.Function.FunctionKind == FunctionKind.Extern)
+                {
+                    Instruction(OpCode.LoadHostFunc, target, wide: HostIndexOf(pointer.Function));
+                }
+                else
+                {
+                    Instruction(OpCode.LoadFunc, target, wide: pointer.Function.Index);
+                }
+
+                return target;
+            }
+
             case BoundDeconstruction deconstruction:
                 EmitDeconstruction(deconstruction);
                 return destination ?? 0;
@@ -1003,7 +1018,7 @@ internal sealed partial class FunctionEmitter
     private static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
     {
         _ when variable is null => true,
-        BoundLiteral or BoundStringLiteral or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundErrorExpression or BoundFunctionPointer => false,
         BoundNextChar next => next.Position == variable || Mentions(next.Text, variable),
         BoundVariableExpression read => read.Variable == variable,
         BoundUnary unary => Mentions(unary.Operand, variable),
@@ -1525,6 +1540,14 @@ internal sealed partial class FunctionEmitter
         BoundExpression left = binary.Left, right = binary.Right;
         BinaryOperator op = binary.Operator;
 
+        if (type.Special == SpecialType.FunctionPointer && (IsNull(right) || IsNull(left)))
+        {
+            // A function value against null: its function is 0, which the null jumps test as they test a reference.
+            bool jumpIfNull = (op == BinaryOperator.Equal) == jumpIfTrue;
+            Jump(jumpIfNull ? OpCode.JmpIfNull : OpCode.JmpIfNotNull, label, EmitExpression(IsNull(right) ? left : right, null));
+            return;
+        }
+
         if (type.IsFloat)
         {
             int fa = EmitLeft(left, right);
@@ -1632,6 +1655,24 @@ internal sealed partial class FunctionEmitter
 
     private int EmitConversion(BoundConversion conversion, int? destination)
     {
+        if (conversion.Operand.Type.IsFunctionValue)
+        {
+            // The same two registers; x! checks the function, which is zero for null.
+            int whole = EmitExpression(conversion.Operand, null);
+            if (conversion.IsExplicit && conversion.Operand.Type.IsNullable && !conversion.Type.IsNullable)
+            {
+                Instruction(OpCode.CheckNotNull, whole);
+            }
+
+            if (destination is { } d)
+            {
+                Copy(d, whole, conversion.Type);
+                return d;
+            }
+
+            return whole;
+        }
+
         if (conversion.Operand.Type.IsValueNullable)
         {
             // x!: the flag checked, then the value after it.
@@ -1829,7 +1870,12 @@ internal sealed partial class FunctionEmitter
         int start = _windowBase;
         int k = 0;
         Place? storeBack = null;
-        if (self >= 0)
+        int callee = call is BoundValueCall value ? EmitCallee(value) : -1;
+        if (callee >= 0)
+        {
+            // The function value is not passed: it stays outside the window, where CallFunc reads it.
+        }
+        else if (self >= 0)
         {
             Instruction(OpCode.Mov, Registers.Window(start), Kept(self));
             k++;
@@ -1892,7 +1938,15 @@ internal sealed partial class FunctionEmitter
         int slots = function.ReturnType.Slots;
         int changed = function.ChangesThis ? function.Owner!.Type.Slots : 0;
         _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + changed), 1));
-        EmitDispatch(call, Registers.Window(start));
+        if (callee >= 0)
+        {
+            Instruction(OpCode.CallFunc, Registers.Window(start), callee);
+        }
+        else
+        {
+            EmitDispatch(call, Registers.Window(start));
+        }
+
         TypeSymbol returned = function.ReturnType;
         int taken = -1;
         if (returned.HasReferences && !returned.IsReference && slots > 0)
@@ -1926,6 +1980,50 @@ internal sealed partial class FunctionEmitter
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The function value that a call runs, in two adjacent registers outside the window, where CallFunc reads
+    /// it. CallFunc borrows the environment, so it must stay counted until the call returns. A value in registers
+    /// keeps its own count, unless an argument may assign it: one with effects, or one passed by reference,
+    /// which the function called could assign. A value in memory, which the function called may change, has its
+    /// function loaded straight into the pair and its environment counted first. The environment's register is
+    /// owned and lives apart, so the pair borrows a copy of it.
+    /// </summary>
+    private int EmitCallee(BoundValueCall call)
+    {
+        BoundExpression callee = call.Receiver;
+        TypeSymbol type = callee.Type;
+        int pair = NewPair();
+        Place? place = callee is BoundVariableExpression or BoundFieldAccess or BoundElementAccess ? PlaceOf(callee) : null;
+        int value;
+        if (place is { Kind: PlaceKind.Registers } own)
+        {
+            value = own.Register;
+            if (call.Arguments.Any(a => a.HasSideEffects || a is BoundReference))
+            {
+                value = NewValue(type);
+                Copy(value, own.Register, type);
+            }
+        }
+        else if (place is { } stored)
+        {
+            int environment = NewOwned();
+            stored = AtAddress(stored);
+            LoadLeaf(stored, type.Leaves[0], pair);
+            LoadLeaf(stored, type.Leaves[1], environment);
+            Instruction(OpCode.Mov, pair + 1, Kept(environment));
+            return pair;
+        }
+        else
+        {
+            value = NewValue(type);
+            EmitExpression(callee, value);
+        }
+
+        Instruction(OpCode.Mov, pair, value);
+        Instruction(OpCode.Mov, pair + 1, Kept(value + 1));
+        return pair;
     }
 
     /// <summary>

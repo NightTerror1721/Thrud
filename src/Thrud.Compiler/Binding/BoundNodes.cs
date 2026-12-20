@@ -493,9 +493,32 @@ public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList
 
     /// <summary>A call, with its receiver if it has one: only method calls carry the field.</summary>
     public static BoundCall Create(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression? receiver) =>
-        receiver is null ? new BoundCall(syntax, function, arguments, order) : new BoundMethodCall(syntax, function, arguments, order, receiver);
+        receiver is null ? new BoundCall(syntax, function, arguments, order)
+        : function.FunctionKind == FunctionKind.Value ? new BoundValueCall(syntax, function, arguments, order, receiver)
+        : new BoundMethodCall(syntax, function, arguments, order, receiver);
 
     protected override bool ComputeHasBranches() => Receiver?.HasBranches == true || AnyHasBranches(Arguments);
+}
+
+/// <summary>
+/// The descriptor of a function of the module, or of an <c>extern fn</c>: the first part of a function value,
+/// which <c>LoadFunc</c> or <c>LoadHostFunc</c> gives.
+/// </summary>
+public sealed class BoundFunctionPointer(SyntaxNode syntax, FunctionSymbol function) : BoundExpression(syntax, TypeSymbol.FunctionPointer)
+{
+    public FunctionSymbol Function { get; } = function;
+
+    public override bool HasSideEffects => false;
+}
+
+/// <summary>
+/// <c>f(x)</c> where <c>f</c> is a function value: the value is the receiver, evaluated before the arguments,
+/// and the function is the invoker of its type, so the arguments bind as any call's. The call is <c>CallFunc</c>.
+/// </summary>
+public sealed class BoundValueCall(SyntaxNode syntax, FunctionSymbol invoker, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression callee)
+    : BoundCall(syntax, invoker, arguments, order, invoker.ReturnType)
+{
+    public override BoundExpression Receiver { get; } = callee;
 }
 
 /// <summary>A call of a method on a struct.</summary>
