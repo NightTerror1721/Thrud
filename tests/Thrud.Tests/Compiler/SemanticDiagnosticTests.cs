@@ -149,6 +149,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2131", "fn f() -> int { let a: int[2] = [1, 2]; return a[2] }")]
     [InlineData("TH2132", "fn f() { let a: int[3] = [1, 2] }")]
     [InlineData("TH2133", "fn f(params xs: Span<int>, y: int) { }")]
+    [InlineData("TH2134", "extern fn f()")]
+    [InlineData("TH2136", "import game.api.{spawn}")]
     [InlineData("TH3001", "fn f(c: bool) -> int { var a: int; if c { a = 1 }; return a }")]
     [InlineData("TH3002", "fn f(c: bool) { let a: int; if c { a = 1 }; a = 2 }")]
     [InlineData("TH3003", "fn f(c: bool) -> int { if c { return 1 } }")]
@@ -176,8 +178,10 @@ public sealed class SemanticDiagnosticTests
             .GetCustomAttributes(typeof(InlineDataAttribute), false)
             .Cast<InlineDataAttribute>()
             .Select(a => (string)a.Data[0]!)];
+        // The mistakes of host modules and their imports need a host module: HostModuleTests has them.
+        HashSet<DiagnosticDescriptor> withHosts = [Codes.ExternWithBody, Codes.NotImportable, Codes.ImportedTwice, Codes.DuplicateModule];
         string[] missing = [.. Codes.All
-            .Where(d => d.Number >= 2000 && d != Codes.DocCommentWithoutDeclaration)
+            .Where(d => d.Number >= 2000 && d != Codes.DocCommentWithoutDeclaration && !withHosts.Contains(d))
             .Select(d => d.Code)
             .Where(c => !tested.Contains(c))];
         Assert.Empty(missing);

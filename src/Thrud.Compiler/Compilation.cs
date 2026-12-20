@@ -29,19 +29,55 @@ public sealed class CompileResult(IReadOnlyList<Diagnostic> diagnostics, IReadOn
 public sealed class Compilation
 {
     private readonly SyntaxTree[] _trees;
+    private readonly SyntaxTree[] _hosts;
 
-    private Compilation(SyntaxTree[] trees) => _trees = trees;
+    private Compilation(SyntaxTree[] trees, SyntaxTree[] hosts)
+    {
+        _trees = trees;
+        _hosts = hosts;
+    }
 
     public IReadOnlyList<SyntaxTree> SyntaxTrees => _trees;
 
     public static Compilation Create(IEnumerable<SourceText> sources) =>
-        new([.. sources.Select(SyntaxTree.Parse)]);
+        new([.. sources.Select(SyntaxTree.Parse)], []);
 
     public static Compilation Create(params SourceText[] sources) => Create((IEnumerable<SourceText>)sources);
+
+    /// <summary>
+    /// Scripts that can import the modules of the host: the declarations of its <c>extern</c> functions and of
+    /// the types they use, which the host registers when it creates the runtime. Host modules emit no file.
+    /// </summary>
+    public static Compilation Create(IEnumerable<SourceText> sources, IEnumerable<SourceText> hostModules) =>
+        new([.. sources.Select(SyntaxTree.Parse)], [.. hostModules.Select(SyntaxTree.Parse)]);
 
     public CompileResult Emit()
     {
         var diagnostics = new List<Diagnostic>();
+        ModuleContext? context = null;
+        if (_hosts.Length > 0)
+        {
+            var hosts = new Dictionary<string, ModuleSymbol>(StringComparer.Ordinal);
+            foreach (SyntaxTree tree in _hosts)
+            {
+                var bag = new DiagnosticBag();
+                foreach (Diagnostic diagnostic in tree.Diagnostics)
+                {
+                    bag.Add(diagnostic);
+                }
+
+                ModuleSymbol host = ModuleBinder.Bind(tree, DefaultName(tree.Source.Path), bag, isHost: true).Module;
+                if (!hosts.TryAdd(host.Name, host))
+                {
+                    bag.Add(Codes.DuplicateModule, tree.Source, default, host.Name);
+                }
+
+                diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
+            }
+
+            context = new ModuleContext(hosts, _trees.Select(t => ModuleBinder.ModuleName(t, DefaultName(t.Source.Path))).ToHashSet(StringComparer.Ordinal));
+        }
+
         var modules = new List<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)>();
         foreach (SyntaxTree tree in _trees)
         {
@@ -51,7 +87,7 @@ public sealed class Compilation
                 bag.Add(diagnostic);
             }
 
-            BoundModule module = ModuleBinder.Bind(tree, DefaultName(tree.Source.Path), bag);
+            BoundModule module = ModuleBinder.Bind(tree, DefaultName(tree.Source.Path), bag, context);
             var functions = new List<LoweredFunction>();
             foreach (FunctionSymbol function in module.Module.Functions)
             {

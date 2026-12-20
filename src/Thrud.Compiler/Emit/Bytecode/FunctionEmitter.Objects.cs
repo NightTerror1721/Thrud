@@ -33,6 +33,9 @@ internal sealed partial class FunctionEmitter
     /// <summary>The index of the type definition of a class, for New.</summary>
     public Func<TypeSymbol, int> TypeIndexOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
 
+    /// <summary>The index of an extern function in the imports of the module.</summary>
+    public Func<FunctionSymbol, int> HostIndexOf { get; init; } = _ => throw new InvalidOperationException("No imports for extern functions.");
+
     private int NewOwned()
     {
         int register = NewVirtual();

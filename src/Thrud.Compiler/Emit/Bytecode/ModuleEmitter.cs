@@ -44,8 +44,21 @@ internal static class ModuleEmitter
             ReferenceWrites.Compute(functions);
         }
 
-        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf, LiteralIndexOf = builder.AddLiteral };
         var signature = new System.Text.StringBuilder();
+        var hostImports = new Dictionary<FunctionSymbol, int>();
+        int HostIndexOf(FunctionSymbol function)
+        {
+            if (!hostImports.TryGetValue(function, out int index))
+            {
+                // Resolved once when the module loads, by module, name and signature.
+                index = builder.ImportHostFunction(function.HostModule!, function.Name, SignatureOf(function, new System.Text.StringBuilder()));
+                hostImports.Add(function, index);
+            }
+
+            return index;
+        }
+
+        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf, LiteralIndexOf = builder.AddLiteral, HostIndexOf = HostIndexOf };
         foreach (LoweredFunction function in functions)
         {
             FunctionSymbol symbol = function.Function!;

@@ -19,6 +19,8 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Imports
 
+**State on 20 December 2026:** the compiler imports names of host modules, `import game.api.{spawn, Vec3 as V}`; imports between scripts, of whole modules and `public import` come with phase 11 ([compiler.md](compiler.md#prototype-host)).
+
 - `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
 - A module can only import modules the host allows for that instance: a mod cannot reach the host's internal modules or another mod's private code.
 - **Import cycles are allowed**. See *Cycles* below.

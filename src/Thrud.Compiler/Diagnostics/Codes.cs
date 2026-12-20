@@ -191,6 +191,12 @@ public static class Codes
     public static readonly DiagnosticDescriptor FixedIndexOutOfRange = E(2131, "{0} is not an index of {1}, whose indexes go from 0 to {2}.");
     public static readonly DiagnosticDescriptor FixedLiteralCount = E(2132, "{0} needs exactly {1} elements, and this literal has {2}.");
     public static readonly DiagnosticDescriptor ParamsParameter = E(2133, "A params parameter must be the last one, of type Span<T>, without a default value.");
+    public static readonly DiagnosticDescriptor ExternOutsideHost = E(2134, "'extern' is only valid in a host module, one that the host registers.");
+    public static readonly DiagnosticDescriptor ExternWithBody = E(2135, "'{0}' is extern: the host implements it, so it has no body.");
+    public static readonly DiagnosticDescriptor UnknownModule = E(2136, "There is no module '{0}' to import.");
+    public static readonly DiagnosticDescriptor NotImportable = E(2137, "Module '{0}' has no public '{1}'.");
+    public static readonly DiagnosticDescriptor ImportedTwice = E(2138, "'{0}' is imported twice.");
+    public static readonly DiagnosticDescriptor DuplicateModule = E(2139, "Two host modules are named '{0}'.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -243,7 +249,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,
