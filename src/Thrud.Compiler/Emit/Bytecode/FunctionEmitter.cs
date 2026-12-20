@@ -10,8 +10,11 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, List<int> memoryRefs)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, List<int> memoryRefs, HashSet<int> pairs)
 {
+    /// <summary>The virtual registers, counted from 0, that start a pair: a span, or a range for ViewSlice.</summary>
+    public HashSet<int> Pairs { get; } = pairs;
+
     /// <summary>The byte offsets of the references in the memory area, which the frame owns.</summary>
     public List<int> MemoryRefs { get; } = memoryRefs;
 
@@ -90,6 +93,7 @@ internal sealed partial class FunctionEmitter
         _memoryBytes = 0;
         _frame = -1;
         _owned.Clear();
+        _pairs.Clear();
         _weak.Clear();
         _upgraded.Clear();
         _memoryRefs.Clear();
@@ -138,7 +142,7 @@ internal sealed partial class FunctionEmitter
             _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
         }
 
-        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak, _memoryRefs);
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak, _memoryRefs, _pairs);
     }
 
     private bool MayFallThrough()
@@ -201,7 +205,10 @@ internal sealed partial class FunctionEmitter
     {
         if (!_locals.TryGetValue(local, out int register))
         {
-            register = local.IsWeak ? NewWeak() : local.Type.IsReference ? (_borrowedLocals.Contains(local) ? NewVirtual() : NewOwned()) : NewValue(local.Type);
+            register = local.IsByReference ? NewVirtual()
+                : local.IsWeak ? NewWeak()
+                : local.Type.IsReference ? (_borrowedLocals.Contains(local) ? NewVirtual() : NewOwned())
+                : NewValue(local.Type);
             _locals.Add(local, register);
         }
 
@@ -312,6 +319,16 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private Place PlaceOfElement(BoundElementAccess element, bool borrow)
     {
+        if (element.Array.Type.IsSpan)
+        {
+            // An element of a span: its address, which ViewPtr checks against the length, then memory there.
+            int view = EmitExpression(element.Array, null);
+            int at = EmitExpression(element.Index, null);
+            int pointer = NewVirtual();
+            Instruction(OpCode.ViewPtr, pointer, view, at, wide: (uint)element.Type.Size);
+            return new Place(PlaceKind.Memory, pointer, 0);
+        }
+
         int array = ObjectValue(element.Array, borrow);
         int index = EmitExpression(element.Index, null);
         TypeSymbol type = element.Type;
@@ -339,6 +356,8 @@ internal sealed partial class FunctionEmitter
     {
         switch (variable)
         {
+            case LocalSymbol { IsByReference: true } reference:
+                return new Place(PlaceKind.Memory, Local(reference), 0);
             case LocalSymbol local:
                 return local.IsAddressTaken ? new Place(PlaceKind.Memory, -1, MemoryOf(local)) : new Place(PlaceKind.Registers, Local(local), 0);
             case ParameterSymbol parameter:
@@ -514,6 +533,22 @@ internal sealed partial class FunctionEmitter
                     Instruction(OpCode.WeakFromRef, Local(weakDeclaration.Local), ObjectValue(weakValue, borrow: true));
                 }
 
+                break;
+            case BoundLocalDeclaration { Local.IsByReference: true, Initializer: BoundReference reference } byReference:
+                // The variable of a for ref: the address of the element, checked once.
+                if (reference.Place is BoundElementAccess { Array.Type.IsSpan: true } spanElement)
+                {
+                    Instruction(OpCode.ViewPtr, Local(byReference.Local), EmitExpression(spanElement.Array, null), EmitExpression(spanElement.Index, null), wide: (uint)spanElement.Type.Size);
+                }
+                else
+                {
+                    EmitReference(reference, Local(byReference.Local), borrow: true);
+                }
+
+                break;
+            case BoundKeepAlive keep:
+                // Only for the allocator: the array that spans point into keeps its register to here.
+                _code.Add(new Ir { Kind = IrKind.Keep, A = Local(keep.Local) });
                 break;
             case BoundLocalDeclaration { Local.IsAddressTaken: false, Initializer: BoundCall { IsConstruction: true } construction } declaration:
                 // A new local: the object is built in its register, which its own initializer cannot read.
@@ -1725,6 +1760,11 @@ internal sealed partial class FunctionEmitter
     private int EmitCall(BoundCall call, int? destination, bool raw = false, int self = -1)
     {
         FunctionSymbol function = call.Function;
+        if (function.FunctionKind == FunctionKind.Inline)
+        {
+            return EmitInline(call, destination);
+        }
+
         if (function.IsEmptyConstructor && call.Receiver is BoundVariableExpression)
         {
             // super() of a parent whose fields all start at zero: the object already is.
@@ -1874,6 +1914,40 @@ internal sealed partial class FunctionEmitter
         }
 
         Instruction(OpCode.Call, window, wide: function.Index);
+    }
+
+    /// <summary>
+    /// The operations of spans, written in place: a span is two adjacent registers, the pointer and the length,
+    /// as ViewPtr and ViewSlice read them.
+    /// </summary>
+    private int EmitInline(BoundCall call, int? destination)
+    {
+        int target = destination ?? NewValue(call.Type);
+        IReadOnlyList<BoundExpression> arguments = call.Arguments;
+        if (call.Function == IntrinsicFunctions.SpanSlice)
+        {
+            int view = EmitExpression(arguments[0], null);
+            int range = NewPair();
+            EmitExpression(arguments[1], range);
+            EmitExpression(arguments[2], range + 1);
+            Instruction(OpCode.ViewSlice, target, view, range, wide: (uint)call.Type.ElementType!.Size);
+            return target;
+        }
+
+        // A span of an array: the array is a variable, which the binder keeps alive for as long as the span.
+        int array = ObjectValue(arguments[0], borrow: true);
+        if (call.Function == IntrinsicFunctions.SpanOfList)
+        {
+            int count = EmitExpression(arguments[1], null);
+            Instruction(OpCode.ArrayView, target, Kept(array));
+            Move(target + 1, count);
+        }
+        else
+        {
+            Instruction(OpCode.ArrayView, target, Kept(array));
+        }
+
+        return target;
     }
 
     /// <summary>

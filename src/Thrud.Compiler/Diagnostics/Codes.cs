@@ -182,6 +182,10 @@ public static class Codes
     public static readonly DiagnosticDescriptor MapEntryTypes = E(2122, "The {0} give {1} and {2}, which have no common type: give the type of the map.");
     public static readonly DiagnosticDescriptor RepeatedKey = E(2123, "The key {0} is already in this literal.");
     public static readonly DiagnosticDescriptor LiteralShape = E(2124, "{0} is not written with this literal: {1}.");
+    public static readonly DiagnosticDescriptor StackOnlyPlace = E(2125, "{0} can only be the type of a local, a parameter or a result.");
+    public static readonly DiagnosticDescriptor SpanEscapes = E(2126, "This span cannot be assigned to '{0}': the memory it points to lives less than the variable.");
+    public static readonly DiagnosticDescriptor SpanReturn = E(2127, "A function can only return a span made from its span parameters.");
+    public static readonly DiagnosticDescriptor ForRefCollection = E(2128, "for ref needs an array, a list or a span, not {0}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -234,7 +238,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

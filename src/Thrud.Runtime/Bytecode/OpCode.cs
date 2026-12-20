@@ -322,4 +322,8 @@ public enum OpCode : ushort
     NewArrayDyn = 278,
     IsTypeDyn = 279,
     CheckTypeDyn = 280,
+
+    // Views
+    ArrayView = 281,
+    ViewSlice = 282,
 }

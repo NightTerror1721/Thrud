@@ -23,6 +23,9 @@ internal static class RegisterAllocator
         None = 0,
         Read = 1,
         Write = 2,
+
+        /// <summary>The next register too: the operand is a pair.</summary>
+        Pair = 4,
     }
 
     /// <summary>For each opcode, how it uses A, B and C when they hold registers.</summary>
@@ -53,7 +56,8 @@ internal static class RegisterAllocator
 
     private static Access AccessOf(Operand operand) =>
         !Registers.IsRegister(operand) ? Access.None
-        : (Registers.IsRead(operand) ? Access.Read : Access.None) | (Registers.IsWrite(operand) ? Access.Write : Access.None);
+        : (Registers.IsRead(operand) ? Access.Read : Access.None) | (Registers.IsWrite(operand) ? Access.Write : Access.None)
+            | (Registers.IsPair(operand) ? Access.Pair : Access.None);
 
     /// <returns>
     /// The slot of each virtual register, and how many slots there are: in the locals area, in the strong area
@@ -62,7 +66,11 @@ internal static class RegisterAllocator
     /// <param name="tables">The labels of each switch, the default first.</param>
     /// <param name="owned">The virtual registers, counted from 0, that hold a counted reference.</param>
     /// <param name="weak">The virtual registers, counted from 0, that hold a counted weak reference.</param>
-    public static (int[] Slots, int Count, int Strong, int Weak) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned, HashSet<int> weak)
+    /// <param name="pairs">
+    /// The virtual registers, counted from 0, that start a pair: they and the next one get adjacent slots, for
+    /// the instructions that read or write a view or a range as two registers.
+    /// </param>
+    public static (int[] Slots, int Count, int Strong, int Weak) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, HashSet<int> pairs)
     {
         if (virtuals == 0)
         {
@@ -160,6 +168,10 @@ internal static class RegisterAllocator
                         UseDef(instruction.B, s_access[index + 1], use, def);
                         UseDef(instruction.C, s_access[index + 2], use, def);
                         UseDef(instruction.A, s_access[index], use, def);
+                        if (((s_access[index] | s_access[index + 1] | s_access[index + 2]) & Access.Pair) != 0)
+                        {
+                            UseDefPairs(instruction, index, use, def);
+                        }
                     }
                     else if (instruction.Kind == IrKind.Keep)
                     {
@@ -212,6 +224,12 @@ internal static class RegisterAllocator
                     Touch(instruction.A, s_access[index], i, start, end);
                     Touch(instruction.B, s_access[index + 1], i, start, end);
                     Touch(instruction.C, s_access[index + 2], i, start, end);
+                    if (((s_access[index] | s_access[index + 1] | s_access[index + 2]) & Access.Pair) != 0)
+                    {
+                        Touch(instruction.A + 1, s_access[index], i, start, end, pairOnly: true);
+                        Touch(instruction.B + 1, s_access[index + 1], i, start, end, pairOnly: true);
+                        Touch(instruction.C + 1, s_access[index + 2], i, start, end, pairOnly: true);
+                    }
                 }
                 else if (instruction.Kind == IrKind.Keep)
                 {
@@ -228,6 +246,19 @@ internal static class RegisterAllocator
             // Linear scan in order of start. An interval ending where another starts does not share its slot, so
             // an instruction never writes a register that another of its operands still needs.
             int live = 0;
+            bool anyPair = pairs.Count > 0;
+            if (anyPair)
+            {
+                // A pair lives as one interval, from the first point of either register to the last.
+                foreach (int v in pairs)
+                {
+                    int from = Math.Min(start[v], start[v + 1]), to = Math.Max(end[v], end[v + 1]);
+                    start[v] = from;
+                    end[v] = to;
+                    end[v + 1] = -1;
+                }
+            }
+
             for (int v = 0; v < virtuals; v++)
             {
                 if (end[v] >= 0)
@@ -246,6 +277,27 @@ internal static class RegisterAllocator
             {
                 // The first slot of its area whose value ended before this one starts, or a new one. Writing an
                 // owned slot releases what it held, so its last value needs nothing more.
+                if (anyPair && pairs.Contains(v))
+                {
+                    // Two adjacent slots of the locals area whose values both ended before this one starts.
+                    int at = count;
+                    for (int s = 0; s < count; s++)
+                    {
+                        if (slotEnd[s] < start[v] && (s + 1 == count || slotEnd[s + 1] < start[v]))
+                        {
+                            at = s;
+                            break;
+                        }
+                    }
+
+                    count = Math.Max(count, at + 2);
+                    slots[v] = at;
+                    slots[v + 1] = at + 1;
+                    slotEnd[at] = end[v];
+                    slotEnd[at + 1] = end[v];
+                    continue;
+                }
+
                 bool isOwned = anyOwned && owned.Contains(v);
                 bool isWeak = !isOwned && anyWeak && weak.Contains(v);
                 Span<int> pool = isOwned ? ownedEnd : isWeak ? weakEnd : slotEnd;
@@ -312,8 +364,32 @@ internal static class RegisterAllocator
         }
     }
 
-    private static void Touch(int register, Access access, int position, Span<int> start, Span<int> end)
+    /// <summary>The second registers of the pairs of an instruction: the sources first, as for the first ones.</summary>
+    private static void UseDefPairs(Ir instruction, int index, Span<ulong> use, Span<ulong> def)
     {
+        if ((s_access[index + 1] & Access.Pair) != 0)
+        {
+            UseDef(instruction.B + 1, s_access[index + 1], use, def);
+        }
+
+        if ((s_access[index + 2] & Access.Pair) != 0)
+        {
+            UseDef(instruction.C + 1, s_access[index + 2], use, def);
+        }
+
+        if ((s_access[index] & Access.Pair) != 0)
+        {
+            UseDef(instruction.A + 1, s_access[index], use, def);
+        }
+    }
+
+    private static void Touch(int register, Access access, int position, Span<int> start, Span<int> end, bool pairOnly = false)
+    {
+        if (pairOnly && (access & Access.Pair) == 0)
+        {
+            return;
+        }
+
         if (access != Access.None && Registers.IsVirtual(register))
         {
             int v = register - Registers.VirtualBase;

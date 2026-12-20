@@ -148,6 +148,11 @@ internal sealed partial class Binder
             return BindMapProperty(syntax, receiver, name, nameToken);
         }
 
+        if (type.IsSpan)
+        {
+            return BindSpanProperty(syntax, receiver, name, nameToken);
+        }
+
         if (type.IsArray)
         {
             if (name == "length")
@@ -338,6 +343,10 @@ internal sealed partial class Binder
                 Error(Codes.NullInTuple, value.Syntax);
                 value = new BoundErrorExpression(value.Syntax);
             }
+            else if (RejectStackOnly(value.Type, value.Syntax))
+            {
+                value = new BoundErrorExpression(value.Syntax);
+            }
 
             parts[i] = value;
             types[i] = value.Type;
@@ -385,6 +394,10 @@ internal sealed partial class Binder
             if (value.Type.Special == SpecialType.Null)
             {
                 Error(Codes.NullInTuple, value.Syntax);
+                value = new BoundErrorExpression(value.Syntax);
+            }
+            else if (RejectStackOnly(value.Type, value.Syntax))
+            {
                 value = new BoundErrorExpression(value.Syntax);
             }
 

@@ -69,16 +69,21 @@ internal static class Registers
     public static bool IsRegister(Operand operand) =>
         operand is Operand.Dst or Operand.Src or Operand.SrcDst or Operand.Any or Operand.DstAny or Operand.Window or Operand.Ptr or Operand.DstPtr
             or Operand.Ref or Operand.DstRef or Operand.Owned or Operand.DstOwned or Operand.Movable
-            or Operand.Weak or Operand.OwnedWeak or Operand.MovableWeak or Operand.DstWeak;
+            or Operand.Weak or Operand.OwnedWeak or Operand.MovableWeak or Operand.DstWeak
+            or Operand.View or Operand.DstView or Operand.Range;
 
     /// <summary>A move empties its source, and a release its register: both count as written.</summary>
     public static bool IsWrite(Operand operand) =>
         operand is Operand.Dst or Operand.DstAny or Operand.SrcDst or Operand.DstPtr or Operand.DstRef or Operand.DstOwned or Operand.DstWeak
-            or Operand.Movable or Operand.Owned or Operand.MovableWeak or Operand.OwnedWeak;
+            or Operand.Movable or Operand.Owned or Operand.MovableWeak or Operand.OwnedWeak or Operand.DstView;
 
     public static bool IsRead(Operand operand) =>
         operand is Operand.Src or Operand.Any or Operand.SrcDst or Operand.Window or Operand.Ptr
-            or Operand.Ref or Operand.Owned or Operand.Movable or Operand.Weak or Operand.OwnedWeak or Operand.MovableWeak;
+            or Operand.Ref or Operand.Owned or Operand.Movable or Operand.Weak or Operand.OwnedWeak or Operand.MovableWeak
+            or Operand.View or Operand.Range;
+
+    /// <summary>An operand of two registers, the one named and the next: a view, or the start and end of a range.</summary>
+    public static bool IsPair(Operand operand) => operand is Operand.View or Operand.DstView or Operand.Range;
 
     /// <summary>The register operands of an instruction: in A, B and C, the ones that hold registers.</summary>
     public static (Operand A, Operand B, Operand C) Operands(OpCode op)

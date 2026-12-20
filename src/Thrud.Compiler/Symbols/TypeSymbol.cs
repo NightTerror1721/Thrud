@@ -41,6 +41,11 @@ public enum SpecialType : byte
     /// <summary>An enum without data: an integer of <see cref="StructSymbol.EnumBase"/>, with its own type.</summary>
     Enum,
 
+    /// <summary>
+    /// A borrowed pointer of the VM, which owns nothing: the first part of a span. Programs cannot name it.
+    /// </summary>
+    Pointer,
+
     /// <summary>A struct declared in the module: <see cref="TypeSymbol.Struct"/> says which.</summary>
     Struct,
 
@@ -49,6 +54,12 @@ public enum SpecialType : byte
 
     /// <summary>An enum with data: a tag and the data of every case, flattened like a struct.</summary>
     DataEnum,
+
+    /// <summary>
+    /// <c>Span&lt;T&gt;</c>: a pointer to the first of <see cref="TypeSymbol.ElementType"/>s and their number, two
+    /// registers. It lives only in locals, parameters and results.
+    /// </summary>
+    Span,
 }
 
 /// <summary>
@@ -163,6 +174,9 @@ public sealed class TypeSymbol
 
     public static TypeSymbol String => s_special[(int)SpecialType.String];
 
+    /// <summary>The pointer of a span.</summary>
+    public static TypeSymbol Pointer => s_special[(int)SpecialType.Pointer];
+
     public bool IsString => Special == SpecialType.String;
 
     public SpecialType Special { get; }
@@ -181,6 +195,32 @@ public sealed class TypeSymbol
 
     /// <summary><c>T[]</c> of this type, made once.</summary>
     public TypeSymbol ArrayOf => Special == SpecialType.Error ? this : field ??= new TypeSymbol(this, SpecialType.Array);
+
+    private TypeSymbol? _span;
+
+    /// <summary><c>Span&lt;T&gt;</c> of this type, made once, also when two compilations ask at the same time.</summary>
+    public TypeSymbol SpanOf
+    {
+        get
+        {
+            if (Special == SpecialType.Error)
+            {
+                return this;
+            }
+
+            if (_span is null)
+            {
+                Interlocked.CompareExchange(ref _span, new TypeSymbol(this, SpecialType.Span), null);
+            }
+
+            return _span;
+        }
+    }
+
+    public bool IsSpan => Special == SpecialType.Span;
+
+    /// <summary>A type that can only be a local, a parameter or a result: a span.</summary>
+    public bool IsStackOnly => Special == SpecialType.Span;
 
     private TypeSymbol? _list;
 
@@ -327,6 +367,8 @@ public sealed class TypeSymbol
         SpecialType.Class => Class!.Name,
         SpecialType.Nullable => Underlying!.Name + "?",
         SpecialType.Array => ElementType!.Name + "[]",
+        SpecialType.Span => "Span<" + ElementType!.Name + ">",
+        SpecialType.Pointer => "ptr",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         _ => Special.ToString().ToLowerInvariant(),
     };
@@ -424,6 +466,7 @@ public sealed class TypeSymbol
             SpecialType.Struct => Struct!.Fields.Select(f => f.Type),
             SpecialType.DataEnum => Struct!.EnumParts.Select(p => p.Type),
             SpecialType.Nullable => [Bool, Underlying!],
+            SpecialType.Span => [Pointer, I32],
             _ => Elements,
         };
         var members = new List<Member>();
@@ -469,6 +512,7 @@ public sealed class TypeSymbol
     public string PartName(int index) =>
         Struct is { } structure ? structure.PartName(index)
         : IsValueNullable ? (index == 0 ? "hasValue" : "value")
+        : IsSpan ? (index == 0 ? "first" : "length")
         : ElementNames[index] ?? index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public bool IsError => Special == SpecialType.Error;
@@ -494,7 +538,7 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.Bits,
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
-        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.String or SpecialType.Class or SpecialType.Array or SpecialType.Nullable => 64,
+        SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.String or SpecialType.Class or SpecialType.Array or SpecialType.Nullable or SpecialType.Pointer => 64,
         _ => 32,
     };
 
@@ -532,6 +576,7 @@ public sealed class TypeSymbol
         SpecialType.Enum => Struct!.EnumBase.SignatureName,
         SpecialType.Bool => "bool",
         SpecialType.Char => "char",
+        SpecialType.Pointer => "ptr",
         _ when IsReference => "ref",
         _ => Special.ToString().ToLowerInvariant(),
     };

@@ -152,10 +152,8 @@ public sealed class ListTests(ITestOutputHelper output)
 
     [Theory]
     [InlineData("fn f() { let l = [1, 2]; let m = [..l] }", "spreads")]
-    [InlineData("fn f() { let l = [1, 2]; let m = l[0..1] }", "slices")]
     [InlineData("fn f() { let l = [1, 2]; l.sort() }", "List.sort")]
     [InlineData("fn f() { let l = [1, 2]; let b = l.contains(1) }", "List.contains")]
-    [InlineData("fn f(l: List<int>) { for ref x in l { } }", "for ref")]
     [InlineData("fn f() -> List<int> => [1]\nfn g() { f()[0] = 1 }", "assigning an item of a list")]
     [InlineData("fn g(x: ref int) { }\nfn f(l: List<int>) { g(ref l[0]) }", "a ref to an item of a list")]
     public void NotYet(string source, string what)

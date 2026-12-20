@@ -50,6 +50,12 @@ public enum Operand : byte
     /// <summary>Two registers: pointer and length.</summary>
     View,
 
+    /// <summary>Two registers written: pointer and length.</summary>
+    DstView,
+
+    /// <summary>Two numbers: the start and the end of a range.</summary>
+    Range,
+
     /// <summary>First register of a call window.</summary>
     Window,
 
@@ -380,6 +386,9 @@ public readonly struct OpCodeInfo
         new(OpCode.NewArrayDyn, InstructionFormat.ABC, Operand.DstOwned, Operand.Src, Operand.TypeHandle),
         new(OpCode.IsTypeDyn, InstructionFormat.ABC, Operand.Dst, Operand.Ref, Operand.TypeHandle),
         new(OpCode.CheckTypeDyn, InstructionFormat.ABC, Operand.Ref, Operand.TypeHandle),
+        // Views
+        new(OpCode.ArrayView, InstructionFormat.ABC, Operand.DstView, Operand.Ref),
+        new(OpCode.ViewSlice, InstructionFormat.ABCW, Operand.DstView, Operand.View, Operand.Range),
     ];
 
     private OpCodeInfo(OpCode op, InstructionFormat format, Operand a = Operand.None, Operand b = Operand.None, Operand c = Operand.None)

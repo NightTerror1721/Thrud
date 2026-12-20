@@ -218,59 +218,69 @@ internal sealed partial class Binder
 
     /// <summary>
     /// <c>for x in array</c>: <c>let &lt;array&gt; = array; for &lt;i&gt; in 0..&lt;array&gt;.length { let x = &lt;array&gt;[&lt;i&gt;]; … }</c>.
-    /// The array is read once; each element is copied into <c>x</c> when its turn comes.
+    /// The array is read once; each element is copied into <c>x</c> when its turn comes. A span is walked the
+    /// same way, up to its length. With <c>for ref</c>, <c>x</c> is the address of the element instead.
     /// </summary>
     private BoundStatement BindForArray(ForStatementSyntax syntax, BoundExpression array)
     {
         // An array that a let or a parameter holds is walked as it is; any other one is held first, so the body
         // cannot replace it.
-        LocalSymbol? held = array is BoundVariableExpression { Variable: ParameterSymbol { IsByReference: false, IsMutable: false } or LocalSymbol { IsMutable: false }, Variable.IsWeak: false }
+        bool isSpan = array.Type.IsSpan;
+        LocalSymbol? held = array is BoundVariableExpression { Variable: ParameterSymbol { IsByReference: false, IsMutable: false } or LocalSymbol { IsMutable: false, IsByReference: false }, Variable.IsWeak: false }
             ? null
-            : new LocalSymbol("<array>", Source, syntax.Collection.Span, array.Type, isMutable: false);
+            : new LocalSymbol(isSpan ? "<span>" : "<array>", Source, syntax.Collection.Span, array.Type, isMutable: false) { SpanScope = isSpan ? SpanScope(array) : 0 };
         BoundExpression heldRead = held is null ? array : new BoundVariableExpression(syntax.Collection, held);
         var index = new LocalSymbol("<i>", Source, syntax.Collection.Span, TypeSymbol.I32, isMutable: false);
         TypeSymbol element = array.Type.ElementType!;
+        bool byReference = syntax.RefKeyword is not null;
 
         Scope? saved = _scope;
         _scope = new Scope(_scope);
-        LocalSymbol variable;
-        switch (syntax.Binding)
-        {
-            case NameBindingSyntax name:
-                variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, element, isMutable: false);
-                if (!name.Name.IsMissing)
-                {
-                    Declare(variable, name.Name);
-                }
-
-                break;
-            default:
-                if (syntax.Binding is not DiscardBindingSyntax)
-                {
-                    Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
-                }
-
-                variable = new LocalSymbol("_", Source, syntax.Binding.Span, element, isMutable: false);
-                break;
-        }
-
+        LocalSymbol variable = ForVariable(syntax, element, byReference);
         ForgetAssignedIn(syntax);
         LoopContext loop = EnterLoop(syntax.Label);
         BoundStatement body = BindEmbedded(syntax.Body);
         LeaveLoop();
         _scope = saved;
 
-        if (syntax.RefKeyword is { } refKeyword)
+        var item = new BoundElementAccess(syntax.Binding, heldRead, new BoundVariableExpression(syntax.Binding, index));
+        if (!byReference)
         {
-            Error(Codes.NotSupportedYet, refKeyword, "for ref");
+            variable.IsElementOfFor = true;
         }
 
-        variable.IsElementOfFor = true;
-        var take = new BoundLocalDeclaration(syntax.Binding, variable, new BoundElementAccess(syntax.Binding, heldRead, new BoundVariableExpression(syntax.Binding, index)));
+        var take = new BoundLocalDeclaration(syntax.Binding, variable, byReference ? new BoundReference(syntax.Binding, item, null, RefKind.Ref, element) : item);
         var each = new BoundBlock(syntax.Body, [take, body]);
         var zero = new BoundLiteral(syntax.Collection, ConstantValue.Integer(TypeSymbol.I32, 0));
-        var loopStatement = new BoundForRange(syntax, index, zero, new BoundArrayLength(syntax.Collection, heldRead), isInclusive: false, each, loop.Break, loop.Continue);
+        BoundExpression length = isSpan ? SpanLength(syntax.Collection, heldRead) : new BoundArrayLength(syntax.Collection, heldRead);
+        var loopStatement = new BoundForRange(syntax, index, zero, length, isInclusive: false, each, loop.Break, loop.Continue);
         return held is null ? loopStatement : new BoundBlock(syntax, [new BoundLocalDeclaration(syntax.Collection, held, array), loopStatement]);
+    }
+
+    /// <summary>
+    /// The variable of a <c>for</c> over elements: a <c>let</c>, or with <c>for ref</c> the address of the element,
+    /// through which it can be assigned.
+    /// </summary>
+    private LocalSymbol ForVariable(ForStatementSyntax syntax, TypeSymbol element, bool byReference)
+    {
+        switch (syntax.Binding)
+        {
+            case NameBindingSyntax name:
+                var variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, element, isMutable: byReference) { IsByReference = byReference };
+                if (!name.Name.IsMissing)
+                {
+                    Declare(variable, name.Name);
+                }
+
+                return variable;
+            default:
+                if (syntax.Binding is not DiscardBindingSyntax)
+                {
+                    Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
+                }
+
+                return new LocalSymbol("_", Source, syntax.Binding.Span, element, isMutable: byReference) { IsByReference = byReference };
+        }
     }
 
     private void BindElementsForErrors(ExpressionSyntax syntax)

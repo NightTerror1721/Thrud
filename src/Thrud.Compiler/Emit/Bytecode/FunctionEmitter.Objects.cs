@@ -40,6 +40,17 @@ internal sealed partial class FunctionEmitter
         return register;
     }
 
+    /// <summary>The virtual registers, counted from 0, that start a pair of adjacent slots: spans, and the ranges of ViewSlice.</summary>
+    private readonly HashSet<int> _pairs = [];
+
+    /// <summary>Two adjacent registers, for a range.</summary>
+    private int NewPair()
+    {
+        int first = NewVirtuals(2);
+        _pairs.Add(first - Registers.VirtualBase);
+        return first;
+    }
+
     private bool IsOwned(int register) => Registers.IsVirtual(register) && _owned.Contains(register - Registers.VirtualBase);
 
     /// <summary>The virtual registers, counted from 0, that hold a counted weak reference: in the weak area of the frame.</summary>
@@ -839,7 +850,7 @@ internal sealed partial class FunctionEmitter
         BoundReturn { Value: { } value } => Stores(value),
         BoundConditionalGoto g => Stores(g.Condition),
         BoundSwitch t => Stores(t.Index),
-        BoundStatementStart or BoundLabelStatement or BoundGoto or BoundUnreachable or BoundLocalDeclaration or BoundReturn => false,
+        BoundStatementStart or BoundLabelStatement or BoundGoto or BoundUnreachable or BoundLocalDeclaration or BoundReturn or BoundKeepAlive => false,
         _ => true,
     };
 

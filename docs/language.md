@@ -182,7 +182,7 @@ Type names such as `int`, `string` or `List` are predefined names, not keywords.
 | `struct`, `enum`, `(A, B)` tuple | Value | Copied when assigned or passed |
 | `T[N]` fixed array | Value | Stored inline |
 | `Range<T>`, `ClosedRange<T>` | Value | `a..b` and `a..=b` |
-| `Span<T>` | Value | A view of memory; only in locals and parameters |
+| `Span<T>` | Value | A view of memory; only in locals, parameters and results |
 | `class` | Reference | |
 | `T[]` array | Reference | The same as `Array<T>`. Fixed length |
 | `string` | Reference | Immutable UTF-8 text |

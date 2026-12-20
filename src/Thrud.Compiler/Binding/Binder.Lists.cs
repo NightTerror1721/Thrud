@@ -196,6 +196,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (RejectStackOnly(common, syntax))
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
         var elements = new List<(int Position, BoundExpression Value)>(values.Count);
         for (int i = 0; i < values.Count; i++)
         {
@@ -225,10 +230,9 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (indexes[0] is RangeExpressionSyntax)
+        if (indexes[0] is RangeExpressionSyntax range)
         {
-            Error(Codes.NotSupportedYet, indexes[0], "slices");
-            return new BoundErrorExpression(syntax);
+            return BindSlice(syntax, list, range);
         }
 
         BoundExpression index = BindConverted(indexes[0], TypeSymbol.I32);
@@ -459,28 +463,10 @@ internal sealed partial class Binder
         var index = new LocalSymbol("<i>", Source, at.Span, TypeSymbol.I32, isMutable: false);
         TypeSymbol element = list.Type.ListElement!;
 
+        bool byReference = syntax.RefKeyword is not null;
         Scope? saved = _scope;
         _scope = new Scope(_scope);
-        LocalSymbol variable;
-        switch (syntax.Binding)
-        {
-            case NameBindingSyntax name:
-                variable = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, element, isMutable: false);
-                if (!name.Name.IsMissing)
-                {
-                    Declare(variable, name.Name);
-                }
-
-                break;
-            default:
-                if (syntax.Binding is not DiscardBindingSyntax)
-                {
-                    Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
-                }
-
-                variable = new LocalSymbol("_", Source, syntax.Binding.Span, element, isMutable: false);
-                break;
-        }
+        LocalSymbol variable = ForVariable(syntax, element, byReference);
 
         ForgetAssignedIn(syntax);
         int calls = _codeCalls;
@@ -490,29 +476,40 @@ internal sealed partial class Binder
         _scope = saved;
         bool mayChange = _codeCalls != calls;
 
-        if (syntax.RefKeyword is { } refKeyword)
-        {
-            Error(Codes.NotSupportedYet, refKeyword, "for ref");
-        }
-
         BoundExpression count = Held(before, CountOf(at, held), "<count>");
         var position = new BoundVariableExpression(syntax.Binding, index);
         var each = new List<BoundStatement>();
         BoundExpression item;
+        LocalSymbol? turnItems = null;
         if (mayChange)
         {
             var changed = new BoundBinary(at, BinaryOperator.NotEqual, CountOf(at, held), count, TypeSymbol.Bool, null);
             each.Add(new BoundIf(at, changed, Statement(CallOf(at, IntrinsicFunctions.CollectionModified)), null));
-            item = new BoundElementAccess(syntax.Binding, ItemsOf(syntax.Binding, held), position);
+            if (byReference)
+            {
+                // The address points into the array of this turn, which the body may replace: it is held to the
+                // end of the turn.
+                var items = (BoundVariableExpression)Held(each, ItemsOf(syntax.Binding, held), "<items>");
+                turnItems = (LocalSymbol)items.Variable;
+                item = new BoundElementAccess(syntax.Binding, items, position);
+            }
+            else
+            {
+                item = new BoundElementAccess(syntax.Binding, ItemsOf(syntax.Binding, held), position);
+            }
         }
         else
         {
             item = new BoundElementAccess(syntax.Binding, Held(before, ItemsOf(at, held), "<items>"), position);
-            variable.IsElementOfFor = true;
+            variable.IsElementOfFor = !byReference;
         }
 
-        each.Add(new BoundLocalDeclaration(syntax.Binding, variable, item));
+        each.Add(new BoundLocalDeclaration(syntax.Binding, variable, byReference ? new BoundReference(syntax.Binding, item, null, RefKind.Ref, element) : item));
         each.Add(body);
+        if (turnItems is not null)
+        {
+            each.Add(new BoundKeepAlive(syntax.Body, turnItems));
+        }
         before.Add(new BoundForRange(syntax, index, IntLiteral(at, 0), count, isInclusive: false, new BoundBlock(syntax.Body, each), loop.Break, loop.Continue));
         return new BoundBlock(syntax, before);
     }

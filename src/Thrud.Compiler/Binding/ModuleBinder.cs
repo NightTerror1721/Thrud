@@ -1104,7 +1104,7 @@ internal sealed partial class ModuleBinder
         {
             if (InitialValue(field) is { } initializer)
             {
-                field.Initializer = binder.BindConverted(initializer, field.Type);
+                field.Initializer = binder.BindInitializer(initializer, field.Type);
             }
         }
 
@@ -1242,7 +1242,13 @@ internal sealed partial class ModuleBinder
 
             string name = parameter.Name.ValueText;
             // The parser always gives a parameter its type, or reports that it is missing.
-            TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type);
+            TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type, allowStackOnly: true);
+            if (refKind != RefKind.None && type.IsStackOnly)
+            {
+                Error(Codes.NotSupportedYet, parameter.Name, "a ref, in or out span");
+                type = TypeSymbol.Error;
+            }
+
             if (refKind != RefKind.None && type.Size > 256)
             {
                 // Fields are reached through the pointer with an offset of one byte.
@@ -1412,7 +1418,7 @@ internal sealed partial class ModuleBinder
         if (global.InitialValue is { } initializer)
         {
             var binder = new Binder(this, function: null, global.Owner);
-            global.Initializer = binder.BindConverted(initializer, global.Type);
+            global.Initializer = binder.BindInitializer(initializer, global.Type);
         }
     }
 

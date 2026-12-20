@@ -119,6 +119,13 @@ public sealed partial class Lowerer
             return;
         }
 
+        if (statement is BoundKeepAlive)
+        {
+            // No statement of the program: it takes no line.
+            _output.Add(statement);
+            return;
+        }
+
         _output.Add(new BoundStatementStart(statement.Syntax));
         switch (statement)
         {
@@ -583,7 +590,7 @@ public sealed partial class Lowerer
     private static bool MayWrite(BoundExpression expression) => expression switch
     {
         // An intrinsic that stores no references, such as finding a key, changes no variable and no collection.
-        BoundCall { Function: { FunctionKind: FunctionKind.Intrinsic, WritesReferences: false }, Receiver: null } call => call.Arguments.Any(MayWrite),
+        BoundCall { Function: { FunctionKind: FunctionKind.Intrinsic or FunctionKind.Inline, WritesReferences: false }, Receiver: null } call => call.Arguments.Any(MayWrite),
         BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
         BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundUnary unary => MayWrite(unary.Operand),
@@ -662,7 +669,9 @@ public sealed partial class Lowerer
         BoundExpression[] arguments = LowerOperands(call.Arguments, call.EvaluationOrder);
         return call is BoundDirectCall
             ? new BoundDirectCall(call.Syntax, call.Function, arguments, [], receiver!)
-            : BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver);
+            : receiver is null
+                ? new BoundCall(call.Syntax, call.Function, arguments, [], call.Type) // Keeps the type that the call was given, as for spans.
+                : BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver);
     }
 
     private BoundExpression LowerPlace(BoundExpression place) => place switch

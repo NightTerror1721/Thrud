@@ -121,9 +121,7 @@ public sealed class ArrayTests(ITestOutputHelper output)
 
     [Theory]
     [InlineData("fn f() { let a: int[] = [1, 2]; let b: int[] = [..a] }", "spreads")]
-    [InlineData("fn f() { let a: int[] = [1, 2]; let b = a[0..1] }", "slices")]
     [InlineData("fn f() { let a: int[] = Array(3, i => i) }", "functions as values")]
-    [InlineData("fn f(a: int[]) { for ref x in a { } }", "for ref")]
     [InlineData("fn f() { let a: int[3] = [1, 2, 3] }", "fixed arrays")]
     [InlineData("fn f(a: int[]) { for (x, y) in a { } }", "destructuring")]
     public void NotYet(string source, string what)

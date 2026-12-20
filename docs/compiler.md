@@ -507,6 +507,8 @@ Phase 5 is built in five parts, each a pull request:
 
 **Decided (20 Dec 2026):** the third part of the plan, the three collections, is split in two pull requests, lists first, since `Map` and `Set` need a hash table in the VM and lists do not.
 
+**Decided (20 Dec 2026):** the fifth part is split in two pull requests too. The first has `Span<T>`, made from arrays and lists, slices, `for` and `for ref` over arrays, lists and spans, and the members of spans that need no functions as values. The second has fixed arrays `T[N]`, `stack struct`, `params` and spans over memory of the frame, which all need memory in the frame that the first does not.
+
 `Array(n, i => …)` needs functions as values and comes with phase 6.
 
 **First part done (20 Dec 2026):** arrays of numbers, `bool`, enums, structs, tuples, nullable values, references and arrays, in locals, parameters, results, fields of objects and globals; `Array<T>(n)`, `Array(n, fill: v)`, `[a, b]` and `[0: a, 3: b]` where the expected type is an array; reading and writing elements and parts of them, `+=` and `++` on them, `ref` to an element, `length`, `==` as identity, and `for` over an array. Each new diagnostic (TH2116 to TH2118) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
@@ -642,6 +644,40 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 | Emit | 17.8 ms | 859 bytes |
 
 Parsing takes 8.2 ms with `DOTNET_gcConcurrent=0`. With the default background collector, a gen2 collection lands in the parse of nearly every run and the median is 70 ms; on the other files those collections land in other stages and cost little. Most lines of this file are a key lookup, which the binder writes as a call and the loads and stores of an entry, so it emits more per line than the file of lists.
+
+**Fifth part, first pull request, done (20 Dec 2026):** `Span<T>` of any element type in locals, parameters and results; an array or a list where a span is expected; slices `a[i..j]`, `a[i..=j]`, `a[..j]`, `a[i..]` and `a[..]` of arrays, lists and spans; elements read, written, with `+=` and `++`, and passed by `ref`; `length`, `isEmpty`, `toArray` and `toList`; `for` over spans; and `for ref` over arrays, lists and spans. Each new diagnostic (TH2125 to TH2128) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (20 Dec 2026):
+
+- **A span is two registers,** a borrowed pointer to its first element and its length, as the [VM](vm.md#views) has it. The compiler gives the two registers of every span value adjacent places, as the instructions need, and a pointer is a kind of value of its own that only the compiler uses. A parameter of type `Span<T>` is two parameters, `ptr` and `i32`, and a span result is two results.
+- **Making spans.** An array becomes a span with `ArrayView`, and a list with `ArrayView` of its items and its count as the length. A slice is `ViewSlice` of the span of what is sliced: it checks `0 <= start <= end <= length`, else `IndexOutOfRangeException`, and a missing end is the length. `s[i]` is `ViewPtr`, which checks the index, and a load or a store through the pointer; `for` and `for ref` over a span take each pointer once.
+- **The owner stays alive.** The pointer counts no reference, so the compiler keeps the array alive while the span can be used: an array that a parameter or a `let` holds is already alive, and any other one, the items of a list included, is held in a hidden local to the end of the block that made the span. The value of a field or a global has no block: when it makes spans, it is computed into a hidden local first, and the arrays are held until then. So a list that grows after a span was made of it leaves the span on its old items, with the length it had: the span never sees freed memory, and does not see the change.
+- **Where a span can go.** A span is a value of the stack: it can be the type of a local, a parameter or a result, and nothing else (TH2125): not a field, a global, an element, a part of a tuple, a nullable value or a `ref`. Each span value has a scope, as in C#: a span parameter can be returned; a span of an array parameter lives as long as the call, and so cannot be returned (TH2127), since the array may die when the call ends; a span of a local array lives as long as its block. A span cannot be assigned to a variable that lives longer than its memory (TH2126). The result of a call has the shortest scope of the spans passed to it.
+- **`for ref x in c`** makes `x` the address of each element, taken once per turn, so assigning `x` and its fields writes the element. Over a list, when the body may change the list, the items of each turn are held to the end of the turn, and the version check of `for` throws `InvalidOperationException` after a change. `for ref` over a range, the characters of a string, a map or a set gives TH2128.
+- **Element types must match.** A `Span<i64>` is not made from an `int[]`, and a `Span<Animal>` not from a `Dog[]`: spans can be written through, so a span of a parent class would let a script store an `Animal` in an array of `Dog`. Read-only spans would allow it and come later.
+- **`toArray` and `toList`** make an array of the span's length and copy each element in a loop. The copy is shallow: objects are shared.
+- **A call keeps its type through lowering.** Lowering rebuilt every call from its function, so a call made with a type of its own lost it. Nothing used that before spans, and no program of earlier parts changes.
+- **Not built yet** gives TH2001: the members of spans that need functions as values or `equals` (`indexOf`, `contains`, `sort`…), `ref`, `in` and `out` spans, and spans of frame memory, fixed arrays and `params`, which come with the second pull request. Spans in lambdas and across `wait` are refused once those exist.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `spans` (100 windows of 5,000 elements of an `int[]` of 10,000 summed through `Span<int>`, then half of it changed with `for ref`) | 1.00 | 0.86 | 24.3 to 24.4 |
+
+The compiled program matches its bytecode version. Lua is 14 % faster: each element is a `ViewPtr` and a load, two instructions, where Lua reads a table in one, and the sum in `i64` adds a widening. An instruction that loads an element of a view at once would cut one instruction per element, and is for the optimizer of phase 14 to measure.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this part. On a generated file of spans (`--stages spans`: 10,002 lines, 328 KiB, spans of array and list literals passed to functions, slices, spans returned from a span parameter, `for ref` over a slice and over a list of structs, elements and `length` of a span local, `for` over a slice of objects and `toArray`), with `DOTNET_gcConcurrent=0`, in a run where the file of lists took 6.5 ms to parse and 5.1 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 7.5 ms | 2,978 bytes |
+| Bind | 6.7 ms | 1,954 bytes |
+| Lower | 6.2 ms | 1,587 bytes |
+| Flow analysis | 9.1 ms | 299 bytes |
+| Emit | 18.7 ms | 765 bytes |
+
+Each line of this file makes or walks a span, and most hold an array or a list in a hidden local, so binding allocates more per line than the file of lists; it is less than the file of maps on every stage after parsing.
 
 ### Where the rest of the roadmap fits
 
