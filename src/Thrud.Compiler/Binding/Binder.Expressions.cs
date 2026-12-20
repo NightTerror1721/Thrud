@@ -1032,7 +1032,9 @@ internal sealed partial class Binder
                 CheckSpanAssignment(place, value);
             }
 
-            return place is null ? new BoundErrorExpression(syntax) : new BoundAssignment(syntax, place, value);
+            return place is null
+                ? new BoundErrorExpression(syntax)
+                : StoreThroughCollection(syntax, place, value, (target, held) => new BoundAssignment(syntax, target, held)) ?? new BoundAssignment(syntax, place, value);
         }
 
         BinaryOperator op = BinaryOperatorOf(syntax.Operator.Kind)!.Value;
@@ -1049,7 +1051,9 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        return new BoundCompoundAssignment(syntax, place, Convert(operation, place.Type, syntax, isExplicit: false));
+        return StoreThroughCollection(syntax, place, right, (target, held) => new BoundCompoundAssignment(
+                syntax, target, Convert(BindBinaryOperation(syntax, op, syntax.Operator, compound: true, target, held), target.Type, syntax, isExplicit: false)))
+            ?? new BoundCompoundAssignment(syntax, place, Convert(operation, place.Type, syntax, isExplicit: false));
     }
 
     private BoundExpression BindIncrement(ExpressionSyntax syntax, ExpressionSyntax operand, SyntaxToken op, bool isPrefix)
@@ -2081,7 +2085,7 @@ internal sealed partial class Binder
         }
 
         // With the same fit, a function that does not spread values into params is better.
-        return better || (!better && !a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0) && SameTargets(a, b, arguments.Count));
+        return better || (!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0) && SameTargets(a, b, arguments.Count));
     }
 
     /// <summary>The type an argument converts to: its parameter's, or its elements' for a value of params.</summary>

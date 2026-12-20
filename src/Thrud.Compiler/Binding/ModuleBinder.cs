@@ -1280,8 +1280,9 @@ internal sealed partial class ModuleBinder
                 {
                     Error(Codes.ParamsParameter, parameter.Modifier!);
                 }
-                else
+                else if (type.IsSpan)
                 {
+                    // A type with an error is already reported, and is no params.
                     symbol.IsParams = true;
                 }
             }

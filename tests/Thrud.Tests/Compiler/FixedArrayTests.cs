@@ -47,6 +47,13 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
             return n
         }
 
+        struct Slots { var slots: int[4] = [0, 0, 0, 0]; var n: int = 0 }
+
+        fn grow(l: List<Slots>) -> int {
+            for k in 0..20 { l.add(Slots()) }
+            return 9
+        }
+
         fn at(a: int[4], i: int) -> int => a[i]
 
         fn length(a: int[4]) -> int => a.length
@@ -84,6 +91,9 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { var es: Enemy[2] = [Enemy(), Enemy()]; let i = 1; es[i] = Enemy(); es[i].hp = 7; return es[0].hp + es[1].hp }", 12)]
     [InlineData("public fn run() -> int { var es: (Enemy, int)[2] = [(Enemy(), 1), (Enemy(), 2)]; for ref e in es { e.1 += e.0.hp }; return es[0].1 + es[1].1 }", 13)]
     [InlineData("public fn run() -> int { var a: int[2] = [1, 2]; let n = 1; g(ref a[n]); g(ref a[0]); return a[0] * 10 + a[1] }\nfn g(ref x: int) { x += 5 }", 67)]
+    [InlineData("public fn run() -> int { let a = [Slots(), Slots()]; let i = 1; let j = 2; a[i].slots[j] = 5; var vs: Slots[2]; for ref v in vs { v.slots[j] = 7 }; return a[1].slots[2] + vs[1].slots[2] * 10 }", 75)]
+    [InlineData("public fn run() -> int { let l: List<Slots> = [Slots(), Slots()]; let i = 1; let j = 2; l[i].slots[j] = grow(l); l[i].slots[j] += grow(l); l[i].slots[1] = grow(l); return l[1].slots[2] + l[1].slots[1] * 100 }", 918)]
+    [InlineData("public fn run() -> int { let m: Map<int, Slots> = [1: Slots()]; let j = 2; m[1].slots[j] = 5; m[1].slots[0] = 6; var t = 0; for x in m[1].slots { t += x }; return t }", 11)]
     public void Values(string source, long expected) => Assert.Equal(expected, Run(source));
 
     [Theory]
@@ -101,6 +111,7 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { let a: int[2] = [1, 2]; let n = 2; return a[n] }", "IndexOutOfRangeException")]
     [InlineData("public fn run() -> int { var a: int[2] = [1, 2]; let n = -1; a[n] = 0; return 0 }", "IndexOutOfRangeException")]
     [InlineData("public fn run() -> int { var a: int[2] = [1, 2]; return sum(a[1..3]) }", "IndexOutOfRangeException")]
+    [InlineData("public fn run() -> int { let l: List<Slots> = [Slots(), Slots()]; let i = 2; let j = 1; l[i].slots[j] = 4; return 0 }", "IndexOutOfRangeException")]
     public void Throws(string source, string exception)
     {
         using var script = new CompiledScript(Types + source);
@@ -127,6 +138,7 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
     [InlineData("fn f(params xs: Span<int>, y: int) { }", "TH2133")]
     [InlineData("fn f(params xs: int[]) { }", "TH2133")]
     [InlineData("fn f(params xs: Span<int> = []) { }", "TH2133")]
+    [InlineData("fn f(params xs: Span<Nothing>) { }\nfn g() { f(1, 2) }", "TH2020")]
     [InlineData("fn f(params xs: Span<int>) { }\nfn g() { f(1, true) }", "TH2008")]
     public void Errors(string source, string code) => Assert.Contains(code, CompiledScript.Codes(Types + source));
 

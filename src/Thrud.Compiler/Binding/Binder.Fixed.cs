@@ -20,6 +20,15 @@ internal sealed partial class Binder
     /// <summary>The views the binder made to reach elements, with the fixed array each one is of.</summary>
     private Dictionary<BoundExpression, BoundExpression>? _fixedViews;
 
+    /// <summary>
+    /// The views into an item of a list or a value of a map, whose array the collection replaces when it grows:
+    /// a store of a value that runs code takes its view after that code.
+    /// </summary>
+    private HashSet<BoundExpression>? _collectionViews;
+
+    /// <summary>Set by <see cref="ViewedPlace"/> when the place is in the array of a list or a map.</summary>
+    private bool _throughCollection;
+
     private TypeSymbol BindFixedArrayType(ArrayTypeSyntax syntax, ExpressionSyntax lengthSyntax)
     {
         TypeSymbol element = BindValueType(syntax.ElementType);
@@ -297,11 +306,39 @@ internal sealed partial class Binder
     {
         var statements = new List<BoundStatement>();
         int scope = _blockDepth;
+        _throughCollection = false;
         BoundExpression? place = ViewedPlace(array, statements, ref scope);
         BoundReference reference = place is null
             ? new BoundReference(syntax, null, array, RefKind.In, array.Type)
             : new BoundReference(syntax, place, null, RefKind.In, array.Type); // Taking the address reads the variable; writes go through the span.
-        return WithScope(Block(syntax, statements, SpanOfFixed(syntax, reference, array.Type)), place is null ? _blockDepth : scope);
+        BoundExpression view = WithScope(Block(syntax, statements, SpanOfFixed(syntax, reference, array.Type)), place is null ? _blockDepth : scope);
+        if (place is not null && _throughCollection)
+        {
+            (_collectionViews ??= []).Add(view);
+        }
+
+        return view;
+    }
+
+    /// <summary>
+    /// <c>l[i].a[j] = v</c> and <c>l[i].a[j] op= v</c>, where <c>a</c> is a fixed array in an item of a list or a
+    /// value of a map: the collection and the indexes, then the value, then the view, since the value may make
+    /// the collection grow and replace its array. Null for any other store.
+    /// </summary>
+    private BoundExpression? StoreThroughCollection(SyntaxNode syntax, BoundExpression place, BoundExpression value, Func<BoundExpression, BoundExpression, BoundExpression> store)
+    {
+        if (place is not BoundElementAccess { Array: BoundBlockExpression view } element || _collectionViews?.Contains(view) != true
+            || value is BoundLiteral or BoundVariableExpression || value.Constant is not null)
+        {
+            return null;
+        }
+
+        var statements = new List<BoundStatement>(view.Statements);
+        BoundExpression index = Steady(element.Index) ? element.Index : Held(statements, element.Index, "<index>");
+        BoundExpression held = Held(statements, value, "<value>");
+        var target = new BoundElementAccess(element.Syntax, view.Value, index);
+        _fixedViews![view.Value] = _fixedViews[view];
+        return Block(syntax, statements, store(target, held));
     }
 
     private BoundCall SpanOfFixed(SyntaxNode syntax, BoundReference reference, TypeSymbol type) =>
@@ -315,6 +352,16 @@ internal sealed partial class Binder
     {
         switch (place)
         {
+            case BoundElementAccess { Array: BoundFieldAccess { Field.Owner.ListElement: not null } or BoundFieldAccess { Field.Owner.MapKey: not null } } item:
+            {
+                // An item of a list or a value of a map: the collection is held, and its array read when the view is made.
+                var items = (BoundFieldAccess)item.Array;
+                scope = HeldOwner(items.Receiver, statements, out BoundExpression collection);
+                BoundExpression index = Steady(item.Index) ? item.Index : Held(statements, item.Index, "<index>");
+                _throughCollection = true;
+                return new BoundElementAccess(item.Syntax, new BoundFieldAccess(items.Syntax, collection, items.Member, items.Field, items.Name), index);
+            }
+
             case BoundFieldAccess { Receiver.Type.IsClass: true } access:
                 scope = HeldOwner(access.Receiver, statements, out BoundExpression owner);
                 return new BoundFieldAccess(access.Syntax, owner, access.Member, access.Field, access.Name);
