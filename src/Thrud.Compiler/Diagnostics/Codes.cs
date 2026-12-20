@@ -185,7 +185,12 @@ public static class Codes
     public static readonly DiagnosticDescriptor StackOnlyPlace = E(2125, "{0} can only be the type of a local, a parameter or a result.");
     public static readonly DiagnosticDescriptor SpanEscapes = E(2126, "This span cannot be assigned to '{0}': the memory it points to lives less than the variable.");
     public static readonly DiagnosticDescriptor SpanReturn = E(2127, "A function can only return a span made from its span parameters.");
-    public static readonly DiagnosticDescriptor ForRefCollection = E(2128, "for ref needs an array, a list or a span, not {0}.");
+    public static readonly DiagnosticDescriptor ForRefCollection = E(2128, "for ref needs an array, a list, a fixed array or a span, not {0}.");
+    public static readonly DiagnosticDescriptor FixedArrayLength = E(2129, "The length of a fixed array must be a constant integer of at least 1.");
+    public static readonly DiagnosticDescriptor FixedArrayTooLarge = E(2130, "{0} is too large: a fixed array can take at most {1} registers, and this one takes {2}.");
+    public static readonly DiagnosticDescriptor FixedIndexOutOfRange = E(2131, "{0} is not an index of {1}, whose indexes go from 0 to {2}.");
+    public static readonly DiagnosticDescriptor FixedLiteralCount = E(2132, "{0} needs exactly {1} elements, and this literal has {2}.");
+    public static readonly DiagnosticDescriptor ParamsParameter = E(2133, "A params parameter must be the last one, of type Span<T>, without a default value.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -238,7 +243,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

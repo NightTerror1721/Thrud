@@ -142,6 +142,11 @@ internal sealed partial class Binder
             return BindSpanElement(syntax, receiver);
         }
 
+        if (type.IsFixedArray)
+        {
+            return BindFixedElement(syntax, receiver);
+        }
+
         if (type.IsList)
         {
             return BindListElement(syntax, receiver);

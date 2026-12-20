@@ -114,6 +114,7 @@ internal sealed partial class Binder
         SpecialType.DataEnum => type.Struct!.Cases.Exists(c => c.Value.Bits == 0 && !c.HasData),
         SpecialType.Struct => type.Struct!.Fields.TrueForAll(f => !f.IsPrivate && HasZeroValue(f.Type)),
         SpecialType.Tuple => type.Elements.All(HasZeroValue),
+        SpecialType.FixedArray => HasZeroValue(type.ElementType!),
         SpecialType.Class or SpecialType.Array or SpecialType.String => false,
         _ => type.HasValue || type.IsError,
     };
@@ -132,6 +133,16 @@ internal sealed partial class Binder
         if (target?.NonNull is { IsMap: true } or { IsSet: true })
         {
             return BindMapLiteral(syntax, target.NonNull);
+        }
+
+        if (target is { IsFixedArray: true })
+        {
+            return BindFixedLiteral(syntax, target);
+        }
+
+        if (target is { IsSpan: true } && SpanLiteral(syntax, target) is { } span)
+        {
+            return span;
         }
 
         if (target?.NonNull is not { IsArray: true } && syntax is MapExpressionSyntax sequenceOfMap)

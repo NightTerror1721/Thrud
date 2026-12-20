@@ -322,6 +322,10 @@ internal sealed partial class ModuleBinder
             {
                 found |= flag;
             }
+            else if (modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "stack" && declaration is TypeDeclarationSyntax { Keyword.Kind: SyntaxKind.StructKeyword })
+            {
+                Error(Codes.NotSupportedYet, modifier, "'stack struct'");
+            }
             else
             {
                 Error(Codes.ModifierNotValid, modifier, modifier.Text);
@@ -1074,7 +1078,7 @@ internal sealed partial class ModuleBinder
     {
         foreach (FieldSymbol field in structure.Fields)
         {
-            if (InitialValue(field) is null)
+            if (InitialValue(field) is null && !(field.Type.IsFixedArray && Binder.HasZeroValue(field.Type)))
             {
                 Error(Codes.ClassNeedsConstructor, Where(field), structure.Name, field.Name);
             }
@@ -1105,6 +1109,11 @@ internal sealed partial class ModuleBinder
             if (InitialValue(field) is { } initializer)
             {
                 field.Initializer = binder.BindInitializer(initializer, field.Type);
+            }
+            else if (field.Type.IsFixedArray && Binder.HasZeroValue(field.Type))
+            {
+                // A fixed array without a value starts with zeros.
+                field.Initializer = binder.ZeroOf(field.Type, Where(field));
             }
         }
 
@@ -1221,10 +1230,14 @@ internal sealed partial class ModuleBinder
             }
 
             RefKind refKind = RefKind.None;
+            bool isParams = false;
             if (parameter.Modifier is { } modifier)
             {
                 switch (modifier.Kind)
                 {
+                    case SyntaxKind.Identifier when modifier.ValueText == "params":
+                        isParams = true;
+                        break;
                     case SyntaxKind.RefKeyword:
                         refKind = RefKind.Ref;
                         break;
@@ -1261,6 +1274,18 @@ internal sealed partial class ModuleBinder
             }
 
             var symbol = new ParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, type, parameters.Count, refKind);
+            if (isParams)
+            {
+                if (parameter != list[^1] || !(type.IsSpan || type.IsError) || parameter.Default is not null)
+                {
+                    Error(Codes.ParamsParameter, parameter.Modifier!);
+                }
+                else
+                {
+                    symbol.IsParams = true;
+                }
+            }
+
             if (parameter.Default is { } defaultValue)
             {
                 if (refKind != RefKind.None)

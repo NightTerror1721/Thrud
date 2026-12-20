@@ -975,6 +975,9 @@ internal sealed partial class Binder
                 return access.Receiver.Type.IsClass || CanChange(access.Receiver, wholeVariable: false, action);
             case BoundPropertyAccess property:
                 return CanAssign(property, action);
+            case BoundElementAccess element when FixedArrayOf(element) is { } fixedArray:
+                // An element of a fixed array changes it.
+                return CanChange(fixedArray, wholeVariable: false, action);
             case BoundElementAccess:
                 // The elements of an array change through any reference to it.
                 return true;
@@ -1561,8 +1564,16 @@ internal sealed partial class Binder
             if (single is not null)
             {
                 parameter = argumentName is null
-                    ? arguments.Count < single.Parameters.Count ? single.Parameters[arguments.Count] : null
+                    ? arguments.Count < single.Parameters.Count ? single.Parameters[arguments.Count] : single.Parameters.LastOrDefault(p => p.IsParams)
                     : single.Parameters.FirstOrDefault(p => p.Name == argumentName);
+            }
+
+            TypeSymbol? expected = parameter?.Type;
+            if (parameter is { IsParams: true } && argumentName is null
+                && (arguments.Count > parameter.Ordinal || (n + 1 < inputs.Count && inputs[n + 1].Name is null) || input.Value is not (CollectionExpressionSyntax or MapExpressionSyntax)))
+            {
+                // One of the values of params: of its elements' type, unless a literal alone may be the span.
+                expected = parameter.Type.ElementType;
             }
 
             switch (input.Value)
@@ -1577,7 +1588,7 @@ internal sealed partial class Binder
                     arguments.Add(new Argument(argumentName, input.Name, BindReferencedPlace(value, kind), kind, null, input.Syntax));
                     break;
                 case ExpressionSyntax value:
-                    arguments.Add(new Argument(argumentName, input.Name, BindValue(value, parameter?.Type), kind, null, input.Syntax));
+                    arguments.Add(new Argument(argumentName, input.Name, BindValue(value, expected), kind, null, input.Syntax));
                     break;
                 default:
                     Error(Codes.NotSupportedYet, input.Value, Describe(input.Value.Kind));
@@ -1610,6 +1621,21 @@ internal sealed partial class Binder
                 {
                     for (int i = 0; i < arguments.Count; i++)
                     {
+                        if (map[i] < 0)
+                        {
+                            // A value of params.
+                            if (arguments[i].Kind != RefKind.None)
+                            {
+                                Error(Codes.ArgumentModifier, arguments[i].Syntax, single.Parameters[~map[i]].Name, "a value", "without ref, in or out");
+                            }
+                            else
+                            {
+                                Convert(arguments[i].Value, single.Parameters[~map[i]].Type.ElementType!, arguments[i].Value.Syntax, isExplicit: false);
+                            }
+
+                            continue;
+                        }
+
                         ParameterSymbol parameter = single.Parameters[map[i]];
                         if (!ModifierFits(arguments[i].Kind, parameter.RefKind))
                         {
@@ -1687,8 +1713,15 @@ internal sealed partial class Binder
         }
 
         var bound = new BoundExpression[function.Parameters.Count];
+        List<BoundExpression>? values = null;
         for (int i = 0; i < arguments.Count; i++)
         {
+            if (best.Map[i] < 0)
+            {
+                (values ??= []).Add(Convert(arguments[i].Value, function.Parameters[~best.Map[i]].Type.ElementType!, arguments[i].Value.Syntax, isExplicit: false));
+                continue;
+            }
+
             ParameterSymbol parameter = function.Parameters[best.Map[i]];
             bound[parameter.Ordinal] = BindArgument(arguments[i], parameter);
         }
@@ -1696,6 +1729,12 @@ internal sealed partial class Binder
         for (int i = 0; i < bound.Length; i++)
         {
             ParameterSymbol parameter = function.Parameters[i];
+            if (parameter.IsParams && bound[i] is null)
+            {
+                bound[i] = ParamsSpan(syntax, parameter.Type, values);
+                continue;
+            }
+
             bound[i] ??= parameter.DefaultExpression ?? new BoundLiteral(syntax, parameter.Default!.Value);
             if (parameter.RefKind == RefKind.In && bound[i] is not BoundReference)
             {
@@ -1703,8 +1742,9 @@ internal sealed partial class Binder
             }
         }
 
-        // Arguments run in the order written; defaults are constants and need no order.
-        int[] order = best.Map;
+        // Arguments run in the order written; defaults are constants and need no order. The values of params
+        // are one argument, where the first of them is.
+        int[] order = values is null ? best.Map : [.. best.Map.Select(p => p < 0 ? ~p : p).Distinct()];
         _codeCalls++;
         return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
     }
@@ -1727,7 +1767,9 @@ internal sealed partial class Binder
     {
         for (int i = 0; i < arguments.Count; i++)
         {
-            if (!Fits(arguments[i], candidate.Parameters[map[i]]))
+            if (map[i] < 0
+                ? arguments[i].Kind != RefKind.None || !(arguments[i].Value.Type.IsError || ConvertsImplicitly(arguments[i].Value, candidate.Parameters[~map[i]].Type.ElementType!))
+                : !Fits(arguments[i], candidate.Parameters[map[i]]))
             {
                 return false;
             }
@@ -1938,7 +1980,11 @@ internal sealed partial class Binder
         var map = new int[arguments.Count];
         var given = new bool[function.Parameters.Count];
         int positional = arguments.TakeWhile(a => a.Name is null).Count();
-        if (positional > function.Parameters.Count)
+        ParameterSymbol? spread = function.Parameters.Count > 0 && function.Parameters[^1].IsParams ? function.Parameters[^1] : null;
+        // The values from the position of params fill it; a single one that is a span is passed as it is.
+        bool expands = spread is not null
+            && (positional > spread.Ordinal + 1 || (positional == spread.Ordinal + 1 && !Fits(arguments[spread.Ordinal], spread)));
+        if (positional > function.Parameters.Count && !expands)
         {
             if (report)
             {
@@ -1950,6 +1996,13 @@ internal sealed partial class Binder
 
         for (int i = 0; i < arguments.Count; i++)
         {
+            if (expands && i < positional && i >= spread!.Ordinal)
+            {
+                given[spread.Ordinal] = true;
+                map[i] = ~spread.Ordinal;
+                continue;
+            }
+
             int index = i;
             if (arguments[i].Name is { } argumentName)
             {
@@ -1990,7 +2043,7 @@ internal sealed partial class Binder
 
         for (int i = 0; i < given.Length; i++)
         {
-            if (!given[i] && !function.Parameters[i].HasDefault)
+            if (!given[i] && !function.Parameters[i].HasDefault && !function.Parameters[i].IsParams)
             {
                 if (report)
                 {
@@ -2017,7 +2070,7 @@ internal sealed partial class Binder
         bool better = false;
         for (int i = 0; i < arguments.Count; i++)
         {
-            TypeSymbol ta = a.Function.Parameters[a.Map[i]].Type, tb = b.Function.Parameters[b.Map[i]].Type;
+            TypeSymbol ta = TargetOf(a, i), tb = TargetOf(b, i);
             int comparison = CompareTargets(arguments[i].Value, ta, tb);
             if (comparison < 0)
             {
@@ -2027,7 +2080,25 @@ internal sealed partial class Binder
             better |= comparison > 0;
         }
 
-        return better;
+        // With the same fit, a function that does not spread values into params is better.
+        return better || (!better && !a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0) && SameTargets(a, b, arguments.Count));
+    }
+
+    /// <summary>The type an argument converts to: its parameter's, or its elements' for a value of params.</summary>
+    private static TypeSymbol TargetOf((FunctionSymbol Function, int[] Map) call, int argument) =>
+        call.Map[argument] < 0 ? call.Function.Parameters[~call.Map[argument]].Type.ElementType! : call.Function.Parameters[call.Map[argument]].Type;
+
+    private static bool SameTargets((FunctionSymbol Function, int[] Map) a, (FunctionSymbol Function, int[] Map) b, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            if (!TargetOf(a, i).IsSameAs(TargetOf(b, i)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>1 if the value fits <paramref name="a"/> better than <paramref name="b"/>, -1 if worse, 0 if equally.</summary>

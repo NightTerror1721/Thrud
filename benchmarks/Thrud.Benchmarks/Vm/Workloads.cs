@@ -822,6 +822,206 @@ internal static class Workloads
                 """,
         },
 
+        // An inventory of eight counters in a struct, changed by variable index, and sums of params.
+        new("fixed", FixedArrays,
+            """
+            local function sum(...)
+              local xs = {...}
+              local t = 0
+              for i = 1, #xs do t = t + xs[i] end
+              return t
+            end
+            local function add(inv, slot, n)
+              inv[slot + 1] = inv[slot + 1] + n
+            end
+            local function total(inv)
+              local t = 0
+              for i = 1, #inv do t = t + inv[i] end
+              return t
+            end
+            function run()
+              local inv = { 0, 0, 0, 0, 0, 0, 0, 0 }
+              local t = 0
+              for i = 0, 99999 do
+                add(inv, i % 8, i % 5)
+                t = t + sum(i, i % 3, 7)
+              end
+              return t + total(inv)
+            end
+            """,
+            """
+            struct Inv {
+              c0: i32
+              c1: i32
+              c2: i32
+              c3: i32
+              c4: i32
+              c5: i32
+              c6: i32
+              c7: i32
+            }
+            struct Args {
+              a: i32
+              b: i32
+              c: i32
+            }
+            fn add(c0: i32, c1: i32, c2: i32, c3: i32, c4: i32, c5: i32, c6: i32, c7: i32, slot: i32, n: i32) -> (i32, i32, i32, i32, i32, i32, i32, i32) {
+              var view, length, x, v
+              memory m: Inv
+              FramePtr view, m
+              StInd32 c0, view, Inv.c0
+              StInd32 c1, view, Inv.c1
+              StInd32 c2, view, Inv.c2
+              StInd32 c3, view, Inv.c3
+              StInd32 c4, view, Inv.c4
+              StInd32 c5, view, Inv.c5
+              StInd32 c6, view, Inv.c6
+              StInd32 c7, view, Inv.c7
+              LoadK32 length, 8
+              ViewPtr x, view, slot, 4
+              LdInd32 v, x, 0
+              Add32 v, v, n
+              StInd32 v, x, 0
+              LdInd32 c0, view, Inv.c0
+              LdInd32 c1, view, Inv.c1
+              LdInd32 c2, view, Inv.c2
+              LdInd32 c3, view, Inv.c3
+              LdInd32 c4, view, Inv.c4
+              LdInd32 c5, view, Inv.c5
+              LdInd32 c6, view, Inv.c6
+              LdInd32 c7, view, Inv.c7
+              Ret c0, 8
+            }
+            fn total(c0: i32, c1: i32, c2: i32, c3: i32, c4: i32, c5: i32, c6: i32, c7: i32) -> (i64) {
+              var view, length, i, x, wide, t
+              memory m: Inv
+              FramePtr view, m
+              StInd32 c0, view, Inv.c0
+              StInd32 c1, view, Inv.c1
+              StInd32 c2, view, Inv.c2
+              StInd32 c3, view, Inv.c3
+              StInd32 c4, view, Inv.c4
+              StInd32 c5, view, Inv.c5
+              StInd32 c6, view, Inv.c6
+              StInd32 c7, view, Inv.c7
+              LoadK32 length, 8
+              LoadKS64 t, 0
+              LoadK32 i, 0
+            loop:
+              ViewPtr x, view, i, 4
+              LdInd32 x, x, 0
+              ExtS32To64 wide, x
+              Add64 t, t, wide
+              AddK32 i, i, 1
+              JmpLtS32 i, length, loop
+              Ret1 t
+            }
+            fn sum(p: ptr, n: i32) -> (i64) {
+              var i, x, wide, total
+              LoadKS64 total, 0
+              LoadK32 i, 0
+              JmpLeS32 n, i, done
+            loop:
+              ViewPtr x, p, i, 4
+              LdInd32 x, x, 0
+              ExtS32To64 wide, x
+              Add64 total, total, wide
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+            done:
+              Ret1 total
+            }
+            public fn run() -> (i64) {
+              var c0, c1, c2, c3, c4, c5, c6, c7, i, k, t, p, total, last
+              window 10
+              memory args: Args
+              LoadK32 c0, 0
+              LoadK32 c1, 0
+              LoadK32 c2, 0
+              LoadK32 c3, 0
+              LoadK32 c4, 0
+              LoadK32 c5, 0
+              LoadK32 c6, 0
+              LoadK32 c7, 0
+              LoadKS64 total, 0
+              LoadK32 i, 0
+              LoadK32 last, 100000
+              FramePtr p, args
+            again:
+              Mov w0, c0
+              Mov w1, c1
+              Mov w2, c2
+              Mov w3, c3
+              Mov w4, c4
+              Mov w5, c5
+              Mov w6, c6
+              Mov w7, c7
+              LoadK32 k, 8
+              RemS32 w8, i, k
+              LoadK32 k, 5
+              RemS32 w9, i, k
+              Call w0, add
+              Mov c0, w0
+              Mov c1, w1
+              Mov c2, w2
+              Mov c3, w3
+              Mov c4, w4
+              Mov c5, w5
+              Mov c6, w6
+              Mov c7, w7
+              StInd32 i, p, Args.a
+              LoadK32 k, 3
+              RemS32 t, i, k
+              StInd32 t, p, Args.b
+              LoadK32 t, 7
+              StInd32 t, p, Args.c
+              Mov w0, p
+              LoadK32 w1, 3
+              Call w0, sum
+              Add64 total, total, w0
+              AddK32 i, i, 1
+              JmpLtS32 i, last, again
+              Mov w0, c0
+              Mov w1, c1
+              Mov w2, c2
+              Mov w3, c3
+              Mov w4, c4
+              Mov w5, c5
+              Mov w6, c6
+              Mov w7, c7
+              Call w0, total
+              Add64 total, total, w0
+              Ret1 total
+            }
+            """)
+        {
+            Source = """
+                struct Inventory {
+                  var counts: int[8]
+                  fn add(slot: int, n: int) { counts[slot] += n }
+                  readonly fn total() -> i64 {
+                    var t: i64 = 0
+                    for c in counts { t += c }
+                    return t
+                  }
+                }
+                fn sum(params xs: Span<int>) -> i64 {
+                  var t: i64 = 0
+                  for x in xs { t += x }
+                  return t
+                }
+                public fn run() -> i64 {
+                  var inv = Inventory()
+                  var total: i64 = 0
+                  for i in 0..100_000 {
+                    inv.add(i % 8, i % 5)
+                    total += sum(i, i % 3, 7)
+                  }
+                  return total + inv.total()
+                }
+                """,
+        },
+
         new("trees", () => Count(Build(14)),
             """
             local function build(depth)
@@ -1177,6 +1377,30 @@ internal static class Workloads
         }
 
         return total + SumSpan(a);
+    }
+
+    private static long FixedArrays()
+    {
+        var inventory = default(Inventory);
+        long total = 0;
+        for (int i = 0; i < 100_000; i++)
+        {
+            inventory.Add(i % 8, i % 5);
+            total += SumParams(i, i % 3, 7);
+        }
+
+        return total + inventory.Total();
+    }
+
+    private static long SumParams(params ReadOnlySpan<int> xs)
+    {
+        long t = 0;
+        foreach (int x in xs)
+        {
+            t += x;
+        }
+
+        return t;
     }
 
     private static long SumSpan(Span<int> xs)
@@ -1636,6 +1860,30 @@ internal static class Workloads
     }
 
     private sealed record Node(Node? Left, Node? Right);
+
+    [InlineArray(8)]
+    private struct Counts
+    {
+        private int _element;
+    }
+
+    private struct Inventory
+    {
+        private Counts _counts;
+
+        public void Add(int slot, int n) => _counts[slot] += n;
+
+        public readonly long Total()
+        {
+            long t = 0;
+            foreach (int c in _counts)
+            {
+                t += c;
+            }
+
+            return t;
+        }
+    }
 
     private struct Body
     {

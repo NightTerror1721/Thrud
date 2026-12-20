@@ -187,7 +187,12 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2125 | error | {0} can only be the type of a local, a parameter or a result. |
 | TH2126 | error | This span cannot be assigned to '{0}': the memory it points to lives less than the variable. |
 | TH2127 | error | A function can only return a span made from its span parameters. |
-| TH2128 | error | for ref needs an array, a list or a span, not {0}. |
+| TH2128 | error | for ref needs an array, a list, a fixed array or a span, not {0}. |
+| TH2129 | error | The length of a fixed array must be a constant integer of at least 1. |
+| TH2130 | error | {0} is too large: a fixed array can take at most {1} registers, and this one takes {2}. |
+| TH2131 | error | {0} is not an index of {1}, whose indexes go from 0 to {2}. |
+| TH2132 | error | {0} needs exactly {1} elements, and this literal has {2}. |
+| TH2133 | error | A params parameter must be the last one, of type Span<T>, without a default value. |
 
 ## Flow
 

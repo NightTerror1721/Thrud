@@ -161,10 +161,9 @@ internal sealed partial class Binder
             return element.IsError ? element : element.ArrayOf;
         }
 
-        if (syntax is ArrayTypeSyntax fixedArray)
+        if (syntax is ArrayTypeSyntax { Length: { } lengthSyntax } fixedArray)
         {
-            Error(Codes.NotSupportedYet, fixedArray, "fixed arrays");
-            return TypeSymbol.Error;
+            return BindFixedArrayType(fixedArray, lengthSyntax);
         }
 
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
@@ -278,7 +277,9 @@ internal sealed partial class Binder
 
     // Bodies.
 
-    public BoundBlock BindBody(SyntaxNode? body)
+    public BoundBlock BindBody(SyntaxNode? body) => WithParameterCopies(BindBodyCore(body));
+
+    private BoundBlock BindBodyCore(SyntaxNode? body)
     {
         FunctionSymbol function = _function!;
         _scope = new Scope(null);
@@ -474,6 +475,11 @@ internal sealed partial class Binder
         if (syntax.Initializer is { } value)
         {
             initializer = declared is null ? BindValue(value.Value, target: null) : BindConverted(value.Value, declared);
+        }
+        else if (declared is { IsFixedArray: true } && HasZeroValue(declared))
+        {
+            // A fixed array without a value starts with zeros.
+            initializer = ZeroOf(declared, syntax.Type!);
         }
 
         TypeSymbol type = declared ?? initializer?.Type ?? TypeSymbol.Error;
@@ -756,6 +762,19 @@ internal sealed partial class Binder
             if (value.Type.IsArray || value.Type.IsSpan)
             {
                 return BindForArray(syntax, value);
+            }
+
+            if (value.Type.IsFixedArray)
+            {
+                if (syntax.RefKeyword is not null)
+                {
+                    // Reported here; the loop is still bound, for its body.
+                    CanChange(value, wholeVariable: false, "it cannot be walked with for ref");
+                }
+
+                BoundExpression view = FixedView(value, syntax.Collection);
+                (_fixedViews ??= [])[view] = value;
+                return BindForArray(syntax, view);
             }
 
             if (value.Type.IsList)

@@ -149,7 +149,7 @@ internal static class ModuleEmitter
 
         private TypeDefinition Definition(TypeSymbol type, string name, string[] names)
         {
-            if (type.ElementType is { } element)
+            if (type.IsArray && type.ElementType is { } element)
             {
                 return new TypeDefinition
                 {
