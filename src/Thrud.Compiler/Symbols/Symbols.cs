@@ -231,6 +231,9 @@ public enum FunctionKind : byte
     /// as any call's, and the emitter writes its instructions in place.
     /// </summary>
     Inline,
+
+    /// <summary>An <c>extern fn</c> of a host module: the host implements it, and a call is <c>CallHost</c>.</summary>
+    Extern,
 }
 
 public sealed class FunctionSymbol(string name, SourceText source, TextSpan location, DeclarationSyntax? declaration, bool isPublic)
@@ -311,6 +314,9 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// release an object; set by the emitter, for the modules that have references.
     /// </summary>
     public bool WritesReferences { get; internal set; }
+
+    /// <summary>The host module of an <c>extern fn</c>, which the host registers it under.</summary>
+    public string? HostModule { get; internal set; }
 
     /// <summary>A constructor of a class: it receives the new object as <c>this</c> and returns nothing.</summary>
     public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };

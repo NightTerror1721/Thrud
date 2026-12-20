@@ -34,24 +34,30 @@ internal enum Modifiers
     Weak = 1024,
 }
 
+/// <summary>What a module sees of the rest of its compilation: the host modules it can import, and the names of the scripts.</summary>
+internal sealed record ModuleContext(IReadOnlyDictionary<string, ModuleSymbol> Hosts, IReadOnlySet<string> Scripts);
+
 internal sealed partial class ModuleBinder
 {
     private readonly ModuleSymbol _module;
     private readonly DiagnosticBag _diagnostics;
+    private readonly ModuleContext? _context;
 
     /// <summary>The methods without a body: abstract ones, and those of interfaces without a default.</summary>
     private readonly List<FunctionSymbol> _abstract = [];
 
-    private ModuleBinder(ModuleSymbol module, DiagnosticBag diagnostics)
+    private ModuleBinder(ModuleSymbol module, DiagnosticBag diagnostics, ModuleContext? context)
     {
         _module = module;
         _diagnostics = diagnostics;
+        _context = context;
     }
 
-    public static BoundModule Bind(SyntaxTree tree, string defaultName, DiagnosticBag diagnostics)
+    /// <param name="isHost">A module of the host: it declares <c>extern</c> functions and the types they use, and emits no file.</param>
+    public static BoundModule Bind(SyntaxTree tree, string defaultName, DiagnosticBag diagnostics, ModuleContext? context = null, bool isHost = false)
     {
-        var module = new ModuleSymbol(ModuleName(tree, defaultName), tree);
-        var binder = new ModuleBinder(module, diagnostics);
+        var module = new ModuleSymbol(ModuleName(tree, defaultName), tree) { IsHost = isHost };
+        var binder = new ModuleBinder(module, diagnostics, context);
         binder.CollectDeclarations();
         bool hasBases = false;
         foreach (StructSymbol structure in module.Structs)
@@ -108,6 +114,10 @@ internal sealed partial class ModuleBinder
         foreach (FunctionSymbol function in module.Functions)
         {
             binder.CompleteSignature(function);
+            if (function.FunctionKind == FunctionKind.Extern)
+            {
+                binder.CheckExternSignature(function);
+            }
         }
 
         foreach (FunctionSymbol function in binder._abstract)
@@ -202,7 +212,7 @@ internal sealed partial class ModuleBinder
 
     public DiagnosticBag Diagnostics => _diagnostics;
 
-    private static string ModuleName(SyntaxTree tree, string defaultName)
+    internal static string ModuleName(SyntaxTree tree, string defaultName)
     {
         foreach (SyntaxElement item in tree.Root.Items.Items)
         {
@@ -228,7 +238,7 @@ internal sealed partial class ModuleBinder
                 case ModuleDeclarationSyntax:
                     break;
                 case ImportDeclarationSyntax import:
-                    Error(Codes.NotSupportedYet, import, "imports");
+                    BindImport(import);
                     break;
                 case FunctionDeclarationSyntax function:
                     DeclareFunction(function);
@@ -326,6 +336,19 @@ internal sealed partial class ModuleBinder
             {
                 // A stack struct: read by DeclareStruct.
             }
+            else if (modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "extern")
+            {
+                if (!_module.IsHost)
+                {
+                    Error(Codes.ExternOutsideHost, modifier);
+                }
+                else if (declaration is not FunctionDeclarationSyntax)
+                {
+                    Error(Codes.NotSupportedYet, modifier, "extern " + Binder.Describe(declaration.Kind) + "s");
+                }
+
+                // An extern fn: read by DeclareFunction.
+            }
             else
             {
                 Error(Codes.ModifierNotValid, modifier, modifier.Text);
@@ -343,6 +366,14 @@ internal sealed partial class ModuleBinder
 
     private bool CheckUnique(Symbol symbol, SyntaxToken name)
     {
+        if (_module.Imported(symbol.Name) is [var imported, ..])
+        {
+            _diagnostics.Add(new Diagnostic(
+                Codes.DuplicateDeclaration, _module.Tree.Source, name.Span, [symbol.Name],
+                [new RelatedLocation(imported.Source ?? _module.Tree.Source, imported.Location, "imported from here")]));
+            return false;
+        }
+
         foreach (Symbol other in _module.Lookup(symbol.Name))
         {
             if (symbol is FunctionSymbol && other is FunctionSymbol)
@@ -362,11 +393,132 @@ internal sealed partial class ModuleBinder
     private void DeclareFunction(FunctionDeclarationSyntax syntax)
     {
         bool isPublic = CheckModifiers(syntax);
-        if (NewFunction(syntax, isPublic) is { } function && CheckUnique(function, syntax.Name))
+        // Outside a host module, 'extern' is reported with the modifiers, and the missing body is not.
+        bool saysExtern = syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "extern");
+        bool isExtern = _module.IsHost && saysExtern;
+        if (NewFunction(syntax, isPublic || isExtern, needsBody: !saysExtern) is not { } function || !CheckUnique(function, syntax.Name))
         {
-            _module.Add(function);
+            return;
+        }
+
+        if (isExtern)
+        {
+            if (syntax.Body is { } body)
+            {
+                Error(Codes.ExternWithBody, body, function.Name);
+            }
+
+            if (_module.Lookup(function.Name).Count > 0)
+            {
+                // The host registers a function by its module and name.
+                Error(Codes.NotSupportedYet, syntax.Name, "overloads of extern functions");
+            }
+
+            function.FunctionKind = FunctionKind.Extern;
+            function.HostModule = _module.Name;
+
+            // The host may call back into the script, which may release what the caller borrows.
+            function.WritesReferences = true;
+        }
+        else if (_module.IsHost)
+        {
+            Error(Codes.NotSupportedYet, syntax.Name, "Thrud code in host modules");
+        }
+
+        _module.Add(function);
+    }
+
+    /// <summary>
+    /// The values an extern function exchanges with the host: numbers, structs of values, spans and references
+    /// to places. Objects need counting conventions on both sides, which come with extern classes.
+    /// </summary>
+    private void CheckExternSignature(FunctionSymbol function)
+    {
+        var syntax = (FunctionDeclarationSyntax)function.Declaration!;
+        foreach (ParameterSymbol parameter in function.Parameters)
+        {
+            if (parameter.Type.HasReferences || (parameter.Type.IsSpan && parameter.Type.ElementType!.HasReferences))
+            {
+                Error(Codes.NotSupportedYet, syntax.Name, "references in extern functions");
+                return;
+            }
+        }
+
+        if (function.ReturnType.HasReferences || function.ReturnType.IsStackOnly)
+        {
+            Error(Codes.NotSupportedYet, syntax.Name, function.ReturnType.IsStackOnly ? "spans returned by extern functions" : "references in extern functions");
         }
     }
+
+    /// <summary>
+    /// <c>import game.api.{spawn, Vec3 as V}</c>: names of a host module made visible in this one. Imports of
+    /// other scripts, and of a whole module for qualified names, come with modules.
+    /// </summary>
+    private void BindImport(ImportDeclarationSyntax syntax)
+    {
+        string path = string.Join('.', syntax.Path.Names.Items.Select(n => n.ValueText));
+        if (_module.IsHost)
+        {
+            Error(Codes.NotSupportedYet, syntax, "imports in host modules");
+            return;
+        }
+
+        if (syntax.PublicKeyword is { } publicKeyword)
+        {
+            Error(Codes.NotSupportedYet, publicKeyword, "public imports");
+        }
+
+        if (_context?.Hosts.GetValueOrDefault(path) is not { } host)
+        {
+            if (_context?.Scripts.Contains(path) == true)
+            {
+                Error(Codes.NotSupportedYet, syntax.Path, "imports of script modules");
+            }
+            else
+            {
+                Error(Codes.UnknownModule, syntax.Path, path);
+            }
+
+            return;
+        }
+
+        if (syntax.Names is not { } names)
+        {
+            Error(Codes.NotSupportedYet, syntax.Path, "imports without a list of names");
+            return;
+        }
+
+        foreach (ImportNameSyntax item in names.Names.Items)
+        {
+            if (item.Name.IsMissing)
+            {
+                continue;
+            }
+
+            string name = item.Name.ValueText;
+            List<Symbol> found = [.. host.Lookup(name).Where(IsExported)];
+            if (found.Count == 0)
+            {
+                Error(Codes.NotImportable, item.Name, path, name);
+                continue;
+            }
+
+            SyntaxToken alias = item.Alias is { IsMissing: false } given ? given : item.Name;
+            if (!_module.AddImport(alias.ValueText, found))
+            {
+                Error(Codes.ImportedTwice, alias, alias.ValueText);
+            }
+        }
+    }
+
+    /// <summary>What a host module offers: its extern functions, and its public types and constants.</summary>
+    private static bool IsExported(Symbol symbol) => symbol switch
+    {
+        FunctionSymbol { FunctionKind: FunctionKind.Extern } => true,
+        StructSymbol structure => structure.IsPublic,
+        ConstantSymbol constant => constant.Declaration.Modifiers.Items.Any(m => m.Kind == SyntaxKind.PublicKeyword),
+        _ => false,
+    };
 
     private FunctionSymbol? NewFunction(FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody = true)
     {
@@ -450,11 +602,19 @@ internal sealed partial class ModuleBinder
         }
 
         _module.Add(structure);
+        if (_module.IsHost && isClass)
+        {
+            Error(Codes.NotSupportedYet, syntax.Name, "classes in host modules");
+        }
+
         foreach (SyntaxElement item in syntax.Members.Items)
         {
             switch (item)
             {
                 case SyntaxToken:
+                    break;
+                case FunctionDeclarationSyntax or ConstructorDeclarationSyntax or PropertyDeclarationSyntax when _module.IsHost:
+                    Error(Codes.NotSupportedYet, FirstToken((SyntaxNode)item), "Thrud code in host modules");
                     break;
                 case VariableDeclarationSyntax variable when isInterface:
                     Error(Codes.InterfaceMember, variable.Binding, "fields");
@@ -1168,6 +1328,11 @@ internal sealed partial class ModuleBinder
     private void DeclareGlobal(VariableDeclarationSyntax syntax)
     {
         bool isPublic = CheckModifiers(syntax, Modifiers.Weak).HasFlag(Modifiers.Public);
+        if (_module.IsHost)
+        {
+            Error(Codes.NotSupportedYet, syntax.Binding, "globals in host modules");
+        }
+
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");

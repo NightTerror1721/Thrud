@@ -1942,6 +1942,12 @@ internal sealed partial class FunctionEmitter
             return;
         }
 
+        if (function.FunctionKind == FunctionKind.Extern)
+        {
+            Instruction(OpCode.CallHost, window, wide: HostIndexOf(function));
+            return;
+        }
+
         if (call is not BoundDirectCall && function.IsVirtual && call.Receiver is { } receiver && Conversions.ClassOf(receiver.Type) is { } type)
         {
             if (function.IsInterfaceMethod && type.IsInterface)

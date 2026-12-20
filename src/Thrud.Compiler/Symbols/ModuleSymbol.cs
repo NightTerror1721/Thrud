@@ -63,8 +63,24 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         Functions.Add(function);
     }
 
-    /// <summary>The symbols with this name: several functions, or one global or constant.</summary>
-    public IReadOnlyList<Symbol> Lookup(string name) => _members.TryGetValue(name, out List<Symbol>? found) ? found : [];
+    private Dictionary<string, List<Symbol>>? _imports;
+
+    /// <summary>A module that the host registers: it can declare <c>extern</c> functions, and emits no file.</summary>
+    public bool IsHost { get; init; }
+
+    /// <summary>The symbols with this name: several functions, or one global or constant; its own, else imported ones.</summary>
+    public IReadOnlyList<Symbol> Lookup(string name) =>
+        _members.TryGetValue(name, out List<Symbol>? found) ? found : _imports?.TryGetValue(name, out List<Symbol>? imported) == true ? imported : [];
+
+    /// <summary>The symbols imported with this name, if any.</summary>
+    public IReadOnlyList<Symbol>? Imported(string name) => _imports?.GetValueOrDefault(name);
+
+    /// <summary>Makes the symbols of another module visible with a name of this one; false if the name is imported already.</summary>
+    internal bool AddImport(string name, IReadOnlyList<Symbol> symbols)
+    {
+        _imports ??= new Dictionary<string, List<Symbol>>(StringComparer.Ordinal);
+        return _imports.TryAdd(name, [.. symbols]);
+    }
 
     internal void Add(Symbol symbol)
     {

@@ -193,6 +193,12 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2131 | error | {0} is not an index of {1}, whose indexes go from 0 to {2}. |
 | TH2132 | error | {0} needs exactly {1} elements, and this literal has {2}. |
 | TH2133 | error | A params parameter must be the last one, of type Span<T>, without a default value. |
+| TH2134 | error | 'extern' is only valid in a host module, one that the host registers. |
+| TH2135 | error | '{0}' is extern: the host implements it, so it has no body. |
+| TH2136 | error | There is no module '{0}' to import. |
+| TH2137 | error | Module '{0}' has no public '{1}'. |
+| TH2138 | error | '{0}' is imported twice. |
+| TH2139 | error | Two host modules are named '{0}'. |
 
 ## Flow
 

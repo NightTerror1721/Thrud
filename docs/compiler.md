@@ -748,6 +748,25 @@ Stack structs are values with nothing to hold or count, so every stage allocates
 
 Phase 5 is done with this pull request, except `ref` fields, which come with the first type of the core library written in Thrud that needs one, and what each part above leaves for later phases.
 
+### Prototype host
+
+Step 4 of the [roadmap](architecture.md#roadmap) comes after phase 5, with the minimum of phase 13 brought forward.
+
+**Decided (20 Dec 2026):** it is built in two pull requests. The first gives the compiler what a script needs to call the host: host modules, imports of their names, and `extern fn`. The second is the prototype program, which moves thousands of host objects one call at a time and in batches, on CoreCLR and NativeAOT, compared with C# and Lua, and measures the cost of crossing. In the prototype a host object is an `int` index into the host's arrays: `extern class` and its handles are phase 13.
+
+**First pull request, done (20 Dec 2026):** host modules, `import m.{a, b as c}` of their names, and `extern fn` with parameters and results of numbers, enums, structs of values, spans of values and places by `ref`, `in` and `out`, each call a `CallHost`. Each new diagnostic (TH2134 to TH2139) has a test that triggers it, and the scripts run against host functions written in C# that check what they receive.
+
+Decided while building it (20 Dec 2026):
+
+- **A host module is source the host gives to the compiler,** apart from the scripts: `Compilation.Create(scripts, hostModules)`. It is bound first, with its own diagnostics, and emits no file, since the host implements it. It is the text of a `.d.thrud` file; generating those files from the host's C# code and checking them against what the host registers come with phase 13 and the bindings generator.
+- **What a host module can hold** for now: `extern fn`, structs and enums of values, and constants. Thrud code in it (functions with bodies, methods, constructors and properties), globals and classes give TH2001: running a host module's own code needs linking between modules, which is phase 11. `extern` outside a host module is an error (TH2134), and so is an `extern fn` with a body (TH2135).
+- **An `extern fn` is public**, as language.md says for the `extern` declarations of host modules. Its call writes the arguments in the window as any call does and is `CallHost` with the index of an import of the module file, made once per function with the module, the name and the signature in registers; the VM resolves it to the function the host registered when the module loads, and a missing one fails the load. The host can call back into the script, so for counting an `extern fn` counts as a function that writes references: nothing that the caller borrows stays borrowed across it.
+- **Values only for now.** Strings, arrays, lists and objects as parameters or results of an `extern fn` give TH2001, since the host would have to follow the counting conventions of the VM; they come with `extern class`. So do spans returned by the host, which need the scope of host memory, and overloads of an `extern fn`, which the host registers by module and name.
+- **Imports.** `import game.api.{count, Vec2 as V}` makes those names of a host module visible in the script, with an alias if given; a name the module does not have, or does not make public, is an error (TH2137), and so is a name imported twice (TH2138). A module that is not a host module gives TH2136, or TH2001 if it is another script of the compilation: imports between scripts, imports of a whole module for qualified names (`api.count`) and `public import` come with phase 11. A declaration of the script with the name of an import is TH2004. A struct of a host module is the same type in every script that imports it, and each script's module file describes its layout, as for its own types.
+- **Batched entry needs nothing new.** A script function with a `Span<T>` parameter takes the host's memory: the host passes a pointer and a length, and the script reads and writes the elements in place. The host keeps the memory where it is during the call.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. The second pull request measures `--stages` on a file of calls to the host.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:
