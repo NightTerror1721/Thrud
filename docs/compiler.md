@@ -850,6 +850,38 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 
 Each lambda is a function, so a file with five of them in every ten lines has six times the functions of an ordinary one, and binding and emitting cost what that many functions cost. Binding takes about 11 ms when no full collection falls in it and 40 to 57 ms when one does; the file is large enough that the trees of earlier runs are still alive. Two choices keep it down: the search for captured names walks the slots of each node without an enumerator and is made once per body, the lambdas inside inheriting it; and the classes of environments are shared, which also keeps the module's table of types small.
 
+**Third pull request, done (20 Dec 2026):** callers, `fn this`, in structs, classes and interfaces, called on any expression of their type (`curve(0.5)`, `box.curve(0.5)`, `curves[i](0.5)`, `this(t)` inside the type), overloaded, and through an interface with `CallIface`; and events in classes, interfaces and the module, and static ones in structs and classes, with `+=`, `-=` and raises from the declaring type. The programs run on the VM with the check that no object is left alive, arrays of subscribers included.
+
+Decided while building it (20 Dec 2026):
+
+- **A caller is a method named `this`**, so it is declared, checked, overloaded, made virtual and implemented for an interface as any method is. A call of a value whose type has callers binds against them with the value as receiver; a nullable one is TH2079, as a nullable function value is. `static fn this` is TH2035. A caller is no function value: a value of its type does not convert to a function type.
+- **The subscribers of an event are an array of function values, null without any.** `+=` and `-=` never change an array: they make a new one, one longer with the subscriber at the end, or one shorter without the last subscriber equal to the one given, and store it; the last one to leave stores null. So an event without subscribers costs one reference and no allocation, and a raise reads the array once and walks it: subscribers who join or leave during a raise count from the next one, with no copy and no check in the loop. Subscribing allocates, as it does in C#; raising, which happens far more often, does not.
+- **The storage is a hidden field** of the object for an instance event, and a hidden global for a static event or one of the module. The two changes are functions of the event, `<add e>` and `<remove e>`, methods of its type or static functions; an interface event is those two methods, abstract, which the event of the same name in a class implements. So `+=` through an interface is a `CallIface`.
+- **A raise is code at the place it is written**: its arguments are evaluated first, even without subscribers, then `let s = storage; if s != null { for i in 0..s.length { s[i](args) } }`. The local keeps the array alive while it runs, and since no one writes an array of subscribers, each call borrows the environment of its element instead of counting it.
+- **Only the declaring type raises**, in its methods and the lambdas inside them, not its subclasses (TH2147); an event of the module is raised by its module. An instance event in a struct is TH2145, since a copy of the struct would copy its subscribers. The parameters of an event cannot be `ref`, `in` or `out` or have defaults (TH2146). A subscriber must have exactly the event's function type, without a result.
+- **Subscribing to an event of `this` a closure that keeps `this` strongly** is the warning TH9006, as storing it in a field is.
+- **Not built yet** gives TH2001: an event as a value, and so event types `event(…)` and their covariance, which only matter for waiting and come with coroutines in phase 10; events of host modules, which come with phase 13.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, seven runs with Unity open on the machine:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `subscribers` (an event of a class with four subscribers that change a shared `var`, raised 250,000 times by a method of the class) | 0.68 to 1.27, median 0.97 | 1.30 to 1.95, median 1.79 | 3.7 to 6.1, median 4.0 |
+
+The compiled raise is the hand-written loop: the array read once, its length, and per subscriber `ElemPtr`, the function, the environment borrowed with `LdIndRefB`, and `CallFunc`. Counting the environment instead, as a call of an element of an ordinary array must, made it 1.34 times the hand-written version. A test checks that raising events without subscribers, of an object and of the module, leaves no new object alive.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of callers and events (`--stages events`: 10,008 lines, 226 KiB; per function of about twenty lines, a class with an event, a caller and a method that raises it, and a function that subscribes a lambda kept in a local and one written in place, subscribes a function to an event of the module, raises both in a loop, leaves, and calls two callers), CoreCLR, four runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 9.2 to 9.7 ms | 1,994 bytes |
+| Bind | 7.7 to 13 ms | 1,939 bytes |
+| Lower | 4.8 to 6.2 ms | 1,055 bytes |
+| Flow analysis | 8.3 to 10 ms | 488 bytes |
+| Emit | 18 to 20 ms | 1,385 bytes |
+
+Each event adds two functions and a field to its type, and each lambda is a function, which is what binding and emitting cost here. Whether `x.e += f` is a subscription is decided from the names of the module's events before the receiver is bound, so a receiver that is no event's is bound once, and a file without events pays nothing for them.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

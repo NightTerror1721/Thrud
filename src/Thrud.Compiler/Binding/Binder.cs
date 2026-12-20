@@ -356,6 +356,11 @@ internal sealed partial class Binder
             return BindConstructorBody(function.Declaration as ConstructorDeclarationSyntax, body);
         }
 
+        if (function.Event is not null)
+        {
+            return BindEventFunction(function);
+        }
+
         if (body is null)
         {
             return BindStorageAccessor(function);
@@ -493,7 +498,9 @@ internal sealed partial class Binder
         _statement = syntax.Expression is ParenthesizedExpressionSyntax ? null : syntax.Expression;
         BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
         _statement = outer;
-        bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } };
+        // x?.f(), and calls the binder writes out as code, such as the raise of an event, give nothing to use.
+        bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } }
+            || (syntax.Expression is InvocationSyntax && expression.Type.IsVoid);
         if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
             && !expression.Type.IsError && !isCall)
         {

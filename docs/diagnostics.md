@@ -204,6 +204,9 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2142 | error | The type of '{0}' is not known: write it, as in '({0}: int) => …', or use the lambda where a function type is expected. |
 | TH2143 | error | A lambda cannot capture '{0}': {1}. |
 | TH2144 | error | '{0}' is a let that the lambda captured, a copy taken when the lambda was made, so it cannot be assigned here. |
+| TH2145 | error | The event '{0}' of the struct {1} must be static: a copy of a struct would copy its subscribers. |
+| TH2146 | error | The parameters of the event '{0}' cannot be ref, in or out, or have default values. |
+| TH2147 | error | Only {0} can raise the event '{1}'; elsewhere it allows only '+=' and '-='. |
 
 ## Flow
 

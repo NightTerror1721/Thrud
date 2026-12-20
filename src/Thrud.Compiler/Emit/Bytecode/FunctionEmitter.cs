@@ -2013,6 +2013,14 @@ internal sealed partial class FunctionEmitter
                 Copy(value, own.Register, type);
             }
         }
+        else if (place is { } kept && call.KeepsCallee)
+        {
+            // Something else keeps the environment alive, and nothing changes the memory: borrowed.
+            kept = AtAddress(kept);
+            LoadLeaf(kept, type.Leaves[0], pair);
+            LoadLeaf(kept, type.Leaves[1], pair + 1);
+            return pair;
+        }
         else if (place is { } stored)
         {
             int environment = NewOwned();
