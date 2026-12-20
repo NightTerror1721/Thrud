@@ -103,10 +103,10 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | spans | 107.7 | 2,244.1 | 2,618.1 | 2,623.2 | 1.00 | 24.4 | 0.86 |
 | fixed | 231.2 | 13,990.8 | 6,674.0 | 7,211.7 | 1.08 | 31.1 | 1.94 |
 | stackstructs | 103.7 | 4,825.6 | 1,738.8 | 2,216.9 | 1.27 | 21.4 | 2.17 |
-| funcs ¹ | 2,504.5 | 16,926.3 | 10,572.8 | 10,838.2 | 1.02 | 4.3 | 1.56 |
+| funcs ¹ | 2,504.6 | 17,922.8 | 10,702.3 | 11,162.5 | 1.04 | 4.5 | 1.61 |
 | dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
 
-¹ Measured the same day, two runs, after the others. Calling a value costs C# a delegate call; the 4.3 is the smallest gap to C# of these programs, since C# pays for the indirect calls too.
+¹ Measured the same day, four runs, after the others. Calling a value costs C# a delegate call; the 4.5 is the smallest gap to C# of these programs, since C# pays for the indirect calls too.
 
 `dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).
 

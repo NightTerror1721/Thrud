@@ -229,6 +229,8 @@ public sealed unsafe class HostModuleTests
     [InlineData("struct S { var x: int; fn f() { } }", "TH2001")]
     [InlineData("extern fn f(s: string)", "TH2001")]
     [InlineData("extern fn f() -> Span<int>", "TH2001")]
+    [InlineData("extern fn f(callback: fn(int) -> int)", "TH2001")]
+    [InlineData("extern fn f() -> fn() -> int", "TH2001")]
     [InlineData("extern fn f(x: int)\nextern fn f(x: f32)", "TH2001")]
     public void HostErrors(string declaration, string code)
     {

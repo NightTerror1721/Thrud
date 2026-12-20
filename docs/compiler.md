@@ -793,16 +793,16 @@ Decided while building it (20 Dec 2026):
 - **Conversions of function types change nothing in the registers**, so they run no code: a parameter may accept a class's parent or an interface, a result may give a subclass, a non-nullable reference or a function type that converts in turn. A conversion that changes the representation, such as `int` to `i64`, does not make one function type fit another, since it would need a function in between.
 - **`==` compares the function and the environment**, two comparisons; against `null`, the function only.
 - **A method wins over a field.** `x.f(…)` calls the method `f` if the type has one; otherwise a field or a property of function type is read and its value called.
-- **Not built yet** gives TH2001: methods and static methods as values (bound methods are the second pull request), functions with a `params` parameter as values, named arguments in a call of a value, and coroutine function types, which come with phase 10. Function types in the signature of an `extern fn` are refused as any type with references is.
+- **Not built yet** gives TH2001: methods and static methods as values (bound methods are the second pull request), functions with a `params` parameter as values, named arguments in a call of a value, and coroutine function types, which come with phase 10. Function types in the signature of an `extern fn` are refused as any type with references is: the host would have to count environments.
 - **Reference counting now runs for globals of value types that hold references**, such as a global function value, and not only for globals of reference types. No program of earlier parts has one, so their output is unchanged.
 
-**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, two runs:
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, four runs:
 
 | Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
 |---|---|---|---|
-| `funcs` (an array of four function values, one called per iteration, 1,000,000 times) | 1.02 to 1.03 | 1.56 | 4.3 |
+| `funcs` (an array of four function values, one called per iteration, 1,000,000 times) | 1.02 to 1.07 | 1.56 to 1.67 | 4.4 to 4.5 |
 
-The hand-written version borrows the environment of the element it calls, since it knows that nothing changes the array; the compiled one counts it, which for a null environment costs a test, and copies it into the pair. C# calls delegates from an array. A plain function value allocates nothing: a test runs a loop of calls and assignments of function values and checks that the managed heap and the script's heap are unchanged, and that the function has no instruction that allocates.
+A function value against `null` is one `JmpIfNull` or `JmpIfNotNull` on its function. The hand-written version borrows the environment of the element it calls, since it knows that nothing changes the array; the compiled one counts it, which for a null environment costs a test, and copies it into the pair. C# calls delegates from an array. A plain function value allocates nothing: a test runs a loop of calls and assignments of function values and checks that the managed heap and the script's heap are unchanged, and that the function has no instruction that allocates.
 
 Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of function values (`--stages functions`: 10,002 lines, 264 KiB, function values in locals, parameters, class fields with initial values, nullable fields with `if let`, struct fields in an array literal walked with `for`, compared and called), CoreCLR, in a run where the file of classes took 6.2 ms to parse and 4.5 ms to bind:
 
@@ -814,7 +814,7 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 | Flow analysis | 8.6 ms | 318 bytes |
 | Emit | 15.7 ms | 629 bytes |
 
-Its lines are denser than those of the file of classes, with a call or a function value in almost every one, which is why each stage takes longer per line. The binder keeps the type of a function as a value on the function, so a function named many times interns its type once.
+Its lines are denser than those of the file of classes, with a call or a function value in almost every one, which is why each stage takes longer per line. The binder keeps the type of a function as a value on the function, with the module it was made in, so a function named many times interns its type once.
 
 ### Where the rest of the roadmap fits
 

@@ -324,8 +324,11 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>The host module of an <c>extern fn</c>, which the host registers it under.</summary>
     public string? HostModule { get; internal set; }
 
-    /// <summary>Its type as a value, once something names it as one: kept so that it is interned once.</summary>
-    internal TypeSymbol? ValueType { get; set; }
+    /// <summary>
+    /// Its type as a value, once a module names it as one, with that module: function types are interned per
+    /// module, and an <c>extern fn</c> can be named by several.
+    /// </summary>
+    internal (ModuleSymbol Module, TypeSymbol Type)? ValueType { get; set; }
 
     /// <summary>A constructor of a class: it receives the new object as <c>this</c> and returns nothing.</summary>
     public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };

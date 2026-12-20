@@ -1540,6 +1540,14 @@ internal sealed partial class FunctionEmitter
         BoundExpression left = binary.Left, right = binary.Right;
         BinaryOperator op = binary.Operator;
 
+        if (type.Special == SpecialType.FunctionPointer && (IsNull(right) || IsNull(left)))
+        {
+            // A function value against null: its function is 0, which the null jumps test as they test a reference.
+            bool jumpIfNull = (op == BinaryOperator.Equal) == jumpIfTrue;
+            Jump(jumpIfNull ? OpCode.JmpIfNull : OpCode.JmpIfNotNull, label, EmitExpression(IsNull(right) ? left : right, null));
+            return;
+        }
+
         if (type.IsFloat)
         {
             int fa = EmitLeft(left, right);
@@ -1976,36 +1984,43 @@ internal sealed partial class FunctionEmitter
 
     /// <summary>
     /// The function value that a call runs, in two adjacent registers outside the window, where CallFunc reads
-    /// it. CallFunc borrows the environment, so a value read from storage that the arguments or the call could
-    /// change is counted first; a local or a parameter in registers keeps its own count, unless an argument may
-    /// assign it. The environment's register is owned and lives apart, so the pair borrows a copy of both.
+    /// it. CallFunc borrows the environment, so it must stay counted until the call returns. A value in registers
+    /// keeps its own count, unless an argument may assign it: one with effects, or one passed by reference,
+    /// which the function called could assign. A value in memory, which the function called may change, has its
+    /// function loaded straight into the pair and its environment counted first. The environment's register is
+    /// owned and lives apart, so the pair borrows a copy of it.
     /// </summary>
     private int EmitCallee(BoundValueCall call)
     {
         BoundExpression callee = call.Receiver;
+        TypeSymbol type = callee.Type;
         int pair = NewPair();
-        if (callee is BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol } variable
-            && PlaceOfVariable(variable.Variable) is { Kind: PlaceKind.Registers } own
-            && !call.Arguments.Any(a => a.HasSideEffects))
+        Place? place = callee is BoundVariableExpression or BoundFieldAccess or BoundElementAccess ? PlaceOf(callee) : null;
+        int value;
+        if (place is { Kind: PlaceKind.Registers } own)
         {
-            Instruction(OpCode.Mov, pair, own.Register);
-            Instruction(OpCode.Mov, pair + 1, Kept(own.Register + 1));
-            return pair;
+            value = own.Register;
+            if (call.Arguments.Any(a => a.HasSideEffects || a is BoundReference))
+            {
+                value = NewValue(type);
+                Copy(value, own.Register, type);
+            }
         }
-
-        if (callee is BoundFieldAccess or BoundElementAccess or BoundVariableExpression && PlaceOf(callee) is { Kind: not PlaceKind.Registers } stored)
+        else if (place is { } stored)
         {
-            // From memory: the function straight into the pair, the environment counted, before anything runs.
             int environment = NewOwned();
             stored = AtAddress(stored);
-            LoadLeaf(stored, callee.Type.Leaves[0], pair);
-            LoadLeaf(stored, callee.Type.Leaves[1], environment);
+            LoadLeaf(stored, type.Leaves[0], pair);
+            LoadLeaf(stored, type.Leaves[1], environment);
             Instruction(OpCode.Mov, pair + 1, Kept(environment));
             return pair;
         }
+        else
+        {
+            value = NewValue(type);
+            EmitExpression(callee, value);
+        }
 
-        int value = NewValue(callee.Type);
-        EmitExpression(callee, value);
         Instruction(OpCode.Mov, pair, value);
         Instruction(OpCode.Mov, pair + 1, Kept(value + 1));
         return pair;

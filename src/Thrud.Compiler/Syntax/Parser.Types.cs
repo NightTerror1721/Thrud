@@ -164,7 +164,7 @@ internal sealed partial class Parser
         return new TupleTypeElementSyntax(name, colon, type);
     }
 
-        private TypeArgumentListSyntax ParseTypeArgumentList()
+    private TypeArgumentListSyntax ParseTypeArgumentList()
     {
         SyntaxToken open = Take();
         SeparatedList<SyntaxNode> arguments = Group(true, () => ParseSeparated(ParseTypeArgument, SyntaxKind.Greater, trailingComma: false, allowEmpty: false));

@@ -160,7 +160,7 @@ internal sealed partial class Binder
             return BindFunctionType(function);
         }
 
-                if (syntax is ArrayTypeSyntax { Length: null } array)
+        if (syntax is ArrayTypeSyntax { Length: null } array)
         {
             TypeSymbol element = BindValueType(array.ElementType);
             return element.IsError ? element : element.ArrayOf;
@@ -219,7 +219,7 @@ internal sealed partial class Binder
         return failed || result.IsError ? TypeSymbol.Error : _owner.Module.FunctionType(types, kinds, result);
     }
 
-        private TypeSymbol BindTupleType(TupleTypeSyntax syntax)
+    private TypeSymbol BindTupleType(TupleTypeSyntax syntax)
     {
         IReadOnlyList<TupleTypeElementSyntax> elements = syntax.Elements.Items;
         var types = new TypeSymbol[elements.Count];
