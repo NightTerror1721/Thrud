@@ -22,6 +22,11 @@ internal sealed partial class FunctionEmitter
     private int NewValue(TypeSymbol type)
     {
         int first = NewVirtuals(type.Slots);
+        if (type.IsSpan)
+        {
+            _pairs.Add(first - Registers.VirtualBase);
+        }
+
         if (type.HasReferences)
         {
             foreach (Leaf leaf in type.Leaves)

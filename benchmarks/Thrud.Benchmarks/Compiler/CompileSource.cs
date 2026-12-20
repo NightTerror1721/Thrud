@@ -449,6 +449,51 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>Functions that take, slice and walk spans of arrays and lists, and change elements with for ref.</summary>
+    public static string GenerateSpans(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec {
+              var x: int
+              var y: int
+            }
+
+            class Item {
+              var power = 1
+            }
+
+            fn total(xs: Span<int>) -> int {
+              var sum = 0
+              for x in xs { sum += x }
+              return sum
+            }
+
+            fn rest(xs: Span<int>) -> Span<int> => xs.isEmpty ? xs : xs[1..]
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let values = [{f}, n, {f % 7}, 4, 5, 6]\n")
+                .Append("  let points: List<Vec> = [Vec(1, 2), Vec(n, 3)]\n")
+                .Append("  let items = [Item(), Item()]\n")
+                .Append($"  var sum = total(values[{f % 3}..]) + total(rest(values))\n")
+                .Append("  for ref v in values[..n % 6] { v += 1 }\n")
+                .Append("  for ref p in points { p.x += p.y }\n")
+                .Append("  let view: Span<int> = values\n")
+                .Append($"  sum += view[{f % 6}] + view.length\n")
+                .Append("  for it in items[1..] { it.power += n }\n")
+                .Append("  let copy = view[1..=2].toArray()\n")
+                .Append("  return sum + copy[0] + points[1].x + items[1].power\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

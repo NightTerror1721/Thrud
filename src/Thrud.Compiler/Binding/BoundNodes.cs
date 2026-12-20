@@ -644,6 +644,15 @@ public sealed class BoundLabelStatement(SyntaxNode syntax, LabelSymbol label) : 
 /// </summary>
 public sealed class BoundStatementStart(SyntaxNode syntax) : BoundStatement(syntax);
 
+/// <summary>
+/// The end of the block of the spans made from an array that <see cref="Local"/> holds: the array stays alive to
+/// here. It runs nothing.
+/// </summary>
+public sealed class BoundKeepAlive(SyntaxNode syntax, LocalSymbol local) : BoundStatement(syntax)
+{
+    public LocalSymbol Local { get; } = local;
+}
+
 /// <summary>A place to jump to. Its name, such as <c>break3</c>, is only made when something asks for it.</summary>
 public sealed class LabelSymbol(string kind, int number)
 {

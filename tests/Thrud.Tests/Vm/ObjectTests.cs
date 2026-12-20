@@ -599,4 +599,66 @@ public sealed class ObjectTests
             }
         }
     }
+
+    [Fact]
+    public void ViewsOfArrays()
+    {
+        using var script = new Script("""
+            array Ints = i32
+            fn make() -> (ref) {
+              strong a
+              var n, i, v
+              LoadK32 n, 5
+              NewArray a, n, Ints
+              LoadK32 i, 0
+            fill:
+              MulK32 v, i, 10
+              StElem32 v, a, i
+              AddK32 i, i, 1
+              JmpLtS32 i, n, fill
+              RefTake w0, a
+              Ret1 w0
+            }
+            ; The sum of the elements from start to end, through a view and a slice of it.
+            public fn sum(start: i32, end: i32) -> (i32) {
+              strong a
+              var p, length, from, to, i, x, total
+              window 1
+              Call w0, make
+              RefMove a, w0
+              ArrayView p, a
+              Mov from, start
+              Mov to, end
+              ViewSlice p, p, from, 4
+              LoadK32 total, 0
+              LoadK32 i, 0
+              JmpLeS32 length, i, done
+            loop:
+              ViewPtr x, p, i, 4
+              LdInd32 x, x, 0
+              Add32 total, total, x
+              AddK32 i, i, 1
+              JmpLtS32 i, length, loop
+            done:
+              Ret1 total
+            }
+            public fn count() -> (i32) {
+              strong a
+              var p, length
+              window 1
+              Call w0, make
+              RefMove a, w0
+              ArrayView p, a
+              Ret1 length
+            }
+            """);
+        Assert.Equal(5ul, script.Call("count"));
+        Assert.Equal(100ul, script.Call("sum", 0, 5));
+        Assert.Equal(50ul, script.Call("sum", 2, 4));
+        Assert.Equal(0ul, script.Call("sum", 3, 3));
+        Assert.Equal(0ul, script.Call("sum", 5, 5));
+        script.Fails("IndexOutOfRangeException", "sum", 4, 3);
+        script.Fails("IndexOutOfRangeException", "sum", 0, 6);
+        script.AssertNoLeaks();
+    }
 }

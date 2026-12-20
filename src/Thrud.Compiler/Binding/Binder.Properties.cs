@@ -137,6 +137,11 @@ internal sealed partial class Binder
             return BindArrayElement(syntax, receiver);
         }
 
+        if (type.IsSpan)
+        {
+            return BindSpanElement(syntax, receiver);
+        }
+
         if (type.IsList)
         {
             return BindListElement(syntax, receiver);
@@ -193,10 +198,9 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (indexes[0] is RangeExpressionSyntax)
+        if (indexes[0] is RangeExpressionSyntax range)
         {
-            Error(Codes.NotSupportedYet, indexes[0], "slices");
-            return new BoundErrorExpression(syntax);
+            return BindSlice(syntax, array, range);
         }
 
         BoundExpression index = BindConverted(indexes[0], TypeSymbol.I32);

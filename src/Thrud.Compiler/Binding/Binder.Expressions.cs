@@ -368,6 +368,11 @@ internal sealed partial class Binder
             return new BoundAggregate(tuple.Syntax, type, parts, tuple.EvaluationOrder);
         }
 
+        if (IsSpanSource(expression.Type, type))
+        {
+            return MakeSpan(expression, syntax);
+        }
+
         if (type.IsValueNullable && !expression.Type.IsNullable)
         {
             return ToNullableValue(expression, type, syntax, isExplicit);
@@ -428,6 +433,7 @@ internal sealed partial class Binder
     /// <summary>Whether the expression converts implicitly to the type, for overload resolution.</summary>
     private static bool ConvertsImplicitly(BoundExpression expression, TypeSymbol type) =>
         expression.Type.IsSameAs(type) || expression.Type.IsError || type.IsError
+        || IsSpanSource(expression.Type, type)
         || (type.IsValueNullable && !expression.Type.IsNullable
             && (expression.Type.Special == SpecialType.Null || ConvertsImplicitly(expression, type.Underlying!)))
         || (expression is BoundLiteral literal && Adapt(literal, type) is not null)
@@ -954,6 +960,10 @@ internal sealed partial class Binder
                 }
 
                 return false;
+            case BoundFieldAccess { Receiver.Type.IsSpan: true }:
+                // The length of a span is part of its value: a new span is made with a slice.
+                Error(Codes.ChangeReadonlyValue, place.Syntax, action);
+                return false;
             case BoundFieldAccess access:
                 if (access.Field is { IsMutable: false } field && !IsConstructorThis(access.Receiver))
                 {
@@ -1012,6 +1022,11 @@ internal sealed partial class Binder
             else if (place is BoundFieldAccess { Field: { IsWeak: true } weakField })
             {
                 WarnIfOnlyWeak(value, weakField.Name);
+            }
+
+            if (place is not null)
+            {
+                CheckSpanAssignment(place, value);
             }
 
             return place is null ? new BoundErrorExpression(syntax) : new BoundAssignment(syntax, place, value);
@@ -1192,6 +1207,11 @@ internal sealed partial class Binder
                 if (receiver.Type.IsList)
                 {
                     return BindListCall(syntax, receiver, member, arguments);
+                }
+
+                if (receiver.Type.IsSpan)
+                {
+                    return BindSpanCall(syntax, receiver, member, arguments);
                 }
 
                 if (receiver.Type.IsMap || receiver.Type.IsSet)
@@ -1809,6 +1829,12 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (place.Type.IsStackOnly)
+        {
+            Error(Codes.NotSupportedYet, syntax, "a ref, in or out span");
+            return new BoundErrorExpression(syntax);
+        }
+
         if (place is BoundVariableExpression { Variable: { IsWeak: true } weak })
         {
             Error(Codes.WeakByReference, syntax, weak.Name, kind.ToString().ToLowerInvariant());
@@ -1862,6 +1888,11 @@ internal sealed partial class Binder
                 // The array of entries is replaced when the map grows.
                 what = "a ref to a value of a map";
                 return place.Syntax;
+            case BoundVariableExpression { Variable: LocalSymbol { IsByReference: true } } when offset == 0:
+                return null;
+            case BoundVariableExpression { Variable: LocalSymbol { IsByReference: true } }:
+                what = "a ref to a field of the variable of a for ref";
+                return place.Syntax;
             case BoundVariableExpression { Variable: LocalSymbol or GlobalSymbol }:
             case BoundElementAccess:
                 // An element: a pointer into the array, which keeps no count, while the array lives.
@@ -1893,8 +1924,9 @@ internal sealed partial class Binder
             place = access.Receiver;
         }
 
-        if (place is BoundVariableExpression { Variable: LocalSymbol local })
+        if (place is BoundVariableExpression { Variable: LocalSymbol { IsByReference: false } local })
         {
+            // The variable of a for ref is already an address.
             local.IsAddressTaken = true;
         }
     }

@@ -952,6 +952,29 @@ internal static unsafe class Interpreter
                 case OpCode.CheckTypeDyn:
                     type = (TypeDescriptor*)r[ip->B];
                     goto checkType;
+
+                // Views
+                case OpCode.ArrayView:
+                {
+                    var array = (ObjectHeader*)r[ip->B];
+                    r[ip->A + 1] = (uint)array->Length;
+                    r[ip->A] = (ulong)(array + 1);
+                    ip++;
+                    continue;
+                }
+                case OpCode.ViewSlice:
+                {
+                    uint start = (uint)r[ip->C], end = (uint)r[ip->C + 1];
+                    if (start > end || end > (uint)r[ip->B + 1])
+                    {
+                        goto indexOutOfRange;
+                    }
+
+                    r[ip->A] = r[ip->B] + ((ulong)start * (uint)ip[1].Bits);
+                    r[ip->A + 1] = end - start;
+                    ip += 2;
+                    continue;
+                }
                 default:
                     Unreachable();
                     break;

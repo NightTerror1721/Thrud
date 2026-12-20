@@ -475,3 +475,12 @@ Access to other modules' globals, and the type operations that generic code shar
 | 278 `0x0116` | `NewArrayDyn` | ABC | A: owned · B: length (s32) · C: element type handle | `as NewArray, with the array type built from r[C]` | IndexOutOfRange, BudgetExhausted, OutOfMemory | NewArray with an element type known only at run time. |
 | 279 `0x0117` | `IsTypeDyn` | ABC | A: bool · B: reference · C: type handle | `as IsType or IsIface, with the type in r[C]` | — | Type test against a type known only at run time. |
 | 280 `0x0118` | `CheckTypeDyn` | ABC | A: reference · B: type handle | `as CheckType, with the type in r[B]` | InvalidCast | Checked cast to a type known only at run time. |
+
+## Views
+
+Making views of arrays, and parts of views, for spans (decided 20 December 2026). A view is two registers, a borrowed pointer and a length; its elements are reached with ViewPtr. A view keeps nothing alive: the compiler keeps the array it points into.
+
+| ID | Name | Format | Operands | Semantics | Traps | Description |
+|---:|---|---|---|---|---|---|
+| 281 `0x0119` | `ArrayView` | ABC | A: view (pointer in A, length in A+1) · B: array | `r[A+1] = len(r[B]); r[A] = r[B] + 16` | — | A view of all the elements of an array, also of an empty one, where ElemPtr of element 0 would fail. As ArrayLen, it does not check for null. |
+| 282 `0x011A` | `ViewSlice` | ABC+W | A: view · B: view · C: range (start in C, end in C+1) · W: stride (low 32) | `s = u32(r[C]); e = u32(r[C+1]); if s > e or e > u32(r[B+1]): trap(IndexOutOfRange); r[A] = r[B] + s × W.stride; r[A+1] = e − s` | IndexOutOfRange | The part of a view from start to end, not included. A and B may be the same registers. |

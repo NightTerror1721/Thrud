@@ -184,6 +184,10 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2122 | error | The {0} give {1} and {2}, which have no common type: give the type of the map. |
 | TH2123 | error | The key {0} is already in this literal. |
 | TH2124 | error | {0} is not written with this literal: {1}. |
+| TH2125 | error | {0} can only be the type of a local, a parameter or a result. |
+| TH2126 | error | This span cannot be assigned to '{0}': the memory it points to lives less than the variable. |
+| TH2127 | error | A function can only return a span made from its span parameters. |
+| TH2128 | error | for ref needs an array, a list or a span, not {0}. |
 
 ## Flow
 

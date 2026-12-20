@@ -422,6 +422,16 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - **Work is charged** to the budget: each step of a chain, the bytes of a string key that is hashed or compared, and the bytes moved when the array is made again. Keys chosen to collide make a script slower only to itself.
 - **`KeyNotFound`** is a new status of the VM, which becomes `KeyNotFoundException`.
 
+## Views
+
+**Decided (20 Dec 2026)**, for the compiler of spans ([compiler.md](compiler.md#phase-5-data)):
+
+- A view is a pair of adjacent registers: at A a borrowed pointer to its first element, at A + 1 its length as an `i32`. The pointer counts no reference; the compiler keeps the owner alive while the view can be used, as for `ElemPtr`.
+- **`ArrayView A, B`** makes the view of the whole array B: the address of its first element and its length. It does not check for null, like the other element instructions.
+- **`ViewSlice A, B, C, W`** makes the view of elements `r[C]` to `r[C + 1]`, the end excluded, of view B, whose elements are W bytes. It fails with `IndexOutOfRange` unless `0 <= start <= end <= length`. A and B may be the same pair.
+- **`ViewPtr A, B, C, W`** gives the address of element `r[C]` of view B, with a bounds check against its length; the loads and stores through pointers read and write it.
+- The verifier checks that both registers of a pair are in the frame and outside the memory area, that the register written by `ArrayView` and `ViewSlice` is not an owned one, and that the start and end of `ViewSlice` are numbers.
+
 ## Generics
 
 **Decided 16 December 2026** (Marc): as in .NET.
@@ -531,6 +541,7 @@ Mods are distributed as source and compiled at load time (architecture.md), so t
 - Arguments and results of `CallVirt`, `CallIface`, `CallFunc`, `CoResume` and `Yield`.
 - Null references, and whether the owner of a borrowed reference or pointer is still alive.
 - That a 64-bit number read from memory is really a function or a type: those kinds share their load instructions with integers.
+- That the length of a view matches its memory: a view made by `ArrayView` or `ViewSlice` is right, but its length is a number like any other, which bytecode can write.
 
 ## Debugging
 

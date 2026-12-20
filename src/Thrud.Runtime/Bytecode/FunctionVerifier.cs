@@ -137,6 +137,15 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 or Operand.DstType or Operand.DstFunction or Operand.SrcDst:
                 Require(!IsOwned(register), $"r{register} is owned: only reference instructions can write it");
                 break;
+            case Operand.DstView:
+                Require(register + 1 < _frame.Size, "register out of range");
+                Require(register + 1 < _frame.FirstMemory || register + 1 >= _frame.FirstLocal, "the memory area is not made of registers");
+                Require(!IsOwned(register) && !IsOwned(register + 1), $"r{register} or r{register + 1} is owned: only reference instructions can write it");
+                break;
+            case Operand.View or Operand.Range:
+                Require(register + 1 < _frame.Size, "register out of range");
+                Require(register + 1 < _frame.FirstMemory || register + 1 >= _frame.FirstLocal, "the memory area is not made of registers");
+                break;
             case Operand.Window:
                 Require(register >= _frame.FirstLocal, "the call window must be after the owned registers");
                 break;
@@ -467,6 +476,10 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 RequireHeld(register, Held.Pointer);
                 RequireHeld(Next(register), Held.Scalar);
                 break;
+            case Operand.Range:
+                RequireHeld(register, Held.Scalar);
+                RequireHeld(Next(register), Held.Scalar);
+                break;
             default:
                 break;
         }
@@ -494,6 +507,13 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             Operand.DstFunction => Held.Function,
             _ => null,
         };
+        if (operand == Operand.DstView)
+        {
+            Write(register, Held.Pointer);
+            Write(register + 1, Held.Scalar);
+            return;
+        }
+
         if (held is { } value)
         {
             Write(register, value);
@@ -574,7 +594,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
     {
         OpCode.Throw or OpCode.Rethrow or OpCode.Panic or OpCode.Yield or OpCode.CoCreate or OpCode.CheckNotNull
             or OpCode.CheckChar or OpCode.CheckType or OpCode.CheckTypeDyn or OpCode.New or OpCode.NewArray or OpCode.NewDyn
-            or OpCode.NewArrayDyn or OpCode.Box or OpCode.ViewPtr or OpCode.ElemPtr
+            or OpCode.NewArrayDyn or OpCode.Box or OpCode.ViewPtr or OpCode.ViewSlice or OpCode.ElemPtr
             or (>= OpCode.LdElem8S and <= OpCode.StElemRef)
             or OpCode.DivS8 or OpCode.DivS16 or OpCode.DivS32 or OpCode.DivU32 or OpCode.RemS32 or OpCode.RemU32
             or OpCode.DivS64 or OpCode.DivU64 or OpCode.RemS64 or OpCode.RemU64 => true,

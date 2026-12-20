@@ -290,7 +290,7 @@ internal static class ModuleEmitter
     private static void Assemble(ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code)
     {
         List<Ir> ir = code.Code;
-        (int[] slots, int count, int strong, int weak) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned, code.Weak);
+        (int[] slots, int count, int strong, int weak) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned, code.Weak, code.Pairs);
 
         // Jumps too far for their 16-bit offset, found by repeating the layout; almost always none.
         HashSet<int>? expanded = null;

@@ -134,6 +134,25 @@ internal static class IntrinsicFunctions
         }
     }
 
+    // Spans: written in place by the emitter. Each call gives the span type of its elements as its own.
+
+    private static readonly TypeSymbol s_span = TypeSymbol.I32.SpanOf;
+
+    /// <summary>A span of all the elements of an array: <c>ArrayView</c>.</summary>
+    public static FunctionSymbol SpanOfArray { get; } = Inline(Make("span.of_array", s_span, TypeSymbol.I32.ArrayOf));
+
+    /// <summary>A span of the first elements of an array, those of a list: <c>ArrayView</c>, then the count as the length.</summary>
+    public static FunctionSymbol SpanOfList { get; } = Inline(Make("span.of_list", s_span, TypeSymbol.I32.ArrayOf, TypeSymbol.I32));
+
+    /// <summary>The part of a span from a start to an end that is not in it: <c>ViewSlice</c>, which checks both.</summary>
+    public static FunctionSymbol SpanSlice { get; } = Inline(Make("span.slice", s_span, s_span, TypeSymbol.I32, TypeSymbol.I32));
+
+    private static FunctionSymbol Inline(FunctionSymbol function)
+    {
+        function.FunctionKind = FunctionKind.Inline;
+        return function;
+    }
+
     private static FunctionSymbol Writing(FunctionSymbol function)
     {
         function.WritesReferences = true;

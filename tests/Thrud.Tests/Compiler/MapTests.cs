@@ -181,7 +181,6 @@ public sealed class MapTests(ITestOutputHelper output)
     [InlineData("fn f() { let m = [1: 2]; let k = m.keys }", "Map.keys")]
     [InlineData("fn f() { let s: Set<int> = [1]; let t = s.union(s) }", "Set.union")]
     [InlineData("fn f() { let m = [1: 2]; let n = [..m] }", "spreads")]
-    [InlineData("fn f(m: Map<int, int>) { for ref x in m { } }", "for ref over a map or a set")]
     [InlineData("fn f() -> Map<int, int> => [1: 2]\nfn g() { f()[1] = 1 }", "assigning a value of a map")]
     [InlineData("fn g(x: ref int) { }\nfn f(m: Map<int, int>) { g(ref m[0]) }", "a ref to a value of a map")]
     public void NotYet(string source, string what)

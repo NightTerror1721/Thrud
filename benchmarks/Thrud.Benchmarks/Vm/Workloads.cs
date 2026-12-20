@@ -729,6 +729,99 @@ internal static class Workloads
                 """,
         },
 
+        // Windows of an array summed through spans, and half of it changed in place with for ref.
+        new("spans", Spans,
+            """
+            local function sum(a, first, last)
+              local t = 0
+              for i = first + 1, last do t = t + a[i] end
+              return t
+            end
+            function run()
+              local a = {}
+              for i = 0, 9999 do a[i + 1] = i * 7 % 1000 end
+              local total = 0
+              for w = 0, 99 do total = total + sum(a, w * 50, w * 50 + 5000) end
+              for i = 1, 5000 do a[i] = a[i] + 1 end
+              return total + sum(a, 0, #a)
+            end
+            """,
+            """
+            array Ints = i32
+            fn sum(p: ptr, n: i32) -> (i64) {
+              var i, x, wide, total
+              LoadKS64 total, 0
+              LoadK32 i, 0
+              JmpLeS32 n, i, done
+            loop:
+              ViewPtr x, p, i, 4
+              LdInd32 x, x, 0
+              ExtS32To64 wide, x
+              Add64 total, total, wide
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+            done:
+              Ret1 total
+            }
+            public fn run() -> (i64) {
+              strong a
+              var n, i, v, t, view, length, from, to, w, x, total
+              window 2
+              LoadK32 n, 10000
+              NewArray a, n, Ints
+              LoadK32 i, 0
+            fill:
+              MulK32 v, i, 7
+              LoadK32 t, 1000
+              RemS32 v, v, t
+              StElem32 v, a, i
+              AddK32 i, i, 1
+              JmpLtS32 i, n, fill
+              ArrayView view, a
+              LoadKS64 total, 0
+              LoadK32 w, 0
+              LoadK32 t, 100
+            windows:
+              MulK32 from, w, 50
+              AddK32 to, from, 5000
+              ViewSlice w0, view, from, 4
+              Call w0, sum
+              Add64 total, total, w0
+              AddK32 w, w, 1
+              JmpLtS32 w, t, windows
+              LoadK32 i, 0
+              LoadK32 n, 5000
+            bump:
+              ViewPtr x, view, i, 4
+              LdInd32 v, x, 0
+              AddK32 v, v, 1
+              StInd32 v, x, 0
+              AddK32 i, i, 1
+              JmpLtS32 i, n, bump
+              ArrayView w0, a
+              Call w0, sum
+              Add64 total, total, w0
+              Ret1 total
+            }
+            """)
+        {
+            Source = """
+                fn sum(xs: Span<int>) -> i64 {
+                  var t: i64 = 0
+                  for x in xs { t += x }
+                  return t
+                }
+                public fn run() -> i64 {
+                  let a = Array<int>(10_000)
+                  for i in 0..a.length { a[i] = i * 7 % 1000 }
+                  var total: i64 = 0
+                  for w in 0..100 { total += sum(a[w * 50..w * 50 + 5000]) }
+                  for ref x in a[..5000] { x += 1 }
+                  return total + sum(a)
+                }
+                """,
+        },
+
         new("trees", () => Count(Build(14)),
             """
             local function build(depth)
@@ -1062,6 +1155,39 @@ internal static class Workloads
         }
 
         return total + seen.Count;
+    }
+
+    private static long Spans()
+    {
+        var a = new int[10_000];
+        for (int i = 0; i < a.Length; i++)
+        {
+            a[i] = i * 7 % 1000;
+        }
+
+        long total = 0;
+        for (int w = 0; w < 100; w++)
+        {
+            total += SumSpan(a.AsSpan(w * 50, 5000));
+        }
+
+        foreach (ref int x in a.AsSpan(0, 5000))
+        {
+            x += 1;
+        }
+
+        return total + SumSpan(a);
+    }
+
+    private static long SumSpan(Span<int> xs)
+    {
+        long t = 0;
+        foreach (int x in xs)
+        {
+            t += x;
+        }
+
+        return t;
     }
 
     private static long Lists()

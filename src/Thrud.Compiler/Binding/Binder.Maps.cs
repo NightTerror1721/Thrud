@@ -269,7 +269,7 @@ internal sealed partial class Binder
                 return null;
             }
 
-            return common;
+            return RejectStackOnly(common, syntax) ? null : common;
         }
     }
 
@@ -569,7 +569,7 @@ internal sealed partial class Binder
 
         if (syntax.RefKeyword is { } refKeyword)
         {
-            Error(Codes.NotSupportedYet, refKeyword, "for ref over a map or a set");
+            Error(Codes.ForRefCollection, refKeyword, map.Type.Name);
         }
 
         var position = new BoundVariableExpression(syntax.Binding, index);

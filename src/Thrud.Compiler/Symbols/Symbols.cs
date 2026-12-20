@@ -122,6 +122,18 @@ public sealed class LocalSymbol(string name, SourceText source, TextSpan locatio
     /// increment of the index.
     /// </summary>
     internal bool IsElementOfFor { get; set; }
+
+    /// <summary>
+    /// The variable of a <c>for ref</c>: a pointer to the element, which reads and assignments go through. It
+    /// is one register, whatever its type.
+    /// </summary>
+    public bool IsByReference { get; internal set; }
+
+    /// <summary>
+    /// For a span: the depth of the block whose end the memory it points to may not outlive, -1 for memory that
+    /// the caller lends, 0 for memory of the whole call. A span assigned to it must last as long.
+    /// </summary>
+    internal int SpanScope { get; set; }
 }
 
 public sealed class GlobalSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, bool isMutable, bool isPublic, VariableDeclarationSyntax? declaration)
@@ -203,6 +215,12 @@ public enum FunctionKind : byte
 
     /// <summary>A function of the runtime, called with <c>CallIntrinsic</c>; its name is the one of the intrinsic.</summary>
     Intrinsic,
+
+    /// <summary>
+    /// An operation of the compiler written as a call, such as making a span: its arguments are bound and lowered
+    /// as any call's, and the emitter writes its instructions in place.
+    /// </summary>
+    Inline,
 }
 
 public sealed class FunctionSymbol(string name, SourceText source, TextSpan location, DeclarationSyntax? declaration, bool isPublic)

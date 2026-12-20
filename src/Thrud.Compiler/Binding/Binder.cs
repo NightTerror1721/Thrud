@@ -58,13 +58,21 @@ internal sealed partial class Binder
 
     // Types.
 
-    /// <summary>A type written for a value: a parameter, a variable, a constant.</summary>
-    public TypeSymbol BindValueType(TypeSyntax syntax)
+    /// <summary>
+    /// A type written for a value: a parameter, a variable, a constant. A span only where
+    /// <paramref name="allowStackOnly"/> says so: for locals and parameters.
+    /// </summary>
+    public TypeSymbol BindValueType(TypeSyntax syntax, bool allowStackOnly = false)
     {
         TypeSymbol type = BindType(syntax);
         if (!type.HasValue && !type.IsError)
         {
             Error(Codes.TypeNotValid, syntax, type.Name);
+            return TypeSymbol.Error;
+        }
+
+        if (!allowStackOnly && RejectStackOnly(type, syntax))
+        {
             return TypeSymbol.Error;
         }
 
@@ -75,6 +83,12 @@ internal sealed partial class Binder
 
     private TypeSymbol BindType(TypeSyntax syntax)
     {
+        if (syntax is NamedTypeSyntax { Path.Names: [{ ValueText: "Span" }], TypeArguments.Arguments.Items: [TypeSyntax spanElement] } && Lookup("Span") is null)
+        {
+            TypeSymbol element = BindValueType(spanElement);
+            return element.IsError ? element : element.SpanOf;
+        }
+
         if (syntax is NamedTypeSyntax { Path.Names: [{ ValueText: "List" }], TypeArguments.Arguments.Items: [TypeSyntax itemSyntax] } && Lookup("List") is null)
         {
             TypeSymbol item = BindValueType(itemSyntax);
@@ -293,7 +307,19 @@ internal sealed partial class Binder
             }
             else
             {
-                statement = new BoundReturn(arrow, BindConverted(arrow.Expression, function.ReturnType));
+                List<BoundStatement>? saved = _keepAlive;
+                _keepAlive = null;
+                _blockDepth = 1;
+                statement = new BoundReturn(arrow, CheckSpanReturn(BindConverted(arrow.Expression, function.ReturnType)));
+                _blockDepth = 0;
+                if (_keepAlive is { } keeps)
+                {
+                    keeps.Insert(0, statement);
+                    _keepAlive = saved;
+                    return new BoundBlock(body, keeps);
+                }
+
+                _keepAlive = saved;
             }
 
             return new BoundBlock(body, [statement]);
@@ -310,14 +336,19 @@ internal sealed partial class Binder
             _scope = new Scope(_scope);
         }
 
-        var statements = new List<BoundStatement>();
-        foreach (SyntaxElement item in block.Items.Items)
+        List<BoundStatement> statements = WithKeepAlives(() =>
         {
-            if (item is StatementSyntax statement)
+            var bound = new List<BoundStatement>();
+            foreach (SyntaxElement item in block.Items.Items)
             {
-                statements.Add(BindStatement(statement));
+                if (item is StatementSyntax statement)
+                {
+                    bound.Add(BindStatement(statement));
+                }
             }
-        }
+
+            return bound;
+        });
 
         _scope = saved;
         return new BoundBlock(block, statements);
@@ -328,13 +359,23 @@ internal sealed partial class Binder
     {
         Scope? saved = _scope;
         _scope = new Scope(_scope);
-        BoundStatement result = syntax switch
+        BoundStatement result;
+        if (syntax is BlockSyntax block)
         {
-            BlockSyntax block => BindBlock(block, newScope: false),
-            ArrowStatementSyntax arrow => BindStatement(arrow.Statement),
-            StatementSyntax statement => BindStatement(statement),
-            _ => new BoundBlock(syntax, []),
-        };
+            result = BindBlock(block, newScope: false);
+        }
+        else
+        {
+            // A single statement is a block of its own, which may keep the arrays of its spans.
+            List<BoundStatement> statements = WithKeepAlives(() => syntax switch
+            {
+                ArrowStatementSyntax arrow => [BindStatement(arrow.Statement)],
+                StatementSyntax statement => [BindStatement(statement)],
+                _ => [],
+            });
+            result = statements.Count == 1 ? statements[0] : new BoundBlock(syntax, statements);
+        }
+
         _scope = saved;
         return result;
     }
@@ -428,7 +469,7 @@ internal sealed partial class Binder
             Error(Codes.NotSupportedYet, syntax.Binding, "patterns in let … else");
         }
 
-        TypeSymbol? declared = syntax.Type is { } annotation ? BindValueType(annotation.Type) : null;
+        TypeSymbol? declared = syntax.Type is { } annotation ? BindValueType(annotation.Type, allowStackOnly: true) : null;
         BoundExpression? initializer = null;
         if (syntax.Initializer is { } value)
         {
@@ -476,6 +517,8 @@ internal sealed partial class Binder
                 {
                     Assigned(local, initializer is BoundConversion { IsExplicit: false, Type.IsReference: true } widened ? widened.Operand : initializer);
                 }
+
+                SetSpanScope(local, initializer);
 
                 return new BoundLocalDeclaration(syntax, local, initializer);
             case DiscardBindingSyntax:
@@ -664,12 +707,12 @@ internal sealed partial class Binder
             Error(Codes.NotSupportedYet, constKeyword, "const for");
         }
 
-        if (syntax.RefKeyword is { } refKeyword)
+        ExpressionSyntax collection = Unparenthesize(syntax.Collection);
+        if (syntax.RefKeyword is { } refKeyword && collection is RangeExpressionSyntax)
         {
-            Error(Codes.NotSupportedYet, refKeyword, "for ref");
+            Error(Codes.ForRefCollection, refKeyword, "a range");
         }
 
-        ExpressionSyntax collection = Unparenthesize(syntax.Collection);
         BoundExpression start, end;
         bool inclusive = false;
         TypeSymbol type = TypeSymbol.Error;
@@ -688,6 +731,11 @@ internal sealed partial class Binder
             BoundExpression text = BindValue(chars.Target, null);
             if (text.Type.IsString)
             {
+                if (syntax.RefKeyword is { } charsRef)
+                {
+                    Error(Codes.ForRefCollection, charsRef, "the characters of a string");
+                }
+
                 return BindForChars(syntax, text);
             }
 
@@ -705,7 +753,7 @@ internal sealed partial class Binder
         else
         {
             BoundExpression value = BindValue(collection, null);
-            if (value.Type.IsArray)
+            if (value.Type.IsArray || value.Type.IsSpan)
             {
                 return BindForArray(syntax, value);
             }
@@ -830,7 +878,7 @@ internal sealed partial class Binder
             return new BoundReturn(syntax, null);
         }
 
-        return new BoundReturn(syntax, BindConverted(syntax.Value, type));
+        return new BoundReturn(syntax, CheckSpanReturn(BindConverted(syntax.Value, type)));
     }
 
     private BoundStatement BindLoopJump(LoopJumpStatementSyntax syntax)
