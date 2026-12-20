@@ -152,6 +152,8 @@ internal sealed partial class Binder
                 return BindMatchExpression(match, target);
             case CollectionExpressionSyntax or MapExpressionSyntax:
                 return BindCollectionLiteral(syntax, target);
+            case InterpolatedStringSyntax interpolated:
+                return BindInterpolatedString(interpolated);
             case MissingExpressionSyntax:
                 return new BoundErrorExpression(syntax);
             default:
@@ -178,8 +180,10 @@ internal sealed partial class Binder
                 return BindIntegerLiteral(syntax, token, target, negative);
             case SyntaxKind.FloatLiteral:
                 return BindFloatLiteral(syntax, token, target, negative);
-            case SyntaxKind.StringLiteral or SyntaxKind.ByteStringLiteral:
-                Error(Codes.NotSupportedYet, syntax, "strings");
+            case SyntaxKind.StringLiteral when !negative:
+                return new BoundStringLiteral(syntax, token.StringValue ?? "");
+            case SyntaxKind.ByteStringLiteral:
+                Error(Codes.NotSupportedYet, syntax, "byte strings");
                 return new BoundErrorExpression(syntax);
             case SyntaxKind.NullKeyword:
                 return new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Null, 0));
@@ -741,6 +745,12 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if ((left.Type.IsString || right.Type.IsString || IsString(left.Type) && IsString(right.Type))
+            && BindStringOperation(syntax, op, operatorToken, left, right) is { } text)
+        {
+            return text;
+        }
+
         if (op is BinaryOperator.Equal or BinaryOperator.NotEqual && (left.Type.IsValueNullable || right.Type.IsValueNullable)
             && operatorToken.Kind is not (SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals))
         {
@@ -1080,6 +1090,17 @@ internal sealed partial class Binder
                     return BindArrayCreation(syntax, null, target);
                 }
 
+                if (found is null && name.ValueText == "print")
+                {
+                    return BindPrint(syntax, arguments);
+                }
+
+                if (found is null && name.ValueText is "assert" or "panic" or "unreachable")
+                {
+                    Error(Codes.NotSupportedYet, syntax, $"{name.ValueText} inside an expression");
+                    return new BoundErrorExpression(syntax);
+                }
+
                 switch (found)
                 {
                     case StructSymbol structure:
@@ -1167,6 +1188,11 @@ internal sealed partial class Binder
                 if (receiver.Type is { IsSimpleEnum: true, Struct.IsFlags: true } && name == "has" && arguments.Count == 1)
                 {
                     return BindHas(syntax, receiver, arguments[0]);
+                }
+
+                if (receiver.Type.IsString)
+                {
+                    return BindStringCall(syntax, receiver, member, arguments);
                 }
 
                 if (receiver.Type.IsFloat && name == "sqrt" && arguments.Count == 0)

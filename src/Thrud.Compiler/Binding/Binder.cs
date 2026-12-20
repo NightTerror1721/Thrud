@@ -369,6 +369,11 @@ internal sealed partial class Binder
 
     private BoundStatement BindExpressionStatement(ExpressionStatementSyntax syntax)
     {
+        if (IsStop(syntax.Expression, out InvocationSyntax stop, out string stopName))
+        {
+            return BindStop(stop, stopName);
+        }
+
         ExpressionSyntax? outer = _statement;
         _statement = syntax.Expression is ParenthesizedExpressionSyntax ? null : syntax.Expression;
         BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
@@ -665,6 +670,25 @@ internal sealed partial class Binder
         else if (collection is RangeExpressionSyntax)
         {
             Error(Codes.NotSupportedYet, syntax.Collection, "open ranges");
+            start = end = new BoundErrorExpression(syntax.Collection);
+        }
+        else if (collection is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name.ValueText: "chars" } chars, Arguments.Arguments.Items.Count: 0 })
+        {
+            BoundExpression text = BindValue(chars.Target, null);
+            if (text.Type.IsString)
+            {
+                return BindForChars(syntax, text);
+            }
+
+            if (text.Type is { IsNullable: true, Underlying.IsString: true })
+            {
+                Error(Codes.MaybeNull, chars.Target, text.Type.Name);
+            }
+            else if (!text.Type.IsError)
+            {
+                Error(Codes.NotSupportedYet, syntax.Collection, $"for over {text.Type.Name}.chars()");
+            }
+
             start = end = new BoundErrorExpression(syntax.Collection);
         }
         else

@@ -133,6 +133,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (type.IsString)
+        {
+            return BindStringProperty(syntax, receiver, name, nameToken);
+        }
+
         if (type.IsArray)
         {
             if (name == "length")

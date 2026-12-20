@@ -142,7 +142,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 | `?.`, `??`, `!`, `as` | Null tests and jumps |
 | Properties, indexers, operators, `==` | Calls, or the instruction itself when the type is primitive ([How `==` compiles](language.md#how--compiles)) |
 | Closures and lambdas | A generated environment class, and the function with `LdEnv` |
-| String interpolation | Builder intrinsics, sized ahead when the parts are known |
+| String interpolation, chains of `+` on strings | One call of `string.concat`, `concat3` or `concat4` for up to four parts, each sized ahead from its parts |
 | Collection literals | One allocation of the right size and stores |
 | `with` | A copy and stores of the changed fields |
 | `const if`, `const for` | The chosen branch, the unrolled body |
@@ -540,6 +540,39 @@ Compile cost. On the files of phase 3 and phase 4, the output is byte for byte t
 | Lower | 4.7 ms | 882 bytes |
 | Flow analysis | 7.7 ms | 193 bytes |
 | Emit | 15.0 ms | 464 bytes |
+
+**Second part done (20 Dec 2026):** the type `string`, its literals (raw ones included) and interpolation of `bool`, `char`, integers, floats and strings; `+` between strings and `+=`; `==` and `!=` by contents, with `string?` on either side, and `<`, `<=`, `>`, `>=`; the members `byteLength`, `isEmpty`, `charCount()`, `contains`, `startsWith`, `endsWith`, `indexOf(s, from:)` and `slice(a..b)`; `for c in s.chars()`; `print`, `assert`, `panic` and `unreachable()`. Strings work in locals, parameters, results, fields, globals and arrays. The programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (20 Dec 2026):
+
+- **`string` is a reference type** of the language, not a class of the module: its operations are calls of the intrinsics of the runtime ([vm.md](vm.md#strings)), bound as calls of functions of the compiler, so lowering, counting and register allocation treat them as any other call, and the emitter writes `CallIntrinsic`.
+- **Literals** are `LoadStr` of a literal of the module, which keeps each text once. A literal in a loop is loaded once, before the outermost loop, into a register that keeps its count, at most four for each outermost loop, as constants and lengths are.
+- **Joins.** A chain of `+` and an interpolation become one list of parts: adjacent literals are merged while compiling, empty ones dropped, and each call joins up to four parts with one allocation (`concat`, `concat3`, `concat4`); a longer list joins four at a time, from the left. A constant in an interpolation is written as text while compiling. A value is written with the `string.from_*` intrinsic of its type; small integers widen first. Formats after `:` and values that need `toString()` come later.
+- **Comparisons.** `==` and `!=` call `string.equals`, which takes null on either side; `===` and a comparison with `null` stay identity. Two literals compare while compiling. `<` and the others compare the result of `string.compare` with 0: byte by byte, which in UTF-8 is code point by code point.
+- **Members.** `byteLength` is the `ArrayLen` of the string, and, as for an array in a `let`, it is read once before a loop. `contains` is `string.index_of` from 0 compared with 0. `indexOf` gives `int?`, null when the text is not found, as the other `indexOf` of the library do. `slice(a..b)` and `slice(a..=b)` take byte positions, with the start or the end left out; it is `string.slice` of the start and the length, and the text and the start go to temporaries when they are read twice and may change. A slice outside the text, or one that cuts a character, throws.
+- **`for c in s.chars()`** is a rotated loop of `Utf8Next`, which decodes a character and moves a byte position in a register: one `Utf8Next` and one compare and jump per character. The string is walked as it is when a `let` or a parameter holds it, and held in a temporary otherwise.
+- **`print(x)`** calls `std.print`, which gives the line to the output that the host sets; without one it goes nowhere. A value that is not a string is written as interpolation writes it.
+- **`assert(c)`, `assert(c, "message")`, `panic("message")` and `unreachable()`** are statements: a jump over a `Panic` with a literal message, which ends the script with an error it cannot catch. `assert` without a message says the condition as written: `Assertion failed: hp > 0`. They end flow as `return` does, so a function that ends in `panic` needs no `return`.
+- **Fixed on the way.** In a statement that ends in a jump, such as `return f(g(), h())`, the objects that `g()` and `h()` return lost their registers after their last read, so the second one could release the first before the call. Their registers now stay live to the end of the statement, as in any other statement.
+- **Not built yet** gives TH2001: formats in interpolation, interpolating values that need `toString()` or are nullable, `assert` and `panic` with messages that are not literals, those three inside an expression (they need the type `never`), byte strings, `chars()` outside a `for`, `const` strings, string patterns in `match`, the members of `char`, and the members of `string` that need the library (`split`, `replace`, `trim`, `toUpper`…).
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, two runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled |
+|---|---|---|
+| `strings` (`$"item {i}:{i % 10}"`, `byteLength` and `==` in a loop of 10,000) | 0.47 to 0.73 | 3.2 to 3.7 |
+
+The hand-written version joins with three calls of `string.concat`, so it allocates three strings per iteration where the compiled one allocates one with `concat4`.
+
+Compile cost. On every file of earlier parts, the output is byte for byte the same as before this part, and binding allocates the same 426 bytes per line on the file of phase 2 as `develop` does on this machine. On a generated file of strings (`--stages strings`: 10,001 lines, 405 KiB, interpolations, joins with `+`, `==` and `<`, the members, `slice`, `indexOf`, `for` over characters and `assert`), in a run where the file of nullable values took 8.1 ms to parse and 5.2 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 13.9 ms | 2,881 bytes |
+| Bind | 4.9 ms | 920 bytes |
+| Lower | 3.3 ms | 698 bytes |
+| Flow analysis | 6.7 ms | 276 bytes |
+| Emit | 16.7 ms | 736 bytes |
 
 ### Where the rest of the roadmap fits
 

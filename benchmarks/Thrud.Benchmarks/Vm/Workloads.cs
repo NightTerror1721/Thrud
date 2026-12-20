@@ -216,7 +216,20 @@ internal static class Workloads
               JmpLtSK32 i, 10000, loop
               Ret1 total
             }
-            """),
+            """)
+        {
+            Source = """
+                public fn run() -> i64 {
+                  var total: i64 = 0
+                  for i in 0..10000 {
+                    let s = $"item {i}:{i % 10}"
+                    total += s.byteLength
+                    if s == "item 500:0" { total += 1000000 }
+                  }
+                  return total
+                }
+                """,
+        },
 
         new("dictionary", Dictionary,
             """

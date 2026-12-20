@@ -67,6 +67,8 @@ public sealed class ClassTests(ITestOutputHelper output)
     [Theory]
     [InlineData("public fn run() -> int => count(build(4))", 31)]
     [InlineData("public fn run() -> int => count(build(0))", 1)]
+    // The result of each call lives until the return: it once lost its register to the next one.
+    [InlineData("fn pair(a: Node, b: Node) -> int => count(a) * 100 + count(b)\npublic fn run() -> int => pair(build(1), build(2))", 307)]
     public void TreesRun(string source, long expected) => Assert.Equal(expected, Run(Trees + source));
 
     private const string Shapes = """

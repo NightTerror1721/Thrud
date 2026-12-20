@@ -288,6 +288,30 @@ public sealed class BoundElementAccess(SyntaxNode syntax, BoundExpression array,
     protected override bool ComputeHasBranches() => Array.HasBranches || Index.HasBranches;
 }
 
+/// <summary>A string written in the source, or made from such strings while compiling.</summary>
+public sealed class BoundStringLiteral(SyntaxNode syntax, string value) : BoundExpression(syntax, TypeSymbol.String)
+{
+    public string Value { get; } = value;
+
+    public override bool HasSideEffects => false;
+}
+
+/// <summary>
+/// The character of <see cref="Text"/> that starts at the byte position in <see cref="Position"/>, which moves
+/// past it; <see cref="End"/> once the text is done. <c>Utf8Next</c>, for <c>for c in s.chars()</c>.
+/// </summary>
+public sealed class BoundNextChar(SyntaxNode syntax, BoundExpression text, LocalSymbol position) : BoundExpression(syntax, TypeSymbol.Char)
+{
+    /// <summary>What <c>Utf8Next</c> gives at the end, which no character has.</summary>
+    public const uint End = 0xFFFFFFFF;
+
+    /// <summary>A variable, which nothing else changes while the loop runs.</summary>
+    public BoundExpression Text { get; } = text;
+
+    /// <summary>A local that only this node changes.</summary>
+    public LocalSymbol Position { get; } = position;
+}
+
 /// <summary><c>array.length</c>.</summary>
 public sealed class BoundArrayLength(SyntaxNode syntax, BoundExpression array) : BoundExpression(syntax, TypeSymbol.I32)
 {
@@ -774,8 +798,16 @@ public sealed class BoundSwitch(SyntaxNode syntax, BoundExpression index, IReadO
     public LabelSymbol Otherwise { get; } = otherwise;
 }
 
-/// <summary>After lowering: a place that no value can reach, such as the end of a match that covers every value.</summary>
-public sealed class BoundUnreachable(SyntaxNode syntax) : BoundStatement(syntax);
+/// <summary>
+/// A place that no value can reach, such as the end of a match that covers every value, or a stop that the
+/// script asks for: <c>panic</c>, <c>unreachable()</c> or a failed <c>assert</c>. Either ends the script with
+/// an error that it cannot catch.
+/// </summary>
+/// <param name="message">The text of the error; null for the one of the compiler, an end that no path reaches.</param>
+public sealed class BoundUnreachable(SyntaxNode syntax, string? message = null) : BoundStatement(syntax)
+{
+    public string? Message { get; } = message;
+}
 
 /// <summary>
 /// A property or an indexer that is assigned, <c>p.hp = v</c>, <c>p.hp += v</c> or <c>p[i]++</c>: a place that

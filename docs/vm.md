@@ -370,6 +370,11 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - Ordinal comparison is a byte comparison, because UTF-8 preserves the order of code points. Equality first compares pointers. Hashing runs on the bytes.
 - Literals are stored in UTF-8 in the module and interned once per instance (`LoadStr`).
 - Concatenation, slicing, search and formatting are intrinsics; a string builder avoids quadratic concatenation in loops.
+- **Decided (20 Dec 2026)**, for the compiler of strings:
+  - `string.concat3` and `string.concat4` join three and four strings with one allocation, sized from the lengths of the parts, as `string.concat` does with two. A chain of `+` or an interpolation is one call of these for up to four parts; a longer one joins four at a time.
+  - `string.equals` takes null on either side, which equals only null, so `==` between `string?` values needs no test before the call.
+  - `string.starts_with`, `string.ends_with` and `string.char_count` (the bytes that start a character, or the length for an ASCII string) charge what they read, as the others do.
+  - `std.print` gives a line to `Instance.Output`, an `Action<Instance, string>` that the host sets. Without one, the line is dropped: a script reaches no console or file unless the host gives it one.
 - **Cost at the host boundary:** .NET strings are UTF-16, so passing a string to a .NET host transcodes it. The bindings will cache conversions of the same string object, and let host APIs take UTF-8 or interned names where the host has them. To be measured in the prototype host.
 
 ## Generics

@@ -566,6 +566,9 @@ internal sealed partial class FunctionEmitter
                 break;
             }
 
+            case BoundUnreachable { Message: { } message }:
+                Instruction(OpCode.Panic, 0, wide: LiteralIndexOf(message));
+                break;
             case BoundUnreachable:
                 Instruction(OpCode.Panic, 0, 0, 0, UnreachableMessage);
                 break;
@@ -737,6 +740,15 @@ internal sealed partial class FunctionEmitter
                 return target;
             }
 
+            case BoundNextChar next:
+            {
+                // The position lives in a register, which the instruction moves past the character.
+                int text = ObjectValue(next.Text, borrow: true);
+                int target = destination ?? NewVirtual();
+                Instruction(OpCode.Utf8Next, target, text, Kept(PlaceOfVariable(next.Position).Register));
+                return target;
+            }
+
             case BoundFieldAccess access:
             {
                 // A part of a value that is no place, such as a call result.
@@ -894,7 +906,8 @@ internal sealed partial class FunctionEmitter
     private static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
     {
         _ when variable is null => true,
-        BoundLiteral or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundErrorExpression => false,
+        BoundNextChar next => next.Position == variable || Mentions(next.Text, variable),
         BoundVariableExpression read => read.Variable == variable,
         BoundUnary unary => Mentions(unary.Operand, variable),
         BoundTypeTest test => Mentions(test.Operand, variable),
@@ -1820,6 +1833,12 @@ internal sealed partial class FunctionEmitter
     private void EmitDispatch(BoundCall call, int window)
     {
         FunctionSymbol function = call.Function;
+        if (function.FunctionKind == FunctionKind.Intrinsic)
+        {
+            Instruction(OpCode.CallIntrinsic, window, wide: Thrud.Runtime.Intrinsics.Find(function.Name));
+            return;
+        }
+
         if (call is not BoundDirectCall && function.IsVirtual && call.Receiver is { } receiver && Conversions.ClassOf(receiver.Type) is { } type)
         {
             if (function.IsInterfaceMethod && type.IsInterface)

@@ -6,7 +6,8 @@ namespace Thrud.Compiler.Lowering;
 
 /// <summary>
 /// Values that a loop would compute in every iteration and that cannot change, computed once before it: the
-/// length of an array in a <c>let</c> or a parameter, and the constants that stores into memory need in a register.
+/// length of an array in a <c>let</c> or a parameter, the constants that stores into memory need in a register,
+/// and string literals.
 /// </summary>
 public sealed partial class Lowerer
 {
@@ -26,6 +27,8 @@ public sealed partial class Lowerer
         public Dictionary<VariableSymbol, LocalSymbol>? Lengths { get; set; }
 
         public List<(TypeSymbol Type, ulong Bits, LocalSymbol Local)>? Constants { get; set; }
+
+        public List<(string Text, LocalSymbol Local)>? Strings { get; set; }
     }
 
     private void EnterLoop()
@@ -115,6 +118,34 @@ public sealed partial class Lowerer
         frame.Constants.Add((literal.Type, constant.Bits, held));
         frame.Hoisted.Add(new BoundLocalDeclaration(syntax, held, null));
         frame.Hoisted.Add(new BoundExpressionStatement(syntax, new BoundAssignment(syntax, held, literal, isInitialization: true)));
+        return new BoundVariableExpression(syntax, held);
+    }
+
+    /// <summary>
+    /// A string literal in a loop: loaded once, before the outermost loop, into a register that keeps its count,
+    /// in place of a <c>LoadStr</c>, which counts and releases, in every iteration. At most four for each outermost loop.
+    /// </summary>
+    private BoundExpression HoistedString(BoundStringLiteral literal)
+    {
+        LoopFrame frame = _loops![0];
+        frame.Strings ??= [];
+        foreach ((string text, LocalSymbol local) in frame.Strings)
+        {
+            if (text == literal.Value)
+            {
+                return new BoundVariableExpression(literal.Syntax, local);
+            }
+        }
+
+        if (frame.Strings.Count >= MaxHoistedConstants)
+        {
+            return literal;
+        }
+
+        SyntaxNode syntax = literal.Syntax;
+        var held = new LocalSymbol("<string>", syntax.FirstToken!.Source, syntax.Span, TypeSymbol.String, isMutable: false);
+        frame.Strings.Add((literal.Value, held));
+        frame.Hoisted.Add(new BoundLocalDeclaration(syntax, held, literal));
         return new BoundVariableExpression(syntax, held);
     }
 

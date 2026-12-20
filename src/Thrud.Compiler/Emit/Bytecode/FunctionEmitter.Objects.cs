@@ -27,6 +27,9 @@ internal sealed partial class FunctionEmitter
     /// <summary>The <c>let</c> locals of a reference type that borrow their object instead of counting it.</summary>
     private readonly HashSet<LocalSymbol> _borrowedLocals = [];
 
+    /// <summary>The index of a string in the literals of the module, for LoadStr and Panic.</summary>
+    public Func<string, int> LiteralIndexOf { get; init; } = _ => throw new InvalidOperationException("No literals.");
+
     /// <summary>The index of the type definition of a class, for New.</summary>
     public Func<TypeSymbol, int> TypeIndexOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
 
@@ -129,7 +132,17 @@ internal sealed partial class FunctionEmitter
             return;
         }
 
-        if (!EndsWithJumpAway())
+        if (EndsWithJumpAway())
+        {
+            // return f(g(), h()): the results of g and h live until the return, not only to their last read,
+            // so that no other temporary takes their registers, and their objects, while f runs.
+            int end = _code.Count - 1;
+            foreach (int register in _keeps)
+            {
+                _code.Insert(end, new Ir { Kind = IrKind.Keep, A = register });
+            }
+        }
+        else
         {
             foreach (int register in _keeps)
             {
@@ -288,6 +301,13 @@ internal sealed partial class FunctionEmitter
                 return Deliver(created, into);
             }
 
+            case BoundStringLiteral literal:
+            {
+                int created = NewOwned();
+                Instruction(OpCode.LoadStr, created, wide: LiteralIndexOf(literal.Value));
+                return Deliver(created, into);
+            }
+
             case BoundConversion { Check: TypeCheck.OrNull } cast:
                 return EmitAsOrNull(cast, borrow, into);
             case BoundConversion conversion:
@@ -421,6 +441,9 @@ internal sealed partial class FunctionEmitter
                 return;
             case BoundNewArray array:
                 EmitNewArray(array, owned);
+                return;
+            case BoundStringLiteral literal:
+                Instruction(OpCode.LoadStr, owned, wide: LiteralIndexOf(literal.Value));
                 return;
             case BoundConversion { Check: TypeCheck.OrNull } cast:
             {
@@ -823,7 +846,7 @@ internal sealed partial class FunctionEmitter
     /// <summary>Whether the expression stores a reference to a field or a global, or calls what may.</summary>
     private static bool Stores(BoundExpression expression) => expression switch
     {
-        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar => false,
         BoundUnary unary => Stores(unary.Operand),
         BoundTypeTest test => Stores(test.Operand),
         BoundBinary binary => Stores(binary.Left) || Stores(binary.Right),
@@ -877,7 +900,7 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private static bool MayRelease(BoundExpression expression) => expression switch
     {
-        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar => false,
         BoundUnary unary => MayRelease(unary.Operand),
         BoundTypeTest test => MayRelease(test.Operand),
         BoundBinary binary => MayRelease(binary.Left) || MayRelease(binary.Right),
@@ -927,7 +950,8 @@ internal sealed partial class FunctionEmitter
 
     private static bool Assigns(BoundExpression expression, VariableSymbol variable) => expression switch
     {
-        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundNextChar next => next.Position == variable,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundAssignment assignment => assignment.Variable == variable || Assigns(assignment.Value, variable),
         BoundUnary unary => Assigns(unary.Operand, variable),
         BoundTypeTest test => Assigns(test.Operand, variable),

@@ -166,7 +166,7 @@ public sealed partial class Lowerer
                 _output.Add(new BoundReturn(returnStatement.Syntax, value));
                 break;
             }
-            case BoundGoto:
+            case BoundGoto or BoundUnreachable:
                 _output.Add(statement);
                 break;
             default:
@@ -345,7 +345,9 @@ public sealed partial class Lowerer
             case BoundLiteral { Type.IsValueNullable: true } none:
                 // null for a nullable value: zeros, the flag among them.
                 return Zero(none.Syntax, none.Type);
-            case BoundLiteral or BoundVariableExpression or BoundErrorExpression:
+            case BoundStringLiteral text when _loops is { Count: > 0 }:
+                return HoistedString(text);
+            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar:
                 return expression;
             case BoundElementAccess element:
             {
@@ -564,7 +566,7 @@ public sealed partial class Lowerer
     private static bool MayWrite(BoundExpression expression) => expression switch
     {
         BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundCall or BoundDeconstruction or BoundReference => true,
-        BoundLiteral or BoundVariableExpression or BoundErrorExpression => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression => false,
         BoundUnary unary => MayWrite(unary.Operand),
         BoundTypeTest test => MayWrite(test.Operand),
         BoundBinary binary => MayWrite(binary.Left) || MayWrite(binary.Right),
