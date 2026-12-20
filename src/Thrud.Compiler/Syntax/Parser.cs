@@ -26,6 +26,7 @@ internal sealed partial class Parser
     // Context. Each one is saved and restored around the constructs that change it.
     private bool _ignoreNewlines;
     private bool _inCondition;
+    private int _lambdas;
 
     private Parser(SourceText source, TokenList tokens, DiagnosticBag diagnostics)
     {

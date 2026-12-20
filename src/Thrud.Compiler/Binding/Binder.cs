@@ -27,7 +27,7 @@ internal sealed partial class Binder
     }
 
     /// <summary><c>this</c> where there is one: the receiver of a method, or the value a constructor builds.</summary>
-    private VariableSymbol? This => (VariableSymbol?)_function?.This ?? _function?.ConstructorThis;
+    private VariableSymbol? This => _enclosing is { } enclosing ? enclosing.This : (VariableSymbol?)_function?.This ?? _function?.ConstructorThis;
 
     private SourceText Source => _owner.Module.Tree.Source;
 
@@ -292,6 +292,18 @@ internal sealed partial class Binder
             return local;
         }
 
+        if (_enclosing is { } enclosing)
+        {
+            // In a lambda, the names of the code around: its variables are captured where they are used.
+            object? outer = enclosing.Lookup(name);
+            if (outer is LocalSymbol or ParameterSymbol)
+            {
+                (_outer ??= []).Add((VariableSymbol)outer);
+            }
+
+            return outer;
+        }
+
         if (_function?.Property is { } property && name == "field" && ((Symbol?)property.Field ?? property.Global) is { } storage)
         {
             // The storage of the property, in its accessors.
@@ -332,6 +344,7 @@ internal sealed partial class Binder
     {
         FunctionSymbol function = _function!;
         _scope = new Scope(null);
+        _capturedNames = CapturedNames(body);
         foreach (ParameterSymbol parameter in function.Parameters)
         {
             // A repeated name was reported with the signature.
@@ -561,6 +574,12 @@ internal sealed partial class Binder
                 if (!name.Name.IsMissing)
                 {
                     Declare(local, name.Name);
+                }
+
+                if (isMutable && !local.IsWeak && IsShared(local.Name) && !type.IsError && !type.IsStackOnly && (initializer is not null || HasZeroValue(type)))
+                {
+                    // A var that a lambda may use lives in an object they share; it is not narrowed.
+                    return DeclareShared(syntax, local, initializer);
                 }
 
                 if (local.IsWeak && initializer is not null)
@@ -926,6 +945,11 @@ internal sealed partial class Binder
             }
 
             return new BoundReturn(syntax, null);
+        }
+
+        if (BindDeducedReturn(syntax) is { } deduced)
+        {
+            return deduced;
         }
 
         TypeSymbol type = _function.ReturnType;

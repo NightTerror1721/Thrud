@@ -478,7 +478,7 @@ enemy.attack()
 while let next = queue.pop() { handle(next) }
 ```
 
-- **Narrowing:** after checking a **local or parameter**, the compiler treats it as non-null while nothing can have changed it. The same happens with types after `is`. It does not work on fields and properties, because any call could change them.
+- **Narrowing:** after checking a **local or parameter**, the compiler treats it as non-null while nothing can have changed it. A `var` that a lambda of the function uses is not narrowed, since the lambda can change it. The same happens with types after `is`. It does not work on fields and properties, because any call could change them.
 
 ```thrud
 fn heal(who: Creature?) {
@@ -691,8 +691,9 @@ let op: fn(int, int) -> int = add        // a function by its name
 let act = enemy.attack                   // a method with its object
 ```
 
-- Parameter types are deduced when the context gives them.
+- Parameter types are deduced when the context gives them, and so is the result; without a function type expected, the result comes from the body.
 - In a block, the result is given with `return`.
+- `Array(n, i => i * i)` makes an array from a function of the index.
 - A closure captures `let` variables by copy and shares `var` variables with the function that declares them, as in C#.
 - It captures objects **strongly**. An object that keeps a closure that uses the object is a cycle that is never freed, so the compiler warns when a closure that uses `this` is stored in `this`. A capture list avoids it:
 
@@ -700,7 +701,7 @@ let act = enemy.attack                   // a method with its object
 timer.elapsed += [weak this] () => this?.refresh()
 ```
 
-**In the VM:** `LoadFunc` plus an environment. A closure that captures nothing does not allocate; one that captures creates one object. Captured `var`s live in an object shared with the function.
+**In the VM:** `LoadFunc` plus an environment, which the function reads with `LdEnv`. A closure that captures nothing does not allocate. One that captures a single object, such as `this` or one shared `var`, has that object as its environment and does not allocate either; any other creates one object with the captured values. A `var` that a lambda uses lives in an object shared with the function, made where the `var` is declared. `enemy.attack` of a class does not allocate: its environment is `enemy`.
 
 ## Structs
 

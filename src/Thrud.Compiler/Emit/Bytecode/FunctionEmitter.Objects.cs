@@ -322,6 +322,14 @@ internal sealed partial class FunctionEmitter
                 return Deliver(created, into);
             }
 
+            case BoundEnvironment:
+            {
+                // Borrowed from the call, which keeps it until the function returns.
+                int target = into ?? NewVirtual();
+                Instruction(OpCode.LdEnv, target);
+                return target;
+            }
+
             case BoundConversion { Check: TypeCheck.OrNull } cast:
                 return EmitAsOrNull(cast, borrow, into);
             case BoundConversion conversion:
@@ -744,6 +752,12 @@ internal sealed partial class FunctionEmitter
             return;
         }
 
+        if (statements is [BoundLocalDeclaration { Initializer: BoundEnvironment, Local: var environment }, ..])
+        {
+            // The environment of a lambda: its call keeps it.
+            _borrowedLocals.Add(environment);
+        }
+
         if (_function.WritesReferences && !_function.IsClassConstructor)
         {
             FindBorrowedElements(statements);
@@ -837,6 +851,7 @@ internal sealed partial class FunctionEmitter
 
     private bool IsOwnerKept(BoundExpression receiver) => receiver switch
     {
+        BoundEnvironment => true,
         BoundVariableExpression { Variable: ParameterSymbol or GlobalSymbol { IsWeak: false } } => true,
         BoundVariableExpression { Variable: LocalSymbol local } => _borrowedLocals.Contains(local),
         _ => IsBorrowedRoot(receiver),
@@ -860,7 +875,7 @@ internal sealed partial class FunctionEmitter
     /// <summary>Whether the expression stores a reference to a field or a global, or calls what may.</summary>
     private static bool Stores(BoundExpression expression) => expression switch
     {
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment => false,
         BoundUnary unary => Stores(unary.Operand),
         BoundTypeTest test => Stores(test.Operand),
         BoundBinary binary => Stores(binary.Left) || Stores(binary.Right),
@@ -915,7 +930,7 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private static bool MayRelease(BoundExpression expression) => expression switch
     {
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment => false,
         BoundUnary unary => MayRelease(unary.Operand),
         BoundTypeTest test => MayRelease(test.Operand),
         BoundBinary binary => MayRelease(binary.Left) || MayRelease(binary.Right),
@@ -967,7 +982,7 @@ internal sealed partial class FunctionEmitter
     private static bool Assigns(BoundExpression expression, VariableSymbol variable) => expression switch
     {
         BoundNextChar next => next.Position == variable,
-        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer => false,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer or BoundEnvironment => false,
         BoundAssignment assignment => assignment.Variable == variable || Assigns(assignment.Value, variable),
         BoundUnary unary => Assigns(unary.Operand, variable),
         BoundTypeTest test => Assigns(test.Operand, variable),

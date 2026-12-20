@@ -34,6 +34,9 @@ public sealed class CompilationUnitSyntax(SyntaxList<SyntaxElement> items, Synta
     public SyntaxList<SyntaxElement> Items { get; } = items;
 
     public SyntaxToken EndOfFile { get; } = endOfFile;
+
+    /// <summary>Whether the file has a lambda: only then does the binder look for the variables they capture.</summary>
+    internal bool HasLambdas { get; init; }
 }
 
 /// <summary>Names separated by dots: <c>shop.items</c>.</summary>

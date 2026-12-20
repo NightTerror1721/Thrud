@@ -146,6 +146,15 @@ internal sealed partial class Binder
     /// <summary>The read of a variable, as the type it is known to have where it is narrowed.</summary>
     private BoundExpression ReadVariable(SyntaxNode syntax, VariableSymbol variable)
     {
+        if (_enclosing is not null && IsOuter(variable))
+        {
+            return CaptureRead(syntax, variable);
+        }
+
+        if (variable is LocalSymbol { Box: { } box })
+        {
+            return BoxValue(syntax, new BoundVariableExpression(syntax, box));
+        }
         var read = new BoundVariableExpression(syntax, variable);
         if (_typed is not null && _typed.TryGetValue(variable, out TypeSymbol? type))
         {

@@ -144,6 +144,12 @@ public sealed class LocalSymbol(string name, SourceText source, TextSpan locatio
     /// the caller lends, 0 for memory of the whole call. A span assigned to it must last as long.
     /// </summary>
     internal int SpanScope { get; set; }
+
+    /// <summary>
+    /// For a <c>var</c> that a lambda captures: the local that holds the object it lives in, shared with the
+    /// lambdas, whose field <c>value</c> its reads and assignments use. Null for other locals.
+    /// </summary>
+    internal LocalSymbol? Box { get; set; }
 }
 
 public sealed class GlobalSymbol(string name, SourceText source, TextSpan location, TypeSymbol type, bool isMutable, bool isPublic, VariableDeclarationSyntax? declaration)
@@ -330,6 +336,12 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// </summary>
     internal (ModuleSymbol Module, TypeSymbol Type)? ValueType { get; set; }
 
+    /// <summary>For a lambda or a bound method that captures: what it captures and where its environment keeps it; null for others.</summary>
+    internal Closure? Closure { get; set; }
+
+    /// <summary>A lambda, or the function behind a method taken with its object: made by the compiler.</summary>
+    public bool IsLambda { get; internal set; }
+
     /// <summary>A constructor of a class: it receives the new object as <c>this</c> and returns nothing.</summary>
     public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };
 
@@ -435,8 +447,34 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 
     public FieldSymbol ListCount => Fields[1];
 
-    /// <summary>The constructor of a list, a map or a set, which only makes the object: its fields are given by the code that builds it.</summary>
+    /// <summary>
+    /// The constructor of a list, a map, a set or another class of the compiler, which only makes the object:
+    /// its fields are given by the code that builds it.
+    /// </summary>
     public FunctionSymbol? ListConstructor { get; private set; }
+
+    /// <summary>
+    /// A class of the compiler with these fields, all <c>var</c>, and the constructor that only makes the object:
+    /// the environment of a closure, or the object a shared <c>var</c> lives in.
+    /// </summary>
+    internal static StructSymbol MakeHidden(string name, IReadOnlyList<(string Name, TypeSymbol Type, bool IsWeak)> fields)
+    {
+        var made = new StructSymbol(name, null!, default, null!, isPublic: false) { IsClass = true };
+        for (int i = 0; i < fields.Count; i++)
+        {
+            made.Fields.Add(new FieldSymbol(fields[i].Name, null!, default, made, isMutable: true, isPrivate: true, null) { Type = fields[i].Type, Ordinal = i, IsWeak = fields[i].IsWeak });
+        }
+
+        made.ListConstructor = new FunctionSymbol("constructor", null!, default, null, isPublic: true)
+        {
+            Owner = made,
+            FunctionKind = FunctionKind.Constructor,
+            ReturnType = TypeSymbol.Void,
+            Parameters = [],
+            IsEmptyConstructor = true,
+        };
+        return made;
+    }
 
     /// <summary>Makes <c>List&lt;T&gt;</c>; <see cref="TypeSymbol.ListOf"/> keeps one for each element type.</summary>
     internal static StructSymbol MakeList(TypeSymbol element)
@@ -835,4 +873,44 @@ public sealed class PropertySymbol(string name, SourceText source, TextSpan loca
     public bool IsPrivate { get; internal set; }
 
     public bool IsProtected { get; internal set; }
+}
+
+/// <summary>
+/// What a lambda or a bound method captures, each value in a slot of its environment. The environment is an
+/// object of a class the compiler makes, with a field for each slot; or, when the only slot holds a strong
+/// reference, that reference itself, so that a lambda that captures only an object, such as <c>this</c>, or only
+/// one shared <c>var</c>, allocates nothing when it is made.
+/// </summary>
+internal sealed class Closure
+{
+    public List<CaptureSlot> Slots { get; } = [];
+
+    /// <summary>The class of the environment, made once the slots are known; null when the environment is the only slot's value.</summary>
+    public StructSymbol? Class { get; set; }
+
+    /// <summary>Whether the environment is the value of the only slot, without an object around it.</summary>
+    public bool IsDirect => Slots.Count == 1 && Slots[0].Type.IsReference && !Slots[0].IsWeak;
+
+    /// <summary>The type of the environment inside the function: its class, or the type of the only slot.</summary>
+    public TypeSymbol EnvironmentType => IsDirect ? Slots[0].Type : Class!.Type;
+}
+
+/// <summary>
+/// One value a closure captures: a copy of a <c>let</c>, a parameter or <c>this</c>, the object a shared
+/// <c>var</c> lives in, or a weak reference for <c>[weak x]</c>.
+/// </summary>
+internal sealed class CaptureSlot(VariableSymbol variable, TypeSymbol type, bool isBox, bool isWeak)
+{
+    public VariableSymbol Variable { get; } = variable;
+
+    /// <summary>The type of the slot: of the value, or of the object of a shared <c>var</c>.</summary>
+    public TypeSymbol Type { get; } = type;
+
+    /// <summary>The slot holds the object a shared <c>var</c> lives in.</summary>
+    public bool IsBox { get; } = isBox;
+
+    public bool IsWeak { get; } = isWeak;
+
+    /// <summary>Its field in the class of the environment, once that is made.</summary>
+    public FieldSymbol? Field { get; set; }
 }

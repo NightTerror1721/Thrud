@@ -20,7 +20,7 @@ internal sealed partial class Binder
         }
 
         IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
-        ArgumentSyntax? length = null, fill = null;
+        ArgumentSyntax? length = null, fill = null, generator = null;
         bool failed = false;
         foreach (ArgumentSyntax argument in arguments)
         {
@@ -37,14 +37,13 @@ internal sealed partial class Binder
             {
                 fill = argument;
             }
-            else if (argument.Name is null && argument.Value is LambdaExpressionSyntax)
+            else if (argument.Name is null && length is not null && fill is null && generator is null)
             {
-                Error(Codes.NotSupportedYet, argument, "functions as values");
-                failed = true;
+                generator = argument;
             }
             else
             {
-                Error(Codes.NoMatchingOverload, argument, "Array", "(int, fill: T)");
+                Error(Codes.NoMatchingOverload, argument, "Array", "(int, fill: T) or (int, fn(int) -> T)");
                 failed = true;
             }
         }
@@ -69,10 +68,35 @@ internal sealed partial class Binder
             }
         }
 
+        BoundExpression? function = null;
+        if (generator is not null)
+        {
+            function = BindGenerator((ExpressionSyntax)generator.Value, element);
+            if (function.Type.IsError)
+            {
+                failed = true;
+            }
+            else if (function.Type.Signature is { } signature)
+            {
+                element ??= signature.Result;
+            }
+        }
+
         if (element is null)
         {
             Error(Codes.ArrayElementType, syntax.Target);
             return new BoundErrorExpression(syntax);
+        }
+
+        if (function is not null)
+        {
+            if (failed || element.IsError || count.Type.IsError)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            MarkValueBranches();
+            return new BoundNewArray(syntax, element.ArrayOf, count, generator: function);
         }
 
         if (failed || element.IsError || count.Type.IsError || value is { Type.IsError: true })
@@ -98,6 +122,34 @@ internal sealed partial class Binder
         }
 
         return new BoundNewArray(syntax, element.ArrayOf, count, value);
+    }
+
+    /// <summary>
+    /// The function of <c>Array(n, f)</c>: <c>fn(int) -&gt; T</c>. A lambda without the type of the elements
+    /// takes an <c>int</c>, and its result gives the type.
+    /// </summary>
+    private BoundExpression BindGenerator(ExpressionSyntax syntax, TypeSymbol? element)
+    {
+        if (element is not null && !element.IsError)
+        {
+            TypeSymbol expected = _owner.Module.FunctionType([TypeSymbol.I32], [RefKind.None], element);
+            return BindConverted(syntax, expected);
+        }
+
+        BoundExpression function = syntax is LambdaExpressionSyntax lambda ? BindLambda(lambda, null, [TypeSymbol.I32]) : BindValue(syntax, null);
+        if (function.Type.IsError)
+        {
+            return function;
+        }
+
+        if (function.Type.NonNull is not { IsFunction: true, Signature: { Parameters.Count: 1, Result.IsVoid: false } signature }
+            || function.Type.IsNullable || signature.Kinds[0] != RefKind.None || !signature.Parameters[0].IsSameAs(TypeSymbol.I32))
+        {
+            Error(Codes.NoMatchingOverload, syntax, "Array", $"(int, {function.Type.Name})");
+            return new BoundErrorExpression(syntax);
+        }
+
+        return function;
     }
 
     private static bool IsZeroConstant(BoundExpression value) =>

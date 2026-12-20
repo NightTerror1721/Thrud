@@ -72,6 +72,73 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         return made;
     }
 
+    private List<StructSymbol>? _closures;
+
+    /// <summary>
+    /// The class of the environments of closures that keep these values: one field for each, in order. Closures
+    /// that keep the same types share it, so a module has few such classes however many lambdas it has.
+    /// </summary>
+    internal StructSymbol ClosureClass(IReadOnlyList<CaptureSlot> slots)
+    {
+        _closures ??= [];
+        foreach (StructSymbol known in _closures)
+        {
+            if (Fits(known))
+            {
+                return known;
+            }
+        }
+
+        var name = new System.Text.StringBuilder("<closure");
+        var fields = new (string, TypeSymbol, bool)[slots.Count];
+        for (int i = 0; i < fields.Length; i++)
+        {
+            fields[i] = ($"v{i}", slots[i].Type, slots[i].IsWeak);
+            name.Append(i == 0 ? " " : ", ").Append(slots[i].IsWeak ? "weak " : "").Append(slots[i].Type.Name);
+        }
+
+        // The name is for listings only: two types of different modules may share theirs.
+        StructSymbol made = StructSymbol.MakeHidden(name.Append(' ').Append(_closures.Count).Append('>').ToString(), fields);
+        _closures.Add(made);
+        return made;
+
+        bool Fits(StructSymbol known)
+        {
+            if (known.Fields.Count != slots.Count)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (known.Fields[i].IsWeak != slots[i].IsWeak || !known.Fields[i].Type.IsSameAs(slots[i].Type))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    private Dictionary<TypeSymbol, StructSymbol>? _boxes;
+
+    /// <summary>The class of the objects that shared <c>var</c>s of this type live in: one field, <c>value</c>.</summary>
+    internal StructSymbol BoxOf(TypeSymbol type)
+    {
+        _boxes ??= [];
+        if (!_boxes.TryGetValue(type, out StructSymbol? box))
+        {
+            box = StructSymbol.MakeHidden($"<var {type.Name}>", [("value", type, false)]);
+            _boxes.Add(type, box);
+        }
+
+        return box;
+    }
+
+    /// <summary>How many lambdas the module has made so far, which names the next one.</summary>
+    internal int LambdaCount { get; set; }
+
     /// <summary>The tuple types made so far, for the types of the module file.</summary>
     public IReadOnlyList<TypeSymbol> Tuples => _tuples;
 

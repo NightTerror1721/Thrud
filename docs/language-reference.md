@@ -184,7 +184,7 @@ Precedence is in [language.md](language.md#expressions-and-operators). Operands,
 
 - `void?` and `T??` do not exist. With `T = int?`, `T?` is `int?`, so `map.get(k)` cannot tell "missing" from "null": use `containsKey`.
 - `if let`, `while let` and `let … else` can be combined with `&&`, not with `||`. `if var x = y` gives a copy that can change.
-- **Narrowing** covers `!= null`, `== null` followed by leaving, and `&&`. Only locals and parameters; it ends when the variable is assigned, and does not apply to a `var` that a closure can change.
+- **Narrowing** covers `!= null`, `== null` followed by leaving, and `&&`. Only locals and parameters; it ends when the variable is assigned, and does not apply to a `var` whose name a lambda of the function uses.
 - Interpolating a null writes `null`.
 
 ## Control flow
@@ -240,11 +240,12 @@ Besides the table in [language.md](language.md#pattern-matching):
 - A function name is a value. With overloads, the expected type chooses; without one, it is an error.
 - A function value is called like a function, with its arguments in order: a function type has no parameter names or defaults, so a call of a value takes no named arguments. A nullable one is called after checking it, with a narrowing test, `if let`, `let … else`, `??` or `!`; there is no `?.(…)`. A method of the receiver's type wins over a field of the same name; otherwise `x.f(…)` calls the value of the field or property `f`.
 - `enemy.attack` keeps `enemy` alive; on a struct it keeps a copy. A struct method that is not `readonly` cannot be taken as a value.
-- Lambda parameter types come from the context or are written; the result type is always deduced. `return` leaves the lambda only.
-- A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a method that is not `readonly`.
+- Lambda parameter types come from the context or are written. The result type is the one of the expected function type; without one, it is deduced from the expression, or from the first `return` of a block, and is `void` if there is none. `return` leaves the lambda only.
+- `Array(n, i => …)` makes an array of `n` elements, each the result of the function for its index. The function's result gives the element type when nothing else does.
+- A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a method that is not `readonly` or a constructor. A captured `let` cannot be assigned inside the lambda.
 - A name captured with `[weak x]` is nullable inside.
 - `co () => { … }` is a coroutine lambda, launched with `start`.
-- Allocates: a lambda that captures, and a method with its object, each time it is evaluated. Does not: plain functions, and lambdas that capture nothing.
+- Allocates: a lambda that captures, each time it is evaluated, unless all it captures is one object (`this` of a class, an object, or one shared `var`); a struct method with its copy; and a `var` that a lambda uses, once where it is declared. Does not: plain functions and static functions, lambdas that capture nothing or one object, and a class or interface method with its object.
 
 ## Structs
 
@@ -447,7 +448,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 ## Memory
 
 - `weak` applies to classes, arrays and interfaces, always as a nullable `var`. Not to elements of collections: store a struct with a `weak` field. Handles of `extern class` objects do not need it, as a script never keeps them alive.
-- Allocates: objects, arrays and collections (and their growth), joining text, closures with captures, boxing, `start`, `filter`, `map`, `toList`, throwing. Does not: structs, enums, tuples, spans, iteration, text literals, generics, waiting, `any`, `all`, `sum`, `find`, a `try` that does not fail.
+- Allocates: objects, arrays and collections (and their growth), joining text, closures with captures other than one object, boxing, `start`, `filter`, `map`, `toList`, throwing. Does not: structs, enums, tuples, spans, iteration, text literals, generics, waiting, `any`, `all`, `sum`, `find`, a `try` that does not fail.
 - `[NoAlloc]` on a function makes allocating directly in it a compile error.
 
 ## Modules

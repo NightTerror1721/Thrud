@@ -124,7 +124,7 @@ internal sealed partial class Binder
             case InvocationSyntax invocation:
                 return BindInvocation(invocation, target);
             case MemberAccessSyntax member:
-                return BindMemberAccess(member);
+                return BindMemberAccess(member, target);
             case ElementAccessSyntax element:
                 return BindElementAccess(element);
             case TupleExpressionSyntax tuple:
@@ -152,6 +152,8 @@ internal sealed partial class Binder
                 return BindMatchExpression(match, target);
             case CollectionExpressionSyntax or MapExpressionSyntax:
                 return BindCollectionLiteral(syntax, target);
+            case LambdaExpressionSyntax lambda:
+                return BindLambda(lambda, target);
             case InterpolatedStringSyntax interpolated:
                 return BindInterpolatedString(interpolated);
             case MissingExpressionSyntax:
@@ -924,6 +926,10 @@ internal sealed partial class Binder
                 case GlobalSymbol { IsPrivate: true, Owner: { } owner } global when owner != _struct:
                     Error(Codes.PrivateMember, target, global.Name, owner.Name);
                     return null;
+                case VariableSymbol variable when _enclosing is not null && IsOuter(variable):
+                    return CapturePlace(target, variable);
+                case LocalSymbol { Box: { } box }:
+                    return BoxValue(target, new BoundVariableExpression(target, box));
                 case VariableSymbol variable:
                     return new BoundVariableExpression(target, variable);
                 case FieldSymbol field:
@@ -1073,6 +1079,7 @@ internal sealed partial class Binder
             if (place is not null)
             {
                 CheckSpanAssignment(place, value);
+                WarnIfCycle(place, value);
             }
 
             return place is null
@@ -1184,7 +1191,8 @@ internal sealed partial class Binder
                     {
                         // A method of the struct around is called on this; a static one, as it is.
                         BoundExpression? receiver = overloads[0] is FunctionSymbol { Owner: not null } && This is { } self
-                            ? new BoundVariableExpression(callee, self)
+                            && (_enclosing is null || overloads.Any(o => o is FunctionSymbol { FunctionKind: FunctionKind.Method }))
+                            ? ThisRead(callee, self, implicitUse: true)
                             : null;
                         return BindCall(syntax, name.ValueText, overloads, Inputs(arguments), receiver, implicitReceiver: true);
                     }
@@ -1390,7 +1398,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression bound = BindCall(syntax, name, methods, Inputs(arguments), new BoundVariableExpression(super, self));
+        BoundExpression bound = BindCall(syntax, name, methods, Inputs(arguments), ThisRead(super, self));
         if (bound is not BoundCall call)
         {
             return bound;
@@ -1631,6 +1639,12 @@ internal sealed partial class Binder
             }
 
             TypeSymbol? expected = parameter?.Type;
+            if (single is null && argumentName is null && input.Value is LambdaExpressionSyntax)
+            {
+                // A lambda among overloads: the function type they all expect there gives its parameters' types.
+                expected = SameParameterType(candidates, arguments.Count);
+            }
+
             if (parameter is { IsParams: true } && argumentName is null
                 && (arguments.Count > parameter.Ordinal || (n + 1 < inputs.Count && inputs[n + 1].Name is null) || input.Value is not (CollectionExpressionSyntax or MapExpressionSyntax)))
             {

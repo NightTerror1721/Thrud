@@ -107,7 +107,8 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        return BindProperty(syntax, new BoundVariableExpression(syntax, self), property, [], syntax);
+        BoundExpression receiver = ThisRead(syntax, self, implicitUse: true);
+        return receiver.Type.IsError ? receiver : BindProperty(syntax, receiver, property, [], syntax);
     }
 
     /// <summary><c>value[i]</c>: the indexer of a class or a struct.</summary>
