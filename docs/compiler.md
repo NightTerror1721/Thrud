@@ -765,7 +765,19 @@ Decided while building it (20 Dec 2026):
 - **Imports.** `import game.api.{count, Vec2 as V}` makes those names of a host module visible in the script, with an alias if given; a name the module does not have, or does not make public, is an error (TH2137), and so is a name imported twice (TH2138). A module that is not a host module gives TH2136, or TH2001 if it is another script of the compilation: imports between scripts, imports of a whole module for qualified names (`api.count`) and `public import` come with phase 11. A declaration of the script with the name of an import is TH2004. A struct of a host module is the same type in every script that imports it, and each script's module file describes its layout, as for its own types.
 - **Batched entry needs nothing new.** A script function with a `Span<T>` parameter takes the host's memory: the host passes a pointer and a length, and the script reads and writes the elements in place. The host keeps the memory where it is during the call.
 
-Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. The second pull request measures `--stages` on a file of calls to the host.
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request.
+
+**Second pull request, done (20 Dec 2026):** the prototype program, `benchmarks/Thrud.HostPrototype`: 10,000 host bodies moved by C#, by a Thrud script compiled by the host against a host module, crossing in three ways, and by Lua 5.4 in two, on CoreCLR and NativeAOT. Its results are in [benchmarks.md](benchmarks.md#prototype-host). It needed no change to the compiler or the VM: the first pull request was enough for a script to move host objects one by one and in batches, and every Thrud version leaves the same bodies as C#, bit for bit.
+
+**Measured (20 Dec 2026):** what the prototype says for the design.
+
+- **Batched entry stays the way to cross**, as [architecture.md](architecture.md) planned: the batched script is twice as fast as Lua with no crossing at all, and its cost is the interpreter's, not the boundary's.
+- **A call to the host is cheap, about 8 ns** with six values in or out, a quarter of a Lua C function's. No change is needed in `CallHost` or in how an `extern fn` passes values in registers.
+- **A call from the host into the script is the expensive crossing, about 23 ns.** So the bindings generator of phase 13 makes entry points that take spans of host objects, as `update(bodies: Span<Body>, dt)` does here, and the docs of the bindings warn against calling a script once per object. A cheaper `Invoke`, which skips per entry what only the first entry of a frame needs, goes to phase 14, to be done when a measurement justifies it.
+- **NativeAOT costs Thrud nothing**: the same speed as CoreCLR within 3 to 6 %. The core needs no change for it.
+- **Compiling at load time** on CoreCLR has a first cost of 115 to 160 ms, the JIT compiling the compiler; on NativeAOT it is 1.5 ms. That is a cost of the host's runtime, outside the compiler's own budget.
+
+Compile cost, measured with `--stages host` on a generated file of 10,001 lines whose functions call a host module (structs in and out, enums, defaults, `out`, span literals, imported constants), CoreCLR, two runs: Parse 10.6 to 10.8 ms, Bind 9.2 to 10.0 ms, Lower 3.8 to 3.9 ms, Flow 5.1 to 5.3 ms, Emit 8.2 to 8.5 ms, with 1,362 bytes per line in Bind, against 1,449 in the file of lists. The host module is bound once outside the measure, as a host does; looking up imported names costs nothing visible. On every file of earlier parts the output is byte for byte the same as before this pull request.
 
 ### Where the rest of the roadmap fits
 

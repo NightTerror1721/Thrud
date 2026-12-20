@@ -10,6 +10,7 @@
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/Thrud.Benchmarks/Thrud.Benchmarks.csproj" />
+    <Project Path="benchmarks/Thrud.HostPrototype/Thrud.HostPrototype.csproj" />
   </Folder>
   <Folder Name="/docs/">
     <File Path="docs/README.md" />

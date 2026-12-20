@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The prototype host of the roadmap: a plain .NET program, with no engine, where scripts move thousands of host
+    objects. It runs with "dotnet run -c Release" on CoreCLR, and published with NativeAOT.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="KeraLua" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Thrud.Runtime\Thrud.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Thrud.Compiler\Thrud.Compiler.csproj" />
+    <TrimmerRootAssembly Include="Thrud.Runtime" />
+    <TrimmerRootAssembly Include="Thrud.Compiler" />
+  </ItemGroup>
+
+</Project>

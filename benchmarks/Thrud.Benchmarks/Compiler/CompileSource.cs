@@ -534,6 +534,57 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>The host module that <see cref="GenerateHostCalls"/> imports.</summary>
+    public const string HostApi = """
+        module game.api
+
+        public struct Vec3 {
+          var x: f32
+          var y: f32
+          var z: f32
+        }
+
+        public enum Team { Red, Blue }
+
+        public const MaxBodies = 1000
+
+        extern fn count() -> int
+        extern fn position(i: int) -> Vec3
+        extern fn setPosition(i: int, p: Vec3)
+        extern fn teamOf(i: int) -> Team
+        extern fn damage(i: int, amount: int = 1) -> bool
+        extern fn nearest(at: Vec3, out found: int) -> bool
+        extern fn total(xs: Span<int>) -> i64
+        """;
+
+    /// <summary>Functions that call the host: values and structs in and out, defaults, out, spans and imported constants.</summary>
+    public static string GenerateHostCalls(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            import game.api.{Vec3, Team, MaxBodies, count, position, setPosition, teamOf, damage, nearest, total as sum}
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append("  var hits = 0\n")
+                .Append($"  for i in 0..count() % MaxBodies {{\n")
+                .Append("    let p = position(i)\n")
+                .Append($"    setPosition(i, Vec3(p.x + {f % 5}, p.y, p.z * 2))\n")
+                .Append($"    if teamOf(i) == Team.Blue && damage(i, {f % 4}) {{ hits += 1 }}\n")
+                .Append("  }\n")
+                .Append("  var other = 0\n")
+                .Append("  if nearest(Vec3(1, 2, 3), out other) { hits += other }\n")
+                .Append($"  return hits + int(sum([n, {f}, 3])) + (damage(n) ? 1 : 0)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     /// <summary>Functions with stack structs that hold spans and other stack structs, read and advanced by their methods.</summary>
     public static string GenerateStackStructs(int lines)
     {
