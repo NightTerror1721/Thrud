@@ -448,6 +448,102 @@ internal static class Workloads
                 """,
         },
 
+        // A list that grows from empty, is walked, changed in place and emptied from the end.
+        new("lists", Lists,
+            """
+            function run()
+              local l = {}
+              for i = 0, 99999 do l[#l + 1] = i * 7 % 1000 end
+              local total = 0
+              for _, x in ipairs(l) do total = total + x end
+              for i = 1, #l do l[i] = l[i] + 1 end
+              while #l > 0 do
+                total = total + l[#l]
+                l[#l] = nil
+              end
+              return total
+            end
+            """,
+            """
+            class List {
+              items: ref
+              count: i32
+            }
+            array Ints = i32
+            public fn run() -> (i64) {
+              strong l, a
+              var i, n, c, v, t, b, total, wide
+              New l, List
+              LoadK32 n, 0
+              NewArray a, n, Ints
+              StFldRef a, l, List.items
+              LoadK32 n, 100000
+              LoadK32 i, 0
+            fill:
+              MulK32 v, i, 7
+              LoadK32 t, 1000
+              RemS32 v, v, t
+              LdFld32 c, l, List.count
+              LdFldRefB b, l, List.items
+              ArrayLen t, b
+              JmpNe32 c, t, room
+              Mov w0, l
+              AddK32 w1, c, 1
+              CallIntrinsic w0, list.grow
+              LdFldRefB b, l, List.items
+            room:
+              StElem32 v, b, c
+              AddK32 c, c, 1
+              StFld32 c, l, List.count
+              AddK32 i, i, 1
+              JmpLtS32 i, n, fill
+              LoadKS64 total, 0
+              LdFld32 n, l, List.count
+              LdFldRefB b, l, List.items
+              LoadK32 i, 0
+            walk:
+              LdElem32 v, b, i
+              ExtS32To64 wide, v
+              Add64 total, total, wide
+              AddK32 i, i, 1
+              JmpLtS32 i, n, walk
+              LoadK32 i, 0
+            bump:
+              LdElem32 v, b, i
+              AddK32 v, v, 1
+              StElem32 v, b, i
+              AddK32 i, i, 1
+              JmpLtS32 i, n, bump
+            pop:
+              LdFld32 c, l, List.count
+              JmpEqK32 c, 0, done
+              LdFldRefB b, l, List.items
+              AddK32 c, c, -1
+              LdElem32 v, b, c
+              ExtS32To64 wide, v
+              Add64 total, total, wide
+              Mov w0, l
+              Mov w1, c
+              CallIntrinsic w0, list.truncate
+              Jmp pop
+            done:
+              Ret1 total
+            }
+            """)
+        {
+            Source = """
+                public fn run() -> i64 {
+                  let l = List<int>()
+                  for i in 0..100_000 { l.add(i * 7 % 1000) }
+                  var total: i64 = 0
+                  for x in l { total += x }
+                  for i in 0..l.length { l[i] += 1 }
+                  while !l.isEmpty { total += l.pop() ?? 0 }
+                  return total
+                }
+                """,
+        },
+
         new("trees", () => Count(Build(14)),
             """
             local function build(depth)
@@ -748,6 +844,34 @@ internal static class Workloads
         }
 
         return count;
+    }
+
+    private static long Lists()
+    {
+        var l = new List<int>();
+        for (int i = 0; i < 100_000; i++)
+        {
+            l.Add(i * 7 % 1000);
+        }
+
+        long total = 0;
+        foreach (int x in l)
+        {
+            total += x;
+        }
+
+        for (int i = 0; i < l.Count; i++)
+        {
+            l[i] += 1;
+        }
+
+        while (l.Count > 0)
+        {
+            total += l[^1];
+            l.RemoveAt(l.Count - 1);
+        }
+
+        return total;
     }
 
     private static Node Build(int depth) => depth == 0 ? new Node(null, null) : new Node(Build(depth - 1), Build(depth - 1));

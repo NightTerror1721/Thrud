@@ -124,6 +124,16 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindCollectionLiteral(ExpressionSyntax syntax, TypeSymbol? target)
     {
+        if (target?.NonNull is { IsList: true } list)
+        {
+            return BindListLiteral(syntax, list);
+        }
+
+        if (target?.NonNull is not { IsArray: true } && syntax is CollectionExpressionSyntax sequenceOfList)
+        {
+            return BindInferredList(sequenceOfList);
+        }
+
         if (target?.NonNull is not { IsArray: true } array)
         {
             Error(Codes.NotSupportedYet, syntax, syntax is MapExpressionSyntax ? "maps" : "lists");

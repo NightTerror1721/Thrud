@@ -98,6 +98,50 @@ public sealed partial class Lowerer
     private static bool IsZeroValue(BoundExpression value) =>
         value is BoundLiteral { Constant.Bits: 0 } && (!value.Type.IsAggregate || value.Type.IsValueNullable);
 
+    private static readonly int[] s_indexFirst = [1, 0];
+
+    /// <summary>The array of a list: a field of a class that the compiler made for it.</summary>
+    private static bool IsListItems(BoundExpression array) => array is BoundFieldAccess { Field.Owner.ListElement: not null };
+
+    /// <summary>Whether a place is an item of a list, or a part of one.</summary>
+    private static bool HasListItem(BoundExpression place) => place switch
+    {
+        BoundElementAccess element => IsListItems(element.Array) || HasListItem(element.Array),
+        BoundFieldAccess access => HasListItem(access.Receiver),
+        _ => false,
+    };
+
+    /// <summary>
+    /// The value of a store into an item of a list, when it may run code: computed first, in a temporary that
+    /// <paramref name="effects"/> assigns, then the index checked again, since that code may have removed items.
+    /// The store then reads the array of the list, which the code may have replaced. Other places keep the value.
+    /// </summary>
+    private static BoundExpression HeldForListItem(BoundExpression place, BoundExpression value, List<BoundExpression> effects)
+    {
+        BoundExpression item = place;
+        while (item is BoundFieldAccess { Receiver.Type.IsReference: false } access)
+        {
+            item = access.Receiver;
+        }
+
+        if (item is not BoundElementAccess { Array: BoundFieldAccess items } element || !IsListItems(items))
+        {
+            return value;
+        }
+
+        if (value is not (BoundLiteral or BoundVariableExpression))
+        {
+            var held = new LocalSymbol("<value>", value.Syntax.FirstToken!.Source, value.Syntax.Span, value.Type, isMutable: false);
+            effects.Add(new BoundAssignment(value.Syntax, held, value, isInitialization: true));
+            value = new BoundVariableExpression(value.Syntax, held);
+        }
+
+        FieldSymbol countField = items.Field!.Owner.ListCount;
+        var count = new BoundFieldAccess(element.Syntax, items.Receiver, countField.Member, countField, countField.Name);
+        effects.Add(new BoundCheckedIndex(element.Syntax, element.Index, count));
+        return value;
+    }
+
     /// <summary>Whether a place is an element, or a part of one.</summary>
     private static bool HasElement(BoundExpression place) => place switch
     {
@@ -113,8 +157,14 @@ public sealed partial class Lowerer
     private BoundExpression LowerElementCompound(BoundCompoundAssignment compound)
     {
         var effects = new List<BoundExpression>();
-        BoundExpression place = PrepareElement(compound.Target, effects, MayWrite(compound.Operation));
+        bool mayWrite = MayWrite(compound.Operation);
+        BoundExpression place = PrepareElement(compound.Target, effects, mayWrite);
         BoundExpression value = WithPrepared(compound.Target, place, () => LowerExpression(compound.Operation, true));
+        if (mayWrite)
+        {
+            value = HeldForListItem(place, value, effects);
+        }
+
         var store = new BoundAssignment(compound.Syntax, place, value);
         return effects.Count == 0 ? store : new BoundSequence(compound.Syntax, effects, store);
     }
@@ -156,8 +206,32 @@ public sealed partial class Lowerer
     {
         switch (place)
         {
+            case BoundFieldAccess { Receiver.Type.IsReference: true } access when HasListItem(access.Receiver):
+                // A field of an object in a list: the object once, read now, while its index is checked. Code
+                // after it may remove it from the list.
+                return new BoundFieldAccess(access.Syntax, Steady(LowerExpression(access.Receiver, true), effects, mayWrite), access.Member, access.Field, access.Name);
             case BoundFieldAccess access:
                 return new BoundFieldAccess(access.Syntax, PrepareElement(access.Receiver, effects, mayWrite), access.Member, access.Field, access.Name);
+            case BoundElementAccess { Array: BoundFieldAccess items } element when IsListItems(items):
+            {
+                // An item of a list: the list and the index once; its array is read where it is used, since it
+                // changes when the list grows.
+                BoundExpression list = Steady(PrepareElement(items.Receiver, effects, mayWrite), effects, mayWrite);
+                BoundExpression index = LowerExpression(element.Index, true);
+                if (index is BoundCheckedIndex check && IsRereadable(check.Index, mayWrite))
+                {
+                    // The check once, then the index as it is.
+                    effects.Add(check);
+                    index = check.Index;
+                }
+                else
+                {
+                    index = Steady(index, effects, mayWrite);
+                }
+
+                return new BoundElementAccess(element.Syntax, new BoundFieldAccess(items.Syntax, list, items.Member, items.Field, items.Name), index);
+            }
+
             case BoundElementAccess element:
             {
                 BoundExpression array = Steady(PrepareElement(element.Array, effects, mayWrite), effects, mayWrite);

@@ -854,6 +854,7 @@ internal sealed partial class FunctionEmitter
         BoundFieldAccess access => Stores(access.Receiver),
         BoundElementAccess element => Stores(element.Array) || Stores(element.Index),
         BoundArrayLength length => Stores(length.Array),
+        BoundCheckedIndex check => Stores(check.Index) || Stores(check.Count),
         BoundNewArray array => Stores(array.Length),
         BoundAggregate aggregate => aggregate.Parts.Any(Stores),
         BoundAssignment assignment => (assignment.Type.HasReferences && !IsOwnStorage(assignment, null)) || Stores(assignment.Value)
@@ -908,6 +909,7 @@ internal sealed partial class FunctionEmitter
         BoundFieldAccess access => MayRelease(access.Receiver),
         BoundElementAccess element => MayRelease(element.Array) || MayRelease(element.Index),
         BoundArrayLength length => MayRelease(length.Array),
+        BoundCheckedIndex check => MayRelease(check.Index) || MayRelease(check.Count),
         BoundNewArray array => MayRelease(array.Length),
         BoundAggregate aggregate => aggregate.Parts.Any(MayRelease),
         BoundAssignment assignment => assignment.Type.HasReferences || MayRelease(assignment.Value) || (assignment.Variable is null && MayRelease(assignment.Target)),
@@ -960,6 +962,7 @@ internal sealed partial class FunctionEmitter
         BoundFieldAccess access => Assigns(access.Receiver, variable),
         BoundElementAccess element => Assigns(element.Array, variable) || Assigns(element.Index, variable),
         BoundArrayLength length => Assigns(length.Array, variable),
+        BoundCheckedIndex check => Assigns(check.Index, variable) || Assigns(check.Count, variable),
         BoundNewArray array => Assigns(array.Length, variable),
         BoundAggregate aggregate => aggregate.Parts.Any(p => Assigns(p, variable)),
         BoundCall call => (call.Receiver is { } receiver && Assigns(receiver, variable)) || call.Arguments.Any(a => Assigns(a, variable)),
@@ -1151,6 +1154,8 @@ internal static class ReferenceWrites
                 return Visit(element.Array, function, callees) | Visit(element.Index, function, callees);
             case BoundArrayLength length:
                 return Visit(length.Array, function, callees);
+            case BoundCheckedIndex check:
+                return Visit(check.Index, function, callees) | Visit(check.Count, function, callees);
             case BoundNewArray array:
                 return Visit(array.Length, function, callees);
             case BoundSequence sequence:

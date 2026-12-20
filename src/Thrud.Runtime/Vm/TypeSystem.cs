@@ -28,6 +28,7 @@ internal enum StandardType
     InvalidCharException,
     InvalidHandleException,
     InvalidCoroutineException,
+    InvalidOperationException,
     HostException,
     Count,
 }
@@ -69,6 +70,7 @@ public static class StandardTypes
         Status.InvalidChar => StandardType.InvalidCharException,
         Status.InvalidHandle => StandardType.InvalidHandleException,
         Status.InvalidCoroutine => StandardType.InvalidCoroutineException,
+        Status.InvalidOperation => StandardType.InvalidOperationException,
         _ => StandardType.HostException,
     };
 

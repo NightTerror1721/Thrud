@@ -310,8 +310,9 @@ internal sealed partial class Binder
     }
 
     /// <summary>
-    /// <c>a?.b ?? c</c>: one test instead of two. The access gives <c>b</c> or null, so when <c>c</c> is not
-    /// nullable the result is <c>b</c> where <c>a</c> is not null and <c>c</c> where it is.
+    /// <c>a?.b ?? c</c>, and <c>list.pop() ?? c</c>: one test instead of two. The left side gives <c>b</c> or
+    /// null, so when <c>c</c> is not nullable the result is <c>b</c> where <c>a</c> is not null and <c>c</c>
+    /// where it is. Statements before the test, and before <c>b</c>, stay where they are.
     /// </summary>
     private static BoundExpression? FuseNullConditional(SyntaxNode syntax, BoundExpression left, BoundExpression right, TypeSymbol type)
     {
@@ -320,26 +321,43 @@ internal sealed partial class Binder
             return null;
         }
 
-        BoundSequence? sequence = left as BoundSequence;
-        if ((sequence?.Value ?? left) is not BoundConditional { WhenFalse: BoundLiteral { Constant.Bits: 0 } } access)
+        BoundExpression inner = left switch
         {
-            return null;
-        }
-
-        // The access, without the conversion that made it nullable.
-        BoundExpression? value = access.WhenTrue switch
-        {
-            BoundAggregate { Type.IsValueNullable: true, Parts: [BoundLiteral { Constant.Bits: 1 }, var part] } => part,
-            BoundConversion { IsExplicit: false, Type.IsNullable: true, Operand: var operand } when operand.Type.IsReference && !operand.Type.IsNullable => operand,
-            _ => null,
+            BoundSequence sequence => sequence.Value,
+            BoundBlockExpression block => block.Value,
+            _ => left,
         };
-        if (value is null || !value.Type.IsSameAs(type))
+        if (inner is not BoundConditional { WhenFalse: BoundLiteral { Constant.Bits: 0 } } access)
         {
             return null;
         }
 
-        var conditional = new BoundConditional(syntax, access.Condition, value, right, type);
-        return sequence is null ? conditional : new BoundSequence(syntax, sequence.SideEffects, conditional);
+        BoundBlockExpression? taken = access.WhenTrue as BoundBlockExpression;
+        if (Unwrapped(taken?.Value ?? access.WhenTrue, type) is not { } value)
+        {
+            return null;
+        }
+
+        BoundExpression whenTrue = taken is null ? value : new BoundBlockExpression(taken.Syntax, taken.Statements, value);
+        var conditional = new BoundConditional(syntax, access.Condition, whenTrue, right, type);
+        return left switch
+        {
+            BoundSequence sequence => new BoundSequence(syntax, sequence.SideEffects, conditional),
+            BoundBlockExpression block => new BoundBlockExpression(block.Syntax, block.Statements, conditional),
+            _ => conditional,
+        };
+
+        // The value, without the conversion that made it nullable.
+        static BoundExpression? Unwrapped(BoundExpression some, TypeSymbol type)
+        {
+            BoundExpression? value = some switch
+            {
+                BoundAggregate { Type.IsValueNullable: true, Parts: [BoundLiteral { Constant.Bits: 1 }, var part] } => part,
+                BoundConversion { IsExplicit: false, Type.IsNullable: true, Operand: var operand } when !operand.Type.IsNullable => operand,
+                _ => null,
+            };
+            return value is not null && value.Type.IsSameAs(type) ? value : null;
+        }
     }
 
     /// <summary>

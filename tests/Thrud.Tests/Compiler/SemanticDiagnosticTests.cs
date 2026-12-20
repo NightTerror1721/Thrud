@@ -132,6 +132,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2117", "fn f(k: int) { let a: int[] = [k: 1] }")]
     [InlineData("TH2117", "fn f() { let a: int[] = [0: 1, 0: 2] }")]
     [InlineData("TH2118", "fn f() { let a = Array(3) }")]
+    [InlineData("TH2119", "fn f() { let a = [] }")]
+    [InlineData("TH2120", "fn f() { let a = [1, true] }")]
     [InlineData("TH3001", "fn f(c: bool) -> int { var a: int; if c { a = 1 }; return a }")]
     [InlineData("TH3002", "fn f(c: bool) { let a: int; if c { a = 1 }; a = 2 }")]
     [InlineData("TH3003", "fn f(c: bool) -> int { if c { return 1 } }")]

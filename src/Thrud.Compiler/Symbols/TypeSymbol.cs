@@ -182,6 +182,33 @@ public sealed class TypeSymbol
     /// <summary><c>T[]</c> of this type, made once.</summary>
     public TypeSymbol ArrayOf => Special == SpecialType.Error ? this : field ??= new TypeSymbol(this, SpecialType.Array);
 
+    private TypeSymbol? _list;
+
+    /// <summary><c>List&lt;T&gt;</c> of this type, made once, also when two compilations ask at the same time.</summary>
+    public TypeSymbol ListOf
+    {
+        get
+        {
+            if (Special == SpecialType.Error)
+            {
+                return this;
+            }
+
+            if (_list is null)
+            {
+                Interlocked.CompareExchange(ref _list, StructSymbol.MakeList(this).Type, null);
+            }
+
+            return _list;
+        }
+    }
+
+    /// <summary><c>List&lt;T&gt;</c>: a class of the compiler.</summary>
+    public bool IsList => Class?.ListElement is not null;
+
+    /// <summary>The type of the items of a list.</summary>
+    public TypeSymbol? ListElement => Class?.ListElement;
+
     /// <summary>The type of the elements of an array.</summary>
     public TypeSymbol? ElementType { get; }
 

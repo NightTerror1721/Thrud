@@ -351,8 +351,15 @@ public sealed partial class Lowerer
                 return expression;
             case BoundElementAccess element:
             {
-                BoundExpression[] parts = LowerOperands([element.Array, element.Index], []);
+                // The array of a list is read after the index, which may make it grow.
+                BoundExpression[] parts = LowerOperands([element.Array, element.Index], IsListItems(element.Array) ? s_indexFirst : []);
                 return new BoundElementAccess(element.Syntax, parts[0], parts[1]);
+            }
+
+            case BoundCheckedIndex check:
+            {
+                BoundExpression[] parts = LowerOperands([check.Index, check.Count], []);
+                return new BoundCheckedIndex(check.Syntax, parts[0], parts[1]);
             }
 
             case BoundArrayLength length:
@@ -408,8 +415,15 @@ public sealed partial class Lowerer
             {
                 // The array and the index, then the value; a variable that the value may change is read first.
                 var effects = new List<BoundExpression>();
-                BoundExpression target = MayWrite(assignment.Value) ? PrepareElement(assignment.Target, effects, mayWrite: true) : LowerPlace(assignment.Target);
-                var store = new BoundAssignment(assignment.Syntax, target, HoistedConstant(target, LowerExpression(assignment.Value, true)), assignment.IsInitialization);
+                bool mayWrite = MayWrite(assignment.Value);
+                BoundExpression target = mayWrite ? PrepareElement(assignment.Target, effects, mayWrite: true) : LowerPlace(assignment.Target);
+                BoundExpression stored = HoistedConstant(target, LowerExpression(assignment.Value, true));
+                if (mayWrite)
+                {
+                    stored = HeldForListItem(target, stored, effects);
+                }
+
+                var store = new BoundAssignment(assignment.Syntax, target, stored, assignment.IsInitialization);
                 return effects.Count == 0 ? store : new BoundSequence(assignment.Syntax, effects, store);
             }
 
@@ -574,6 +588,7 @@ public sealed partial class Lowerer
         BoundFieldAccess access => MayWrite(access.Receiver),
         BoundElementAccess element => MayWrite(element.Array) || MayWrite(element.Index),
         BoundArrayLength length => MayWrite(length.Array),
+        BoundCheckedIndex check => MayWrite(check.Index) || MayWrite(check.Count),
         BoundAggregate aggregate => aggregate.Parts.Any(MayWrite),
         BoundIsPattern isPattern => isPattern.Pattern.HasBindings || MayWrite(isPattern.Value) || PatternMayWrite(isPattern.Pattern),
         _ => true,
