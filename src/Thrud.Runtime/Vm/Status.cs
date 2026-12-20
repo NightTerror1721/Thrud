@@ -20,6 +20,9 @@ public enum Status
 
     /// <summary>A collection changed while a <c>for</c> walked it.</summary>
     InvalidOperation,
+
+    /// <summary>A key that a map does not have, read with <c>map[k]</c>.</summary>
+    KeyNotFound,
     HostError,
 
     // Not catchable: they stop the whole call chain.

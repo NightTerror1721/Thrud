@@ -398,6 +398,30 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - **Slots past the count are zero**, also in an array of a class that cannot be null. The compiler reads an item only after it checks its index against the count, with no code in between, and the store that follows code which may remove items checks the index again ([compiler.md](compiler.md#phase-5-data)).
 - **`InvalidOperation`** is a new status of the VM for "something that cannot be done now", which becomes `InvalidOperationException`.
 
+## Maps and sets
+
+**Decided (20 Dec 2026)**, for the compiler of maps and sets ([compiler.md](compiler.md#phase-5-data)):
+
+- A map or a set is an object of a class that the compiler makes for each key and value type, with five fields: `entries`, a reference to an array of entries, at offset 0; `buckets`, a reference to an `i32[]` whose length is a power of two, at 8; `count`, the live entries, at 16; `used`, the places of `entries` used, removed ones included, at 20; and `version`, at 24, which changes each time a key is added or removed. An entry is a struct: `next`, the next entry of its bucket plus one, 0 at the end of the chain and -1 once removed, at 0; `hash` at 4; the key at 8; and in a map the value after it. Buckets hold the first entry of their chain plus one, 0 when empty.
+- **Entries are added at the end**, so the array keeps the order in which keys were added, and a `for` walks it from 0 to `used`, skipping removed ones. Removing an entry releases its key and value and leaves zeros with `next` -1; removing the last live one starts the array again from 0. When the array is full, it is made again with the live entries in order: twice as large, and at least 4, when more than three quarters of it would be live, the same size otherwise. The buckets are made again each time, as many as the power of two at or above the capacity.
+- **Finding and changing keys are intrinsics** that give the index of an entry; the script reads and writes the value in the entry itself. Each one that takes a key has two versions, one with the key in a value register and `_ref` with the key in a reference register, which share their code:
+
+| Intrinsic | Signature | Does |
+|---|---|---|
+| `map.find`, `map.find_ref` | `(ref, u64) -> (i32)`, `(ref, ref) -> (i32)` | The index of the entry of the key, or -1 |
+| `map.at`, `map.at_ref` | the same | The index of the entry of the key, or `KeyNotFound` |
+| `map.insert`, `map.insert_ref` | the same | The index of the entry of the key, added with a zero value when new |
+| `map.add`, `map.add_ref` | the same | The index of a new entry for the key, or -1 when the key was there |
+| `map.remove`, `map.remove_ref` | `(ref, u64) -> (bool)`, `(ref, ref) -> (bool)` | Removes the entry of the key; whether there was one |
+| `map.remove_at` | `(ref, i32) -> ()` | Removes the live entry at an index that `map.find` gave |
+| `map.clear` | `(ref) -> ()` | Releases every entry and keeps the arrays |
+| `map.reserve` | `(ref, i32) -> ()` | Room for at least that many entries |
+
+- **Keys.** Only the bytes of the key's kind count. `0.0` and `-0.0` are one key, and every NaN is one key. A reference whose object is a string compares by its bytes, with the hash of `string.hash`; any other reference by identity. Other keys are mixed into a hash with a shift, a multiply and a shift.
+- **The intrinsics check the object they receive:** a class with those five fields, an array of structs whose first fields are `next`, `hash` and a key of a kind a key can be, buckets of the standard `i32[]` of a power-of-two length, and counts within the array. Another shape fails with `InvalidCast`, and a count or a chain that points outside the array with `IndexOutOfRange`; a chain is followed at most `used` steps. So bytecode from outside that writes the fields can make a map wrong, but never read or write past its arrays.
+- **Work is charged** to the budget: each step of a chain, the bytes of a string key that is hashed or compared, and the bytes moved when the array is made again. Keys chosen to collide make a script slower only to itself.
+- **`KeyNotFound`** is a new status of the VM, which becomes `KeyNotFoundException`.
+
 ## Generics
 
 **Decided 16 December 2026** (Marc): as in .NET.
@@ -429,7 +453,7 @@ The VM side of the host boundary (architecture.md, "Host boundary"):
 | Source | Becomes |
 |---|---|
 | `throw e` in a script | `Throw` with the user's object |
-| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine`, `InvalidOperation` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
+| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine`, `InvalidOperation`, `KeyNotFound` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
 | The game: a host function returns an error or throws a .NET exception | A `HostException` with the .NET type name and message (the .NET object itself never enters the script) |
 
 **Zero cost when nothing is thrown.** `try` emits no instruction. Each function has a table of handlers in the module: protected range of instructions, start of the handler, class caught (or any) and the owned register that receives the exception. Throwing:

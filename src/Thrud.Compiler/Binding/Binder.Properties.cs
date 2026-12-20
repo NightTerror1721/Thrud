@@ -142,6 +142,11 @@ internal sealed partial class Binder
             return BindListElement(syntax, receiver);
         }
 
+        if (type.IsMap)
+        {
+            return BindMapElement(syntax, receiver);
+        }
+
         List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. owner.Lookup(ModuleBinder.IndexerName).OfType<PropertySymbol>()] : [];
         if (indexers.Count == 0)
         {

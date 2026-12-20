@@ -178,6 +178,10 @@ public static class Codes
     public static readonly DiagnosticDescriptor ArrayElementType = E(2118, "The type of the elements is unknown here: write it, as in Array<int>(n), or give the type of the array.");
     public static readonly DiagnosticDescriptor ListElementType = E(2119, "The type of the items is unknown here: write it, as in List<int>(), or give the type of the list.");
     public static readonly DiagnosticDescriptor ListElementTypes = E(2120, "The items give {0} and {1}, which have no common type: give the type of the list.");
+    public static readonly DiagnosticDescriptor MapTypes = E(2121, "The types of the keys and values are unknown here: write them, as in Map<string, int>(), or give the type of the map.");
+    public static readonly DiagnosticDescriptor MapEntryTypes = E(2122, "The {0} give {1} and {2}, which have no common type: give the type of the map.");
+    public static readonly DiagnosticDescriptor RepeatedKey = E(2123, "The key {0} is already in this literal.");
+    public static readonly DiagnosticDescriptor LiteralShape = E(2124, "{0} is not written with this literal: {1}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -230,7 +234,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

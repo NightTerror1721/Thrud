@@ -389,7 +389,7 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 
     public FieldSymbol ListCount => Fields[1];
 
-    /// <summary>The constructor of a list, which only makes the object: its fields are given by the code that builds it.</summary>
+    /// <summary>The constructor of a list, a map or a set, which only makes the object: its fields are given by the code that builds it.</summary>
     public FunctionSymbol? ListConstructor { get; private set; }
 
     /// <summary>Makes <c>List&lt;T&gt;</c>; <see cref="TypeSymbol.ListOf"/> keeps one for each element type.</summary>
@@ -408,6 +408,72 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
             IsEmptyConstructor = true,
         };
         return list;
+    }
+
+    /// <summary>
+    /// For <c>Map&lt;K, V&gt;</c> and <c>Set&lt;T&gt;</c>, classes of the compiler: the type of the keys. Such a
+    /// class has five fields, the shape the map intrinsics of the runtime check: its array of entries at 0, its
+    /// array of buckets at 8, and at 16, 20 and 24 how many entries live, how many places of the array are used
+    /// and a version that changes when a key comes or goes.
+    /// </summary>
+    public TypeSymbol? MapKey { get; private init; }
+
+    /// <summary>The type of the values of a map; null in a set, whose entries have none.</summary>
+    public TypeSymbol? MapValue { get; private init; }
+
+    public bool IsSet => MapKey is not null && MapValue is null;
+
+    public FieldSymbol MapEntries => Fields[0];
+
+    public FieldSymbol MapCount => Fields[2];
+
+    public FieldSymbol MapUsed => Fields[3];
+
+    public FieldSymbol MapVersion => Fields[4];
+
+    /// <summary>
+    /// The struct of an entry: the next one of its bucket plus one, or -1 once removed; the hash; the key; and in a
+    /// map, the value.
+    /// </summary>
+    public StructSymbol MapEntry => MapEntries.Type.ElementType!.Struct!;
+
+    public FieldSymbol EntryNext => Fields[0];
+
+    public FieldSymbol EntryKey => Fields[2];
+
+    public FieldSymbol EntryValue => Fields[3];
+
+    /// <summary>Makes <c>Map&lt;K, V&gt;</c>, or <c>Set&lt;K&gt;</c> without a value; <see cref="TypeSymbol"/> keeps one of each.</summary>
+    internal static StructSymbol MakeMap(TypeSymbol key, TypeSymbol? value)
+    {
+        string name = value is null ? $"Set<{key.Name}>" : $"Map<{key.Name}, {value.Name}>";
+        var entry = new StructSymbol($"{name}.Entry", null!, default, null!, isPublic: true);
+        entry.Fields.Add(Hidden("next", entry, TypeSymbol.I32, 0));
+        entry.Fields.Add(Hidden("hash", entry, TypeSymbol.I32, 1));
+        entry.Fields.Add(Hidden("key", entry, key, 2));
+        if (value is not null)
+        {
+            entry.Fields.Add(Hidden("value", entry, value, 3));
+        }
+
+        var map = new StructSymbol(name, null!, default, null!, isPublic: true) { IsClass = true, MapKey = key, MapValue = value };
+        map.Fields.Add(Hidden("entries", map, entry.Type.ArrayOf, 0));
+        map.Fields.Add(Hidden("buckets", map, TypeSymbol.I32.ArrayOf, 1));
+        map.Fields.Add(Hidden("count", map, TypeSymbol.I32, 2));
+        map.Fields.Add(Hidden("used", map, TypeSymbol.I32, 3));
+        map.Fields.Add(Hidden("version", map, TypeSymbol.I32, 4));
+        map.ListConstructor = new FunctionSymbol("constructor", null!, default, null, isPublic: true)
+        {
+            Owner = map,
+            FunctionKind = FunctionKind.Constructor,
+            ReturnType = TypeSymbol.Void,
+            Parameters = [],
+            IsEmptyConstructor = true,
+        };
+        return map;
+
+        static FieldSymbol Hidden(string name, StructSymbol owner, TypeSymbol type, int ordinal) =>
+            new(name, null!, default, owner, isMutable: true, isPrivate: true, null) { Type = type, Ordinal = ordinal };
     }
 
     /// <summary>A <see cref="TypeDeclarationSyntax"/>, or an <see cref="EnumDeclarationSyntax"/> for an enum.</summary>

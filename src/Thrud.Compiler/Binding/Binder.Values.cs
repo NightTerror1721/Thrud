@@ -143,6 +143,11 @@ internal sealed partial class Binder
             return BindListProperty(syntax, receiver, name, nameToken);
         }
 
+        if (type.IsMap || type.IsSet)
+        {
+            return BindMapProperty(syntax, receiver, name, nameToken);
+        }
+
         if (type.IsArray)
         {
             if (name == "length")

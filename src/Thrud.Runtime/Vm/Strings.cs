@@ -11,6 +11,25 @@ internal static unsafe class Strings
         return new ReadOnlySpan<byte>(o + 1, o->Length);
     }
 
+    /// <summary>FNV-1a over 4-byte blocks. The same on every platform, because saved data may depend on it.</summary>
+    public static uint Hash(ReadOnlySpan<byte> bytes)
+    {
+        uint hash = 2166136261u ^ (uint)bytes.Length;
+        while (bytes.Length >= 4)
+        {
+            hash = (hash ^ System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes)) * 16777619u;
+            hash ^= hash >> 15;
+            bytes = bytes[4..];
+        }
+
+        foreach (byte b in bytes)
+        {
+            hash = (hash ^ b) * 16777619u;
+        }
+
+        return hash ^ (hash >> 16);
+    }
+
     /// <summary>Creates a string from valid UTF-8, or returns null if there is no memory.</summary>
     public static ObjectHeader* Create(ExecState* s, ReadOnlySpan<byte> utf8)
     {

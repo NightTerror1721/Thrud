@@ -180,6 +180,10 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2118 | error | The type of the elements is unknown here: write it, as in Array<int>(n), or give the type of the array. |
 | TH2119 | error | The type of the items is unknown here: write it, as in List<int>(), or give the type of the list. |
 | TH2120 | error | The items give {0} and {1}, which have no common type: give the type of the list. |
+| TH2121 | error | The types of the keys and values are unknown here: write them, as in Map<string, int>(), or give the type of the map. |
+| TH2122 | error | The {0} give {1} and {2}, which have no common type: give the type of the map. |
+| TH2123 | error | The key {0} is already in this literal. |
+| TH2124 | error | {0} is not written with this literal: {1}. |
 
 ## Flow
 

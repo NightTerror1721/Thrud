@@ -1095,6 +1095,11 @@ internal sealed partial class Binder
                     return BindListCreation(syntax, null, target);
                 }
 
+                if (found is null && name.ValueText is "Map" or "Set")
+                {
+                    return BindMapCreation(syntax, name.ValueText == "Map", null, target);
+                }
+
                 if (found is null && name.ValueText == "print")
                 {
                     return BindPrint(syntax, arguments);
@@ -1135,6 +1140,8 @@ internal sealed partial class Binder
                 return BindArrayCreation(syntax, element, target);
             case GenericNameExpressionSyntax { Name.ValueText: "List", TypeArguments.Arguments.Items: [TypeSyntax item] } when Lookup("List") is null:
                 return BindListCreation(syntax, item, target);
+            case GenericNameExpressionSyntax { Name.ValueText: "Map" or "Set" } collection when Lookup(collection.Name.ValueText) is null:
+                return BindMapCreation(syntax, collection.Name.ValueText == "Map", collection.TypeArguments.Arguments.Items, target);
             case ImplicitMemberExpressionSyntax implicitMember when !implicitMember.Name.IsMissing:
             {
                 if (ImplicitCase(implicitMember, target) is { } enumCase)
@@ -1185,6 +1192,11 @@ internal sealed partial class Binder
                 if (receiver.Type.IsList)
                 {
                     return BindListCall(syntax, receiver, member, arguments);
+                }
+
+                if (receiver.Type.IsMap || receiver.Type.IsSet)
+                {
+                    return BindMapCall(syntax, receiver, member, arguments);
                 }
 
                 if (MethodsOf(receiver, member) is { } methods)
@@ -1845,6 +1857,10 @@ internal sealed partial class Binder
             case BoundElementAccess { Array: BoundFieldAccess { Field.Owner.ListElement: not null } }:
                 // The array of a list is replaced when it grows: a pointer into it could outlive it.
                 what = "a ref to an item of a list";
+                return place.Syntax;
+            case BoundElementAccess { Array: BoundFieldAccess { Field.Owner.MapKey: not null } }:
+                // The array of entries is replaced when the map grows.
+                what = "a ref to a value of a map";
                 return place.Syntax;
             case BoundVariableExpression { Variable: LocalSymbol or GlobalSymbol }:
             case BoundElementAccess:

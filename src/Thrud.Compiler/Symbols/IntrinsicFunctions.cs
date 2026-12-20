@@ -55,6 +55,44 @@ internal static class IntrinsicFunctions
     /// <summary>Gives an array of the list's element type: the call is bound with that type as its own.</summary>
     public static FunctionSymbol ListToArray { get; } = Make("list.to_array", TypeSymbol.I32.ArrayOf, s_list);
 
+    /// <summary>
+    /// The functions of maps and sets take the map as a reference of any class, as those of lists do. A key is
+    /// passed as a value or as a reference, so each function that takes one has two versions.
+    /// </summary>
+    private static readonly TypeSymbol s_map = TypeSymbol.I32.SetOf;
+
+    private static readonly FunctionSymbol s_find = Make("map.find", TypeSymbol.I32, s_map, TypeSymbol.U64);
+    private static readonly FunctionSymbol s_findRef = Make("map.find_ref", TypeSymbol.I32, s_map, TypeSymbol.String);
+    private static readonly FunctionSymbol s_at = Make("map.at", TypeSymbol.I32, s_map, TypeSymbol.U64);
+    private static readonly FunctionSymbol s_atRef = Make("map.at_ref", TypeSymbol.I32, s_map, TypeSymbol.String);
+    private static readonly FunctionSymbol s_insert = Writing(Make("map.insert", TypeSymbol.I32, s_map, TypeSymbol.U64));
+    private static readonly FunctionSymbol s_insertRef = Writing(Make("map.insert_ref", TypeSymbol.I32, s_map, TypeSymbol.String));
+    private static readonly FunctionSymbol s_add = Writing(Make("map.add", TypeSymbol.I32, s_map, TypeSymbol.U64));
+    private static readonly FunctionSymbol s_addRef = Writing(Make("map.add_ref", TypeSymbol.I32, s_map, TypeSymbol.String));
+    private static readonly FunctionSymbol s_remove = Writing(Make("map.remove", TypeSymbol.Bool, s_map, TypeSymbol.U64));
+    private static readonly FunctionSymbol s_removeRef = Writing(Make("map.remove_ref", TypeSymbol.Bool, s_map, TypeSymbol.String));
+
+    /// <summary>The index of the entry of a key, or -1.</summary>
+    public static FunctionSymbol MapFind(TypeSymbol key) => key.IsReference ? s_findRef : s_find;
+
+    /// <summary>The index of the entry of a key, or <c>KeyNotFoundException</c>.</summary>
+    public static FunctionSymbol MapAt(TypeSymbol key) => key.IsReference ? s_atRef : s_at;
+
+    /// <summary>The index of the entry of a key, added with a zero value when it is new.</summary>
+    public static FunctionSymbol MapInsert(TypeSymbol key) => key.IsReference ? s_insertRef : s_insert;
+
+    /// <summary>The index of a new entry for a key, or -1 when the map has it.</summary>
+    public static FunctionSymbol MapAdd(TypeSymbol key) => key.IsReference ? s_addRef : s_add;
+
+    /// <summary>Removes the entry of a key: whether there was one.</summary>
+    public static FunctionSymbol MapRemove(TypeSymbol key) => key.IsReference ? s_removeRef : s_remove;
+
+    public static FunctionSymbol MapRemoveAt { get; } = Writing(Make("map.remove_at", TypeSymbol.Void, s_map, TypeSymbol.I32));
+
+    public static FunctionSymbol MapClear { get; } = Writing(Make("map.clear", TypeSymbol.Void, s_map));
+
+    public static FunctionSymbol MapReserve { get; } = Writing(Make("map.reserve", TypeSymbol.Void, s_map, TypeSymbol.I32));
+
     private static readonly FunctionSymbol s_fromBool = Make("string.from_bool", TypeSymbol.String, TypeSymbol.Bool);
     private static readonly FunctionSymbol s_fromChar = Make("string.from_char", TypeSymbol.String, TypeSymbol.Char);
     private static readonly FunctionSymbol s_fromI32 = Make("string.from_i32", TypeSymbol.String, TypeSymbol.I32);

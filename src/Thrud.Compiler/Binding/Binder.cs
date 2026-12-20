@@ -81,6 +81,11 @@ internal sealed partial class Binder
             return item.IsError ? item : item.ListOf;
         }
 
+        if (syntax is NamedTypeSyntax { TypeArguments: not null } generic && BindMapType(generic) is { } collection)
+        {
+            return collection;
+        }
+
         if (syntax is NamedTypeSyntax { TypeArguments: null } named && named.Path.Names.Count == 1)
         {
             SyntaxToken name = named.Path.Names[0];
@@ -710,7 +715,12 @@ internal sealed partial class Binder
                 return BindForList(syntax, value);
             }
 
-            if (value.Type is { IsNullable: true, Underlying: { IsArray: true } or { IsList: true } })
+            if (value.Type.IsMap || value.Type.IsSet)
+            {
+                return BindForMap(syntax, value);
+            }
+
+            if (value.Type is { IsNullable: true, Underlying: { IsArray: true } or { IsList: true } or { IsMap: true } or { IsSet: true } })
             {
                 Error(Codes.MaybeNull, syntax.Collection, value.Type.Name);
             }

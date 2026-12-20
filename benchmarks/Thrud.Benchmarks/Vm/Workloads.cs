@@ -386,7 +386,34 @@ internal static class Workloads
               JmpLtS32 i, n, loop
               Ret1 total
             }
-            """),
+            """)
+        {
+            // The map of the runtime, against the hash table in bytecode above.
+            Source = """
+                class Item { var count: int = 0 }
+                var keys: List<string> = makeKeys()
+                var items: Map<string, Item> = makeItems()
+                fn makeKeys() -> List<string> {
+                  let l = List<string>()
+                  for i in 0..100 { l.add($"item {i}") }
+                  return l
+                }
+                fn makeItems() -> Map<string, Item> {
+                  let m = Map<string, Item>()
+                  for k in keys { m[k] = Item() }
+                  return m
+                }
+                public fn run() -> i64 {
+                  var total: i64 = 0
+                  for i in 0..100_000 {
+                    let item = items[keys[i * 7 % 100]]
+                    item.count = i
+                    total += item.count
+                  }
+                  return total
+                }
+                """,
+        },
 
         new("sieve", Sieve,
             """
@@ -540,6 +567,164 @@ internal static class Workloads
                   for i in 0..l.length { l[i] += 1 }
                   while !l.isEmpty { total += l.pop() ?? 0 }
                   return total
+                }
+                """,
+        },
+
+        // A map that counts, is walked in order and loses half its keys, and a set that sees repeated numbers.
+        new("maps", Maps,
+            """
+            function run()
+              local counts = {}
+              for i = 0, 99999 do
+                local k = i * 7 % 1000
+                counts[k] = (counts[k] or 0) + 1
+              end
+              local total = 0
+              for k, v in pairs(counts) do total = total + k * v end
+              for i = 0, 999 do
+                if i % 2 == 0 then counts[i] = nil end
+              end
+              for _ in pairs(counts) do total = total + 1 end
+              local seen = {}
+              for i = 0, 99999 do
+                local x = i * 13 % 4096
+                if not seen[x] then
+                  seen[x] = true
+                  total = total + 1
+                end
+              end
+              return total
+            end
+            """,
+            """
+            class Map {
+              entries: ref
+              buckets: ref
+              count: i32
+              used: i32
+              version: i32
+            }
+            struct Entry {
+              next: i32
+              hash: i32
+              key: i32
+              value: i32
+            }
+            array Entries = Entry
+            class Set {
+              entries: ref
+              buckets: ref
+              count: i32
+              used: i32
+              version: i32
+            }
+            struct Seen {
+              next: i32
+              hash: i32
+              key: i32
+            }
+            array Seens = Seen
+            public fn run() -> (i64) {
+              strong m, a, s
+              var i, n, k, v, t, e, b, used, total, wide
+              New m, Map
+              LoadK32 n, 0
+              NewArray a, n, Entries
+              StFldRef a, m, Map.entries
+              LoadK32 n, 100000
+              LoadK32 i, 0
+            count:
+              MulK32 k, i, 7
+              LoadK32 t, 1000
+              RemS32 k, k, t
+              Mov w0, m
+              Mov w1, k
+              CallIntrinsic w0, map.find
+              LoadK32 v, 0
+              JmpEqK32 w0, -1, absent
+              LdFldRefB b, m, Map.entries
+              ElemPtr e, b, w0, 16
+              LdInd32 v, e, Entry.value
+            absent:
+              AddK32 v, v, 1
+              Mov w0, m
+              Mov w1, k
+              CallIntrinsic w0, map.insert
+              LdFldRefB b, m, Map.entries
+              ElemPtr e, b, w0, 16
+              StInd32 v, e, Entry.value
+              AddK32 i, i, 1
+              JmpLtS32 i, n, count
+              LoadKS64 total, 0
+              LdFldRefB b, m, Map.entries
+              LdFld32 used, m, Map.used
+              LoadK32 i, 0
+            walk:
+              ElemPtr e, b, i, 16
+              LdInd32 t, e, Entry.next
+              JmpEqK32 t, -1, skip
+              LdInd32 k, e, Entry.key
+              LdInd32 v, e, Entry.value
+              Mul32 t, k, v
+              ExtS32To64 wide, t
+              Add64 total, total, wide
+            skip:
+              AddK32 i, i, 1
+              JmpLtS32 i, used, walk
+              LoadK32 i, 0
+              LoadK32 n, 1000
+            drop:
+              LoadK32 t, 2
+              RemS32 t, i, t
+              JmpNeK32 t, 0, kept
+              Mov w0, m
+              Mov w1, i
+              CallIntrinsic w0, map.remove
+            kept:
+              AddK32 i, i, 1
+              JmpLtS32 i, n, drop
+              LdFld32 t, m, Map.count
+              ExtS32To64 wide, t
+              Add64 total, total, wide
+              New s, Set
+              LoadK32 n, 0
+              NewArray a, n, Seens
+              StFldRef a, s, Set.entries
+              LoadK32 n, 100000
+              LoadK32 i, 0
+            see:
+              MulK32 k, i, 13
+              LoadK32 t, 4096
+              RemS32 k, k, t
+              Mov w0, s
+              Mov w1, k
+              CallIntrinsic w0, map.add
+              AddK32 i, i, 1
+              JmpLtS32 i, n, see
+              LdFld32 t, s, Set.count
+              ExtS32To64 wide, t
+              Add64 total, total, wide
+              Ret1 total
+            }
+            """)
+        {
+            Source = """
+                public fn run() -> i64 {
+                  let counts = Map<int, int>()
+                  for i in 0..100_000 {
+                    let k = i * 7 % 1000
+                    counts[k] = (counts.get(k) ?? 0) + 1
+                  }
+                  var total: i64 = 0
+                  for (k, v) in counts { total += k * v }
+                  for i in 0..1000 {
+                    if i % 2 == 0 { counts.remove(i) }
+                  }
+                  total += counts.length
+                  let seen = Set<int>()
+                  for i in 0..100_000 { seen.add(i * 13 % 4096) }
+                  return total + seen.length
                 }
                 """,
         },
@@ -844,6 +1029,39 @@ internal static class Workloads
         }
 
         return count;
+    }
+
+    private static long Maps()
+    {
+        var counts = new Dictionary<int, int>();
+        for (int i = 0; i < 100_000; i++)
+        {
+            int k = i * 7 % 1000;
+            counts[k] = counts.GetValueOrDefault(k) + 1;
+        }
+
+        long total = 0;
+        foreach ((int k, int v) in counts)
+        {
+            total += k * v;
+        }
+
+        for (int i = 0; i < 1000; i++)
+        {
+            if (i % 2 == 0)
+            {
+                counts.Remove(i);
+            }
+        }
+
+        total += counts.Count;
+        var seen = new HashSet<int>();
+        for (int i = 0; i < 100_000; i++)
+        {
+            seen.Add(i * 13 % 4096);
+        }
+
+        return total + seen.Count;
     }
 
     private static long Lists()
