@@ -393,8 +393,10 @@ internal sealed partial class ModuleBinder
     private void DeclareFunction(FunctionDeclarationSyntax syntax)
     {
         bool isPublic = CheckModifiers(syntax);
-        bool isExtern = _module.IsHost && syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "extern");
-        if (NewFunction(syntax, isPublic || isExtern, needsBody: !isExtern) is not { } function || !CheckUnique(function, syntax.Name))
+        // Outside a host module, 'extern' is reported with the modifiers, and the missing body is not.
+        bool saysExtern = syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "extern");
+        bool isExtern = _module.IsHost && saysExtern;
+        if (NewFunction(syntax, isPublic || isExtern, needsBody: !saysExtern) is not { } function || !CheckUnique(function, syntax.Name))
         {
             return;
         }

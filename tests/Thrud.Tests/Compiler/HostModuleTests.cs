@@ -204,6 +204,9 @@ public sealed unsafe class HostModuleTests
     [InlineData("import game.api.{Vec2}\nfn f() { let v = Vec2(1, 2); v.x = 3 }", "TH2045")]
     public void Errors(string script, string code) => Assert.Contains(code, Compile(script).Diagnostics.Select(d => d.Code));
 
+    [Fact]
+    public void ExternOutsideHostIsOneError() => Assert.Equal(["TH2134"], Compile("extern fn f()").Diagnostics.Select(d => d.Code));
+
     [Theory]
     [InlineData("extern fn f() { }", "TH2135")]
     [InlineData("fn f() { }", "TH2001")]
