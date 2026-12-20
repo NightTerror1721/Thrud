@@ -16,7 +16,7 @@ if (args is ["--parse", ..])
 // and weak fields, "--stages valuerefs" on one of values that hold references, and "--stages nullables" on one of
 // nullable value types, "--stages arrays" on one of arrays, "--stages strings" on one of strings, "--stages lists"
 // on one of lists, "--stages maps" on one of maps and sets, "--stages spans" on one of spans and "--stages fixed"
-// on one of fixed arrays, span literals and params.
+// on one of fixed arrays, span literals and params and "--stages stackstructs" on one of stack structs.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

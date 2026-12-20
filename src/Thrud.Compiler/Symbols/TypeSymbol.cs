@@ -264,8 +264,8 @@ public sealed class TypeSymbol
     /// <summary>The number of elements of a <c>T[N]</c>; 0 for other types.</summary>
     public int FixedLength { get; }
 
-    /// <summary>A type that can only be a local, a parameter or a result: a span.</summary>
-    public bool IsStackOnly => Special == SpecialType.Span;
+    /// <summary>A type that can only be a local, a parameter or a result: a span or a <c>stack struct</c>.</summary>
+    public bool IsStackOnly => Special == SpecialType.Span || Struct is { IsStack: true };
 
     private TypeSymbol? _list;
 
@@ -632,7 +632,9 @@ public sealed class TypeSymbol
     /// <summary>How a global or field of this type is stored.</summary>
     public FieldKind FieldKind => Special switch
     {
-        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum or SpecialType.FixedArray => FieldKind.Struct,
+        SpecialType.Struct or SpecialType.Tuple or SpecialType.DataEnum or SpecialType.FixedArray or SpecialType.Span => FieldKind.Struct,
+        // A borrowed pointer counts nothing: in memory it is 64 bits.
+        SpecialType.Pointer => FieldKind.U64,
         SpecialType.Nullable when IsValueNullable => FieldKind.Struct,
         SpecialType.Enum => Struct!.EnumBase.FieldKind,
         SpecialType.Bool => FieldKind.Bool,

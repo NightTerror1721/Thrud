@@ -692,7 +692,7 @@ Decided while building it (20 Dec 2026):
 - **Span literals and `params`.** `[a, b, c]` where a span is expected is a fixed array in the memory area of the frame, for the block: no allocation, where the first pull request made a list. The values that `params` receives are the same. A call with no values passes a span of no elements; a single value that is already a span is passed as it is. In overload resolution, a function that does not spread values into `params` is better than one that does, with the same fit. A literal too large for a frame, or one with spreads, is still made as a list.
 - **A fixed array in an item of a list or a value of a map** is reached through the collection, held for the block, with its array read when the view is made. `l[i].a[j] = v` and `l[i].a[j] op= v`, when `v` runs code, run the list, the indexes and `v` in that order, and only then make the view, since `v` may make the list grow and replace its array. A view made before the list grows, such as that of a `for ref` whose body adds to the list, stays on the old array, as a span of a list does.
 - **`s[i] op= v`** checks the address of the element once: the read and the write of a compound assignment to an element of a span share the pointer of one `ViewPtr`. This helps spans as well, and changes no program of earlier parts.
-- **Not built yet** gives TH2001: `stack struct`, which comes with the third pull request, and views of the fixed arrays of `this` in a method that changes a struct with references. `T?[N]` does not parse yet, as `T?[]` does not.
+- **Not built yet** gives TH2001: `stack struct`, which came with the third pull request, and views of the fixed arrays of `this` in a method that changes a struct with references. `T?[N]` does not parse yet, as `T?[]` does not.
 
 **Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
 
@@ -713,6 +713,40 @@ Compile cost. On every file of earlier parts, spans included, the output is byte
 | Emit | 9.9 ms | 650 bytes |
 
 Fixed arrays are values with nothing to hold or count, so every stage after parsing allocates less per line than the file of lists.
+
+**Fifth part, third pull request, done (20 Dec 2026):** `stack struct` and `readonly stack struct`, with fields of spans, of other stack structs and of any type a struct can hold; their constructors, methods that read them and methods that change them; and the checks that keep the spans they hold from outliving their memory. The programs of the part run on the VM with the check that no object is left alive, and the diagnostics it reuses (TH2125 to TH2127) have tests for stack structs.
+
+Decided while building it (20 Dec 2026):
+
+- **A stack struct is a struct** flattened in registers, one per field, with each of its spans two adjacent registers, as the instructions of views need, also inside other stack structs. It follows every rule of a struct and every rule of a span: it can be a local, a parameter or a result, and nothing else (TH2125); it has no zero value while it holds a span, since a span has none.
+- **Its scope is the shortest of its spans.** A stack struct made of parts lives as long as the shortest of its stack-only parts, and one with none lives for any time. A field of one has its scope. A call that returns one, or a span, takes the shortest scope of its stack-only arguments and of its receiver, so `w.rest()` lives as long as `w`.
+- **Assigning to a field checks the whole variable.** A span or a stack struct assigned to a field of a stack struct, at any depth, must live as long as the variable the field is part of (TH2126). A parameter, `this` of a method and of a constructor included, takes only values that live longer than the call: a method or a constructor cannot store in `this` a span of its own locals.
+- **A method that changes a stack struct** may store its stack-only arguments in it, so they must live as long as the variable that holds the receiver (TH2126).
+- **The returned value of a function** must come from its stack-only parameters (TH2127), as for spans.
+- **In memory** a span field is 16 bytes, the pointer and the length. Nothing stores a stack struct in memory yet; the type table describes it so that the layout is known when debugging data and `ref` parameters need it.
+- **Not built yet** gives TH2001: `ref` fields, which only the core library's `Span` needs, and the core library is not written in Thrud yet; `ref`, `in` and `out` stack struct parameters; and initial values of fields of a stack-only type. A stack struct that implements an interface is an error once structs can implement interfaces, in phase 8, and so is one used as a generic argument; lambdas and `wait` refuse them once those exist.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, five runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `stackstructs` (a reader over an `int[]` of 100,000 elements, a stack struct with a `Span<int>` and a position, advanced by a method that changes it) | 1.19 to 1.29 | 2.04 to 2.32 | 21.0 to 22.5 |
+
+The hand-written version is what the compiler could write if a method that changes a struct returned only its `var` fields. The compiled one returns all of `this`, the span that cannot change included: four results where two do, and three more `Mov` for each call. Returning only the fields that a method can change (not the `let` fields, which only a constructor sets) changes the calling convention of every method that changes a struct, and so the output of every file with one. It is measured here and left for its own pull request or the optimizer of phase 14, along with passing large structs by reference.
+
+Compile cost. On every file of earlier parts, fixed arrays included, the output is byte for byte the same as before this pull request. On a generated file of stack structs (`--stages stackstructs`: 10,001 lines, 256 KiB, a reader over a span with methods that read and change it, a stack struct of two of them, readers made from a list literal and from a slice, passed to a function, copied, and changed through a field), with `DOTNET_gcConcurrent=0`, in a run where the file of lists took 6.7 ms to parse and 8.2 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 5.8 ms | 2,427 bytes |
+| Bind | 6.1 ms | 1,527 bytes |
+| Lower | 3.4 ms | 726 bytes |
+| Flow analysis | 5.2 ms | 180 bytes |
+| Emit | 9.0 ms | 511 bytes |
+
+Stack structs are values with nothing to hold or count, so every stage allocates less per line than the file of fixed arrays.
+
+Phase 5 is done with this pull request, except `ref` fields, which come with the first type of the core library written in Thrud that needs one, and what each part above leaves for later phases.
 
 ### Where the rest of the roadmap fits
 

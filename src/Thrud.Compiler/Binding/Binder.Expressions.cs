@@ -1749,6 +1749,11 @@ internal sealed partial class Binder
         // Arguments run in the order written; defaults are constants and need no order. The values of params
         // are one argument, where the first of them is.
         int[] order = values is null ? best.Map : [.. best.Map.Select(p => p < 0 ? ~p : p).Distinct()];
+        if (function.ChangesThis && receiver is not null)
+        {
+            CheckReceiverEscape(receiver, bound);
+        }
+
         _codeCalls++;
         return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
     }

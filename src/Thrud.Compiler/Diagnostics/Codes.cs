@@ -183,8 +183,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor RepeatedKey = E(2123, "The key {0} is already in this literal.");
     public static readonly DiagnosticDescriptor LiteralShape = E(2124, "{0} is not written with this literal: {1}.");
     public static readonly DiagnosticDescriptor StackOnlyPlace = E(2125, "{0} can only be the type of a local, a parameter or a result.");
-    public static readonly DiagnosticDescriptor SpanEscapes = E(2126, "This span cannot be assigned to '{0}': the memory it points to lives less than the variable.");
-    public static readonly DiagnosticDescriptor SpanReturn = E(2127, "A function can only return a span made from its span parameters.");
+    public static readonly DiagnosticDescriptor SpanEscapes = E(2126, "This value cannot be assigned to '{0}': the memory its spans point to lives less than the variable.");
+    public static readonly DiagnosticDescriptor SpanReturn = E(2127, "A function can only return a span, or a stack struct with spans, made from its stack-only parameters.");
     public static readonly DiagnosticDescriptor ForRefCollection = E(2128, "for ref needs an array, a list, a fixed array or a span, not {0}.");
     public static readonly DiagnosticDescriptor FixedArrayLength = E(2129, "The length of a fixed array must be a constant integer of at least 1.");
     public static readonly DiagnosticDescriptor FixedArrayTooLarge = E(2130, "{0} is too large: a fixed array can take at most {1} registers, and this one takes {2}.");

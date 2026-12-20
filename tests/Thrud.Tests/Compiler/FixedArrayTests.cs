@@ -143,7 +143,6 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
     public void Errors(string source, string code) => Assert.Contains(code, CompiledScript.Codes(Types + source));
 
     [Theory]
-    [InlineData("stack struct S { var x: int }", "'stack struct'")]
     [InlineData("struct S { var a: Enemy[2]; fn f(i: int) { a[i] = Enemy() } }", "views of the fixed arrays of this")]
     public void NotYet(string source, string what)
     {

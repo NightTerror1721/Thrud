@@ -36,7 +36,7 @@ From the repository root, Release:
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed. With the variable `THRUD_ONLY` set to a program's name, only that program |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
-| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
 
 The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
 
@@ -90,8 +90,9 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | maps | 20 Dec 2026 | 100,000 counts into a map of 1,000 integer keys, a walk over its keys and values, 500 removals, then 100,000 additions to a set of 4,096 integers. In Lua, tables with `pairs`; in C#, `Dictionary<int, int>` and `HashSet<int>` |
 | spans | 20 Dec 2026 | 100 windows of 5,000 elements of an array of 10,000 integers, each summed by a function that takes a `Span<int>`, then the first half of the array changed with `for ref`. In Lua, a function that takes the table and two indexes; in C#, `Span<int>` and `foreach (ref int x in …)` |
 | fixed | 20 Dec 2026 | 100,000 turns that add to one of eight counters of an inventory, a struct with an `int[8]`, through a method that takes the slot, and sum three values with a function that takes `params`. In Lua, a table of eight numbers and a function of `...`; in C#, an `[InlineArray(8)]` struct and `params ReadOnlySpan<int>` |
+| stackstructs | 20 Dec 2026 | A reader over an `int[]` of 100,000 elements, a `stack struct` with a `Span<int>` and a position, advanced by a method that changes it, multiplying the elements two by two. In Lua, a table with the array and the position; in C#, a `ref struct` |
 
-**Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs, µs, the median of each column:
+**Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs (five for `stackstructs`), µs, the median of each column:
 
 | Program | C# | Lua | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -99,6 +100,7 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | maps | 417.5 | 1,794.2 | 6,842.5 | 6,822.9 | 1.00 | 16.3 | 0.26 |
 | spans | 107.7 | 2,244.1 | 2,618.1 | 2,623.2 | 1.00 | 24.4 | 0.86 |
 | fixed | 231.2 | 13,990.8 | 6,674.0 | 7,211.7 | 1.08 | 31.1 | 1.94 |
+| stackstructs | 103.7 | 4,825.6 | 1,738.8 | 2,216.9 | 1.27 | 21.4 | 2.17 |
 | dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
 
 `dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).

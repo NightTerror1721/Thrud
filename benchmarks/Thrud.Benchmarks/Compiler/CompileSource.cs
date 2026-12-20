@@ -534,6 +534,58 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>Functions with stack structs that hold spans and other stack structs, read and advanced by their methods.</summary>
+    public static string GenerateStackStructs(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            stack struct Reader {
+              let data: Span<int>
+              var pos: int = 0
+              readonly fn more() -> bool => pos < data.length
+              fn next() -> int { let x = data[pos]; pos += 1; return x }
+              readonly fn rest() -> Span<int> => data[pos..]
+            }
+
+            stack struct Pair {
+              var a: Reader
+              var b: Reader
+            }
+
+            fn total(xs: Span<int>) -> int {
+              var sum = 0
+              for x in xs { sum += x }
+              return sum
+            }
+
+            fn drain(r: Reader) -> int {
+              var sum = 0
+              var v = r
+              while v.more() { sum += v.next() }
+              return sum
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let values = [{f}, n, {f % 7}, 4, 5, 6]\n")
+                .Append("  var r = Reader(values)\n")
+                .Append("  var sum = r.next() + r.next() * n\n")
+                .Append($"  let p = Pair(Reader(values[{f % 3}..]), r)\n")
+                .Append("  sum += drain(p.a) + total(p.b.rest())\n")
+                .Append("  var q = p\n")
+                .Append("  q.b = Reader(values)\n")
+                .Append("  while q.b.more() { sum += q.b.next() }\n")
+                .Append("  return sum + q.a.pos + r.pos\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

@@ -818,7 +818,8 @@ internal sealed partial class Binder
         }
         else
         {
-            var local = new LocalSymbol("this", Source, syntax!.ConstructorWord.Span, structure.Type, isMutable: true);
+            // It is the result: a stack struct takes only values that its caller lends, as a parameter does.
+            var local = new LocalSymbol("this", Source, syntax!.ConstructorWord.Span, structure.Type, isMutable: true) { SpanScope = -1 };
             function.ConstructorThis = local;
             statements.Add(new BoundLocalDeclaration(syntax, local, null));
             self = local;

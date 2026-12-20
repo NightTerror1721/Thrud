@@ -116,20 +116,41 @@ internal sealed partial class Binder
         BoundBlockExpression block => SpanScope(block.Value),
         BoundAssignment assignment => SpanScope(assignment.Value),
         BoundCall call => ResultScope(call),
+        BoundFieldAccess { Receiver.Type.IsStackOnly: true } access => SpanScope(access.Receiver),
+        BoundAggregate aggregate => AggregateScope(aggregate),
+        BoundConversion conversion when conversion.Operand.Type.IsStackOnly => SpanScope(conversion.Operand),
         _ => _blockDepth,
     };
 
-    /// <summary>A span that a call returns comes from its span arguments, so it lives as long as the shortest of them.</summary>
-    private int ResultScope(BoundCall call)
+    /// <summary>A stack struct made of parts lives as long as the shortest of its stack-only parts; with none, for any time.</summary>
+    private int AggregateScope(BoundAggregate aggregate)
     {
         int scope = -1;
+        foreach (BoundExpression part in aggregate.Parts)
+        {
+            if (part.Type.IsStackOnly)
+            {
+                scope = Math.Max(scope, SpanScope(part));
+            }
+        }
+
+        return scope;
+    }
+
+    /// <summary>
+    /// A span or a stack struct that a call returns comes from its stack-only arguments and receiver, so it lives
+    /// as long as the shortest of them.
+    /// </summary>
+    private int ResultScope(BoundCall call)
+    {
+        int scope = call.Receiver is { Type.IsStackOnly: true } receiver ? SpanScope(receiver) : -1;
         foreach (BoundExpression argument in call.Arguments)
         {
             if (argument is BoundReference)
             {
                 scope = Math.Max(scope, _blockDepth);
             }
-            else if (argument.Type.IsSpan)
+            else if (argument.Type.IsStackOnly)
             {
                 scope = Math.Max(scope, SpanScope(argument));
             }
@@ -138,10 +159,45 @@ internal sealed partial class Binder
         return scope;
     }
 
-    /// <summary>A span returned must come from the span parameters of the function.</summary>
+    /// <summary>
+    /// A method that changes a stack struct may store its stack-only arguments in it, so they must live as long
+    /// as the variable that holds the receiver.
+    /// </summary>
+    private void CheckReceiverEscape(BoundExpression receiver, IReadOnlyList<BoundExpression> arguments)
+    {
+        if (!receiver.Type.IsStackOnly || RootOfPlace(receiver) is not { } root)
+        {
+            return;
+        }
+
+        int limit = VariableScope(root);
+        foreach (BoundExpression argument in arguments)
+        {
+            if (argument.Type.IsStackOnly && !argument.Type.IsError && SpanScope(argument) > limit)
+            {
+                Error(Codes.SpanEscapes, argument.Syntax, root.Name);
+            }
+        }
+    }
+
+    /// <summary>The variable a place is part of, through the fields of values.</summary>
+    private static VariableSymbol? RootOfPlace(BoundExpression place)
+    {
+        while (place is BoundFieldAccess { Receiver.Type.IsReference: false } access)
+        {
+            place = access.Receiver;
+        }
+
+        return place is BoundVariableExpression { Variable: var variable } ? variable : null;
+    }
+
+    /// <summary>How long a variable lives, as a scope: a parameter longer than the call, a local as long as its value may.</summary>
+    private static int VariableScope(VariableSymbol variable) => variable is LocalSymbol local ? local.SpanScope : -1;
+
+    /// <summary>A span or a stack struct returned must come from the stack-only parameters of the function.</summary>
     private BoundExpression CheckSpanReturn(BoundExpression value)
     {
-        if (value.Type.IsSpan && SpanScope(value) > -1)
+        if (value.Type.IsStackOnly && SpanScope(value) > -1)
         {
             Error(Codes.SpanReturn, value.Syntax);
         }
@@ -149,19 +205,22 @@ internal sealed partial class Binder
         return value;
     }
 
-    /// <summary>A span assigned to a variable must live as long as the variable.</summary>
+    /// <summary>
+    /// A span or a stack struct assigned to a variable, or to a field of one, must live as long as the variable.
+    /// A parameter, <c>this</c> of a method included, only takes values that live longer than the call.
+    /// </summary>
     private void CheckSpanAssignment(BoundExpression place, BoundExpression value)
     {
-        if (place is BoundVariableExpression { Variable: LocalSymbol local } && local.Type.IsSpan && !value.Type.IsError && SpanScope(value) > local.SpanScope)
+        if (value.Type.IsStackOnly && !value.Type.IsError && RootOfPlace(place) is { } root && SpanScope(value) > VariableScope(root))
         {
-            Error(Codes.SpanEscapes, value.Syntax, local.Name);
+            Error(Codes.SpanEscapes, value.Syntax, root.Name);
         }
     }
 
     /// <summary>The scope of a new span local: that of its value; without one, its block.</summary>
     private void SetSpanScope(LocalSymbol local, BoundExpression? initializer)
     {
-        if (local.Type.IsSpan)
+        if (local.Type.IsStackOnly)
         {
             local.SpanScope = initializer is null || initializer.Type.IsError ? _blockDepth : SpanScope(initializer);
         }
