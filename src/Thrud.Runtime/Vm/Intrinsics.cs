@@ -61,6 +61,14 @@ public static unsafe class Intrinsics
         new("string.ends_with", "(ref, ref) -> (bool)", &StringEndsWith),
         new("string.char_count", "(ref) -> (i32)", &StringCharCount),
         new("std.print", "(ref) -> ()", &Print),
+        new("list.grow", "(ref, i32) -> ()", &ListGrow),
+        new("list.truncate", "(ref, i32) -> ()", &ListTruncate),
+        new("list.insert", "(ref, i32) -> ()", &ListInsert),
+        new("list.remove_at", "(ref, i32) -> ()", &ListRemoveAt),
+        new("list.remove_swap", "(ref, i32) -> ()", &ListRemoveSwap),
+        new("list.to_array", "(ref) -> (ref)", &ListToArray),
+        new("std.index_out_of_range", "() -> ()", &IndexOutOfRange),
+        new("std.collection_modified", "() -> ()", &CollectionModified),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -486,46 +494,290 @@ public static unsafe class Intrinsics
         // destroyed here cannot be one of the two arrays, which the caller keeps alive.
         for (int e = 0; e < count; e++)
         {
-            Count(input + ((long)e * type->Size), retain: true);
+            CountElement(s, type, input + ((long)e * type->Size), retain: true);
         }
 
         for (int e = 0; e < count; e++)
         {
-            Count(output + ((long)e * type->Size), retain: false);
+            CountElement(s, type, output + ((long)e * type->Size), retain: false);
         }
 
         Buffer.MemoryCopy(input, output, bytes, bytes);
         return Status.Ok;
+    }
 
-        void Count(byte* element, bool retain)
+    /// <summary>Counts, or releases, the strong and weak references of one element of an array.</summary>
+    private static void CountElement(ExecState* s, TypeDescriptor* type, byte* element, bool retain)
+    {
+        for (int i = 0; i < type->RefCount; i++)
         {
-            for (int i = 0; i < type->RefCount; i++)
+            ulong reference = *(ulong*)(element + type->Refs[i]);
+            if (retain)
             {
-                ulong reference = *(ulong*)(element + type->Refs[i]);
-                if (retain)
-                {
-                    Heap.Retain(reference);
-                }
-                else
-                {
-                    Heap.Release(s, reference);
-                }
+                Heap.Retain(reference);
             }
-
-            for (int i = 0; i < type->WeakCount; i++)
+            else
             {
-                ulong reference = *(ulong*)(element + type->WeakRefs[i]);
-                if (retain)
-                {
-                    Heap.WeakRetain(reference);
-                }
-                else
-                {
-                    Heap.WeakRelease(s, reference);
-                }
+                Heap.Release(s, reference);
+            }
+        }
+
+        for (int i = 0; i < type->WeakCount; i++)
+        {
+            ulong reference = *(ulong*)(element + type->WeakRefs[i]);
+            if (retain)
+            {
+                Heap.WeakRetain(reference);
+            }
+            else
+            {
+                Heap.WeakRelease(s, reference);
             }
         }
     }
+
+    // Lists. The compiler makes List<T> a class with two fields: the array of its items, at offset 0, and how
+    // many are used, an i32 at offset 8. Every function checks that shape and that the count fits the array, so
+    // a module that writes the fields itself can make a list wrong but never reach memory outside the array.
+
+    /// <summary>The parts of a list, once checked.</summary>
+    private struct ListParts
+    {
+        public byte* Data;
+        public ObjectHeader* Items;
+        public TypeDescriptor* Array;
+        public int Count;
+
+        public readonly byte* At(int index) => (byte*)(Items + 1) + ((long)index * Array->Size);
+
+        public readonly bool HasReferences => Array->RefCount + Array->WeakCount > 0;
+    }
+
+    private static Status OpenList(ExecState* s, ulong reference, out ListParts list)
+    {
+        list = default;
+        if (reference == 0)
+        {
+            return Status.NullReference;
+        }
+
+        var o = (ObjectHeader*)reference;
+        TypeDescriptor* type = s->Types[o->Type];
+        if (type->Kind != TypeKind.Class || type->FieldCount != 2 || type->Fields[0].Offset != 0 || type->Fields[0].Kind != FieldKind.Ref
+            || type->Fields[1].Offset != 8 || type->Fields[1].Kind != FieldKind.I32)
+        {
+            return Status.InvalidCast;
+        }
+
+        list.Data = (byte*)(o + 1);
+        list.Items = *(ObjectHeader**)list.Data;
+        if (list.Items == null)
+        {
+            return Status.NullReference;
+        }
+
+        list.Array = s->Types[list.Items->Type];
+        list.Count = *(int*)(list.Data + 8);
+        if (list.Array->Kind != TypeKind.Array)
+        {
+            return Status.InvalidCast;
+        }
+
+        return (uint)list.Count > (uint)list.Items->Length ? Status.IndexOutOfRange : Status.Ok;
+    }
+
+    private static void SetCount(ref ListParts list, int count)
+    {
+        list.Count = count;
+        *(int*)(list.Data + 8) = count;
+    }
+
+    /// <summary><c>reserve</c>, and <c>add</c> when the array is full: a larger array, to which the items move.</summary>
+    private static Status ListGrow(ExecState* s, ulong* w)
+    {
+        Status status = OpenList(s, w[0], out ListParts list);
+        return status != Status.Ok ? status : Grow(s, ref list, (int)w[1]);
+    }
+
+    /// <summary>
+    /// Room for at least <paramref name="wanted"/> items: twice as many as before, and at least 4. The items
+    /// move, so the old array, released at once, no longer counts them.
+    /// </summary>
+    private static Status Grow(ExecState* s, ref ListParts list, int wanted)
+    {
+        int capacity = list.Items->Length;
+        if (wanted <= capacity)
+        {
+            return Status.Ok;
+        }
+
+        long length = Math.Max(wanted, Math.Max(4L, 2L * capacity));
+        if (length > int.MaxValue)
+        {
+            return Status.OutOfMemory;
+        }
+
+        ObjectHeader* fresh = Heap.NewArray(s, list.Array, (int)length);
+        if (fresh == null)
+        {
+            return Status.OutOfMemory;
+        }
+
+        long bytes = (long)list.Count * list.Array->Size;
+        Charge(s, bytes);
+        Buffer.MemoryCopy(list.Items + 1, fresh + 1, bytes, bytes);
+        if (list.HasReferences)
+        {
+            new Span<byte>(list.Items + 1, (int)bytes).Clear();
+        }
+
+        ObjectHeader* old = list.Items;
+        *(ObjectHeader**)list.Data = fresh;
+        list.Items = fresh;
+        Heap.Release(s, (ulong)old);
+        return Status.Ok;
+    }
+
+    /// <summary><c>clear</c> and <c>pop</c>: keeps the first items, releases the rest and gives their places zeros.</summary>
+    private static Status ListTruncate(ExecState* s, ulong* w)
+    {
+        Status status = OpenList(s, w[0], out ListParts list);
+        int keep = (int)w[1];
+        if (status != Status.Ok || (uint)keep > (uint)list.Count)
+        {
+            return status != Status.Ok ? status : Status.IndexOutOfRange;
+        }
+
+        int count = list.Count;
+        SetCount(ref list, keep);
+        Clear(s, list, keep, count);
+        return Status.Ok;
+    }
+
+    /// <summary>Releases the items from <paramref name="from"/> to before <paramref name="to"/>, and zeroes their places.</summary>
+    private static void Clear(ExecState* s, ListParts list, int from, int to)
+    {
+        long bytes = (long)(to - from) * list.Array->Size;
+        Charge(s, bytes);
+        if (list.HasReferences)
+        {
+            for (int e = from; e < to; e++)
+            {
+                CountElement(s, list.Array, list.At(e), retain: false);
+            }
+        }
+
+        new Span<byte>(list.At(from), (int)bytes).Clear();
+    }
+
+    /// <summary><c>insert(i, x)</c> before the store of x: the items from <c>i</c> move one place up, leaving zeros at <c>i</c>.</summary>
+    private static Status ListInsert(ExecState* s, ulong* w)
+    {
+        Status status = OpenList(s, w[0], out ListParts list);
+        int at = (int)w[1];
+        if (status != Status.Ok || (uint)at > (uint)list.Count)
+        {
+            return status != Status.Ok ? status : Status.IndexOutOfRange;
+        }
+
+        if (list.Count == list.Items->Length && (status = Grow(s, ref list, list.Count + 1)) != Status.Ok)
+        {
+            return status;
+        }
+
+        long size = list.Array->Size;
+        long bytes = (list.Count - at) * size;
+        Charge(s, bytes);
+        Buffer.MemoryCopy(list.At(at), list.At(at + 1), bytes, bytes);
+        new Span<byte>(list.At(at), (int)size).Clear();
+        SetCount(ref list, list.Count + 1);
+        return Status.Ok;
+    }
+
+    /// <summary><c>removeAt(i)</c>: releases the item, and those after it move one place down.</summary>
+    private static Status ListRemoveAt(ExecState* s, ulong* w)
+    {
+        Status status = OpenList(s, w[0], out ListParts list);
+        int at = (int)w[1];
+        if (status != Status.Ok || (uint)at >= (uint)list.Count)
+        {
+            return status != Status.Ok ? status : Status.IndexOutOfRange;
+        }
+
+        int last = list.Count - 1;
+        SetCount(ref list, last);
+        if (list.HasReferences)
+        {
+            CountElement(s, list.Array, list.At(at), retain: false);
+        }
+
+        long size = list.Array->Size;
+        long bytes = (last - at) * size;
+        Charge(s, bytes);
+        Buffer.MemoryCopy(list.At(at + 1), list.At(at), bytes, bytes);
+        new Span<byte>(list.At(last), (int)size).Clear();
+        return Status.Ok;
+    }
+
+    /// <summary><c>removeSwap(i)</c>: releases the item, and the last one takes its place.</summary>
+    private static Status ListRemoveSwap(ExecState* s, ulong* w)
+    {
+        Status status = OpenList(s, w[0], out ListParts list);
+        int at = (int)w[1];
+        if (status != Status.Ok || (uint)at >= (uint)list.Count)
+        {
+            return status != Status.Ok ? status : Status.IndexOutOfRange;
+        }
+
+        int last = list.Count - 1;
+        SetCount(ref list, last);
+        if (list.HasReferences)
+        {
+            CountElement(s, list.Array, list.At(at), retain: false);
+        }
+
+        long size = list.Array->Size;
+        if (at != last)
+        {
+            Buffer.MemoryCopy(list.At(last), list.At(at), size, size);
+        }
+
+        new Span<byte>(list.At(last), (int)size).Clear();
+        return Status.Ok;
+    }
+
+    /// <summary><c>toArray()</c>: a new array with a copy of each item, counted.</summary>
+    private static Status ListToArray(ExecState* s, ulong* w)
+    {
+        Status status = OpenList(s, w[0], out ListParts list);
+        if (status != Status.Ok)
+        {
+            return status;
+        }
+
+        ObjectHeader* result = Heap.NewArray(s, list.Array, list.Count);
+        if (result != null)
+        {
+            long bytes = (long)list.Count * list.Array->Size;
+            Charge(s, bytes);
+            Buffer.MemoryCopy(list.At(0), result + 1, bytes, bytes);
+            if (list.HasReferences)
+            {
+                for (int e = 0; e < list.Count; e++)
+                {
+                    CountElement(s, list.Array, list.At(e), retain: true);
+                }
+            }
+        }
+
+        return Return(w, result);
+    }
+
+    /// <summary>The bounds check of <c>list[i]</c>, which the compiler calls when the index is not below the count.</summary>
+    private static Status IndexOutOfRange(ExecState* s, ulong* w) => Status.IndexOutOfRange;
+
+    /// <summary>Called by a <c>for</c> over a list that finds its count changed.</summary>
+    private static Status CollectionModified(ExecState* s, ulong* w) => Status.InvalidOperation;
 
     /// <summary>0 suspended, 1 active, 2 finished.</summary>
     private static Status CoroutineStateOf(ExecState* s, ulong* w)

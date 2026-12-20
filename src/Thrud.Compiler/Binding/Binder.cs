@@ -75,6 +75,12 @@ internal sealed partial class Binder
 
     private TypeSymbol BindType(TypeSyntax syntax)
     {
+        if (syntax is NamedTypeSyntax { Path.Names: [{ ValueText: "List" }], TypeArguments.Arguments.Items: [TypeSyntax itemSyntax] } && Lookup("List") is null)
+        {
+            TypeSymbol item = BindValueType(itemSyntax);
+            return item.IsError ? item : item.ListOf;
+        }
+
         if (syntax is NamedTypeSyntax { TypeArguments: null } named && named.Path.Names.Count == 1)
         {
             SyntaxToken name = named.Path.Names[0];
@@ -699,7 +705,12 @@ internal sealed partial class Binder
                 return BindForArray(syntax, value);
             }
 
-            if (value.Type is { IsNullable: true, Underlying.IsArray: true })
+            if (value.Type.IsList)
+            {
+                return BindForList(syntax, value);
+            }
+
+            if (value.Type is { IsNullable: true, Underlying: { IsArray: true } or { IsList: true } })
             {
                 Error(Codes.MaybeNull, syntax.Collection, value.Type.Name);
             }

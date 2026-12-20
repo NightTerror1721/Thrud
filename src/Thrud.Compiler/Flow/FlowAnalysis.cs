@@ -442,6 +442,10 @@ public sealed class FlowAnalysis
             case BoundArrayLength length:
                 Visit(length.Array, state);
                 break;
+            case BoundCheckedIndex check:
+                Visit(check.Index, state);
+                Visit(check.Count, state);
+                break;
             case BoundNewArray array:
                 Visit(array.Length, state);
                 break;

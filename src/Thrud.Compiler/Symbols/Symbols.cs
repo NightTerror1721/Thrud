@@ -377,6 +377,39 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 
     public override SymbolKind Kind => SymbolKind.Struct;
 
+    /// <summary>
+    /// For <c>List&lt;T&gt;</c>, a class of the compiler: the type of its items. Such a class has no declaration
+    /// and two fields, its array of items at offset 0 and how many are used at offset 8, the shape the list
+    /// intrinsics of the runtime check.
+    /// </summary>
+    public TypeSymbol? ListElement { get; private init; }
+
+    /// <summary>The fields of a list: <c>items</c>, then <c>count</c>.</summary>
+    public FieldSymbol ListItems => Fields[0];
+
+    public FieldSymbol ListCount => Fields[1];
+
+    /// <summary>The constructor of a list, which only makes the object: its fields are given by the code that builds it.</summary>
+    public FunctionSymbol? ListConstructor { get; private set; }
+
+    /// <summary>Makes <c>List&lt;T&gt;</c>; <see cref="TypeSymbol.ListOf"/> keeps one for each element type.</summary>
+    internal static StructSymbol MakeList(TypeSymbol element)
+    {
+        // Made by the compiler, so it has no file and no declaration.
+        var list = new StructSymbol($"List<{element.Name}>", null!, default, null!, isPublic: true) { IsClass = true, ListElement = element };
+        list.Fields.Add(new FieldSymbol("items", null!, default, list, isMutable: true, isPrivate: true, null) { Type = element.ArrayOf, Ordinal = 0 });
+        list.Fields.Add(new FieldSymbol("count", null!, default, list, isMutable: true, isPrivate: true, null) { Type = TypeSymbol.I32, Ordinal = 1 });
+        list.ListConstructor = new FunctionSymbol("constructor", null!, default, null, isPublic: true)
+        {
+            Owner = list,
+            FunctionKind = FunctionKind.Constructor,
+            ReturnType = TypeSymbol.Void,
+            Parameters = [],
+            IsEmptyConstructor = true,
+        };
+        return list;
+    }
+
     /// <summary>A <see cref="TypeDeclarationSyntax"/>, or an <see cref="EnumDeclarationSyntax"/> for an enum.</summary>
     public DeclarationSyntax Declaration { get; } = declaration;
 

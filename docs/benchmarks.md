@@ -36,7 +36,7 @@ From the repository root, Release:
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
-| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
 
 The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
 
@@ -80,3 +80,16 @@ The four languages fall in this order: C#, then LuaJIT, then Thrud, then Lua 5.4
 - **Against LuaJIT**, the interpreter is faster only where the work crosses into the host or allocates: `host` (2.8×), `events` (2.5×) and `trees` (1.2×). Those are the cases the design optimizes, and the ones LuaJIT's trace compiler does not compile: calls to C functions through the Lua API run interpreted. Everywhere else LuaJIT is 1.6 to 16 times faster than the interpreter: `states` 16×, `dictionary` 14×, `nbody` 10×, `fib` 4×, `loop` 3.6×.
 - **LuaJIT against C#**: LuaJIT takes 0.7 to 1.3 times C#'s time in `fib`, `dictionary`, `states`, `loop` and `iface1`, and 2 to 13 times elsewhere, most in host calls (`events` 13×, `host` 12×) and allocation (`trees` 10×). So LuaJIT's speed is reachable only by compiling to machine code: the IL backend and the C# backend are what can match or pass it, as an interpreter cannot. The interpreter's target stays Lua 5.4 and the host crossings.
 - C# is 3 to 23 times faster than the interpreter. That gap is what the IL and C# backends exist for.
+### Programs added later
+
+These came after the comparison above, so they have no LuaJIT column yet; it is filled when the table is measured again with LuaJIT.
+
+| Program | Added | What it does |
+|---|---|---|
+| lists | 20 Dec 2026 | A list grown from empty with 100,000 `add`, walked with `for`, changed in place through its indexes and emptied with `pop`. In Lua, a table with `#t + 1`, `ipairs` and `t[#t] = nil`; in C#, `List<int>` |
+
+**Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs, µs, the median of each column:
+
+| Program | C# | Lua | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| lists | 298.1 | 10,533.6 | 3,084.1 | 3,671.6 | 1.19 | 12.3 | 2.87 |

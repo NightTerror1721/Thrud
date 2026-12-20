@@ -4,7 +4,8 @@ namespace Thrud.Compiler.Symbols;
 
 /// <summary>
 /// The intrinsics of the runtime that compiled code calls, as functions: calls to them are bound, lowered and
-/// counted like any other, and the emitter writes <c>CallIntrinsic</c>. They store no references.
+/// counted like any other, and the emitter writes <c>CallIntrinsic</c>. Those of strings store no references;
+/// those of lists change what a list holds, so they count as functions that store references.
 /// </summary>
 internal static class IntrinsicFunctions
 {
@@ -33,6 +34,26 @@ internal static class IntrinsicFunctions
     public static FunctionSymbol CharCount { get; } = Make("string.char_count", TypeSymbol.I32, TypeSymbol.String);
 
     public static FunctionSymbol Print { get; } = Make("std.print", TypeSymbol.Void, TypeSymbol.String);
+
+    public static FunctionSymbol IndexOutOfRange { get; } = Make("std.index_out_of_range", TypeSymbol.Void);
+
+    public static FunctionSymbol CollectionModified { get; } = Make("std.collection_modified", TypeSymbol.Void);
+
+    /// <summary>The functions of lists take the list as a reference of any class: the runtime checks its shape.</summary>
+    private static readonly TypeSymbol s_list = TypeSymbol.I32.ListOf;
+
+    public static FunctionSymbol ListGrow { get; } = Writing(Make("list.grow", TypeSymbol.Void, s_list, TypeSymbol.I32));
+
+    public static FunctionSymbol ListTruncate { get; } = Writing(Make("list.truncate", TypeSymbol.Void, s_list, TypeSymbol.I32));
+
+    public static FunctionSymbol ListInsert { get; } = Writing(Make("list.insert", TypeSymbol.Void, s_list, TypeSymbol.I32));
+
+    public static FunctionSymbol ListRemoveAt { get; } = Writing(Make("list.remove_at", TypeSymbol.Void, s_list, TypeSymbol.I32));
+
+    public static FunctionSymbol ListRemoveSwap { get; } = Writing(Make("list.remove_swap", TypeSymbol.Void, s_list, TypeSymbol.I32));
+
+    /// <summary>Gives an array of the list's element type: the call is bound with that type as its own.</summary>
+    public static FunctionSymbol ListToArray { get; } = Make("list.to_array", TypeSymbol.I32.ArrayOf, s_list);
 
     private static readonly FunctionSymbol s_fromBool = Make("string.from_bool", TypeSymbol.String, TypeSymbol.Bool);
     private static readonly FunctionSymbol s_fromChar = Make("string.from_char", TypeSymbol.String, TypeSymbol.Char);
@@ -73,6 +94,12 @@ internal static class IntrinsicFunctions
             default:
                 return null;
         }
+    }
+
+    private static FunctionSymbol Writing(FunctionSymbol function)
+    {
+        function.WritesReferences = true;
+        return function;
     }
 
     private static FunctionSymbol Make(string name, TypeSymbol result, params TypeSymbol[] parameters)

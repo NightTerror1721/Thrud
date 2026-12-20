@@ -180,6 +180,7 @@ public sealed unsafe partial class Instance
                 Status.InvalidCast => "The object is not of the requested type.",
                 Status.InvalidChar => "The number or the bytes are not valid Unicode.",
                 Status.InvalidHandle => "The game object no longer exists.",
+                Status.InvalidOperation => "The collection changed while it was being walked.",
                 _ => "The coroutine cannot be resumed or suspended here.",
             });
         }

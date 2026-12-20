@@ -740,6 +740,17 @@ internal sealed partial class FunctionEmitter
                 return target;
             }
 
+            case BoundCheckedIndex check:
+            {
+                int index = EmitExpression(check.Index, destination);
+                int count = EmitExpression(check.Count, null);
+                int inside = NewLabel();
+                Jump(OpCode.JmpLtU32, inside, index, count);
+                EmitCall(new BoundCall(check.Syntax, IntrinsicFunctions.IndexOutOfRange, [], [], TypeSymbol.Void), null);
+                Mark(inside);
+                return index;
+            }
+
             case BoundNextChar next:
             {
                 // The position lives in a register, which the instruction moves past the character.
@@ -916,6 +927,7 @@ internal sealed partial class FunctionEmitter
         BoundFieldAccess access => Mentions(access.Receiver, variable),
         BoundElementAccess element => Mentions(element.Array, variable) || Mentions(element.Index, variable),
         BoundArrayLength length => Mentions(length.Array, variable),
+        BoundCheckedIndex check => Mentions(check.Index, variable) || Mentions(check.Count, variable),
         BoundAggregate aggregate => aggregate.Parts.Any(p => Mentions(p, variable)),
         BoundAssignment assignment => assignment.Variable == variable || (assignment.Variable is null && Mentions(assignment.Target, variable)) || Mentions(assignment.Value, variable),
         BoundCall call => (call.Receiver is { } r && Mentions(r, variable)) || call.Arguments.Any(a => Mentions(a, variable)),

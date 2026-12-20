@@ -138,6 +138,11 @@ internal sealed partial class Binder
             return BindStringProperty(syntax, receiver, name, nameToken);
         }
 
+        if (type.IsList)
+        {
+            return BindListProperty(syntax, receiver, name, nameToken);
+        }
+
         if (type.IsArray)
         {
             if (name == "length")

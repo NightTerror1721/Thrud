@@ -403,6 +403,52 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    public static string GenerateLists(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec {
+              var x: int
+              var y: int
+            }
+
+            class Item {
+              var power = 1
+            }
+
+            var table: List<int> = [1, 2, 3, 4]
+
+            fn total(xs: List<int>) -> int {
+              var sum = 0
+              for x in xs { sum += x }
+              return sum
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append("  let counts = List<int>()\n")
+                .Append($"  for i in 0..n + {f % 7} {{ counts.add(i * 2) }}\n")
+                .Append($"  let points = [Vec({f}, 1), Vec(2, {f % 5})]\n")
+                .Append("  let items: List<Item> = [Item(), Item()]\n")
+                .Append($"  points[1].x += points[0].y\n")
+                .Append("  counts[n % counts.length]++\n")
+                .Append($"  items[{f % 2}].power += n\n")
+                .Append($"  table[{f % 4}] = counts.first ?? 0\n")
+                .Append($"  counts.insert(0, {f})\n")
+                .Append("  var sum = total(counts) + (counts.pop() ?? 0)\n")
+                .Append("  for p in points { sum += p.x }\n")
+                .Append("  items.removeSwap(0)\n")
+                .Append("  return sum + items[0].power + points.length\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateNullables(int lines)
     {
         var text = new StringBuilder("""

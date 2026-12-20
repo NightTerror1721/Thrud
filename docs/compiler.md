@@ -497,12 +497,15 @@ Phase 4 is done with this part, except what moved to phase 8: structs that imple
 
 ### Phase 5: data
 
-Phase 5 is built in four parts, each a pull request:
+Phase 5 is built in five parts, each a pull request:
 
 1. **Arrays:** `T[]`, `Array<T>(n)`, `Array(n, fill: v)`, array literals and indexed literals, elements, `length` and `for` over arrays.
 2. **Strings and `char`:** literals, interpolation, the members of `string` that the VM has as intrinsics, `for` over characters, and `std` basics (`print`, `assert`).
-3. **`List`, `Map` and `Set`:** the collections of the library with their literals, and `for` over them.
-4. **Views:** spans and memory views, fixed arrays `T[N]`, `stack struct`, slices and `for ref`.
+3. **`List`:** lists with their literals, their members that need no functions as values, and `for` over them.
+4. **`Map` and `Set`:** the hash collections, native in the VM, with their literals, and `for` over them.
+5. **Views:** spans and memory views, fixed arrays `T[N]`, `stack struct`, slices and `for ref`.
+
+**Decided (20 Dec 2026):** the third part of the plan, the three collections, is split in two pull requests, lists first, since `Map` and `Set` need a hash table in the VM and lists do not.
 
 `Array(n, i => …)` needs functions as values and comes with phase 6.
 
@@ -573,6 +576,37 @@ Compile cost. On every file of earlier parts, the output is byte for byte the sa
 | Lower | 3.3 ms | 698 bytes |
 | Flow analysis | 6.7 ms | 276 bytes |
 | Emit | 16.7 ms | 736 bytes |
+
+**Third part done (20 Dec 2026):** `List<T>` of every type that arrays take, in locals, parameters, results, fields of objects and globals; `List<T>()`, `List()` and `[]` where the type is known; `[a, b]` and `[0: a, 3: b]` where a list is expected, and `[a, b]` without an expected array type, of the closest common type of its items; reading and writing items and parts of them, `+=` and `++` on them; `length`, `isEmpty`, `first`, `last`, `add`, `insert`, `pop`, `removeAt`, `removeSwap`, `clear`, `reserve` and `toArray`; and `for` over a list. Each new diagnostic (TH2119 and TH2120) has a test that triggers it, and the programs of the part run on the VM with the check that no object is left alive.
+
+Decided while building it (20 Dec 2026):
+
+- **`List<T>` is a class that the compiler makes** for each element type, until the library can declare it: a type `List<T>` in the module, with two fields, `items`, a `T[]` whose length is the capacity, and `count`. Its code is the binder's: each member is a few loads and stores in the function that uses it, and what moves items or allocates is an intrinsic of the runtime ([vm.md](vm.md#lists)). The intrinsics check the shape of the object they receive, so bytecode that passes them another class fails with an error, never a wrong access.
+- **Making lists.** `List<T>()` is `New` and an empty array. A literal is the array of its items, made as an array literal is, and its count; an indexed literal fills its gaps with zeros, as for arrays. The element type comes from `<T>`, from the expected type, or from the items (TH2119 without any, TH2120 when the items have no common type). The capacity grows to the largest of what is needed, 4, and twice the old one.
+- **Items.** `l[i]` checks `i` against the count, with one unsigned compare and jump over a call of `std.index_out_of_range`, which throws `IndexOutOfRangeException`; the array then checks its own length, as for any element. The check is one node of the bound tree, which the emitter writes, so it makes no statements or branches for lowering: it halved the time of binding and lowering a file of lists. The index is evaluated, and checked, before the array is read, since the index may make the list grow. In a store whose value may run code, the value is computed first, then the index is checked again and the array read: that code may add or remove items, and slots past the count are zero even when the type cannot be null. A store into a field of an object in a list reads the object before the value, as C# does. `ref l[i]` is not allowed (TH2001), because the array changes when the list grows.
+- **Members** are bound where they are used. `add` is a compare of the count with the length of the array, a call of `list.grow` only when it is full, a store and the new count. `pop`, `first` and `last` give `T?`. `x ?? d` after any of them is one test, as `a?.b ?? d` already was: when the left side is a conditional that gives null in one branch, that branch gives `d` instead. The same now applies to `indexOf` of strings. `clear` keeps the capacity. `toArray` copies the items into a new array of their exact length.
+- **`for x in l`** walks the array of the list from 0 to the count. When the body cannot change the list, because it calls no code (a function, a method, a property, a constructor) and no member that adds or removes, the array and the count are read once before the loop, as for an array. Otherwise each turn compares the count with the one at the start and throws `InvalidOperationException` (`std.collection_modified`) when they differ, then reads the array again; changing items in place is allowed. A removal and an add in the same turn keep the count and are not detected, but the loop still reads only items below the count.
+- **Not built yet** gives TH2001: the members that need functions as values or the library (`addAll`, `remove`, `contains`, `indexOf`, `sort`, `map`…), spreads and slices, `for ref`, an assignment to an item of a list that is not in a variable or a field of one, and `ref` to an item.
+
+**Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `lists` (100,000 `add`, a `for` over the list, `l[i] += 1` over its indexes, then `pop` until empty) | 1.16 to 1.23 | 2.8 to 2.9 | 11.5 to 13.5 |
+
+The hand-written version reads the array once before the loop over the indexes and does not check the index against the count, which it knows is below it. The compiled one checks it and reads the array in each `l[i]`; proving that the index is below the count is for the optimizer of phase 14. `for x in l` and `add` are the same in both.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this part, except the file of strings, which goes from 759,231 to 705,983 bytes because `indexOf(…) ?? d` is now one test. Binding allocates the same 426 bytes per line on the file of phase 2 as `develop` does on this machine. On a generated file of lists (`--stages lists`: 10,004 lines, 285 KiB, lists made empty and from literals of numbers, structs and objects, `add` in a loop, items written with `+=` and `++`, a global list, `first`, `insert`, `pop`, `removeSwap` and `for` over lists), in a run where the file of nullable values took 5.3 ms to parse and 3.2 ms to bind:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 9.7 ms | 2,470 bytes |
+| Bind | 6.4 ms | 1,418 bytes |
+| Lower | 6.9 ms | 1,313 bytes |
+| Flow analysis | 8.5 ms | 256 bytes |
+| Emit | 15.0 ms | 688 bytes |
+
+Each line of this file does more than one of the file of arrays: most are a member of a list, which the binder writes as several loads, stores and a test. Before the check of an index was one node, binding took 8.5 ms and 1,595 bytes per line, and lowering 13.0 ms and 1,619 bytes per line.
 
 ### Where the rest of the roadmap fits
 

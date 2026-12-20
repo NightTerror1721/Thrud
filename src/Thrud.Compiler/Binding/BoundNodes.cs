@@ -312,6 +312,23 @@ public sealed class BoundNextChar(SyntaxNode syntax, BoundExpression text, Local
     public LocalSymbol Position { get; } = position;
 }
 
+/// <summary>
+/// The index of an item of a list, checked against its count: <paramref name="index"/>, after a jump over a call
+/// of <c>std.index_out_of_range</c> when it is not below <paramref name="count"/>, compared as unsigned. One
+/// expression, so that the check makes no statements and no branches for lowering.
+/// </summary>
+public sealed class BoundCheckedIndex(SyntaxNode syntax, BoundExpression index, BoundExpression count) : BoundExpression(syntax, TypeSymbol.I32)
+{
+    public BoundExpression Index { get; } = index;
+
+    public BoundExpression Count { get; } = count;
+
+    /// <summary>It may throw.</summary>
+    public override bool HasSideEffects => true;
+
+    protected override bool ComputeHasBranches() => Index.HasBranches || Count.HasBranches;
+}
+
 /// <summary><c>array.length</c>.</summary>
 public sealed class BoundArrayLength(SyntaxNode syntax, BoundExpression array) : BoundExpression(syntax, TypeSymbol.I32)
 {

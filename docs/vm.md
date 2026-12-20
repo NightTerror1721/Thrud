@@ -377,6 +377,27 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
   - `std.print` gives a line to `Instance.Output`, an `Action<Instance, string>` that the host sets. Without one, the line is dropped: a script reaches no console or file unless the host gives it one.
 - **Cost at the host boundary:** .NET strings are UTF-16, so passing a string to a .NET host transcodes it. The bindings will cache conversions of the same string object, and let host APIs take UTF-8 or interned names where the host has them. To be measured in the prototype host.
 
+## Lists
+
+**Decided (20 Dec 2026)**, for the compiler of lists ([compiler.md](compiler.md#phase-5-data)):
+
+- A list is an object of a class that the compiler makes for each element type, with two fields: `items`, a reference to an array whose length is the capacity, at offset 0, and `count`, an `i32`, at offset 8. Reading, writing and adding items are ordinary loads and stores in the script; only what moves items or allocates is an intrinsic:
+
+| Intrinsic | Signature | Does |
+|---|---|---|
+| `list.grow` | `(ref, i32) -> ()` | Makes the capacity at least the number given, and at least 4 and twice the old one: a new array, the items moved with one copy, the old array released |
+| `list.truncate` | `(ref, i32) -> ()` | Sets the count lower, releases the items past it and zeroes their slots |
+| `list.insert` | `(ref, i32) -> ()` | Opens a zeroed slot at an index from 0 to the count, growing when full; the script then stores the item |
+| `list.remove_at` | `(ref, i32) -> ()` | Releases an item and moves those after it one place down |
+| `list.remove_swap` | `(ref, i32) -> ()` | Releases an item and moves the last one into its place |
+| `list.to_array` | `(ref) -> (ref)` | A new array of the items, of their exact length, with their counts |
+| `std.index_out_of_range` | `() -> ()` | Throws `IndexOutOfRangeException`: the call that a failed check of an index against the count jumps to |
+| `std.collection_modified` | `() -> ()` | Throws `InvalidOperationException`: a `for` saw the count change |
+
+- **The intrinsics check the object they receive:** a class with exactly those two fields, an array in the first, and a count no larger than its length. Anything else fails with `IndexOutOfRange`, so bytecode from outside cannot make them read or write past an array. Moving and copying items charge their bytes, as the string intrinsics do.
+- **Slots past the count are zero**, also in an array of a class that cannot be null. The compiler reads an item only after it checks its index against the count, with no code in between, and the store that follows code which may remove items checks the index again ([compiler.md](compiler.md#phase-5-data)).
+- **`InvalidOperation`** is a new status of the VM for "something that cannot be done now", which becomes `InvalidOperationException`.
+
 ## Generics
 
 **Decided 16 December 2026** (Marc): as in .NET.
@@ -408,7 +429,7 @@ The VM side of the host boundary (architecture.md, "Host boundary"):
 | Source | Becomes |
 |---|---|
 | `throw e` in a script | `Throw` with the user's object |
-| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
+| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine`, `InvalidOperation` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
 | The game: a host function returns an error or throws a .NET exception | A `HostException` with the .NET type name and message (the .NET object itself never enters the script) |
 
 **Zero cost when nothing is thrown.** `try` emits no instruction. Each function has a table of handlers in the module: protected range of instructions, start of the handler, class caught (or any) and the owned register that receives the exception. Throwing:

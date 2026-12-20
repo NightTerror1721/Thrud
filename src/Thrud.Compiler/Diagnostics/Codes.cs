@@ -176,6 +176,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor ArrayNeedsZero = E(2116, "{0} has no zero value to start an array of it with: give every element, or 'fill:'.");
     public static readonly DiagnosticDescriptor BadArrayPosition = E(2117, "{0} is not a position of an array: positions are constants from 0, each once.");
     public static readonly DiagnosticDescriptor ArrayElementType = E(2118, "The type of the elements is unknown here: write it, as in Array<int>(n), or give the type of the array.");
+    public static readonly DiagnosticDescriptor ListElementType = E(2119, "The type of the items is unknown here: write it, as in List<int>(), or give the type of the list.");
+    public static readonly DiagnosticDescriptor ListElementTypes = E(2120, "The items give {0} and {1}, which have no common type: give the type of the list.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -228,7 +230,7 @@ public static class Codes
         AbstractNotImplemented, CannotConstruct, InterfaceNotImplemented, InterfaceMember, SuperOutsideClass, SuperFirst,
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
-        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType,
+        PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew,

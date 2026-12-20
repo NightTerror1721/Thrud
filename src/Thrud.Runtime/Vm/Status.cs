@@ -17,6 +17,9 @@ public enum Status
     InvalidChar,
     InvalidHandle,
     InvalidCoroutine,
+
+    /// <summary>A collection changed while a <c>for</c> walked it.</summary>
+    InvalidOperation,
     HostError,
 
     // Not catchable: they stop the whole call chain.

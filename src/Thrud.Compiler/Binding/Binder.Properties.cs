@@ -20,6 +20,8 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindProperty(ExpressionSyntax syntax, BoundExpression? receiver, PropertySymbol property, IReadOnlyList<BoundExpression> arguments, SyntaxElement at)
     {
+        // Its accessors may run code, also an automatic one that a subclass overrides.
+        _codeCalls++;
         if (!CanSee(property, property.Owner, property.IsPrivate, property.IsProtected, at))
         {
             return new BoundErrorExpression(syntax);
@@ -133,6 +135,11 @@ internal sealed partial class Binder
         if (type.IsArray)
         {
             return BindArrayElement(syntax, receiver);
+        }
+
+        if (type.IsList)
+        {
+            return BindListElement(syntax, receiver);
         }
 
         List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. owner.Lookup(ModuleBinder.IndexerName).OfType<PropertySymbol>()] : [];

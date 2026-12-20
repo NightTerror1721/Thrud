@@ -1090,6 +1090,11 @@ internal sealed partial class Binder
                     return BindArrayCreation(syntax, null, target);
                 }
 
+                if (found is null && name.ValueText == "List")
+                {
+                    return BindListCreation(syntax, null, target);
+                }
+
                 if (found is null && name.ValueText == "print")
                 {
                     return BindPrint(syntax, arguments);
@@ -1128,6 +1133,8 @@ internal sealed partial class Binder
             case GenericNameExpressionSyntax { Name.ValueText: "Array", TypeArguments.Arguments.Items: [TypeSyntax element] } generic when Lookup("Array") is null:
                 _ = generic;
                 return BindArrayCreation(syntax, element, target);
+            case GenericNameExpressionSyntax { Name.ValueText: "List", TypeArguments.Arguments.Items: [TypeSyntax item] } when Lookup("List") is null:
+                return BindListCreation(syntax, item, target);
             case ImplicitMemberExpressionSyntax implicitMember when !implicitMember.Name.IsMissing:
             {
                 if (ImplicitCase(implicitMember, target) is { } enumCase)
@@ -1173,6 +1180,11 @@ internal sealed partial class Binder
                 {
                     Error(Codes.MaybeNull, member.Target, receiver.Type.Name);
                     break;
+                }
+
+                if (receiver.Type.IsList)
+                {
+                    return BindListCall(syntax, receiver, member, arguments);
                 }
 
                 if (MethodsOf(receiver, member) is { } methods)
@@ -1418,6 +1430,7 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindConstruction(SyntaxNode syntax, StructSymbol structure, ArgumentInputs arguments)
     {
+        _codeCalls++;
         if (structure.IsEnum)
         {
             Error(Codes.NotSupportedYet, syntax, $"making a {structure.Name} from a number");
@@ -1660,6 +1673,7 @@ internal sealed partial class Binder
 
         // Arguments run in the order written; defaults are constants and need no order.
         int[] order = best.Map;
+        _codeCalls++;
         return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
     }
 
@@ -1828,6 +1842,10 @@ internal sealed partial class Binder
 
         switch (root)
         {
+            case BoundElementAccess { Array: BoundFieldAccess { Field.Owner.ListElement: not null } }:
+                // The array of a list is replaced when it grows: a pointer into it could outlive it.
+                what = "a ref to an item of a list";
+                return place.Syntax;
             case BoundVariableExpression { Variable: LocalSymbol or GlobalSymbol }:
             case BoundElementAccess:
                 // An element: a pointer into the array, which keeps no count, while the array lives.
