@@ -132,7 +132,20 @@ internal static class Workloads
               CallHost w0, set_hp
               Ret1 hp
             }
-            """) { EventCalls = 10_000 },
+            """)
+        {
+            EventCalls = 10_000,
+            Source = """
+                import game.api.{get_hp, set_hp}
+
+                public fn run(creature: i64, amount: int) -> int {
+                    var hp = get_hp(creature) - amount
+                    if hp <= 0 { hp = 100 }
+                    set_hp(creature, hp)
+                    return hp
+                }
+                """,
+        },
 
         new("host", Host,
             $$"""
@@ -160,7 +173,19 @@ internal static class Workloads
               JmpLtS32 i, n, loop
               Ret1 sum
             }
-            """),
+            """)
+        {
+            Source = $$"""
+                import game.api.{get_hp}
+
+                public fn run() -> i64 {
+                    let creature: i64 = {{(long)Game.Handle}}
+                    var sum: i64 = 0
+                    for i in 0..100000 { sum += get_hp(creature) }
+                    return sum
+                }
+                """,
+        },
 
         new("strings", StringBuilding,
             """

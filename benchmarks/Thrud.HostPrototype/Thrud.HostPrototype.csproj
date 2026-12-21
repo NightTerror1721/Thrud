@@ -13,6 +13,11 @@
     <PackageReference Include="KeraLua" />
   </ItemGroup>
 
+  <!-- LuaJIT, if benchmarks/luajit/build.ps1 has built it. -->
+  <ItemGroup Condition="Exists('..\luajit\bin\lua51.dll')">
+    <None Include="..\luajit\bin\lua51.dll" Link="lua51.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Thrud.Runtime\Thrud.Runtime.csproj" />
     <ProjectReference Include="..\..\src\Thrud.Compiler\Thrud.Compiler.csproj" />

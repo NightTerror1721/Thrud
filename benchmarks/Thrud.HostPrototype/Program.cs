@@ -4,7 +4,8 @@ using Thrud.Runtime;
 using Thrud.Runtime.Bytecode;
 
 // The prototype host: the same frame of N bodies, done by C#, by a Thrud script in three ways of crossing the
-// boundary, and by Lua in two. "dotnet run -c Release -- [bodies]" on CoreCLR; published with NativeAOT, the same.
+// boundary, by Lua in two and by LuaJIT in three. "dotnet run -c Release -- [bodies]" on CoreCLR; published with
+// NativeAOT, the same.
 int count = args.Length > 0 ? int.Parse(args[0], System.Globalization.CultureInfo.InvariantCulture) : 10_000;
 const float Dt = 1f / 60;
 const int CheckFrames = 30;
@@ -23,16 +24,27 @@ FunctionHandle update = instance.GetFunction("sim", "update");
 FunctionHandle updateEach = instance.GetFunction("sim", "updateEach");
 FunctionHandle step = instance.GetFunction("sim", "step");
 using var lua = new LuaScripts(world);
+using LuaJitScripts? luaJit = LuaJitScripts.IsAvailable ? new LuaJitScripts(world) : null;
 
-var variants = new (string Name, string Crossings, Action Frame, Action? Setup)[]
+var variants = new List<(string Name, string Crossings, Action Frame, Action? Setup, Func<double>? Checksum)>
 {
-    ("C#", "none", CSharp, null),
-    ("Thrud, batched entry", "1 call into the script", Batched, null),
-    ("Thrud, host calls per body", "2 host calls per body", Each, null),
-    ("Thrud, entry per body", "1 call into the script per body", PerBody, null),
-    ("Lua, host calls per body", "2 C calls per body", () => lua.UpdateEach(Dt), null),
-    ("Lua, bodies in tables", "none", () => lua.UpdateTables(Dt), lua.LoadTables),
+    ("C#", "none", CSharp, null, null),
+    ("Thrud, batched entry", "1 call into the script", Batched, null, null),
+    ("Thrud, host calls per body", "2 host calls per body", Each, null, null),
+    ("Thrud, entry per body", "1 call into the script per body", PerBody, null, null),
+    ("Lua, host calls per body", "2 C calls per body", () => lua.UpdateEach(Dt), null, null),
+    ("Lua, bodies in tables", "none", () => lua.UpdateTables(Dt), lua.LoadTables, lua.TablesChecksum),
 };
+if (luaJit is not null)
+{
+    variants.Add(("LuaJIT, host calls per body", "2 C calls per body", () => luaJit.UpdateEach(Dt), null, null));
+    variants.Add(("LuaJIT, bodies in tables", "none", () => luaJit.UpdateTables(Dt), luaJit.LoadTables, luaJit.TablesChecksum));
+    variants.Add(("LuaJIT, FFI on host memory", "1 call into the script", () => luaJit.UpdateMemory(Dt), null, null));
+}
+else
+{
+    Console.WriteLine("LuaJIT is not built, so its versions are missing: run benchmarks/luajit/build.ps1.");
+}
 
 // PublishAot turns IsDynamicCodeSupported off in every build; only a NativeAOT program has compiled no method.
 bool isNativeAot = System.Runtime.JitInfo.GetCompiledMethodCount() == 0;
@@ -46,7 +58,7 @@ for (int f = 0; f < CheckFrames; f++)
 }
 
 double expected = world.Checksum();
-foreach ((string name, _, Action frame, Action? setup) in variants)
+foreach ((string name, _, Action frame, Action? setup, Func<double>? checksum) in variants)
 {
     world.Reset();
     setup?.Invoke();
@@ -55,8 +67,8 @@ foreach ((string name, _, Action frame, Action? setup) in variants)
         frame();
     }
 
-    // Lua computes in doubles and the others in f32. Its tables stay in Lua: it gives their checksum.
-    double sum = setup is null ? world.Checksum() : lua.TablesChecksum();
+    // Lua computes in doubles and the others in f32. Its tables stay in Lua, which gives their checksum.
+    double sum = checksum is null ? world.Checksum() : checksum();
     bool same = name.StartsWith("Lua", StringComparison.Ordinal) ? Math.Abs(sum - expected) <= Math.Abs(expected) * 1e-4 : sum == expected;
     if (!same)
     {
@@ -66,7 +78,7 @@ foreach ((string name, _, Action frame, Action? setup) in variants)
 
 Console.WriteLine($"{"Version",-28} {"µs/frame",10} {"ns/body",9} {"÷ C#",7}  Crossings");
 double csharp = 0;
-foreach ((string name, string crossings, Action frame, Action? setup) in variants)
+foreach ((string name, string crossings, Action frame, Action? setup, _) in variants)
 {
     world.Reset();
     setup?.Invoke();

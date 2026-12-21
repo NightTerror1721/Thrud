@@ -1,5 +1,7 @@
 using KeraLua;
+using Thrud.Compiler;
 using Thrud.Compiler.Assembly;
+using Thrud.Compiler.Text;
 using Thrud.Runtime;
 using Thrud.Runtime.Bytecode;
 
@@ -19,6 +21,8 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
     private int _luaRun;
     private Instance? _instance;
     private FunctionHandle _run;
+    private Instance? _compiled;
+    private FunctionHandle _compiledRun;
 
     public int EventCalls { get; init; }
 
@@ -55,8 +59,16 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         Game.Register(runtime);
         _instance = runtime.CreateInstance();
         using ThrudModule module = Assembler.Assemble("module bench\n" + thrud);
-        Check(_instance.Load(module));
+        Check(_instance.Load(module), _instance);
         _run = _instance.GetFunction("bench", "run");
+
+        if (Source is not null)
+        {
+            _compiled = runtime.CreateInstance();
+            using ThrudModule compiled = Compile("module bench\n" + Source, $"{name}.thrud");
+            Check(_compiled.Load(compiled), _compiled);
+            _compiledRun = _compiled.GetFunction("bench", "run");
+        }
 
         if (LuaJit.IsAvailable)
         {
@@ -65,16 +77,19 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
 
         long expected = RunCSharp();
         if (RunLua() != expected || RunThrud() != expected || RunThrud() != RunCSharp()
+            || (_compiled is not null && (RunCompiled() != expected || RunCompiled() != expected))
             || (_luaJit is not null && (RunLuaJit() != expected || RunLuaJit() != expected)))
         {
             throw new InvalidOperationException(
-                $"{name}: C# gives {expected}, Lua {RunLua()}, LuaJIT {(_luaJit is null ? "-" : RunLuaJit())} and Thrud {RunThrud()}.");
+                $"{name}: C# gives {expected}, Lua {RunLua()}, LuaJIT {(_luaJit is null ? "-" : RunLuaJit())}, Thrud {RunThrud()} and compiled Thrud {(_compiled is null ? "-" : RunCompiled())}.");
         }
     }
 
     public void Close()
     {
         _instance?.Dispose();
+        _compiled?.Dispose();
+        _compiled = null;
         _lua?.Dispose();
         _luaJit?.Dispose();
         _luaJit = null;
@@ -129,13 +144,29 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         return sum;
     }
 
-    public long RunThrud()
+    /// <summary>The hand-written bytecode.</summary>
+    public long RunThrud() => Run(_instance!, _run);
+
+    /// <summary>What the compiler makes of <see cref="Source"/>.</summary>
+    public long RunCompiled() => Run(_compiled!, _compiledRun);
+
+    private static ThrudModule Compile(string source, string path)
     {
-        Instance instance = _instance!;
+        CompileResult result = Compilation.Create([SourceText.From(source, path)], [SourceText.From(Game.Api, "game/api.d.thrud")]).Emit();
+        if (!result.Success)
+        {
+            throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
+        }
+
+        return ThrudModule.Load(result.Modules[0].File);
+    }
+
+    private long Run(Instance instance, FunctionHandle run)
+    {
         Game.Target.Hp = 100;
         if (EventCalls == 0)
         {
-            Check(instance.Invoke(_run, [], s_results));
+            Check(instance.Invoke(run, [], s_results), instance);
             return (long)s_results[0];
         }
 
@@ -143,7 +174,7 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         Span<ulong> results = stackalloc ulong[1];
         for (int i = 0; i < EventCalls; i++)
         {
-            Check(instance.Invoke(_run, [Game.Handle, (uint)(i & 15)], results));
+            Check(instance.Invoke(run, [Game.Handle, (uint)(i & 15)], results), instance);
             sum += (int)results[0];
         }
 
@@ -162,11 +193,11 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         return result;
     }
 
-    private void Check(Status status)
+    private void Check(Status status, Instance instance)
     {
         if (status != Status.Ok)
         {
-            throw new InvalidOperationException($"{name}: {status} {_instance!.DescribeException(_instance.TakeException())} {_instance.LastTrap}");
+            throw new InvalidOperationException($"{name}: {status} {instance.DescribeException(instance.TakeException())} {instance.LastTrap}");
         }
     }
 }

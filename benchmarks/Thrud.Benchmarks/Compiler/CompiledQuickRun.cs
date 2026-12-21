@@ -3,10 +3,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Thrud.Benchmarks.Vm;
 using Thrud.Compiler;
-using Thrud.Compiler.Assembly;
 using Thrud.Compiler.Text;
-using Thrud.Runtime;
-using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Benchmarks.Compiler;
 
@@ -23,42 +20,20 @@ internal static class CompiledQuickRun
         Console.WriteLine($"{"Program",-12}{"C#",10}{"Lua",10}{"LuaJIT",10}{"Bytecode",10}{"Compiled",10}{"Ratio",8}{"/C#",8}{"Lua/",8}{"JIT/",8}");
         foreach (Workload workload in Workloads.All)
         {
-            if (workload.Source is not { } source || (Environment.GetEnvironmentVariable("THRUD_ONLY") is { } only && only != workload.ToString()))
+            if (workload.Source is null || (Environment.GetEnvironmentVariable("THRUD_ONLY") is { } only && only != workload.ToString()))
             {
                 continue;
-            }
-
-            using var handWritten = new LoadedProgram(Assembler.Assemble("module bench\n" + workload.Bytecode));
-            using var compiled = new LoadedProgram(Compile("module bench\n" + source, $"{workload}.thrud"));
-            if (handWritten.Run() != compiled.Run())
-            {
-                throw new InvalidOperationException($"{workload}: the bytecode gives {handWritten.Run()} and the compiled program {compiled.Run()}.");
             }
 
             workload.Prepare();
             double csharp = Measure(workload.RunCSharp), lua = Measure(workload.RunLua);
             double luaJit = workload.HasLuaJit ? Measure(workload.RunLuaJit) : double.NaN;
+            double bytecode = Measure(workload.RunThrud), thrud = Measure(workload.RunCompiled);
             workload.Close();
-            double bytecode = Measure(handWritten.Run), thrud = Measure(compiled.Run);
             Console.WriteLine(FormattableString.Invariant(
                 $"{workload,-12}{csharp,10:F1}{lua,10:F1}{QuickRun.Cell(luaJit, 10, "F1")}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}{thrud / csharp,8:F1}{lua / thrud,8:F2}{QuickRun.Cell(luaJit / thrud, 8, "F2")}"));
         }
 
-        // Dispatch: calls through an abstract class and an interface, over an array of 300 objects.
-        foreach (Workload workload in Vm.Dispatch.All)
-        {
-            using var handWritten = new LoadedProgram(Assembler.Assemble("module bench\n" + workload.Bytecode));
-            using var compiled = new LoadedProgram(Compile("module bench\n" + DispatchSource(workload.ToString()), $"{workload}.thrud"));
-            if (handWritten.Run() != compiled.Run())
-            {
-                throw new InvalidOperationException($"{workload}: the bytecode gives {handWritten.Run()} and the compiled program {compiled.Run()}.");
-            }
-
-            double bytecode = Measure(handWritten.Run), thrud = Measure(compiled.Run);
-            Console.WriteLine(FormattableString.Invariant($"{workload + "*",-12}{bytecode,10:F1}{thrud,10:F1}{thrud / bytecode,8:F2}"));
-        }
-
-        Console.WriteLine("* Only the bytecode and the compiled program: C# and Lua have no version of it.");
         Console.WriteLine();
         string text = CompileSource.Generate(10_000);
         var sourceText = SourceText.From(text, "generated.thrud");
@@ -73,111 +48,11 @@ internal static class CompiledQuickRun
         Report(lines, () => Compilation.Create(sourceText).Emit().Modules.Count);
     }
 
-    /// <summary>The dispatch workloads of <see cref="Vm.Dispatch"/> in Thrud, over an array of 300 shapes.</summary>
-    private static string DispatchSource(string name)
-    {
-        bool isInterface = name.StartsWith("iface", StringComparison.Ordinal);
-        string[] kinds = name.EndsWith('1') ? ["Sq", "Sq", "Sq"] : ["Sq", "Rect", "Tri"];
-        string fill = string.Concat(kinds.Select((kind, j) => $"""
-                    shapes[i + {j}] = {kind}()
-
-            """));
-        string type = isInterface ? "Shape" : "Base";
-        return $$"""
-            interface Shape { fn area() -> int }
-
-            abstract class Base : Shape {
-                abstract fn area() -> int
-            }
-
-            class Sq : Base {
-                let s = 5
-                override fn area() -> int => s * s
-            }
-
-            class Rect : Base {
-                let w = 3
-                let h = 4
-                override fn area() -> int => w * h
-            }
-
-            class Tri : Base {
-                let b = 4
-                let h = 6
-                override fn area() -> int => b * h >> 1
-            }
-
-            public fn run() -> i64 {
-                let shapes: {{type}}[] = Array(300, fill: Sq())
-                var i = 0
-                while i < shapes.length {
-            {{fill}}        i += 3
-                }
-
-                var sum: i64 = 0
-                for round in 0..3334 {
-                    for shape in shapes {
-                        sum += shape.area()
-                    }
-                }
-
-                return sum
-            }
-            """;
-    }
-
-    private static ThrudModule Compile(string source, string path)
-    {
-        CompileResult result = Compilation.Create(SourceText.From(source, path)).Emit();
-        if (!result.Success)
-        {
-            throw new InvalidOperationException(string.Join("\n", result.Diagnostics));
-        }
-
-        return ThrudModule.Load(result.Modules[0].File);
-    }
-
-    private sealed class LoadedProgram : IDisposable
-    {
-        private readonly ThrudModule _module;
-        private readonly Instance _instance;
-        private readonly FunctionHandle _run;
-        private readonly ulong[] _results = new ulong[1];
-
-        public LoadedProgram(ThrudModule module)
-        {
-            _module = module;
-            _instance = new ThrudRuntime().CreateInstance();
-            if (_instance.Load(module) != Status.Ok)
-            {
-                throw new InvalidOperationException(_instance.LastTrap.ToString());
-            }
-
-            _run = _instance.GetFunction("bench", "run");
-        }
-
-        public long Run()
-        {
-            if (_instance.Invoke(_run, [], _results) != Status.Ok)
-            {
-                throw new InvalidOperationException(_instance.LastTrap.ToString());
-            }
-
-            return (long)_results[0];
-        }
-
-        public void Dispose()
-        {
-            _instance.Dispose();
-            _module.Dispose();
-        }
-    }
-
     private static double Measure(Func<long> action)
     {
         var times = new List<double>();
         var total = Stopwatch.StartNew();
-        while (total.ElapsedMilliseconds < 1500)
+        while (total.ElapsedMilliseconds < 800)
         {
             long start = Stopwatch.GetTimestamp();
             action();
