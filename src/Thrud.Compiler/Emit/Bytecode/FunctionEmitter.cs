@@ -2224,7 +2224,7 @@ internal sealed partial class FunctionEmitter
 
             if (!function.IsInterfaceMethod)
             {
-                Instruction(OpCode.CallVirt, window, function.Slot);
+                Instruction(OpCode.CallVirt, window, function.Slot, TypeIndexOf(type.Body));
                 return;
             }
         }

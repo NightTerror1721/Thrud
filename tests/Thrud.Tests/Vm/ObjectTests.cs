@@ -323,7 +323,7 @@ public sealed class ObjectTests
               var total, t
               window 2
               Mov w0, o
-              CallVirt w0, Base.area
+              CallVirt w0, Base.area, Base
               MulK32 total, w0, 1000
               Mov w0, o
               CallIface w0, Shape, Shape.sides

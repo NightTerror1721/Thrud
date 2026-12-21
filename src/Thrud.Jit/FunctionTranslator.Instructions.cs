@@ -50,28 +50,15 @@ internal sealed unsafe partial class FunctionTranslator
                 return;
             }
 
-            case OpCode.CallVirt:
-                _il.Emit(OpCodes.Ldarg_0);
-                Load(ins.A, Kind.I64);
-                _il.Emit(OpCodes.Ldc_I4, (int)ins.B);
-                Call(typeof(Operations), nameof(Operations.VirtualMethod));
-                CallUnknown(ins.A, Keep(typeof(RuntimeFunction*)), null);
-                return;
-            case OpCode.CallIface:
-            {
-                _il.Emit(OpCodes.Ldarg_0);
-                Load(ins.A, Kind.I64);
-                LoadPointer(Context->InterfaceCaches + ins.B);
-                LoadPointer(Context->Types[ins.B]);
-                _il.Emit(OpCodes.Ldc_I4, (int)ins.C);
-                Call(typeof(Operations), nameof(Operations.InterfaceMethod));
-                LocalBuilder method = Keep(typeof(RuntimeFunction*));
-                _il.Emit(OpCodes.Ldloc, method);
-                _il.Emit(OpCodes.Brfalse, Failure(Status.InvalidCast));
-                CallUnknown(ins.A, method, null);
-                return;
-            }
+            case OpCode.CallVirt or OpCode.CallIface:
+                if (_virtualCalls.TryGetValue(_position, out List<(Body Body, Target Target)>? inlined) && _body == _root)
+                {
+                    InlineVirtual(ins, inlined);
+                    return;
+                }
 
+                CallVirtual(ins);
+                return;
             case OpCode.CallFunc:
                 CallValue(ins);
                 return;
@@ -573,6 +560,37 @@ internal sealed unsafe partial class FunctionTranslator
         _il.Emit(OpCodes.Ldc_I4, f->FrameSize);
         _il.Emit(OpCodes.Ldc_I8, 0L);
         FinishCall();
+    }
+
+    private void CallVirtual(Instruction ins)
+    {
+        LoadVirtual(ins);
+        LocalBuilder function = Keep(typeof(RuntimeFunction*));
+        if (ins.Op == OpCode.CallIface)
+        {
+            _il.Emit(OpCodes.Ldloc, function);
+            _il.Emit(OpCodes.Brfalse, Failure(Status.InvalidCast));
+        }
+
+        CallUnknown(ins.A, function, null);
+    }
+
+    /// <summary>The function that a virtual call runs. Null if the object does not implement the interface.</summary>
+    private void LoadVirtual(Instruction ins)
+    {
+        _il.Emit(OpCodes.Ldarg_0);
+        Load(ins.A, Kind.I64);
+        if (ins.Op == OpCode.CallVirt)
+        {
+            _il.Emit(OpCodes.Ldc_I4, (int)ins.B);
+            Call(typeof(Operations), nameof(Operations.VirtualMethod));
+            return;
+        }
+
+        LoadPointer(Context->InterfaceCaches + ins.B);
+        LoadPointer(Context->Types[ins.B]);
+        _il.Emit(OpCodes.Ldc_I4, (int)ins.C);
+        Call(typeof(Operations), nameof(Operations.InterfaceMethod));
     }
 
     private void CallUnknown(int window, LocalBuilder function, LocalBuilder? environment)

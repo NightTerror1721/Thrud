@@ -363,7 +363,7 @@ public readonly struct OpCodeInfo
         new(OpCode.Utf8Next, InstructionFormat.ABC, Operand.Dst, Operand.Ref, Operand.SrcDst),
         new(OpCode.LoadStr, InstructionFormat.ABx, Operand.DstOwned, Operand.Literal),
         // Inheritance and interfaces
-        new(OpCode.CallVirt, InstructionFormat.ABC, Operand.Window, Operand.Slot),
+        new(OpCode.CallVirt, InstructionFormat.ABC, Operand.Window, Operand.Slot, Operand.Type),
         new(OpCode.CallIface, InstructionFormat.ABC, Operand.Window, Operand.Type, Operand.Slot),
         new(OpCode.IsType, InstructionFormat.ABC, Operand.Dst, Operand.Ref, Operand.Type),
         new(OpCode.IsIface, InstructionFormat.ABC, Operand.Dst, Operand.Ref, Operand.Type),

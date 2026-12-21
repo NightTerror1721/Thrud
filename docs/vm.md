@@ -303,7 +303,7 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 
 - **Type descriptors.** The header's type field is an index into the instance's type table. Each class descriptor holds its vtable, its depth in the hierarchy, its ancestors indexed by depth, and its list of implemented interfaces with one itable each. Descriptors are built at load time in unmanaged memory and never change.
 - **Field layout.** A subclass places its own fields after its parent's, so a parent's field offsets stay valid and `LdFld`/`StFld` need nothing new.
-- **Methods.** A method is a function whose first parameter is `this`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`.
+- **Methods.** A method is a function whose first parameter is `this`, borrowed. Non-virtual calls, and virtual calls the compiler can resolve, use `Call`. Others use `CallVirt A, B, C`: the function is `typeOf(r[A]).vtable[B]`, two loads more than `Call`. C is the class that the compiler knows for the object; the interpreter does not read it, and the IL backend uses it to know [which functions can run](#virtual-calls).
 - **Interfaces as single references** (decided 17 December 2026, Marc). A value of interface type is only the reference to the object, one register, so converting to an interface emits nothing, an interface fits wherever a reference does, and variance can turn `Source<Orc>` into `Source<Damageable>` for free. `CallIface A, B, C` calls method slot C of interface B. Each module keeps one cache per interface with the last type seen and its itable: when the type repeats, the call costs one comparison more than `CallVirt`; otherwise it searches the type's short interface list and replaces the cache. This replaces the first design, fat values of two registers (object and itable) built with a `ToIface` instruction; see the measurements below.
 - **Type tests.** `IsType` (and `CheckType`, which traps with `InvalidCast`) are constant time: compare the ancestor at the target's depth. `IsIface` searches the short interface list.
 
@@ -624,10 +624,20 @@ A function that was translated has a pointer in `RuntimeFunction.Entry`, `Status
 
 **Implemented 21 December 2026.** The code of a short function goes in the place of the calls to it, so that a getter, an operator of a struct or a constructor costs what its instructions cost. Its registers become more IL locals of the caller, and arguments and results are copies between locals.
 
-- **Which ones:** up to 24 words of bytecode, called with `Call`, without handlers, and that call nothing or only other functions like them (up to 3 levels and 48 words in total). `CallVirt`, `CallIface` and `CallFunc` do not say which function runs, so they stay as calls. A function takes up to 600 words from others; if its IL is then too long to compile, up to 150, and if it still is, none. A call that makes what the next instruction throws stays as a call: it is code that seldom runs, and it would only make the function around it longer.
+- **Which ones:** up to 24 words of bytecode, without handlers, and that call nothing or only other functions like them (up to 3 levels and 48 words in total). They are called with `Call`, or through a class or an interface as the next section explains. `CallFunc` does not say which function runs, so it stays as a call. A function takes up to 600 words from others; if its IL is then too long to compile, up to 150, and if it still is, none. A call that makes what the next instruction throws stays as a call: it is code that seldom runs, and it would only make the function around it longer.
 - **Nothing else changes.** The budget is charged as if it had been called. Room in the value stack and in the call records is checked before the call, or once on entry for the calls in loops; if there is none, it makes the real calls, which are also in its code, so `StackOverflow` comes at the same call.
 - **Errors.** There is no call record while the inlined code runs. When one of its instructions fails, the code at the end of the method makes the records that are missing and goes on as if the functions had been called, so traces and handlers are the same.
 - **Only inside a module**, as [language.md](language.md#inlining) decides for all the backends.
+
+#### Virtual calls
+
+**Implemented 22 December 2026.** `CallVirt` and `CallIface` say a class or an interface, and when a module is compiled all its classes are known. So the translator looks at which functions the call can run: those that the classes loaded until then, the ones of the module included, have in that slot. If there are up to three, the code of the short ones goes in the place of the call, after a check of which one it is:
+
+- With up to four classes in total, it compares the type in the header of the object with each of them, and reads neither the vtable nor the itable.
+- With more classes, it finds the function as always and compares it with the possible ones. This is the case of a method that nearly no class of a large hierarchy overrides.
+- If it is none of them, it makes the real call. That covers the functions that are too long, those of other modules, and the classes of modules that are loaded later, so nothing has to be compiled again.
+
+With more than three functions, checking them would cost as much as the call, so it stays as it was. The program does not have to run first: the choice comes from the classes and not from what the program has done, so the code is the same every time.
 
 This is not the inlining of the compiler's optimizer (phase 14), which will help the three backends and let the code of both functions be optimized together. This one works on bytecode and only removes what a call costs in IL.
 

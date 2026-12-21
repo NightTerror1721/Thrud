@@ -196,6 +196,31 @@ public sealed unsafe class IlTranslatorTests
             fn link(node: Node) { next = node; node.back = this }
             fn after() -> Node? => next
         }
+        interface Meter { fn read(i: int, by: int) -> int }
+        abstract class Gauge: Meter {
+            let values: int[]
+            constructor() { values = [4, 5, 6] }
+            virtual fn level(i: int) -> int => values[i]
+            abstract fn read(i: int, by: int) -> int
+        }
+        class Ratio: Gauge { override fn read(i: int, by: int) -> int => values[i] / by }
+        class Rest: Gauge { override fn read(i: int, by: int) -> int => values[i] % by }
+        class Sum: Gauge { override fn read(i: int, by: int) -> int => values[i] + by }
+        class Loud: Sum { override fn level(i: int) -> int => values[i] * 100 }
+        class Quiet: Sum { }
+        fn gauge(i: int) -> Gauge {
+            if i % 5 == 0 { return Ratio() }
+            if i % 5 == 1 { return Rest() }
+            if i % 5 == 2 { return Sum() }
+            if i % 5 == 3 { return Loud() }
+            return Quiet()
+        }
+        // Five types, but two functions for level and three for read.
+        fn measure(i: int, by: int) -> int {
+            let gauge = gauge(i)
+            let meter: Meter = gauge
+            return gauge.level(i % 4) + gauge.read(i % 4, by) * 3 + meter.read(i % 4, by) * 7
+        }
         fn swap(a: int, b: int) -> (int, int) => (b, a)
         fn half(x: float) -> float => x * 0.5
         fn quarter(x: float) -> float => half(half(x))
@@ -216,11 +241,13 @@ public sealed unsafe class IlTranslatorTests
             var total: i64 = 0
             for i in 0..n {
                 try { total += i64(work(i, i % 5)) } catch e { total = total * 3 + (e.message == "" ? 1 : 2) }
+                try { total += i64(measure(i, i % 6)) } catch e { total = total * 5 + 1 }
             }
             return total
         }
         public fn fail(i: int, by: int) -> int => work(i, by)
-        public fn deep(n: int) -> int => n == 0 ? work(1, 1) : deep(n - 1)
+        public fn level(i: int, by: int) -> int => measure(i, by)
+        public fn deep(n: int) -> int => n == 0 ? work(1, 1) + measure(1, 1) : deep(n - 1)
         """;
 
     [Fact]
@@ -231,6 +258,12 @@ public sealed unsafe class IlTranslatorTests
         Assert.Equal(Status.Ok, script.TryCall("fail", out _, 1, 1));
         Assert.Equal(Status.Exception, script.TryCall("fail", out _, 3, 1));
         Assert.Equal(Status.Exception, script.TryCall("fail", out _, 1, 0));
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.Equal(i % 4 == 3 ? Status.Exception : Status.Ok, script.TryCall("level", out _, (uint)i, 2));
+            Assert.Equal(i % 4 == 3 || i % 5 < 2 ? Status.Exception : Status.Ok, script.TryCall("level", out _, (uint)i, 0));
+        }
+
         Assert.NotEqual(0ul, script.Call("run", 50));
     }
 
@@ -251,6 +284,7 @@ public sealed unsafe class IlTranslatorTests
         {
             using var script = new CompiledScript(Short, new InstanceOptions { CallDepth = depth });
             statuses.Add(script.TryCall("fail", out _, 1, 1));
+            statuses.Add(script.TryCall("level", out _, 1, 1));
         }
 
         Assert.Equal([Status.Ok, Status.StackOverflow], statuses.Order());
@@ -267,6 +301,82 @@ public sealed unsafe class IlTranslatorTests
         }
 
         Assert.Equal([Status.Ok, Status.StackOverflow], statuses.Order());
+    }
+
+    [Fact]
+    public void VirtualCallsFindClassesThatWereLoadedLater()
+    {
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        ThrudModule zoo = Assembler.Assemble("""
+            module zoo
+            public interface Loud {
+              volume(f64, i32) -> (i32)
+            }
+            public abstract class Animal {
+              virtual noise
+              impl Loud = virtual noise
+            }
+            class Cat : Animal {
+              override noise = cat
+            }
+            ; Uses nothing of what it receives, so the caller could forget to pass it to the others.
+            fn cat(self: ref, x: f64, n: i32) -> (i32) {
+              LoadK32 w0, 1
+              Ret1 w0
+            }
+            public fn ask(animal: ref, x: f64, n: i32) -> (i32) {
+              var a
+              Mov w0, animal
+              AddF64 w1, x, x
+              AddK32 w2, n, 1
+              CallVirt w0, Animal.noise, Animal
+              Mov a, w0
+              Mov w0, animal
+              Mov w1, x
+              Mov w2, n
+              CallIface w0, Loud, Loud.volume
+              Add32 a, a, w0
+              Ret1 a
+            }
+            public fn own() -> (i32) {
+              strong cat
+              New cat, Cat
+              Mov w0, cat
+              LoadK64 w1, 2.0
+              LoadK32 w2, 3
+              Call w0, ask
+              Ret1 w0
+            }
+            """);
+        instance.Load(zoo);
+        var results = new ulong[1];
+        Assert.Equal(Status.Ok, instance.Invoke(instance.GetFunction("zoo", "own"), [], results));
+        Assert.Equal(2ul, results[0]);
+        instance.Load(Assembler.Assemble("""
+            module mod
+            import type zoo.Animal
+            import fn zoo.ask(ref, f64, i32) -> (i32)
+            class Dog : Animal {
+              override 0 = dog
+            }
+            fn dog(self: ref, x: f64, n: i32) -> (i32) {
+              ConvF64ToS32 w0, x
+              MulK32 w0, w0, 100
+              Add32 w0, w0, n
+              Ret1 w0
+            }
+            public fn other() -> (i32) {
+              strong dog
+              New dog, Dog
+              Mov w0, dog
+              LoadK64 w1, 2.0
+              LoadK32 w2, 3
+              Call w0, ask
+              Ret1 w0
+            }
+            """, zoo));
+        Assert.Equal(Status.Ok, instance.Invoke(instance.GetFunction("mod", "other"), [], results));
+        Assert.Equal(400ul + 4 + 200 + 3, results[0]);
     }
 
     [Theory]

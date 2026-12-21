@@ -122,7 +122,7 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - **Against C#**, it takes twice as long on average, where the interpreter took 7.6 times. It ties in `loop` and `checked`, and is within 1.6 times in half of the programs.
 - **Against LuaJIT**, it is 1.4 times faster on average and wins or ties in 22 of the 26 programs. LuaJIT keeps `maps`, `dictionary`, `fib` and `states`.
 - **Where it gains little**, the time is in the runtime and not in the script: `maps` and `strings` (native functions), `events` (entering a script from the host, 25 ns each time) and `host`. Those are the next places to look at, and an improvement there helps the interpreter too.
-- **Calls** cost about 6 ns less than in the interpreter, but arguments still travel in memory. In later runs `fib` is at 1.24 times C#, so passing them in CPU registers has little left to gain there. The `virtual1` program is at 6.3 because C# puts the code of the method in the loop and Thrud makes a real call.
+- **Calls** cost about 6 ns less than in the interpreter, but arguments still travel in memory. In later runs `fib` is at 1.24 times C#, so passing them in CPU registers has little left to gain there. Virtual calls were 6.3 times slower than C# in `virtual1` until their code went in the place of the call too, as explained below.
 - `exceptions` is 5 times faster than C#, because a Thrud exception does not use those of .NET.
 
 **Short functions in the place of their calls** ([vm.md](vm.md#short-functions)), **Measured (2026-12-21)**: medians of three alternate runs of the version before and after, in µs. The table above is from before.
@@ -137,6 +137,20 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - The rest stay within 5 %, except `subscribers`, whose runs vary by 30 % in both versions. Most of their calls are virtual, through function values or to native functions, which this does not touch.
 - Loading the module of 556 functions takes the same time (18 ms on 16 threads) and 4 % more managed memory.
 - The first version made `exceptions` slower, by 10 to 60 %: a function called 100,000 times carried the code of a constructor that ran in one of each 100 calls, and checked on entry whether it fitted. Now calls outside loops make that check themselves, and those that make what is thrown are not replaced.
+
+**Virtual calls to short functions** ([vm.md](vm.md#virtual-calls)), **Measured (2026-12-22)**: medians of three alternate runs of the version before and after, in µs, for a million calls.
+
+| Program | C# | IL before | IL after | Before ÷ after | IL ÷ C# after |
+|---|---:|---:|---:|---:|---:|
+| virtual1 | 369.6 | 2,405.7 | 733.0 | 3.3 | 1.98 |
+| virtual3 | 1,176.2 | 2,341.3 | 703.7 | 3.3 | 0.60 |
+| iface1 | 1,661.4 | 2,503.3 | 605.3 | 4.1 | 0.36 |
+| iface3 | 1,899.1 | 4,234.0 | 691.8 | 6.1 | 0.36 |
+
+- Thrud is faster than C# in three of the four because it knows the classes when it compiles, and checks for all of them. The JIT of C# only guesses one from what it has seen. In some runs it guesses right in `iface1` and takes 350 µs.
+- These methods have one line, which is the best case: the longer the method, the less the call matters. The programs also have only three classes. A call that can run more than three functions is not faster than before.
+- The other programs do not change: `states` was 1.5 times faster in these runs, but it had also given both times before this change. `stackstructs`, which seemed slower in them, gave the same in four more pairs.
+- Loading the module of 556 functions takes the same time and less than 1 % more managed memory.
 
 **Loading** the generated module of 10,014 lines (556 functions, 16,457 instructions), **Measured (2026-12-21)** in three alternate runs of the version before and after making the loader cheaper:
 

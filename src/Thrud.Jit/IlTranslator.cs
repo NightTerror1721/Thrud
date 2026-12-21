@@ -43,13 +43,15 @@ public sealed unsafe class IlTranslator : CodeTranslator
             }
         }
 
+        var subtypes = new Subtypes(instance);
+
         // Each one only reads what the linker has made, and writes in its own function.
         var methods = new DynamicMethod?[functions.Count];
         Parallel.For(0, methods.Length, new ParallelOptions { MaxDegreeOfParallelism = MaxThreads }, i =>
         {
             (LinkedModule module, int index) = functions[i];
             RuntimeFunction* function = module.Context->Functions[index];
-            if (Translate(instance, module, module.Module.Functions[index], function) is { } method)
+            if (Translate(instance, subtypes, module, module.Module.Functions[index], function) is { } method)
             {
                 methods[i] = method;
                 function->Entry = (delegate*<ExecState*, ulong*, Status>)DescriptorOf(method).GetFunctionPointer();
@@ -60,7 +62,7 @@ public sealed unsafe class IlTranslator : CodeTranslator
     }
 
     private static DynamicMethod? Translate(
-        Instance instance, LinkedModule module, FunctionDefinition definition, RuntimeFunction* function)
+        Instance instance, Subtypes subtypes, LinkedModule module, FunctionDefinition definition, RuntimeFunction* function)
     {
         ReadOnlySpan<Instruction> code = module.Module.CodeOf(definition);
         if (function->IsCoroutine || function->FrameSize > MaxRegisters || code.Length > MaxInstructions || !CanTranslate(code))
@@ -72,7 +74,7 @@ public sealed unsafe class IlTranslator : CodeTranslator
         foreach (int maxAddedCode in (ReadOnlySpan<int>)[600, 150, 0])
         {
             DynamicMethod? method = Translate(
-                instance, $"{module.Module.Name}.{definition.Name}", function, code, maxAddedCode, out bool hasInlined);
+                instance, subtypes, $"{module.Module.Name}.{definition.Name}", function, code, maxAddedCode, out bool hasInlined);
             if (method is not null)
             {
                 // Compiles it now, so that nothing waits for the JIT while the game runs. The delegate alone does not.
@@ -92,8 +94,8 @@ public sealed unsafe class IlTranslator : CodeTranslator
 
     /// <returns>Null if it is too long.</returns>
     private static DynamicMethod? Translate(
-        Instance instance, string name, RuntimeFunction* function, ReadOnlySpan<Instruction> code, int maxAddedCode,
-        out bool hasInlined)
+        Instance instance, Subtypes subtypes, string name, RuntimeFunction* function, ReadOnlySpan<Instruction> code,
+        int maxAddedCode, out bool hasInlined)
     {
         var method = new DynamicMethod(
             name, typeof(Status), [typeof(ExecState*), typeof(ulong*)],
@@ -102,7 +104,7 @@ public sealed unsafe class IlTranslator : CodeTranslator
             InitLocals = false,
         };
         ILGenerator il = method.GetILGenerator(Math.Min(code.Length * 32, MaxIlBytes));
-        var translator = new FunctionTranslator(il, instance, function, code, maxAddedCode);
+        var translator = new FunctionTranslator(il, instance, subtypes, function, code, maxAddedCode);
         translator.Translate();
         hasInlined = translator.HasInlined;
         return il.ILOffset > MaxIlBytes ? null : method;

@@ -111,6 +111,9 @@ internal static unsafe class Operations
     public static RuntimeFunction* VirtualMethod(ExecState* s, long receiver, int slot) =>
         s->Types[((ObjectHeader*)receiver)->Type]->VTable[slot];
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int TypeOf(long receiver) => ((ObjectHeader*)receiver)->Type;
+
     /// <summary>Null if the receiver does not implement the interface.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static RuntimeFunction* InterfaceMethod(
