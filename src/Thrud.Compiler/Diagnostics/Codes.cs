@@ -209,6 +209,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor CatchUnreachable = E(2148, "This catch is never reached: an earlier one of the same try catches every {0}.");
     public static readonly DiagnosticDescriptor RethrowOutsideCatch = E(2149, "'throw' without a value rethrows the exception being caught, so it can only be inside a catch.");
     public static readonly DiagnosticDescriptor LeaveCleanup = E(2150, "A {0} block cannot be left with '{1}': it runs while leaving, and must end where it ends.");
+    public static readonly DiagnosticDescriptor NotCloseable = E(2151, "'using' needs a value whose type implements Closeable, and {0} does not.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -263,7 +264,7 @@ public static class Codes
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
-        LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup,
+        LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle,

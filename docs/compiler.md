@@ -918,6 +918,37 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 
 The register allocator shares one list of handlers among the blocks that are in the same regions, which took its allocation from 112 to 35 bytes per line; a file without `try` pays nothing for them.
 
+**Second pull request, done (21 Dec 2026):** `defer`, `using` with a name or `_`, and `Closeable`. Several run in reverse order, on every way out of their block: its end, `return`, `break`, `continue` and an exception. The programs run on the VM with the check that no object is left alive.
+
+Decided while building it (21 Dec 2026):
+
+- **`defer` and `using` are a `try` with a `finally` around the rest of their block**, made by the binder: the statements after them become the body, in a scope of their own, so the cleanup sees only what was declared before it. So they cost what a `finally` costs, and the ones after them are inside, which gives the reverse order. `using x = e` is `let x = e`, then that try, whose finally calls `x.close()`; with a nullable `x` the call is skipped when it is null. `using` with a nullable struct gives TH2001 until structs implement interfaces.
+- **The call of `close()` goes through the type of the value**, not through `Closeable`, so a class whose type is known is called directly and an interface is called through its table.
+- **`Closeable` is declared in each module that names it**, from the declaration of the library, `interface Closeable { fn close() }`, since a script module cannot import another yet. A module whose text does not contain the word pays nothing. An interface of the module's own with that name is not the library's: `using` on it gives TH2151, like a type that does not implement it.
+- **A try whose body cannot throw has no region and no handler**: its finally is only the copies at each way out. Lowering checks the code of the body once it is lowered: jumps, labels, and reads, writes and arithmetic of numbers, bools and chars in locals cannot throw, and anything else, a call or a field included, may. Integer `/` and `%` may, and so may a conversion to `char`. The limits that stop a script (budget, stack, memory) cannot be caught, so they do not count. What the cleanup itself does does not matter.
+- **Code that cannot be reached is not emitted.** Flow analysis, which finds it already, gives the emitter the function without the statements of unreachable blocks, keeping the marks of regions and the labels where handlers start. This removes the copy of a cleanup after a body that always returns, and the `Panic` at the end of a function that seemed to fall through it. It also changes files of earlier parts: those of `match`, spans, stack structs and exceptions now emit fewer instructions or smaller frames, with the same results.
+- **Errors**: `return`, `break` or `continue` that would leave a deferred block is TH2150, as for `finally`; `using` on a value whose type does not implement `Closeable` is TH2151.
+
+**Measured (21 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `cleanup` (a function 100,000 times that takes a resource with `using`, changes a field with `defer` and returns; Lua 5.4 with two `<close>` variables, C# with `using` and `try`/`finally`) | 0.95 to 1.16, median 1.07 | 2.08 to 2.49, median 2.49 | 7.6 to 7.7, median 7.6 |
+
+The compiled code is the hand-written code with the deferred field change in place of a call: both cleanups are copied before the `return`, and the handlers cost nothing when nothing is thrown. C# is faster because its JIT inlines `Take` and `Dispose`. LuaJIT has no `<close>`, so its version calls the cleanup at the end (`benchmarks/Thrud.Benchmarks/Vm/LuaJitPrograms.cs`).
+
+Compile cost. On a generated file of cleanup (`--stages cleanup`: 10,001 lines, 196 KiB; per function of about twenty lines, a closeable class and a function with a `using`, a `defer` that calls, and a loop whose body defers code that cannot throw and leaves through `continue`, with two `return`s), CoreCLR, two runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 5.9 to 6.1 ms | 1,511 bytes |
+| Bind | 5.3 to 5.4 ms | 1,007 bytes |
+| Lower | 3.1 to 3.3 ms | 606 to 638 bytes |
+| Flow analysis | 6.5 to 6.7 ms | 793 bytes |
+| Emit | 29 to 33 ms | 802 bytes |
+
+The emitter's own work on this file is about 8 ms (4 ms choosing instructions, 4 ms allocating registers and writing them, measured inside the stage); the rest of the time is collections of gen2, which the 528 KB module starts when it is written. Copying the cleanups at each way out is what makes the module large: here each function has five copies. The same file without `using`, or without the outer `defer`, emits in 7 to 8 ms.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

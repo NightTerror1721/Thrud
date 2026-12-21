@@ -102,7 +102,11 @@ public sealed class FlowAnalysis
         }
     }
 
-    public static void Analyze(LoweredFunction function, DiagnosticBag diagnostics, SourceText source)
+    /// <summary>
+    /// Checks the function, and gives it without the code that cannot run, such as the copy of a cleanup for the
+    /// end of a block that always returns: the same function when it has none.
+    /// </summary>
+    public static LoweredFunction Analyze(LoweredFunction function, DiagnosticBag diagnostics, SourceText source)
     {
         ControlFlowGraph graph = ControlFlowGraph.Build(function.Statements);
         var analysis = new FlowAnalysis(graph, diagnostics, source, function.Function);
@@ -113,6 +117,70 @@ public sealed class FlowAnalysis
         {
             diagnostics.Add(Codes.MissingReturn, source, symbol.Location, symbol.Name);
         }
+
+        return WithoutUnreachable(function, graph);
+    }
+
+    /// <summary>
+    /// The function without the statements of the blocks that cannot be reached. The marks of regions stay, since
+    /// they open and close in pairs, and so do the labels where handlers start, which the regions name.
+    /// </summary>
+    private static LoweredFunction WithoutUnreachable(LoweredFunction function, ControlFlowGraph graph)
+    {
+        IReadOnlyList<BoundStatement> statements = function.Statements;
+        List<BoundStatement>? kept = null;
+        HashSet<LabelSymbol>? handlers = null;
+        foreach (BasicBlock block in graph.Blocks)
+        {
+            if (block.IsReachable)
+            {
+                if (kept is not null)
+                {
+                    for (int i = block.Start; i < block.End; i++)
+                    {
+                        kept.Add(statements[i]);
+                    }
+                }
+
+                continue;
+            }
+
+            for (int i = block.Start; i < block.End; i++)
+            {
+                if (statements[i] is BoundRegionStart or BoundRegionEnd
+                    || (statements[i] is BoundLabelStatement { Label: var label } && (handlers ??= HandlerLabels(statements)).Contains(label)))
+                {
+                    kept?.Add(statements[i]);
+                }
+                else if (kept is null)
+                {
+                    kept = new List<BoundStatement>(statements.Count);
+                    for (int j = 0; j < i; j++)
+                    {
+                        kept.Add(statements[j]);
+                    }
+                }
+            }
+        }
+
+        return kept is null ? function : new LoweredFunction(function.Function, kept);
+    }
+
+    private static HashSet<LabelSymbol> HandlerLabels(IReadOnlyList<BoundStatement> statements)
+    {
+        var labels = new HashSet<LabelSymbol>();
+        foreach (BoundStatement statement in statements)
+        {
+            if (statement is BoundRegionStart start)
+            {
+                foreach (ExceptionHandler handler in start.Region.Handlers)
+                {
+                    labels.Add(handler.Target);
+                }
+            }
+        }
+
+        return labels;
     }
 
     private static bool FallsOffEnd(ControlFlowGraph graph)

@@ -210,6 +210,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2148 | error | This catch is never reached: an earlier one of the same try catches every {0}. |
 | TH2149 | error | 'throw' without a value rethrows the exception being caught, so it can only be inside a catch. |
 | TH2150 | error | A {0} block cannot be left with '{1}': it runs while leaving, and must end where it ends. |
+| TH2151 | error | 'using' needs a value whose type implements Closeable, and {0} does not. |
 
 ## Flow
 

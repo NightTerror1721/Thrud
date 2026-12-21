@@ -333,7 +333,17 @@ internal sealed partial class ModuleBinder
                     break;
             }
         }
+
+        // Closeable, the interface of using, is declared in a module that names it and declares none of its own.
+        if (!_module.IsHost && _module.Tree.Source.Text.Contains("Closeable", StringComparison.Ordinal) && _module.Lookup("Closeable").Count == 0)
+        {
+            DeclareStruct(s_closeable.Value, isClass: true, isInterface: true);
+            _module.Closeable = (StructSymbol)_module.Lookup("Closeable")[0];
+        }
     }
+
+    private static readonly Lazy<TypeDeclarationSyntax> s_closeable = new(() =>
+        SyntaxTree.Parse("public interface Closeable { fn close() }", "<std>").Root.Items.Items.OfType<TypeDeclarationSyntax>().Single());
 
     private static bool HasModifier(DeclarationSyntax declaration, SyntaxKind kind)
     {

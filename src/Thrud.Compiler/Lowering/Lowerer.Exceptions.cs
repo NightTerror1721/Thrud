@@ -108,6 +108,7 @@ public sealed partial class Lowerer
         }
 
         (_tries ??= []).Add(new TryFrame(statement.Finally, _open?.Count ?? 0));
+        int from = _output.Count;
         if (cleanup is not null)
         {
             Open(syntax, cleanup);
@@ -123,7 +124,14 @@ public sealed partial class Lowerer
         }
 
         _tries.RemoveAt(_tries.Count - 1);
-        if (cleanup is not null)
+        if (cleanup is not null && statement.Catches.Count == 0 && !RegionRaises(from, cleanup))
+        {
+            // Nothing in it can throw: the finally is only the copies on each way out, with no region or handler.
+            RemoveRegion(from, cleanup);
+            _open!.RemoveAt(_open.Count - 1);
+            LowerCleanupCopy(statement.Finally!);
+        }
+        else if (cleanup is not null)
         {
             LabelSymbol end = NewLabel("endtry");
             Close(syntax, cleanup);
@@ -138,6 +146,76 @@ public sealed partial class Lowerer
             Mark(syntax, end);
         }
     }
+
+    /// <summary>Whether the code lowered from <paramref name="from"/> inside <paramref name="region"/> can throw an exception that can be caught.</summary>
+    private bool RegionRaises(int from, HandlerRegion region)
+    {
+        bool inside = false;
+        for (int i = from; i < _output.Count; i++)
+        {
+            switch (_output[i])
+            {
+                case BoundRegionStart start when start.Region == region:
+                    inside = true;
+                    break;
+                case BoundRegionEnd end when end.Region == region:
+                    inside = false;
+                    break;
+                case var statement when inside && CanRaise(statement):
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Removes the marks of <paramref name="region"/> from the code lowered from <paramref name="from"/>.</summary>
+    private void RemoveRegion(int from, HandlerRegion region)
+    {
+        int kept = from;
+        for (int i = from; i < _output.Count; i++)
+        {
+            bool mark = _output[i] is BoundRegionStart start && start.Region == region
+                || _output[i] is BoundRegionEnd end && end.Region == region;
+            if (!mark)
+            {
+                _output[kept++] = _output[i];
+            }
+        }
+
+        _output.RemoveRange(kept, _output.Count - kept);
+    }
+
+    /// <summary>
+    /// Whether a lowered statement may throw. Conservative: only jumps, labels, and reads, writes and arithmetic of
+    /// primitive locals are known not to, since the limits that stop a script cannot be caught.
+    /// </summary>
+    private static bool CanRaise(BoundStatement statement) => statement switch
+    {
+        BoundStatementStart or BoundLabelStatement or BoundGoto or BoundRegionStart or BoundRegionEnd or BoundCatchEntry => false,
+        BoundConditionalGoto jump => CanRaise(jump.Condition),
+        BoundExpressionStatement { Expression: var expression } => CanRaise(expression),
+        BoundLocalDeclaration declaration => !IsPlain(declaration.Local.Type) || (declaration.Initializer is { } value && CanRaise(value)),
+        BoundReturn { Value: var value } => value is not null && CanRaise(value),
+        _ => true,
+    };
+
+    private static bool CanRaise(BoundExpression expression) => expression switch
+    {
+        BoundLiteral => false,
+        BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol } read => !IsPlain(read.Type),
+        BoundUnary unary => !IsPlain(unary.Type) || CanRaise(unary.Operand),
+        BoundBinary binary => !IsPlain(binary.Left.Type) || !IsPlain(binary.Type)
+            || (binary.Operator is BinaryOperator.Divide or BinaryOperator.Remainder && binary.Left.Type.IsInteger)
+            || CanRaise(binary.Left) || CanRaise(binary.Right),
+        BoundConversion conversion => !IsPlain(conversion.Type) || !IsPlain(conversion.Operand.Type)
+            || (conversion.Type == TypeSymbol.Char && conversion.Operand.Type != TypeSymbol.Char) || CanRaise(conversion.Operand),
+        BoundAssignment { Variable: LocalSymbol or ParameterSymbol } assignment => !IsPlain(assignment.Type) || CanRaise(assignment.Value),
+        _ => true,
+    };
+
+    /// <summary>A number, a bool or a char: no count of references, no object.</summary>
+    private static bool IsPlain(TypeSymbol type) => type.IsNumeric || type == TypeSymbol.Bool || type == TypeSymbol.Char;
 
     private void LowerCatches(BoundTry statement)
     {
