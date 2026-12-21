@@ -453,9 +453,9 @@ checked {
 }
 ```
 
-`checked` affects the operators and conversions written inside it, not the functions called. Dividing an integer by zero always throws `DivideByZeroException`.
+`checked` affects the operators and conversions written inside it, not the functions called. A lambda written inside is inside too. A variable keeps its value when the operation that would change it throws. Dividing an integer by zero always throws `DivideByZeroException`.
 
-**In the VM:** one typed opcode per operation. `checked` needs opcodes that the VM does not have yet: see [What the VM still needs](#what-the-vm-still-needs).
+**In the VM:** one typed opcode per operation, with a version that throws for `checked` ([opcodes.md](opcodes.md#checked-arithmetic-and-conversions)).
 
 ## Null safety
 
@@ -2295,7 +2295,6 @@ Found while designing the language. Nothing invalidates the bytecode.
 
 | Need | Reason | Proposal |
 |---|---|---|
-| Checked arithmetic | `checked` | In 32 bits it can be done in 64 and compared, a few instructions more. For 64 bits, and for speed, opcodes `AddChkS32`, `AddChkU32`… Add them when `checked` is implemented, and measure |
 | Cancelling a coroutine | Running its `finally` blocks | Intrinsic that resumes it by throwing a special exception where it waits. `catch` does not catch it, only `finally` handlers do |
 | Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
 | String format and builder | Interpolation with a format | Intrinsics |

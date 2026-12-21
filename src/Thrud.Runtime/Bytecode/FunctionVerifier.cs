@@ -600,7 +600,8 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             or OpCode.NewArrayDyn or OpCode.Box or OpCode.ViewPtr or OpCode.ViewSlice or OpCode.ElemPtr
             or (>= OpCode.LdElem8S and <= OpCode.StElemRef)
             or OpCode.DivS8 or OpCode.DivS16 or OpCode.DivS32 or OpCode.DivU32 or OpCode.RemS32 or OpCode.RemU32
-            or OpCode.DivS64 or OpCode.DivU64 or OpCode.RemS64 or OpCode.RemU64 => true,
+            or OpCode.DivS64 or OpCode.DivU64 or OpCode.RemS64 or OpCode.RemU64
+            or (>= OpCode.AddChkS32 and <= OpCode.ConvChkF64ToU64) => true,
         _ => info.A == Operand.Window
             || ((info.A == Operand.Jump || info.B == Operand.Jump) && ins.Bx <= 0)
             || (info.C == Operand.Jump && (short)ins.C <= 0),

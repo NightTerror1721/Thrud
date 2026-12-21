@@ -1197,6 +1197,11 @@ internal sealed partial class FunctionEmitter
     {
         TypeSymbol type = unary.Type;
         int operand = EmitExpression(unary.Operand, null);
+        if (unary.IsChecked)
+        {
+            return EmitCheckedNegation(type, operand, destination);
+        }
+
         int target = destination ?? NewVirtual();
         switch (unary.Operator)
         {
@@ -1301,6 +1306,11 @@ internal sealed partial class FunctionEmitter
         if (op is BinaryOperator.ShiftLeft or BinaryOperator.ShiftRight)
         {
             return EmitShift(binary, destination);
+        }
+
+        if (binary.IsChecked)
+        {
+            return EmitCheckedArithmetic(op, type, left, right, destination);
         }
 
         // Instructions with a constant operand: integers only, add (and subtract), multiply, and, or, xor.
@@ -1776,6 +1786,11 @@ internal sealed partial class FunctionEmitter
         }
 
         int source = EmitExpression(conversion.Operand, null);
+        if (conversion.IsChecked)
+        {
+            return EmitCheckedConversion(from, to, source, destination);
+        }
+
         if (to == TypeSymbol.Char && from.Is64)
         {
             return EmitWideToChar(source, destination);

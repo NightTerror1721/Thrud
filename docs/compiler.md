@@ -220,7 +220,7 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 4 | **References** | Classes, construction order, inheritance, `virtual`/`override`, interfaces, `is` and `as`, null safety, `weak`, properties and indexers, reference counting with its optimizations | The object and dispatch benchmarks match their bytecode versions; counting instructions per call are counted in tests |
 | 5 | **Data** | Arrays, `List`, `Map`, `Set`, collection literals, spans and views, fixed arrays, `stack struct`, strings, `char`, interpolation, `std` basics (`print`, `assert`…) | The collection and string benchmarks match their bytecode versions, and so does `nbody` over an array of structs |
 | 6 | **Functions as values** | Function types, lambdas, closures, bound methods, `fn this` callers, events with `+=` and `-=` | Plain functions as values allocate nothing |
-| 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([What the VM still needs](language.md#what-the-vm-still-needs)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
+| 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([opcodes.md](opcodes.md#checked-arithmetic-and-conversions)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
 | 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance; structs that implement interfaces, with boxing and `readonly fn` in interfaces (moved from phase 4) | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
 | 9 | **Type operators** | Operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
 | 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
@@ -948,6 +948,36 @@ Compile cost. On a generated file of cleanup (`--stages cleanup`: 10,001 lines, 
 | Emit | 29 to 33 ms | 802 bytes |
 
 The emitter's own work on this file is about 8 ms (4 ms choosing instructions, 4 ms allocating registers and writing them, measured inside the stage); the rest of the time is collections of gen2, which the 528 KB module starts when it is written. Copying the cleanups at each way out is what makes the module large: here each function has five copies. The same file without `using`, or without the outer `defer`, emits in 7 to 8 ms.
+
+**Third pull request, done (21 Dec 2026):** `checked(…)` and `checked { … }`, with 28 opcodes in the VM. It closes the phase.
+
+Decided while building it (21 Dec 2026):
+
+- **`checked` is a state of the binder, not a node.** While it binds what is written inside, each `+`, `-`, `*`, negation, `++` and `--` of integers, and each conversion to an integer that may not fit, is marked as checked; the later stages see only the mark. The binder of a lambda starts with the state of the code around it. Conversions that always fit and constants that fold are not marked, so they cost nothing.
+- **The opcodes** are in [opcodes.md](opcodes.md#checked-arithmetic-and-conversions): add, subtract and multiply for `i32`, `u32`, `i64` and `u64`; adding a constant, which `++` and `--` use; range checks of the small integers, whose operations are done in 32 bits; and conversions. A conversion is one to three of them. A checked negation is `0 - x`. There is no checked multiplication by a constant: the constant is loaded first.
+- **A destination is written only by the last instruction**, so `x = checked(u8(big))` inside a `try` leaves `x` as it was when it throws.
+- **Constants** follow the same rules: an operation that does not fit is left to run and throw, and where a constant is required it is TH4004, which until now was only for division.
+- **A `try` keeps its handler** when its body has checked operations, since they can throw.
+
+**Measured (21 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `checked` (a loop of 1,000,000 turns with a conversion to `u8`, a product, a sum and a sum of 64 bits, all checked; Lua compares with the limits, C# with its `checked`) | 1.11 | 3.60 to 3.75, median 3.68 | 2.1 |
+
+The opcodes earn their place: the same loop written without them, computing in `i64` and comparing with the limits, took 12.6 to 18.9 ms, against 6.2 to 9.8 ms with `checked`. The loop without any check took 5.8 to 8.8 ms, so the cost of checking is smaller than what the time of the same code changes from one process to another.
+
+The interpreter's method grows from 11,732 to 13,010 bytes. The other programs of `--quick`, two runs of each version, did not get slower: the largest ratio to the time before is 1.06, within what the runs of one version differ.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of checked arithmetic (`--stages checked`: 10,003 lines, 229 KiB; per function of about sixteen lines, a checked block with a loop of compound assignments, `++` and conversions between sizes, and a checked expression inside a `try`), CoreCLR, two runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 3.8 to 3.9 ms | 1,605 bytes |
+| Bind | 1.9 to 2.0 ms | 561 bytes |
+| Lower | 0.7 ms | 350 bytes |
+| Flow analysis | 1.6 ms | 191 bytes |
+| Emit | 3.6 to 3.7 ms | 339 bytes |
 
 ### Where the rest of the roadmap fits
 

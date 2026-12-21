@@ -322,14 +322,14 @@ public sealed partial class Lowerer
         BinaryOperator op = increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract;
         if (increment.IsPrefix || !used)
         {
-            var store = new BoundAssignment(syntax, place, Arithmetic(syntax, op, place, One(syntax, place.Type)));
+            var store = new BoundAssignment(syntax, place, Arithmetic(syntax, op, place, One(syntax, place.Type), increment.IsChecked));
             return effects.Count == 0 ? store : new BoundSequence(syntax, effects, store);
         }
 
         var old = new LocalSymbol("<old>", syntax.FirstToken!.Source, syntax.Span, place.Type, isMutable: false);
         var oldValue = new BoundVariableExpression(syntax, old);
         effects.Add(new BoundAssignment(syntax, old, place, isInitialization: true));
-        effects.Add(new BoundAssignment(syntax, place, Arithmetic(syntax, op, oldValue, One(syntax, place.Type))));
+        effects.Add(new BoundAssignment(syntax, place, Arithmetic(syntax, op, oldValue, One(syntax, place.Type), increment.IsChecked)));
         return new BoundSequence(syntax, effects, oldValue);
     }
 

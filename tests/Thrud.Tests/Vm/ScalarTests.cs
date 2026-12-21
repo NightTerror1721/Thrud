@@ -302,6 +302,142 @@ public sealed class ScalarTests
         script.AssertNoLeaks();
     }
 
+    /// <summary>Checked operations at both sides of each limit; no expected value when they overflow.</summary>
+    public static TheoryData<string, ulong, ulong, ulong?> Checked => new()
+    {
+        { "AddChkS32", int.MaxValue - 1, 1, int.MaxValue },
+        { "AddChkS32", int.MaxValue, 1, null },
+        { "AddChkS32", Min32, U(-1), null },
+        { "AddChkS32", Garbage | U(-5), 3, U(-2) },
+        { "AddChkU32", uint.MaxValue - 1, 1, uint.MaxValue },
+        { "AddChkU32", Garbage | uint.MaxValue, 1, null },
+        { "SubChkS32", U(-2), int.MaxValue, null },
+        { "SubChkS32", U(-1), int.MaxValue, Min32 },
+        { "SubChkS32", Min32, 1, null },
+        { "SubChkS32", 0, Min32, null },
+        { "SubChkU32", 5, 5, 0 },
+        { "SubChkU32", 5, 6, null },
+        { "MulChkS32", 65536, U(-32768), Min32 },
+        { "MulChkS32", 65536, 32768, null },
+        { "MulChkS32", Min32, U(-1), null },
+        { "MulChkU32", 65535, 65537, uint.MaxValue },
+        { "MulChkU32", 65536, 65536, null },
+        { "AddChkS64", long.MaxValue - 1, 1, long.MaxValue },
+        { "AddChkS64", long.MaxValue, 1, null },
+        { "AddChkS64", Min64, L(-1), null },
+        { "AddChkU64", ulong.MaxValue - 1, 1, ulong.MaxValue },
+        { "AddChkU64", ulong.MaxValue, 1, null },
+        { "SubChkS64", L(-1), long.MaxValue, Min64 },
+        { "SubChkS64", Min64, 1, null },
+        { "SubChkS64", 0, Min64, null },
+        { "SubChkU64", 5, 5, 0 },
+        { "SubChkU64", 5, 6, null },
+        { "MulChkS64", 1ul << 32, L(-(1L << 31)), Min64 },
+        { "MulChkS64", 1ul << 32, 1ul << 31, null },
+        { "MulChkS64", Min64, L(-1), null },
+        { "MulChkS64", L(-3), 5, L(-15) },
+        { "MulChkU64", uint.MaxValue, (1ul << 32) + 1, ulong.MaxValue },
+        { "MulChkU64", 1ul << 32, 1ul << 32, null },
+    };
+
+    public static TheoryData<string, ulong, int, ulong?> CheckedImmediate => new()
+    {
+        { "AddKChkS32", int.MaxValue - 1, 1, int.MaxValue },
+        { "AddKChkS32", int.MaxValue, 1, null },
+        { "AddKChkS32", Min32, -1, null },
+        { "AddKChkU32", 1, -1, 0 },
+        { "AddKChkU32", 0, -1, null },
+        { "AddKChkU32", uint.MaxValue, 1, null },
+        { "AddKChkS64", long.MaxValue - 1, 1, long.MaxValue },
+        { "AddKChkS64", long.MaxValue, 1, null },
+        { "AddKChkS64", Min64, -1, null },
+        { "AddKChkU64", 1, -1, 0 },
+        { "AddKChkU64", 0, -1, null },
+        { "AddKChkU64", ulong.MaxValue, 0, ulong.MaxValue },
+        { "AddKChkU64", ulong.MaxValue, 1, null },
+    };
+
+    public static TheoryData<string, ulong, ulong?> CheckedUnary => new()
+    {
+        { "Chk8S", 127, 127 },
+        { "Chk8S", U(-128), U(-128) },
+        { "Chk8S", 128, null },
+        { "Chk8S", U(-129), null },
+        { "Chk8U", Garbage | 255, 255 },
+        { "Chk8U", 256, null },
+        { "Chk8U", U(-1), null },
+        { "Chk16S", 32767, 32767 },
+        { "Chk16S", U(-32768), U(-32768) },
+        { "Chk16S", 32768, null },
+        { "Chk16U", 65535, 65535 },
+        { "Chk16U", 65536, null },
+        { "Chk16U", U(-1), null },
+        { "ChkSign32", Garbage | int.MaxValue, int.MaxValue },
+        { "ChkSign32", Min32, null },
+        { "ChkSign64", long.MaxValue, long.MaxValue },
+        { "ChkSign64", Min64, null },
+        { "Chk64ToS32", L(int.MinValue), Min32 },
+        { "Chk64ToS32", int.MaxValue, int.MaxValue },
+        { "Chk64ToS32", 1ul << 31, null },
+        { "Chk64ToS32", L(int.MinValue - 1L), null },
+        { "Chk64ToU32", uint.MaxValue, uint.MaxValue },
+        { "Chk64ToU32", 1ul << 32, null },
+        { "Chk64ToU32", L(-1), null },
+        { "ConvChkF64ToS32", F64(2147483647.9), int.MaxValue },
+        { "ConvChkF64ToS32", F64(-2147483648.9), Min32 },
+        { "ConvChkF64ToS32", F64(2147483648), null },
+        { "ConvChkF64ToS32", F64(-2147483649), null },
+        { "ConvChkF64ToS32", F64(double.NaN), null },
+        { "ConvChkF64ToU32", F64(4294967295.9), uint.MaxValue },
+        { "ConvChkF64ToU32", F64(-0.9), 0 },
+        { "ConvChkF64ToU32", F64(-1), null },
+        { "ConvChkF64ToU32", F64(4294967296), null },
+        { "ConvChkF64ToU32", F64(double.NaN), null },
+        { "ConvChkF64ToS64", F64(-9223372036854775808.0), Min64 },
+        { "ConvChkF64ToS64", F64(9223372036854775808.0), null },
+        { "ConvChkF64ToS64", F64(double.NaN), null },
+        { "ConvChkF64ToU64", F64(9223372036854775808.0), Min64 },
+        { "ConvChkF64ToU64", F64(-0.9), 0 },
+        { "ConvChkF64ToU64", F64(18446744073709551616.0), null },
+        { "ConvChkF64ToU64", F64(double.PositiveInfinity), null },
+        { "ConvChkF64ToU64", F64(double.NaN), null },
+    };
+
+    [Theory]
+    [MemberData(nameof(Checked))]
+    public void CheckedOperations(string op, ulong left, ulong right, ulong? expected) =>
+        AssertChecked($"{op} a, b, c", expected, left, right);
+
+    [Theory]
+    [MemberData(nameof(CheckedImmediate))]
+    public void CheckedImmediateOperations(string op, ulong value, int constant, ulong? expected) =>
+        AssertChecked($"{op} a, b, {constant}", expected, value, 0);
+
+    [Theory]
+    [MemberData(nameof(CheckedUnary))]
+    public void CheckedConversions(string op, ulong value, ulong? expected) =>
+        AssertChecked($"{op} a, b", expected, value, 0);
+
+    private static void AssertChecked(string instruction, ulong? expected, ulong left, ulong right)
+    {
+        using var script = new Script($$"""
+            public fn f(b: i64, c: i64) -> (i64) {
+              var a
+              {{instruction}}
+              Ret1 a
+            }
+            """);
+        if (expected is { } value)
+        {
+            Assert.Equal(value, script.Call("f", left, right));
+        }
+        else
+        {
+            script.Fails("OverflowException", "f", left, right);
+            script.AssertNoLeaks();
+        }
+    }
+
     [Theory]
     [InlineData(0xD800)]
     [InlineData(0xDFFF)]

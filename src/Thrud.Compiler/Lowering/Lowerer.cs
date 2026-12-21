@@ -382,8 +382,8 @@ public sealed partial class Lowerer
         _ => ConstantValue.Integer(type, 1),
     });
 
-    private static BoundBinary Arithmetic(SyntaxNode syntax, BinaryOperator op, BoundExpression left, BoundExpression right) =>
-        new(syntax, op, left, right, left.Type, Fold(op, left.Type, left, right));
+    private static BoundBinary Arithmetic(SyntaxNode syntax, BinaryOperator op, BoundExpression left, BoundExpression right, bool isChecked = false) =>
+        new(syntax, op, left, right, left.Type, isChecked ? null : Fold(op, left.Type, left, right), isChecked);
 
     private static BoundBinary Comparison(SyntaxNode syntax, BinaryOperator op, BoundExpression left, BoundExpression right) =>
         new(syntax, op, left, right, TypeSymbol.Bool, Fold(op, TypeSymbol.Bool, left, right));
@@ -444,7 +444,7 @@ public sealed partial class Lowerer
             case BoundIncrement increment when HasElement(increment.Target):
                 return LowerElementIncrement(increment, used);
             case BoundUnary unary:
-                return new BoundUnary(unary.Syntax, unary.Operator, LowerExpression(unary.Operand, true), unary.Constant);
+                return new BoundUnary(unary.Syntax, unary.Operator, LowerExpression(unary.Operand, true), unary.Constant, unary.IsChecked);
             case BoundBinary { Operator: BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr } logical when Branches(logical.Left):
                 // The left side has statements, such as the names of a pattern: jumps, and the result written on each path.
                 return LowerBoolean(logical);
@@ -468,18 +468,18 @@ public sealed partial class Lowerer
             case BoundBinary { Operator: BinaryOperator.Equal or BinaryOperator.NotEqual, Left.Type.IsFunctionValue: true } test:
                 return LowerFunctionEquality(test);
             case BoundBinary binary when !Branches(binary.Right):
-                return new BoundBinary(binary.Syntax, binary.Operator, LowerExpression(binary.Left, true), LowerExpression(binary.Right, true), binary.Type, binary.Constant);
+                return new BoundBinary(binary.Syntax, binary.Operator, LowerExpression(binary.Left, true), LowerExpression(binary.Right, true), binary.Type, binary.Constant, binary.IsChecked);
             case BoundBinary binary:
             {
                 BoundExpression[] operands = LowerOperands([binary.Left, binary.Right], []);
-                return new BoundBinary(binary.Syntax, binary.Operator, operands[0], operands[1], binary.Type, binary.Constant);
+                return new BoundBinary(binary.Syntax, binary.Operator, operands[0], operands[1], binary.Type, binary.Constant, binary.IsChecked);
             }
 
             case BoundConversion { IsExplicit: false, Operand.Type.IsValueNullable: true } narrowed when !narrowed.Type.IsNullable:
                 // Known not to be null: the value, without its flag.
                 return new BoundFieldAccess(narrowed.Syntax, LowerExpression(narrowed.Operand, true), narrowed.Operand.Type.Members[1], null, "value");
             case BoundConversion conversion:
-                return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check);
+                return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check, conversion.IsChecked);
             case BoundTypeTest test:
                 return new BoundTypeTest(test.Syntax, LowerExpression(test.Operand, true), test.Tested);
             case BoundTryValue attempt:
@@ -732,7 +732,7 @@ public sealed partial class Lowerer
         BoundExpression target = CapturedPlace(increment.Target);
         BoundExpression updated = Arithmetic(
             syntax, increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract,
-            target, One(syntax, target.Type));
+            target, One(syntax, target.Type), increment.IsChecked);
         var store = new BoundAssignment(syntax, target, updated);
         if (increment.IsPrefix || !used)
         {

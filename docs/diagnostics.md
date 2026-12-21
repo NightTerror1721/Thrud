@@ -229,7 +229,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH4001 | error | The value of a constant must be known while compiling. |
 | TH4002 | error | The value of '{0}' depends on itself. |
 | TH4003 | error | This division by zero would throw when it runs. |
-| TH4004 | error | This division overflows {0}, and would throw when it runs. |
+| TH4004 | error | This operation overflows {0}, and would throw when it runs. |
 
 ## Warnings
 

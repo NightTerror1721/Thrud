@@ -1,6 +1,6 @@
 # Thrud opcodes
 
-Draft, last updated 17 December 2026. Generated from one table; 281 opcodes. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
+Draft, last updated 21 December 2026. 311 opcodes; a test compares this document with the table of the VM. Part of the VM design in [vm.md](vm.md), which explains the reasons; this document is the exact reference.
 
 **Approved 16 December 2026:** Marc accepted this set as the starting point for implementation. Opcodes can still be added or changed when implementation or benchmarks require it; every change is recorded here.
 
@@ -65,9 +65,11 @@ A jump with offset 0 therefore still charges 1, so it cannot loop forever. Forwa
 | [Function values](#function-values) | 267–270 | 4 |
 | [Coroutines](#coroutines) | 271–273 | 3 |
 | [Modules and generics](#modules-and-generics) | 274–280 | 7 |
-| **Total** | 0–280 | **281** |
+| [Views](#views) | 281–282 | 2 |
+| [Checked arithmetic and conversions](#checked-arithmetic-and-conversions) | 283–310 | 28 |
+| **Total** | 0–310 | **311** |
 
-IDs 281–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
+IDs 311–65535 are reserved. A future `Ext` opcode, a second-level `switch` for rare instructions, would take one of them if the measurements in vm.md ever require it.
 
 ## Control flow and calls
 
@@ -484,3 +486,38 @@ Making views of arrays, and parts of views, for spans (decided 20 December 2026)
 |---:|---|---|---|---|---|---|
 | 281 `0x0119` | `ArrayView` | ABC | A: view (pointer in A, length in A+1) · B: array | `r[A+1] = len(r[B]); r[A] = r[B] + 16` | — | A view of all the elements of an array, also of an empty one, where ElemPtr of element 0 would fail. As ArrayLen, it does not check for null. |
 | 282 `0x011A` | `ViewSlice` | ABC+W | A: view · B: view · C: range (start in C, end in C+1) · W: stride (low 32) | `s = u32(r[C]); e = u32(r[C+1]); if s > e or e > u32(r[B+1]): trap(IndexOutOfRange); r[A] = r[B] + s × W.stride; r[A+1] = e − s` | IndexOutOfRange | The part of a view from start to end, not included. A and B may be the same registers. |
+
+## Checked arithmetic and conversions
+
+What `checked` compiles to (decided 21 December 2026). They trap instead of wrapping or saturating, and write A only when the value fits. The small integers use the 32-bit opcodes, where no operation on them loses anything, followed by a range check. Division already traps when its result does not fit.
+
+| ID | Name | Format | Operands | Semantics | Traps | Description |
+|---:|---|---|---|---|---|---|
+| 283 `0x011B` | `AddChkS32` | ABC | A · B · C | `v = s32(r[B]) + s32(r[C]), exact; if v is out of i32: trap(Overflow); w32(A, v)` | Overflow | Addition that traps when the result does not fit. |
+| 284 `0x011C` | `AddChkU32` | ABC | A · B · C | `v = u32(r[B]) + u32(r[C]), exact; if v is out of u32: trap(Overflow); w32(A, v)` | Overflow | Addition that traps when the result does not fit. |
+| 285 `0x011D` | `SubChkS32` | ABC | A · B · C | `v = s32(r[B]) − s32(r[C]), exact; if v is out of i32: trap(Overflow); w32(A, v)` | Overflow | Subtraction that traps when the result does not fit. |
+| 286 `0x011E` | `SubChkU32` | ABC | A · B · C | `v = u32(r[B]) − u32(r[C]), exact; if v is out of u32: trap(Overflow); w32(A, v)` | Overflow | Subtraction that traps when the result does not fit. |
+| 287 `0x011F` | `MulChkS32` | ABC | A · B · C | `v = s32(r[B]) × s32(r[C]), exact; if v is out of i32: trap(Overflow); w32(A, v)` | Overflow | Multiplication that traps when the result does not fit. |
+| 288 `0x0120` | `MulChkU32` | ABC | A · B · C | `v = u32(r[B]) × u32(r[C]), exact; if v is out of u32: trap(Overflow); w32(A, v)` | Overflow | Multiplication that traps when the result does not fit. |
+| 289 `0x0121` | `AddChkS64` | ABC | A · B · C | `v = s64(r[B]) + s64(r[C]), exact; if v is out of i64: trap(Overflow); r[A] = v` | Overflow | Addition that traps when the result does not fit. |
+| 290 `0x0122` | `AddChkU64` | ABC | A · B · C | `v = u64(r[B]) + u64(r[C]), exact; if v is out of u64: trap(Overflow); r[A] = v` | Overflow | Addition that traps when the result does not fit. |
+| 291 `0x0123` | `SubChkS64` | ABC | A · B · C | `v = s64(r[B]) − s64(r[C]), exact; if v is out of i64: trap(Overflow); r[A] = v` | Overflow | Subtraction that traps when the result does not fit. |
+| 292 `0x0124` | `SubChkU64` | ABC | A · B · C | `v = u64(r[B]) − u64(r[C]), exact; if v is out of u64: trap(Overflow); r[A] = v` | Overflow | Subtraction that traps when the result does not fit. |
+| 293 `0x0125` | `MulChkS64` | ABC | A · B · C | `v = s64(r[B]) × s64(r[C]), exact; if v is out of i64: trap(Overflow); r[A] = v` | Overflow | Multiplication that traps when the result does not fit. |
+| 294 `0x0126` | `MulChkU64` | ABC | A · B · C | `v = u64(r[B]) × u64(r[C]), exact; if v is out of u64: trap(Overflow); r[A] = v` | Overflow | Multiplication that traps when the result does not fit. |
+| 295 `0x0127` | `AddKChkS32` | ABC | A · B · sC: constant | `v = s32(r[B]) + sC, exact; if v is out of i32: trap(Overflow); w32(A, v)` | Overflow | Adds a constant from 16 signed bits (also subtracts, with a negative one), and traps when the result does not fit. |
+| 296 `0x0128` | `AddKChkU32` | ABC | A · B · sC: constant | `v = u32(r[B]) + sC, exact; if v is out of u32: trap(Overflow); w32(A, v)` | Overflow | Adds a constant from 16 signed bits (also subtracts, with a negative one), and traps when the result does not fit. |
+| 297 `0x0129` | `AddKChkS64` | ABC | A · B · sC: constant | `v = s64(r[B]) + sC, exact; if v is out of i64: trap(Overflow); r[A] = v` | Overflow | Adds a constant from 16 signed bits (also subtracts, with a negative one), and traps when the result does not fit. |
+| 298 `0x012A` | `AddKChkU64` | ABC | A · B · sC: constant | `v = u64(r[B]) + sC, exact; if v is out of u64: trap(Overflow); r[A] = v` | Overflow | Adds a constant from 16 signed bits (also subtracts, with a negative one), and traps when the result does not fit. |
+| 299 `0x012B` | `Chk8S` | ABC | A · B | `if s32(r[B]) is out of i8: trap(Overflow); w32(A, u32(r[B]))` | Overflow | Range check of a signed 8-bit integer, after an operation or a conversion in 32 bits. |
+| 300 `0x012C` | `Chk8U` | ABC | A · B | `if u32(r[B]) is out of u8: trap(Overflow); w32(A, u32(r[B]))` | Overflow | Range check of an unsigned 8-bit integer; a negative value is out of it too. |
+| 301 `0x012D` | `Chk16S` | ABC | A · B | `if s32(r[B]) is out of i16: trap(Overflow); w32(A, u32(r[B]))` | Overflow | Range check of a signed 16-bit integer, after an operation or a conversion in 32 bits. |
+| 302 `0x012E` | `Chk16U` | ABC | A · B | `if u32(r[B]) is out of u16: trap(Overflow); w32(A, u32(r[B]))` | Overflow | Range check of an unsigned 16-bit integer; a negative value is out of it too. |
+| 303 `0x012F` | `ChkSign32` | ABC | A · B | `if s32(r[B]) < 0: trap(Overflow); w32(A, u32(r[B]))` | Overflow | Between i32 and u32, in both directions, and from a signed 32-bit value to u64. |
+| 304 `0x0130` | `ChkSign64` | ABC | A · B | `if s64(r[B]) < 0: trap(Overflow); r[A] = r[B]` | Overflow | Between i64 and u64, in both directions. |
+| 305 `0x0131` | `Chk64ToS32` | ABC | A · B | `if s64(r[B]) is out of i32: trap(Overflow); w32(A, u32(r[B]))` | Overflow | i64 to i32. |
+| 306 `0x0132` | `Chk64ToU32` | ABC | A · B | `if u64(r[B]) is out of u32: trap(Overflow); w32(A, u32(r[B]))` | Overflow | i64 or u64 to u32. |
+| 307 `0x0133` | `ConvChkF64ToS32` | ABC | A · B | `v = trunc(f64(r[B])); if v is NaN or out of i32: trap(Overflow); w32(A, v)` | Overflow | f64 to i32, truncating. An f32 is converted to f64 first, which is exact. |
+| 308 `0x0134` | `ConvChkF64ToU32` | ABC | A · B | `v = trunc(f64(r[B])); if v is NaN or out of u32: trap(Overflow); w32(A, v)` | Overflow | f64 to u32, truncating. An f32 is converted to f64 first, which is exact. |
+| 309 `0x0135` | `ConvChkF64ToS64` | ABC | A · B | `v = trunc(f64(r[B])); if v is NaN or out of i64: trap(Overflow); r[A] = v` | Overflow | f64 to i64, truncating. An f32 is converted to f64 first, which is exact. |
+| 310 `0x0136` | `ConvChkF64ToU64` | ABC | A · B | `v = trunc(f64(r[B])); if v is NaN or out of u64: trap(Overflow); r[A] = v` | Overflow | f64 to u64, truncating. An f32 is converted to f64 first, which is exact. |
