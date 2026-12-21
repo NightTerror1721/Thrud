@@ -61,7 +61,8 @@ internal sealed unsafe class Subtypes
         foreach (nint item in types)
         {
             var type = (TypeDescriptor*)item;
-            RuntimeFunction* function = isVirtual ? type->VTable[call.B] : MethodOf(type, receiver, call.C);
+            RuntimeFunction** table = isVirtual ? type->VTable : TypeSystem.FindItable(type, receiver);
+            RuntimeFunction* function = table[isVirtual ? call.B : call.C];
             Target? target = targets.Find(t => t.Function == function);
             if (target is null)
             {
@@ -78,17 +79,6 @@ internal sealed unsafe class Subtypes
         }
 
         return targets;
-    }
-
-    private static RuntimeFunction* MethodOf(TypeDescriptor* type, TypeDescriptor* target, int slot)
-    {
-        InterfaceEntry* entry = type->Interfaces;
-        while (entry->Interface != target)
-        {
-            entry++;
-        }
-
-        return entry->Itable[slot];
     }
 
     private void Add(TypeDescriptor* ancestor, TypeDescriptor* type) =>
