@@ -20,13 +20,12 @@ internal sealed unsafe partial class FunctionTranslator
     /// <summary>From this number of owned registers, the runtime's loop releases them.</summary>
     private const int MaxInlineReleases = 6;
 
-    // How much inlined functions can add to a method, and how long it can be with them. They keep it far from the size
-    // where the JIT stops optimizing.
-    private const int MaxAddedCode = 600;
+    // Longer functions, or with more registers, do not take the code of others.
     private const int MaxCode = 3000;
     private const int MaxRegisters = 300;
 
     private readonly ILGenerator _il;
+    private readonly int _maxAddedCode;
     private readonly ExecState* _state;
 
     /// <summary>The code of the method's own function.</summary>
@@ -53,10 +52,12 @@ internal sealed unsafe partial class FunctionTranslator
     private readonly LocalBuilder _status;
     private int _position;
 
+    /// <param name="maxAddedCode">How much code of other functions it can take, in place of the calls to them.</param>
     public FunctionTranslator(
-        ILGenerator il, Instance instance, RuntimeFunction* function, ReadOnlySpan<Instruction> code)
+        ILGenerator il, Instance instance, RuntimeFunction* function, ReadOnlySpan<Instruction> code, int maxAddedCode)
     {
         _il = il;
+        _maxAddedCode = maxAddedCode;
         _state = instance.State;
         _body = _root = new Body(function, code, first: 0, il.DefineLabel());
         _bodies.Add(_root);
@@ -77,6 +78,8 @@ internal sealed unsafe partial class FunctionTranslator
         _status = il.DeclareLocal(typeof(Status));
         _hasRoom = _root.Inlined.Values.Any(b => b.IsInLoop) ? il.DeclareLocal(typeof(bool)) : null;
     }
+
+    public bool HasInlined => _bodies.Count > 1;
 
     private RuntimeFunction* Function => _body.Function;
 
@@ -125,7 +128,7 @@ internal sealed unsafe partial class FunctionTranslator
             {
                 // The functions that this one calls go with it. What is thrown is made once, so it is not worth it.
                 if (caller.Code[i + 1].Op == OpCode.Throw || f->Module != Context || registers > MaxRegisters
-                    || !Body.CanInline(instance, f, depth: 1, out int length) || added + length > MaxAddedCode
+                    || !Body.CanInline(instance, f, depth: 1, out int length) || added + length > _maxAddedCode
                     || _root.Code.Length + added + length > MaxCode)
                 {
                     continue;

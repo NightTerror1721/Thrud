@@ -68,23 +68,44 @@ public sealed unsafe class IlTranslator : CodeTranslator
             return null;
         }
 
+        // With the code of other functions inside, it may not fit any more. Then it takes less of it, or none.
+        foreach (int maxAddedCode in (ReadOnlySpan<int>)[600, 150, 0])
+        {
+            DynamicMethod? method = Translate(
+                instance, $"{module.Module.Name}.{definition.Name}", function, code, maxAddedCode, out bool hasInlined);
+            if (method is not null)
+            {
+                // Compiles it now, so that nothing waits for the JIT while the game runs. The delegate alone does not.
+                method.CreateDelegate(typeof(EntryPoint));
+                RuntimeHelpers.PrepareMethod(DescriptorOf(method));
+                return method;
+            }
+
+            if (!hasInlined)
+            {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    /// <returns>Null if it is too long.</returns>
+    private static DynamicMethod? Translate(
+        Instance instance, string name, RuntimeFunction* function, ReadOnlySpan<Instruction> code, int maxAddedCode,
+        out bool hasInlined)
+    {
         var method = new DynamicMethod(
-            $"{module.Module.Name}.{definition.Name}", typeof(Status), [typeof(ExecState*), typeof(ulong*)],
+            name, typeof(Status), [typeof(ExecState*), typeof(ulong*)],
             typeof(CompiledCode).Module, skipVisibility: true)
         {
             InitLocals = false,
         };
         ILGenerator il = method.GetILGenerator(Math.Min(code.Length * 32, MaxIlBytes));
-        new FunctionTranslator(il, instance, function, code).Translate();
-        if (il.ILOffset > MaxIlBytes)
-        {
-            return null;
-        }
-
-        // Compiles it now, so that nothing waits for the JIT while the game runs. The delegate alone does not.
-        method.CreateDelegate(typeof(EntryPoint));
-        RuntimeHelpers.PrepareMethod(DescriptorOf(method));
-        return method;
+        var translator = new FunctionTranslator(il, instance, function, code, maxAddedCode);
+        translator.Translate();
+        hasInlined = translator.HasInlined;
+        return il.ILOffset > MaxIlBytes ? null : method;
     }
 
     /// <summary>

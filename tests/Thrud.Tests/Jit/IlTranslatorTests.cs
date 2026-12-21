@@ -269,6 +269,34 @@ public sealed unsafe class IlTranslatorTests
         Assert.Equal([Status.Ok, Status.StackOverflow], statuses.Order());
     }
 
+    [Theory]
+    [InlineData(100)]
+    [InlineData(400)]
+    [InlineData(700)]
+    public void ShortFunctionsDoNotMakeTheirCallerTooLongToCompile(int calls)
+    {
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        instance.Load(Assembler.Assemble($$"""
+            module m
+            fn one(n: i32) -> (i32) {
+              DivS32 n, n, n
+              DivS32 n, n, n
+              DivS32 n, n, n
+              DivS32 n, n, n
+              Ret1 n
+            }
+            public fn f(n: i32) -> (i32) {
+              Mov w0, n
+            {{string.Concat(Enumerable.Repeat("  Call w0, one\n", calls))}}  Ret1 w0
+            }
+            """));
+        FunctionHandle f = instance.GetFunction("m", "f");
+        Assert.Equal(CompiledCode.Reach, f.Function->Reach);
+        var results = new ulong[1];
+        Assert.Equal(Status.Ok, instance.Invoke(f, [7], results));
+        Assert.Equal(1ul, results[0]);
+    }
+
     [Fact]
     public void CoroutinesCallCompiledFunctions()
     {
