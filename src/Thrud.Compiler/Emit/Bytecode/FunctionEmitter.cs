@@ -72,6 +72,9 @@ internal sealed partial class FunctionEmitter
     private readonly Dictionary<LabelSymbol, int> _labels = [];
     private readonly List<RegionCode> _regions = [];
     private readonly Dictionary<HandlerRegion, int> _regionIds = [];
+
+    /// <summary>The regions open at this point of the code.</summary>
+    private int _openRegions;
     private readonly SourceText _source;
     private FunctionSymbol? _function;
     private int _virtuals;
@@ -102,6 +105,7 @@ internal sealed partial class FunctionEmitter
         _labels.Clear();
         _regions.Clear();
         _regionIds.Clear();
+        _openRegions = 0;
         _virtuals = 0;
         _labelCount = 0;
         _window = 0;
@@ -699,9 +703,11 @@ internal sealed partial class FunctionEmitter
 
             case BoundRegionStart start:
                 _code.Add(new Ir { Kind = IrKind.Region, A = RegionId(start.Region), B = 1 });
+                _openRegions++;
                 break;
             case BoundRegionEnd end:
                 _code.Add(new Ir { Kind = IrKind.Region, A = RegionId(end.Region), B = 0 });
+                _openRegions--;
                 break;
             case BoundCatchEntry entry:
                 _code.Add(new Ir { Kind = IrKind.Catch, A = Local(entry.Exception) });
@@ -1052,9 +1058,11 @@ internal sealed partial class FunctionEmitter
         int result;
         if (place.Kind == PlaceKind.Registers)
         {
-            // A value of several leaves is written one leaf at a time: if it reads the target, it is built apart first.
+            // A value of several leaves is written one leaf at a time: if it reads the target, or a handler could see
+            // the target half written, it is built apart first.
             result = place.Register;
-            if ((type.Slots > 1 || type.HasReferences) && Mentions(assignment.Value, whole ?? RootOf(assignment.Target)))
+            if ((type.Slots > 1 || type.HasReferences)
+                && (Mentions(assignment.Value, whole ?? RootOf(assignment.Target)) || MayThrowHalfway(assignment.Value)))
             {
                 Copy(result, EmitExpression(assignment.Value, null), type);
             }
@@ -1083,6 +1091,35 @@ internal sealed partial class FunctionEmitter
         }
 
         return result;
+    }
+
+    /// <summary>Whether a handler of this function may run with part of the value written. A call or a copy gives it whole.</summary>
+    private bool MayThrowHalfway(BoundExpression value) => _openRegions > 0
+        && value is not (BoundCall or BoundVariableExpression or BoundFieldAccess or BoundElementAccess)
+        && Lowerer.CanRaise(value)
+        && !(value is BoundAggregate aggregate && WritesLiteralsLast(aggregate));
+
+    /// <summary>
+    /// Inside a region, a value with one part to compute, of one register, and literals: a number made nullable, as
+    /// in <c>try? f()</c>. The literals are written after it, so nothing is written when it throws.
+    /// </summary>
+    private bool WritesLiteralsLast(BoundAggregate aggregate)
+    {
+        if (_openRegions == 0)
+        {
+            return false;
+        }
+
+        int computed = 0;
+        foreach (BoundExpression part in aggregate.Parts)
+        {
+            if (part is not BoundLiteral && (++computed > 1 || part.Type.Slots != 1))
+            {
+                return false;
+            }
+        }
+
+        return computed == 1;
     }
 
     private static VariableSymbol? RootOf(BoundExpression place)
@@ -1122,12 +1159,33 @@ internal sealed partial class FunctionEmitter
     private int EmitAggregate(BoundAggregate aggregate, int? destination)
     {
         int target = destination ?? NewValue(aggregate.Type);
+        if (WritesLiteralsLast(aggregate))
+        {
+            EmitParts(aggregate, target, literals: false);
+            EmitParts(aggregate, target, literals: true);
+        }
+        else
+        {
+            EmitParts(aggregate, target, literals: null);
+        }
+
+        return target;
+    }
+
+    /// <summary>All the parts, or only the literals or the rest.</summary>
+    private void EmitParts(BoundAggregate aggregate, int target, bool? literals)
+    {
         IReadOnlyList<Member> members = aggregate.Type.Members;
         int saved = _windowBase;
         IReadOnlyList<int> order = aggregate.EvaluationOrder;
         for (int q = 0; q < aggregate.Parts.Count; q++)
         {
             int i = order.Count > 0 ? order[q] : q;
+            if (literals is { } only && aggregate.Parts[i] is BoundLiteral != only)
+            {
+                continue;
+            }
+
             int at = target + members[i].Slot;
             if (Registers.IsWindow(at))
             {
@@ -1138,7 +1196,6 @@ internal sealed partial class FunctionEmitter
         }
 
         _windowBase = saved;
-        return target;
     }
 
     /// <summary>

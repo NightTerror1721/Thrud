@@ -121,4 +121,33 @@ public sealed class ExceptionTests
         Assert.DoesNotContain("<std Exception>.constructor", guarded, StringComparison.Ordinal);
         Assert.Contains("<std Exception>.constructor", CompiledScript.Disassemble("public fn f() { throw Exception(\"x\") }"), StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("var t = (1, 2); try { t = (5, boom(1)) } catch { }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (1, 2); let m = 2147483647; try { t = (5, checked(m + 1)) } catch { }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (1, 2); let z = 0; try { t = (5, 1 / z) } catch { }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (0, (1, 2)); try { t.1 = (5, boom(1)) } catch { }; return t.1.0 * 10 + t.1.1", 12)]
+    [InlineData("var t: int? = null; try { t = boom(1) } catch { }; return t ?? -1", -1)]
+    [InlineData("var t: int? = 7; try { t = boom(1) } catch { }; return t ?? -1", 7)]
+    [InlineData("var t: int? = 7; try { t = boom(0) } catch { }; return t ?? -1", 1)]
+    [InlineData("var t: int? = 7; t = try? boom(1); return t ?? -1", -1)]
+    [InlineData("var t: int? = 7; t = try? boom(0); return t ?? -1", 1)]
+    [InlineData("var t = (1, 2); try { t = (boom(1), 5) } catch { }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (1, 2); try { t = (boom(0), 5) } catch { }; return t.0 * 10 + t.1", 15)]
+    [InlineData("var t = (1, 2); let b = boom(0); try { t = b == 1 ? (5, boom(1)) : (6, 7) } catch { }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (\"a\", 12); try { t = (\"b\" + \"c\", boom(1)) } catch { }; return t.0 == \"a\" ? t.1 : 0", 12)]
+    [InlineData("var t = (1, 2); var r = 0; try { try { t = (5, boom(1)) } finally { r = t.0 * 10 + t.1 } } catch { }; return r", 12)]
+    [InlineData("var t = (1, 2); try { try { boom(1) } catch { t = (5, boom(1)) } } catch { }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (1, 2); for i in 0..2 { try { if i == 0 { continue }; t = (5, boom(1)) } catch { } }; return t.0 * 10 + t.1", 12)]
+    [InlineData("var t = (1, 2); try { t = (5, boom(0)) } catch { }; return t.0 * 10 + t.1", 51)]
+    public void AnAssignmentThatThrowsLeavesTheVariableAsItWas(string body, int expected)
+    {
+        using var script = new CompiledScript($$"""
+            fn boom(n: int) -> int { if n > 0 { throw Exception("b") }; return 1 }
+            public fn run() -> int { {{body}} }
+            """);
+        int before = script.Instance.LiveBlocks;
+        Assert.Equal(expected, (int)(uint)script.Call("run"));
+        Assert.Equal(before, script.Instance.LiveBlocks);
+    }
 }

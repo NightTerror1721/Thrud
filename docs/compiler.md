@@ -956,6 +956,7 @@ Decided while building it (21 Dec 2026):
 - **`checked` is a state of the binder, not a node.** While it binds what is written inside, each `+`, `-`, `*`, negation, `++` and `--` of integers, and each conversion to an integer that may not fit, is marked as checked; the later stages see only the mark. The binder of a lambda starts with the state of the code around it. Conversions that always fit and constants that fold are not marked, so they cost nothing.
 - **The opcodes** are in [opcodes.md](opcodes.md#checked-arithmetic-and-conversions): add, subtract and multiply for `i32`, `u32`, `i64` and `u64`; adding a constant, which `++` and `--` use; range checks of the small integers, whose operations are done in 32 bits; and conversions. A conversion is one to three of them. A checked negation is `0 - x`. There is no checked multiplication by a constant: the constant is loaded first.
 - **A destination is written only by the last instruction**, so `x = checked(u8(big))` inside a `try` leaves `x` as it was when it throws.
+- **An assignment that throws leaves its variable as it was**, also with a value of several registers, such as a tuple or a nullable number. They are written one by one, so inside a region a value that may throw after the first is built apart and then copied; when only one part is computed, as in a number made nullable, the constant parts are written after it and there is no copy. The review of this part found that `t = (5, f())` did not do so.
 - **Constants** follow the same rules: an operation that does not fit is left to run and throw, and where a constant is required it is TH4004, which until now was only for division.
 - **A `try` keeps its handler** when its body has checked operations, since they can throw.
 
@@ -969,7 +970,7 @@ The opcodes earn their place: the same loop written without them, computing in `
 
 The interpreter's method grows from 11,732 to 13,010 bytes. The other programs of `--quick`, two runs of each version, did not get slower: the largest ratio to the time before is 1.06, within what the runs of one version differ.
 
-Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of checked arithmetic (`--stages checked`: 10,003 lines, 229 KiB; per function of about sixteen lines, a checked block with a loop of compound assignments, `++` and conversions between sizes, and a checked expression inside a `try`), CoreCLR, two runs:
+Compile cost. The output of the generated files of earlier parts is byte for byte the same as before this pull request, except the one of exceptions, where `try?` writes the same instructions in another order. On a generated file of checked arithmetic (`--stages checked`: 10,003 lines, 229 KiB; per function of about sixteen lines, a checked block with a loop of compound assignments, `++` and conversions between sizes, and a checked expression inside a `try`), CoreCLR, two runs:
 
 | Stage | Time | Allocated per line |
 |---|---|---|
