@@ -46,7 +46,7 @@ internal sealed partial class Binder
                 case (FoldError.DivideByZero, BoundNode where):
                     Error(Codes.ConstantDivisionByZero, where.Syntax);
                     break;
-                case (FoldError.Overflow, BoundBinary where):
+                case (FoldError.Overflow, BoundExpression where):
                     Error(Codes.ConstantOverflow, where.Syntax, where.Type.Name);
                     break;
                 default:
@@ -66,18 +66,24 @@ internal sealed partial class Binder
             case BoundBinary binary:
                 if (binary.Left.Constant is { } left && binary.Right.Constant is { } right)
                 {
-                    ConstantFolding.Binary(binary.Operator, binary.Type, left, right, out FoldError error);
+                    ConstantFolding.Binary(binary.Operator, binary.Type, left, right, binary.IsChecked, out FoldError error);
                     return (error, binary);
                 }
 
                 (FoldError, BoundNode?) inLeft = FindFoldError(binary.Left);
                 return inLeft.Item1 != FoldError.None ? inLeft : FindFoldError(binary.Right);
             case BoundUnary unary:
+                if (unary.Operand.Constant is { } operand)
+                {
+                    ConstantFolding.Unary(unary.Operator, operand, unary.IsChecked, out FoldError error);
+                    return (error, unary);
+                }
+
                 return FindFoldError(unary.Operand);
             case BoundConversion conversion:
                 if (conversion.Operand.Constant is { } value)
                 {
-                    ConstantFolding.Convert(value, conversion.Type, out FoldError error);
+                    ConstantFolding.Convert(value, conversion.Type, conversion.IsChecked, out FoldError error);
                     return (error, conversion);
                 }
 
@@ -158,6 +164,8 @@ internal sealed partial class Binder
                 return BindCollectionLiteral(syntax, target);
             case LambdaExpressionSyntax lambda:
                 return BindLambda(lambda, target);
+            case OperatorCallSyntax { Kind: SyntaxKind.CheckedExpression, Operand: ExpressionSyntax inner }:
+                return BindChecked(inner, target);
             case InterpolatedStringSyntax interpolated:
                 return BindInterpolatedString(interpolated);
             case MissingExpressionSyntax:
@@ -166,6 +174,16 @@ internal sealed partial class Binder
                 Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
                 return new BoundErrorExpression(syntax);
         }
+    }
+
+    /// <summary><c>checked(…)</c>: the expression itself, whose own operators and conversions throw when the result does not fit.</summary>
+    private BoundExpression BindChecked(ExpressionSyntax inner, TypeSymbol? target)
+    {
+        bool outer = _checked;
+        _checked = true;
+        BoundExpression bound = BindExpressionCore(inner, target);
+        _checked = outer;
+        return bound;
     }
 
     // Literals.
@@ -424,8 +442,10 @@ internal sealed partial class Binder
                 return new BoundConversion(syntax, expression, type, isExplicit, expression.Constant is not null ? new ConstantValue(type, 0) : null);
             }
 
-            ConstantValue? constant = expression.Constant is { } value ? ConstantFolding.Convert(value.Scalar, type, out _) : null;
-            return new BoundConversion(syntax, expression, type, isExplicit, constant);
+            TypeSymbol from = expression.Type.Scalar;
+            bool isChecked = _checked && type.IsInteger && (from.IsFloat || (from == TypeSymbol.Char ? type.IsSmallInteger : from.IsInteger && !from.FitsIn(type)));
+            ConstantValue? constant = expression.Constant is { } value ? ConstantFolding.Convert(value.Scalar, type, isChecked, out _) : null;
+            return new BoundConversion(syntax, expression, type, isExplicit, constant, isChecked: isChecked && constant is null);
         }
 
         Error(isExplicit ? Codes.NoExplicitConversion : Codes.CannotConvert, syntax, expression.Type.Name, type.Name);
@@ -578,8 +598,9 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        ConstantValue? constant = operand.Constant is { } value ? ConstantFolding.Unary(op, value) : null;
-        return new BoundUnary(syntax, op, operand, constant);
+        bool isChecked = _checked && op == UnaryOperator.Negate && operand.Type.IsInteger;
+        ConstantValue? constant = operand.Constant is { } value ? ConstantFolding.Unary(op, value, isChecked, out _) : null;
+        return new BoundUnary(syntax, op, operand, constant, isChecked && constant is null);
     }
 
     private static BinaryOperator? BinaryOperatorOf(SyntaxKind kind) => kind switch
@@ -892,8 +913,9 @@ internal sealed partial class Binder
             type = IsComparison(op) ? TypeSymbol.Bool : common;
         }
 
+        bool isChecked = _checked && type.IsInteger && (op is BinaryOperator.Add or BinaryOperator.Subtract or BinaryOperator.Multiply);
         ConstantValue? constant = left.Constant is { } a && right.Constant is { } b
-            ? ConstantFolding.Binary(op, type, a, b, out _)
+            ? ConstantFolding.Binary(op, type, a, b, isChecked, out _)
             : null;
 
         // false && x and true || x are known whatever x is, but x still runs if it has effects: fold only without them.
@@ -903,7 +925,7 @@ internal sealed partial class Binder
             constant = known;
         }
 
-        return new BoundBinary(syntax, op, left, right, type, constant);
+        return new BoundBinary(syntax, op, left, right, type, constant, isChecked && constant is null);
     }
 
     // Assignments.
@@ -1140,7 +1162,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        return new BoundIncrement(syntax, place, op.Kind == SyntaxKind.PlusPlus, isPrefix);
+        return new BoundIncrement(syntax, place, op.Kind == SyntaxKind.PlusPlus, isPrefix, _checked && place.Type.IsInteger);
     }
 
     // Calls.

@@ -43,6 +43,7 @@ internal sealed partial class Binder
         _function = lambda;
         _struct = enclosing._struct;
         _enclosing = enclosing;
+        _checked = enclosing._checked;
     }
 
     /// <summary>Whether a variable is of the code around a lambda: one it captures.</summary>

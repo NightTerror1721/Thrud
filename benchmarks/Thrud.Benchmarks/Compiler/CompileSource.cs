@@ -846,6 +846,38 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
+    /// between sizes, and an expression that is checked alone, inside a try.
+    /// </summary>
+    public static string GenerateChecked(int lines)
+    {
+        var text = new StringBuilder("module generated\n\n");
+        string[] small = ["u8", "i8", "u16", "i16"];
+        string[] wide = ["i32", "u32", "i64", "u64"];
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            string s = small[f % 4], w = wide[f / 4 % 4];
+            text.Append(f % 3 == 0 ? "public " : "").Append($"fn sum{f}(n: int, start: {w}) -> {w} {{\n")
+                .Append("  var total = start\n")
+                .Append($"  var steps: {s} = 0\n")
+                .Append("  checked {\n")
+                .Append("    for i in 0..n {\n")
+                .Append($"      let part = {s}(i % 100)\n")
+                .Append($"      total += {w}(part) * {f % 7 + 2}\n")
+                .Append("      if part > 50 { steps++ }\n")
+                .Append($"      total = total * total - {w}(i)\n")
+                .Append("    }\n")
+                .Append("  }\n")
+                .Append($"  try {{ total = checked({w}(f64(total) * 1.5) + {w}(steps)) }}\n")
+                .Append("  catch e: OverflowException { return start }\n")
+                .Append("  return total\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

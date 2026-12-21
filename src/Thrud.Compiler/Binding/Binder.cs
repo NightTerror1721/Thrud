@@ -18,6 +18,9 @@ internal sealed partial class Binder
     private readonly List<LoopContext> _loops = [];
     private Scope? _scope;
 
+    /// <summary>Whether the code being bound is written inside <c>checked</c>.</summary>
+    private bool _checked;
+
     /// <param name="structure">The struct whose members are visible by name: that of the function, or of a field's initial value.</param>
     public Binder(ModuleBinder owner, FunctionSymbol? function, StructSymbol? structure = null)
     {
@@ -453,6 +456,15 @@ internal sealed partial class Binder
         {
             case BlockSyntax block:
                 return BindBlock(block);
+            case CheckedStatementSyntax checkedStatement:
+            {
+                bool outer = _checked;
+                _checked = true;
+                BoundStatement body = BindBlock(checkedStatement.Body);
+                _checked = outer;
+                return body;
+            }
+
             case ExpressionStatementSyntax statement:
                 return BindExpressionStatement(statement);
             case ArrowStatementSyntax arrow:

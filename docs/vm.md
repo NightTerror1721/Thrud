@@ -152,7 +152,7 @@ public readonly struct Instruction
 
 ## Instruction set
 
-The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 278 opcodes in 18 families. **Approved by Marc on 16 December 2026** as the set to implement. This section explains how the set is organized.
+The exact reference, opcode by opcode (ID, name, format, operands, semantics, traps), is **[opcodes.md](opcodes.md)**: 311 opcodes in 20 families. **Approved by Marc on 16 December 2026** as the set to implement. This section explains how the set is organized.
 
 | Family | Count | Notes |
 |---|---:|---|
@@ -200,7 +200,7 @@ The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes o
 - A handler does one simple thing or calls a non-inlined helper. Allocation, release to zero, host calls and traps are always helpers.
 - The interpreter method's IL size and the JIT's output are checked in CI once it exists (a test that fails above a budget, and a disassembly check on release builds).
 - If it ever becomes necessary, the set splits in two levels: the hot opcodes in the main `switch`, the rare ones (unusual conversions, debugging, some intrinsics) behind an `Ext` opcode that dispatches to a second `switch` in another method. The common path pays nothing; rare opcodes pay one extra dispatch.
-- With the real 282 handlers, RyuJIT compiles `Interpreter.Run` with full optimizations to 11,567 bytes, and `ip`, the register pointer, the call record, the module and the budget stay in CPU registers. All handlers share one indirect jump. NativeAOT is measured below.
+- With the real 282 handlers, RyuJIT compiles `Interpreter.Run` with full optimizations to 11,567 bytes, and `ip`, the register pointer, the call record, the module and the budget stay in CPU registers; with the 28 of `checked` it is 13,010 bytes (**measured 21 December 2026**), and no program got slower. All handlers share one indirect jump. NativeAOT is measured below.
 
 ### Superinstructions
 

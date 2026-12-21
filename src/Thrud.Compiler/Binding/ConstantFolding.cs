@@ -18,6 +18,18 @@ public enum FoldError : byte
 /// </summary>
 public static class ConstantFolding
 {
+    /// <param name="isChecked">Whether the negation of an integer that does not fit throws, instead of wrapping.</param>
+    public static ConstantValue? Unary(UnaryOperator op, ConstantValue value, bool isChecked, out FoldError error)
+    {
+        error = FoldError.None;
+        if (isChecked)
+        {
+            return Binary(BinaryOperator.Subtract, value.Type, ConstantValue.Integer(value.Type, 0), value, isChecked, out error);
+        }
+
+        return Unary(op, value);
+    }
+
     public static ConstantValue? Unary(UnaryOperator op, ConstantValue value)
     {
         TypeSymbol type = value.Type;
@@ -32,6 +44,36 @@ public static class ConstantFolding
             UnaryOperator.SquareRoot => ConstantValue.Double(Math.Sqrt(value.AsDouble)),
             _ => null,
         };
+    }
+
+    /// <param name="isChecked">Whether an integer result that does not fit throws, instead of wrapping.</param>
+    public static ConstantValue? Binary(BinaryOperator op, TypeSymbol type, ConstantValue left, ConstantValue right, bool isChecked, out FoldError error)
+    {
+        ConstantValue? value = Binary(op, type, left, right, out error);
+        if (!isChecked || value is not { } wrapped)
+        {
+            return value;
+        }
+
+        Int128 x = Exact(left), y = Exact(right);
+        Int128 exact = op switch
+        {
+            BinaryOperator.Add => x + y,
+            BinaryOperator.Subtract => x - y,
+            _ => x * y,
+        };
+        return InRange(wrapped, exact, out error);
+    }
+
+    /// <summary>The value of an integer constant. A product of two that wraps 128 bits is out of the range of any type too.</summary>
+    private static Int128 Exact(ConstantValue value) => value.Type.IsSigned ? value.AsInt64 : value.AsExtended;
+
+    /// <summary>The constant when it is the exact value of the operation, without wrapping or saturating.</summary>
+    private static ConstantValue? InRange(ConstantValue value, Int128 exact, out FoldError error)
+    {
+        bool fits = Exact(value) == exact;
+        error = fits ? FoldError.None : FoldError.Overflow;
+        return fits ? value : null;
     }
 
     /// <param name="type">The type of the result.</param>
@@ -168,6 +210,31 @@ public static class ConstantFolding
             BinaryOperator.Greater => order > 0,
             _ => order >= 0,
         };
+    }
+
+    /// <param name="isChecked">Whether an integer result that does not fit throws, instead of wrapping or saturating.</param>
+    public static ConstantValue? Convert(ConstantValue value, TypeSymbol target, bool isChecked, out FoldError error)
+    {
+        ConstantValue? converted = Convert(value, target, out error);
+        if (!isChecked || converted is not { } known)
+        {
+            return converted;
+        }
+
+        if (!value.Type.IsFloat)
+        {
+            return InRange(known, Exact(value), out error);
+        }
+
+        // Losing the decimals is fine; what is left must be in the range, and NaN is in none.
+        double whole = Math.Truncate(value.Type == TypeSymbol.F32 ? value.AsSingle : value.AsDouble);
+        if (!(Math.Abs(whole) <= 18446744073709551616.0))
+        {
+            error = FoldError.Overflow;
+            return null;
+        }
+
+        return InRange(known, (Int128)whole, out error);
     }
 
     public static ConstantValue? Convert(ConstantValue value, TypeSymbol target, out FoldError error)

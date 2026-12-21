@@ -975,6 +975,378 @@ internal static unsafe class Interpreter
                     ip += 2;
                     continue;
                 }
+
+                // Checked arithmetic and conversions: the register is written only when the value fits
+                case OpCode.AddChkS32:
+                {
+                    long result = (long)(int)r[ip->B] + (int)r[ip->C];
+                    if (result != (int)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddChkU32:
+                {
+                    ulong result = (ulong)(uint)r[ip->B] + (uint)r[ip->C];
+                    if (result > uint.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.SubChkS32:
+                {
+                    long result = (long)(int)r[ip->B] - (int)r[ip->C];
+                    if (result != (int)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.SubChkU32:
+                {
+                    ulong result = (ulong)(uint)r[ip->B] - (uint)r[ip->C];
+                    if (result > uint.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.MulChkS32:
+                {
+                    long result = (long)(int)r[ip->B] * (int)r[ip->C];
+                    if (result != (int)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.MulChkU32:
+                {
+                    ulong result = (ulong)(uint)r[ip->B] * (uint)r[ip->C];
+                    if (result > uint.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddChkS64:
+                {
+                    long left = (long)r[ip->B], right = (long)r[ip->C];
+                    long result = left + right;
+                    if (((left ^ result) & (right ^ result)) < 0)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddChkU64:
+                {
+                    ulong left = r[ip->B], right = r[ip->C];
+                    ulong result = left + right;
+                    if (result < left)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.SubChkS64:
+                {
+                    long left = (long)r[ip->B], right = (long)r[ip->C];
+                    long result = left - right;
+                    if (((left ^ right) & (left ^ result)) < 0)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.SubChkU64:
+                {
+                    ulong left = r[ip->B], right = r[ip->C];
+                    if (left < right)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = left - right;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.MulChkS64:
+                {
+                    long high = Math.BigMul((long)r[ip->B], (long)r[ip->C], out long result);
+                    if (high != result >> 63)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.MulChkU64:
+                {
+                    ulong high = Math.BigMul(r[ip->B], r[ip->C], out ulong result);
+                    if (high != 0)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddKChkS32:
+                {
+                    long result = (long)(int)r[ip->B] + (short)ip->C;
+                    if (result != (int)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddKChkU32:
+                {
+                    long result = (long)(uint)r[ip->B] + (short)ip->C;
+                    if ((ulong)result > uint.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddKChkS64:
+                {
+                    long left = (long)r[ip->B], right = (short)ip->C;
+                    long result = left + right;
+                    if (((left ^ result) & (right ^ result)) < 0)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.AddKChkU64:
+                {
+                    ulong left = r[ip->B];
+                    int right = (short)ip->C;
+                    ulong result = left + (ulong)right;
+                    if (right < 0 ? result >= left : result < left)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.Chk8S:
+                {
+                    int result = (int)r[ip->B];
+                    if (result != (sbyte)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.Chk8U:
+                {
+                    uint result = (uint)r[ip->B];
+                    if (result > byte.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.Chk16S:
+                {
+                    int result = (int)r[ip->B];
+                    if (result != (short)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.Chk16U:
+                {
+                    uint result = (uint)r[ip->B];
+                    if (result > ushort.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.ChkSign32:
+                {
+                    uint result = (uint)r[ip->B];
+                    if ((int)result < 0)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.ChkSign64:
+                {
+                    ulong result = r[ip->B];
+                    if ((long)result < 0)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.Chk64ToS32:
+                {
+                    long result = (long)r[ip->B];
+                    if (result != (int)result)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.Chk64ToU32:
+                {
+                    ulong result = r[ip->B];
+                    if (result > uint.MaxValue)
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.ConvChkF64ToS32:
+                {
+                    double result = *(double*)&r[ip->B];
+                    if (!(result > -2147483649.0 && result < 2147483648.0))
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)(int)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.ConvChkF64ToU32:
+                {
+                    double result = *(double*)&r[ip->B];
+                    if (!(result > -1.0 && result < 4294967296.0))
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (uint)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.ConvChkF64ToS64:
+                {
+                    double result = *(double*)&r[ip->B];
+                    if (!(result >= -9223372036854775808.0 && result < 9223372036854775808.0))
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)(long)result;
+                    ip++;
+                    continue;
+                }
+
+                case OpCode.ConvChkF64ToU64:
+                {
+                    double result = *(double*)&r[ip->B];
+                    if (!(result > -1.0 && result < 18446744073709551616.0))
+                    {
+                        goto overflow;
+                    }
+
+                    r[ip->A] = (ulong)result;
+                    ip++;
+                    continue;
+                }
+
                 default:
                     Unreachable();
                     break;

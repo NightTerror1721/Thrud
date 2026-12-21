@@ -95,7 +95,7 @@ public enum UnaryOperator : byte
     SquareRoot,
 }
 
-public sealed class BoundUnary(SyntaxNode syntax, UnaryOperator op, BoundExpression operand, ConstantValue? constant)
+public sealed class BoundUnary(SyntaxNode syntax, UnaryOperator op, BoundExpression operand, ConstantValue? constant, bool isChecked = false)
     : BoundExpression(syntax, operand.Type)
 {
     public UnaryOperator Operator { get; } = op;
@@ -104,7 +104,10 @@ public sealed class BoundUnary(SyntaxNode syntax, UnaryOperator op, BoundExpress
 
     public override ConstantValue? Constant { get; } = constant;
 
-    public override bool HasSideEffects => Operand.HasSideEffects;
+    /// <summary>The negation of an integer inside <c>checked</c>: it throws on the minimum.</summary>
+    public bool IsChecked { get; } = isChecked;
+
+    public override bool HasSideEffects => Operand.HasSideEffects || IsChecked;
 
     protected override bool ComputeHasBranches() => Operand.HasBranches;
 }
@@ -135,7 +138,7 @@ public enum BinaryOperator : byte
 /// An operation on two values. Both operands have the same type, except for shifts, whose count is any
 /// integer. The type is that of the operands, or bool for comparisons.
 /// </summary>
-public sealed class BoundBinary(SyntaxNode syntax, BinaryOperator op, BoundExpression left, BoundExpression right, TypeSymbol type, ConstantValue? constant)
+public sealed class BoundBinary(SyntaxNode syntax, BinaryOperator op, BoundExpression left, BoundExpression right, TypeSymbol type, ConstantValue? constant, bool isChecked = false)
     : BoundExpression(syntax, type)
 {
     public BinaryOperator Operator { get; } = op;
@@ -146,15 +149,18 @@ public sealed class BoundBinary(SyntaxNode syntax, BinaryOperator op, BoundExpre
 
     public override ConstantValue? Constant { get; } = constant;
 
+    /// <summary>An addition, subtraction or multiplication of integers inside <c>checked</c>: it throws when the result does not fit.</summary>
+    public bool IsChecked { get; } = isChecked;
+
     /// <summary>Division and remainder of integers throw on zero, and signed division on MIN / -1.</summary>
-    public override bool HasSideEffects => Left.HasSideEffects || Right.HasSideEffects
+    public override bool HasSideEffects => Left.HasSideEffects || Right.HasSideEffects || IsChecked
         || (Operator is BinaryOperator.Divide or BinaryOperator.Remainder && Left.Type.IsInteger);
 
     protected override bool ComputeHasBranches() => Left.HasBranches || Right.HasBranches;
 }
 
 /// <summary>A conversion between numeric types, or between char and integers; written or implicit.</summary>
-public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, TypeSymbol type, bool isExplicit, ConstantValue? constant, TypeCheck check = TypeCheck.None)
+public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, TypeSymbol type, bool isExplicit, ConstantValue? constant, TypeCheck check = TypeCheck.None, bool isChecked = false)
     : BoundExpression(syntax, type)
 {
     public BoundExpression Operand { get; } = operand;
@@ -166,8 +172,11 @@ public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, 
     /// <summary>For a reference to a subclass: how the class of the object is checked. None when it is known.</summary>
     public TypeCheck Check { get; } = check;
 
+    /// <summary>A conversion to an integer that may not fit, inside <c>checked</c>: it throws when it does not.</summary>
+    public bool IsChecked { get; } = isChecked;
+
     /// <summary>An integer to char can fail, and so can <c>as!</c>.</summary>
-    public override bool HasSideEffects => Operand.HasSideEffects || (Type == TypeSymbol.Char && Operand.Type != TypeSymbol.Char) || Check == TypeCheck.Trap;
+    public override bool HasSideEffects => Operand.HasSideEffects || IsChecked || (Type == TypeSymbol.Char && Operand.Type != TypeSymbol.Char) || Check == TypeCheck.Trap;
 
     protected override bool ComputeHasBranches() => Operand.HasBranches;
 }
@@ -241,7 +250,7 @@ public sealed class BoundCompoundAssignment(SyntaxNode syntax, BoundExpression t
 }
 
 /// <summary><c>++x</c>, <c>x++</c>, <c>--x</c>, <c>x--</c>, before lowering.</summary>
-public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix)
+public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix, bool isChecked = false)
     : BoundExpression(syntax, target.Type)
 {
     public BoundExpression Target { get; } = target;
@@ -249,6 +258,9 @@ public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bo
     public bool IsIncrement { get; } = isIncrement;
 
     public bool IsPrefix { get; } = isPrefix;
+
+    /// <summary>On an integer inside <c>checked</c>: it throws at the end of its range.</summary>
+    public bool IsChecked { get; } = isChecked;
 }
 
 /// <summary>

@@ -200,17 +200,18 @@ public sealed partial class Lowerer
         _ => true,
     };
 
-    private static bool CanRaise(BoundExpression expression) => expression switch
+    internal static bool CanRaise(BoundExpression expression) => expression switch
     {
         BoundLiteral => false,
         BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol } read => !IsPlain(read.Type),
-        BoundUnary unary => !IsPlain(unary.Type) || CanRaise(unary.Operand),
-        BoundBinary binary => !IsPlain(binary.Left.Type) || !IsPlain(binary.Type)
+        BoundUnary unary => !IsPlain(unary.Type) || unary.IsChecked || CanRaise(unary.Operand),
+        BoundBinary binary => !IsPlain(binary.Left.Type) || !IsPlain(binary.Type) || binary.IsChecked
             || (binary.Operator is BinaryOperator.Divide or BinaryOperator.Remainder && binary.Left.Type.IsInteger)
             || CanRaise(binary.Left) || CanRaise(binary.Right),
-        BoundConversion conversion => !IsPlain(conversion.Type) || !IsPlain(conversion.Operand.Type)
+        BoundConversion conversion => !IsPlain(conversion.Type) || !IsPlain(conversion.Operand.Type) || conversion.IsChecked
             || (conversion.Type == TypeSymbol.Char && conversion.Operand.Type != TypeSymbol.Char) || CanRaise(conversion.Operand),
         BoundAssignment { Variable: LocalSymbol or ParameterSymbol } assignment => !IsPlain(assignment.Type) || CanRaise(assignment.Value),
+        BoundAggregate aggregate => aggregate.Parts.Any(CanRaise),
         _ => true,
     };
 
