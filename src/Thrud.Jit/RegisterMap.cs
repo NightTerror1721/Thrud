@@ -17,8 +17,8 @@ namespace Thrud.Jit;
 /// </remarks>
 internal sealed unsafe class RegisterMap
 {
-    private readonly RuntimeFunction* _function;
     private readonly bool[] _isMemory;
+    private readonly bool[] _isOwned;
     private readonly byte[] _kinds;
 
     // Whether something copies the register without a type, and whether its upper half can be other than zero.
@@ -26,26 +26,29 @@ internal sealed unsafe class RegisterMap
     private readonly bool[] _isWide;
     private readonly List<(int To, int From)> _copies = [];
 
-    public RegisterMap(RuntimeFunction* function, ReadOnlySpan<Instruction> code, ReadOnlySpan<int> signatures)
+    /// <param name="count">How many registers there are, those of the inlined functions included.</param>
+    /// <param name="bodies">The function of the method and the inlined ones.</param>
+    public RegisterMap(int count, List<Body> bodies)
     {
-        _function = function;
-        _isMemory = new bool[function->FrameSize];
-        _kinds = new byte[function->FrameSize];
-        _isCopied = new bool[function->FrameSize];
-        _isWide = new bool[function->FrameSize];
-        for (int i = 0; i < function->ParameterCount; i++)
+        _isMemory = new bool[count];
+        _isOwned = new bool[count];
+        _kinds = new byte[count];
+        _isCopied = new bool[count];
+        _isWide = new bool[count];
+        Body root = bodies[0];
+        _isWide.AsSpan(0, root.Function->ParameterCount).Fill(true);
+        for (int i = 0; i < root.Function->HandlerCount; i++)
         {
-            _isWide[i] = true;
+            AddKind(root.Function->Handlers[i].Register, Kind.I64);
         }
 
-        for (int i = 0; i < function->HandlerCount; i++)
+        foreach (Body body in bodies)
         {
-            AddKind(function->Handlers[i].Register, Kind.I64);
-        }
-
-        for (int i = 0; i < code.Length; i += OpCodeInfo.Get(code[i].Op).Length)
-        {
-            Add(code[i], signatures[i]);
+            Add(body);
+            for (int i = 0; body != root && i < body.Function->ParameterCount; i++)
+            {
+                _copies.Add((body.First + i, body.Window + i));
+            }
         }
 
         Spread();
@@ -55,8 +58,7 @@ internal sealed unsafe class RegisterMap
     public bool IsMemory(int register) => _isMemory[register];
 
     /// <summary>Whether the register is kept in the frame as well as in its locals.</summary>
-    public bool IsOwned(int register) =>
-        register >= _function->FirstOwned && register < _function->FirstMemory;
+    public bool IsOwned(int register) => _isOwned[register];
 
     /// <summary>Whether a register that is not in memory has a local of a kind.</summary>
     public bool Has(int register, Kind kind) => (_kinds[register] & Bit(kind)) != 0;
@@ -80,9 +82,35 @@ internal sealed unsafe class RegisterMap
         }
     }
 
-    /// <param name="count">For a call to a known function, the registers it uses to pass values.</param>
-    private void Add(Instruction ins, int count)
+    private void Add(Body body)
     {
+        RuntimeFunction* f = body.Function;
+        _isOwned.AsSpan(body.First + f->FirstOwned, f->FirstMemory - f->FirstOwned).Fill(true);
+        for (int i = 0; i < body.Code.Length; i += OpCodeInfo.Get(body.Code[i].Op).Length)
+        {
+            Instruction ins = body.Code[i];
+            if (body.Inlined.ContainsKey(i))
+            {
+                continue;
+            }
+
+            if (body.Caller is not null && ins.Op is OpCode.Ret or OpCode.Ret1)
+            {
+                for (int r = 0; r < f->ResultCount; r++)
+                {
+                    _copies.Add((body.Window + r, ins.A + r));
+                }
+
+                continue;
+            }
+
+            Add(ins, body);
+        }
+    }
+
+    private void Add(Instruction ins, Body body)
+    {
+        ModuleContext* context = body.Function->Module;
         Shape shape = Shape.Of(ins.Op);
         AddKind(ins.A, shape.A);
         AddKind(ins.B, shape.B);
@@ -114,12 +142,22 @@ internal sealed unsafe class RegisterMap
                 AddKind(ins.A, Kind.I64);
                 _isMemory[ins.A] |= !IsOwned(ins.A);
                 break;
-            case OpCode.Call or OpCode.CallHost or OpCode.CallIntrinsic:
-                _isMemory.AsSpan(ins.A, count).Fill(true);
+            case OpCode.Call:
+                PassThrough(ins.A, context->Functions[ins.Bx]);
                 break;
+            case OpCode.CallHost:
+                PassThrough(ins.A, context->HostFunctions[ins.Bx]);
+                break;
+            case OpCode.CallIntrinsic:
+            {
+                Signature signature = Intrinsics.SignatureOf(ins.Bx);
+                _isMemory.AsSpan(ins.A, Math.Max(signature.Parameters.Length, signature.Results.Length)).Fill(true);
+                break;
+            }
+
             case OpCode.CallVirt or OpCode.CallIface or OpCode.CallFunc:
                 // What they pass depends on the function. The window is the end of the frame, so nothing else is there.
-                _isMemory.AsSpan(ins.A).Fill(true);
+                _isMemory.AsSpan(ins.A..(body.First + body.Function->FrameSize)).Fill(true);
                 if (ins.Op == OpCode.CallFunc)
                 {
                     AddKind(ins.B + 1, Kind.I64);
@@ -127,7 +165,7 @@ internal sealed unsafe class RegisterMap
 
                 break;
             case OpCode.Box:
-                _isMemory.AsSpan(ins.B, _function->Module->Types[ins.C]->FieldCount).Fill(true);
+                _isMemory.AsSpan(ins.B, context->Types[ins.C]->FieldCount).Fill(true);
                 break;
             case OpCode.CoCreate:
                 _isMemory.AsSpan(ins.B, ins.C + 2).Fill(true);
@@ -143,6 +181,10 @@ internal sealed unsafe class RegisterMap
                 break;
         }
     }
+
+    /// <summary>The registers through which a call passes values.</summary>
+    private void PassThrough(int window, RuntimeFunction* f) =>
+        _isMemory.AsSpan(window, Math.Max(f->ParameterCount, f->ResultCount)).Fill(true);
 
     /// <summary>
     /// A register that is copied to another one needs the kinds of that one, so that the copy does not convert, and

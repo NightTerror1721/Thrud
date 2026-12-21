@@ -20,86 +20,136 @@ internal sealed unsafe partial class FunctionTranslator
     /// <summary>From this number of owned registers, the runtime's loop releases them.</summary>
     private const int MaxInlineReleases = 6;
 
-    private readonly ILGenerator _il;
-    private readonly ExecState* _state;
-    private readonly LinkedModule _module;
-    private readonly RuntimeFunction* _function;
-    private readonly Instruction[] _code;
+    // Longer functions, or with more registers, do not take the code of others.
+    private const int MaxCode = 3000;
+    private const int MaxRegisters = 300;
 
-    /// <summary>For the instructions that call a known function, the registers through which it passes values.</summary>
-    private readonly int[] _windows;
+    private readonly ILGenerator _il;
+    private readonly int _maxAddedCode;
+    private readonly ExecState* _state;
+
+    /// <summary>The code of the method's own function.</summary>
+    private readonly Body _root;
+
+    /// <summary>The root and the functions whose code replaces a call.</summary>
+    private readonly List<Body> _bodies = [];
     private readonly RegisterMap _registers;
-    private readonly Dictionary<int, Label> _labels = [];
+
+    /// <summary>
+    /// Whether there is room in the stacks for the inlined calls that are in loops: it cannot change while the function
+    /// runs, so it is checked on entry. The others check it by themselves, as they may never run.
+    /// </summary>
+    private readonly LocalBuilder? _hasRoom;
+
+    /// <summary>What is being translated: the root, or an inlined function.</summary>
+    private Body _body;
 
     /// <summary>The code of the failures, which goes after everything else.</summary>
-    private readonly List<(Label Label, Status Status, int Position)> _failures = [];
+    private readonly List<(Label Label, Status Status, Body Body, int Position)> _failures = [];
     private readonly List<(Label Label, int Position, bool HasBegun)> _failedCalls = [];
+    private readonly List<(Label Label, Label Next, Body Body)> _calls = [];
     private readonly LocalBuilder _budget;
     private readonly LocalBuilder _status;
-    private readonly Label _leave;
     private int _position;
 
+    /// <param name="maxAddedCode">How much code of other functions it can take, in place of the calls to them.</param>
     public FunctionTranslator(
-        ILGenerator il, ExecState* state, LinkedModule module, RuntimeFunction* function, ReadOnlySpan<Instruction> code)
+        ILGenerator il, Instance instance, RuntimeFunction* function, ReadOnlySpan<Instruction> code, int maxAddedCode)
     {
         _il = il;
-        _state = state;
-        _module = module;
-        _function = function;
-        _code = code.ToArray();
-        _windows = new int[code.Length];
-        FindWindows();
-        _registers = new RegisterMap(function, code, _windows);
-        _locals = new LocalBuilder?[function->FrameSize * KindCount];
+        _maxAddedCode = maxAddedCode;
+        _state = instance.State;
+        _body = _root = new Body(function, code, first: 0, il.DefineLabel());
+        _bodies.Add(_root);
+        int registers = function->FrameSize, added = 0;
+        FindInlined(instance, _root, ref registers, ref added);
+        _registers = new RegisterMap(registers, _bodies);
+        _locals = new LocalBuilder?[registers * KindCount];
+        _slots = new int[registers];
+        foreach (Body body in _bodies)
+        {
+            for (int i = 0; i < body.Function->FrameSize; i++)
+            {
+                _slots[body.First + i] = body.Slot + i;
+            }
+        }
+
         _budget = il.DeclareLocal(typeof(long));
         _status = il.DeclareLocal(typeof(Status));
-        _leave = il.DefineLabel();
+        _hasRoom = _root.Inlined.Values.Any(b => b.IsInLoop) ? il.DeclareLocal(typeof(bool)) : null;
     }
 
-    private ModuleContext* Context => _function->Module;
+    public bool HasInlined => _bodies.Count > 1;
+
+    private RuntimeFunction* Function => _body.Function;
+
+    private ModuleContext* Context => Function->Module;
 
     public void Translate()
     {
-        FindLabels();
         EmitPrologue();
-        for (_position = 0; _position < _code.Length; _position += OpCodeInfo.Get(_code[_position].Op).Length)
+        EmitBody();
+        EmitEpilogue();
+        EmitCalls();
+        EmitFailures();
+    }
+
+    private void EmitBody()
+    {
+        FindLabels();
+        Instruction[] code = _body.Code;
+        for (_position = 0; _position < code.Length; _position += OpCodeInfo.Get(code[_position].Op).Length)
         {
-            if (_labels.TryGetValue(_position, out Label label))
+            if (_body.Labels.TryGetValue(_position, out Label label))
             {
                 _il.MarkLabel(label);
             }
 
-            EmitInstruction(_code[_position]);
+            EmitInstruction(code[_position]);
         }
 
-        EmitEpilogue();
-        EmitFailures();
+        _il.MarkLabel(_body.Leave);
     }
 
-    private void FindWindows()
+    /// <summary>Chooses the calls to replace by the code of the function.</summary>
+    /// <param name="registers">How many registers there are until now.</param>
+    /// <param name="added">How much code the inlined functions of the root add.</param>
+    private void FindInlined(Instance instance, Body caller, ref int registers, ref int added)
     {
-        for (int i = 0; i < _code.Length; i += OpCodeInfo.Get(_code[i].Op).Length)
+        for (int i = 0; i < caller.Code.Length; i += OpCodeInfo.Get(caller.Code[i].Op).Length)
         {
-            Instruction ins = _code[i];
-            _windows[i] = ins.Op switch
+            if (caller.Code[i].Op != OpCode.Call)
             {
-                OpCode.Call => WindowOf(Context->Functions[ins.Bx]),
-                OpCode.CallHost => WindowOf(Context->HostFunctions[ins.Bx]),
-                OpCode.CallIntrinsic => WindowOf(Intrinsics.SignatureOf(ins.Bx)),
-                _ => 0,
-            };
+                continue;
+            }
+
+            RuntimeFunction* f = caller.Function->Module->Functions[caller.Code[i].Bx];
+            if (caller == _root)
+            {
+                // The functions that this one calls go with it. What is thrown is made once, so it is not worth it.
+                if (caller.Code[i + 1].Op == OpCode.Throw || f->Module != Context || registers > MaxRegisters
+                    || !Body.CanInline(instance, f, depth: 1, out int length) || added + length > _maxAddedCode
+                    || _root.Code.Length + added + length > MaxCode)
+                {
+                    continue;
+                }
+
+                added += length;
+            }
+
+            var body = new Body(f, instance.OriginalCode(f->Id), registers, _il.DefineLabel(), caller, i);
+            registers += f->FrameSize;
+            caller.Inlined.Add(i, body);
+            _bodies.Add(body);
+            FindInlined(instance, body, ref registers, ref added);
         }
     }
-
-    private static int WindowOf(RuntimeFunction* f) => Math.Max(f->ParameterCount, f->ResultCount);
-
-    private static int WindowOf(Signature signature) => Math.Max(signature.Parameters.Length, signature.Results.Length);
 
     private void FindLabels()
     {
-        for (int i = 0; i < _code.Length; i += OpCodeInfo.Get(_code[i].Op).Length)
+        for (int i = 0; i < _body.Code.Length; i += OpCodeInfo.Get(_body.Code[i].Op).Length)
         {
-            Instruction ins = _code[i];
+            Instruction ins = _body.Code[i];
             OpCodeInfo info = OpCodeInfo.Get(ins.Op);
             if (ins.Op == OpCode.Switch)
             {
@@ -118,17 +168,17 @@ internal sealed unsafe partial class FunctionTranslator
             }
         }
 
-        for (int i = 0; i < _function->HandlerCount; i++)
+        for (int i = 0; i < Function->HandlerCount; i++)
         {
-            AddLabel(_function->Handlers[i].Target);
+            AddLabel(Function->Handlers[i].Target);
         }
     }
 
     private void AddLabel(int position)
     {
-        if (!_labels.ContainsKey(position))
+        if (!_body.Labels.ContainsKey(position))
         {
-            _labels.Add(position, _il.DefineLabel());
+            _body.Labels.Add(position, _il.DefineLabel());
         }
     }
 
@@ -157,7 +207,28 @@ internal sealed unsafe partial class FunctionTranslator
         _il.MarkLabel(hasStack);
 
         ReloadBudget();
-        int cost = _function->Cleanup >> Interpreter.FrameCostShift;
+        if (_hasRoom is not null)
+        {
+            Label isKnown = _il.DefineLabel();
+            _il.Emit(OpCodes.Ldc_I4_0);
+            _il.Emit(OpCodes.Stloc, _hasRoom);
+            CheckRoom(_root.Inlined.Values.Where(b => b.IsInLoop), isKnown);
+            _il.Emit(OpCodes.Ldc_I4_1);
+            _il.Emit(OpCodes.Stloc, _hasRoom);
+            _il.MarkLabel(isKnown);
+        }
+
+        PrepareFrame();
+        for (int i = 0; i < Function->ParameterCount; i++)
+        {
+            ReloadLocals(i);
+        }
+    }
+
+    /// <summary>Charges for what the function owns, and zeroes it.</summary>
+    private void PrepareFrame()
+    {
+        int cost = Function->Cleanup >> Interpreter.FrameCostShift;
         if (cost > 0)
         {
             _il.Emit(OpCodes.Ldloc, _budget);
@@ -166,52 +237,26 @@ internal sealed unsafe partial class FunctionTranslator
             _il.Emit(OpCodes.Stloc, _budget);
         }
 
-        for (int i = _function->FirstOwned; i < _function->FirstMemory; i++)
+        for (int i = Function->FirstOwned; i < Function->FirstMemory; i++)
         {
             _il.Emit(OpCodes.Ldc_I8, 0L);
-            Store(i, Kind.I64);
+            Store(_body.First + i, Kind.I64);
         }
 
-        int words = _function->Cleanup - (_function->FirstMemory - _function->FirstOwned);
+        int words = Function->Cleanup - (Function->FirstMemory - Function->FirstOwned);
         if (words > 0)
         {
-            LoadRegisterAddress(_function->FirstMemory);
+            LoadRegisterAddress(_body.First + Function->FirstMemory);
             _il.Emit(OpCodes.Ldc_I4_0);
             _il.Emit(OpCodes.Ldc_I4, words * sizeof(ulong));
             _il.Emit(OpCodes.Initblk);
-        }
-
-        for (int i = 0; i < _function->ParameterCount; i++)
-        {
-            ReloadLocals(i);
         }
     }
 
     /// <summary>Where every return arrives, with the results already at the start of the frame.</summary>
     private void EmitEpilogue()
     {
-        _il.MarkLabel(_leave);
-        if (_function->StrongCount + _function->WeakCount + _function->MemoryRefCount + _function->MemoryWeakCount > MaxInlineReleases)
-        {
-            _il.Emit(OpCodes.Ldarg_0);
-            _il.Emit(OpCodes.Ldarg_1);
-            LoadPointer(_function);
-            Call(typeof(Frames), nameof(Frames.Release));
-        }
-        else
-        {
-            for (int i = _function->FirstOwned; i < _function->FirstMemory; i++)
-            {
-                _il.Emit(OpCodes.Ldarg_0);
-                Load(i, Kind.I64);
-                bool isStrong = i < _function->FirstOwned + _function->StrongCount;
-                Call(typeof(Heap), isStrong ? nameof(Heap.Release) : nameof(Heap.WeakRelease));
-            }
-
-            ReleaseMemory(_function->MemoryRefs, _function->MemoryRefCount, nameof(Heap.Release));
-            ReleaseMemory(_function->MemoryWeakRefs, _function->MemoryWeakCount, nameof(Heap.WeakRelease));
-        }
-
+        ReleaseFrame();
         _il.Emit(OpCodes.Ldarg_0);
         LoadState(nameof(ExecState.CallTop));
         _il.Emit(OpCodes.Ldc_I4, sizeof(CallRecord));
@@ -224,17 +269,131 @@ internal sealed unsafe partial class FunctionTranslator
         _il.Emit(OpCodes.Ret);
     }
 
+    private void ReleaseFrame()
+    {
+        if (Function->StrongCount + Function->WeakCount + Function->MemoryRefCount + Function->MemoryWeakCount > MaxInlineReleases)
+        {
+            _il.Emit(OpCodes.Ldarg_0);
+            LoadFrame(_body);
+            LoadPointer(Function);
+            Call(typeof(Frames), nameof(Frames.Release));
+        }
+        else
+        {
+            for (int i = Function->FirstOwned; i < Function->FirstMemory; i++)
+            {
+                _il.Emit(OpCodes.Ldarg_0);
+                Load(_body.First + i, Kind.I64);
+                bool isStrong = i < Function->FirstOwned + Function->StrongCount;
+                Call(typeof(Heap), isStrong ? nameof(Heap.Release) : nameof(Heap.WeakRelease));
+            }
+
+            ReleaseMemory(Function->MemoryRefs, Function->MemoryRefCount, nameof(Heap.Release));
+            ReleaseMemory(Function->MemoryWeakRefs, Function->MemoryWeakCount, nameof(Heap.WeakRelease));
+        }
+    }
+
     private void ReleaseMemory(int* offsets, int count, string release)
     {
         for (int i = 0; i < count; i++)
         {
             _il.Emit(OpCodes.Ldarg_0);
-            _il.Emit(OpCodes.Ldarg_1);
-            _il.Emit(OpCodes.Ldc_I4, (_function->FirstMemory * sizeof(ulong)) + offsets[i]);
-            _il.Emit(OpCodes.Add);
+            LoadRegisterAddress(_body.First + Function->FirstMemory);
+            AddOffset(offsets[i]);
             _il.Emit(OpCodes.Ldind_I8);
             Call(typeof(Heap), release);
         }
+    }
+
+    // ---- Inlined functions ----
+
+    /// <summary>The code of a function instead of a call to it, with the same effects, also on the budget.</summary>
+    private void Inline(Body body)
+    {
+        Body caller = _body;
+        int position = _position;
+        Label next = _il.DefineLabel();
+        if (caller == _root)
+        {
+            Label call = _il.DefineLabel();
+            _calls.Add((call, next, body));
+            if (body.IsInLoop)
+            {
+                _il.Emit(OpCodes.Ldloc, _hasRoom!);
+                _il.Emit(OpCodes.Brfalse, call);
+            }
+            else
+            {
+                CheckRoom([body], call);
+            }
+        }
+
+        Charge(Interpreter.CallCost);
+        for (int i = 0; i < body.Function->ParameterCount; i++)
+        {
+            Copy(body.First + i, body.Window + i);
+        }
+
+        _body = body;
+        PrepareFrame();
+        EmitBody();
+        ReleaseFrame();
+        _body = caller;
+        _position = position;
+        _il.MarkLabel(next);
+    }
+
+    /// <summary>Whether the frames and the call records of these functions, and of those inside of them, fit.</summary>
+    private void CheckRoom(IEnumerable<Body> bodies, Label noRoom)
+    {
+        _il.Emit(OpCodes.Ldarg_1);
+        _il.Emit(OpCodes.Ldc_I4, bodies.Max(b => b.End) * sizeof(ulong));
+        _il.Emit(OpCodes.Add);
+        LoadState(nameof(ExecState.StackEnd));
+        _il.Emit(OpCodes.Bgt_Un, noRoom);
+        LoadState(nameof(ExecState.CallTop));
+        _il.Emit(OpCodes.Ldc_I4, bodies.Max(b => b.Calls) * sizeof(CallRecord));
+        _il.Emit(OpCodes.Add);
+        LoadState(nameof(ExecState.CallEnd));
+        _il.Emit(OpCodes.Bge_Un, noRoom);
+    }
+
+    /// <summary>The real calls, for when there is no room for the inlined ones.</summary>
+    private void EmitCalls()
+    {
+        foreach ((Label label, Label next, Body body) in _calls)
+        {
+            _il.MarkLabel(label);
+            _position = body.CallPosition;
+            for (int i = 0; i < body.Function->ParameterCount; i++)
+            {
+                StoreResult(body.Window + i, body.Window + i);
+            }
+
+            CallKnown(body.Window, body.Function);
+            for (int i = 0; i < body.Function->ResultCount; i++)
+            {
+                ReloadLocals(body.Window + i);
+            }
+
+            _il.Emit(OpCodes.Br, next);
+        }
+    }
+
+    /// <summary>Makes the records of an inlined function and of those that it is inside of.</summary>
+    private void PushInlined(Body body)
+    {
+        Body caller = body.Caller!;
+        if (caller != _root)
+        {
+            PushInlined(caller);
+        }
+
+        _il.Emit(OpCodes.Ldarg_0);
+        LoadFrame(caller);
+        LoadPointer(body.Function);
+        LoadPointer(caller.Function->Code + body.CallPosition);
+        Call(typeof(CompiledCode), nameof(CompiledCode.PushInlined));
     }
 
     // ---- Failures ----
@@ -242,13 +401,14 @@ internal sealed unsafe partial class FunctionTranslator
     /// <summary>Where to jump, with an empty stack, if the current instruction fails.</summary>
     private Label Failure(Status status)
     {
-        if (_failures.Count > 0 && _failures[^1] is var last && last.Position == _position && last.Status == status)
+        if (_failures.Count > 0 && _failures[^1] is var last && last.Position == _position && last.Status == status
+            && last.Body == _body)
         {
             return last.Label;
         }
 
         Label label = _il.DefineLabel();
-        _failures.Add((label, status, _position));
+        _failures.Add((label, status, _body, _position));
         return label;
     }
 
@@ -271,15 +431,32 @@ internal sealed unsafe partial class FunctionTranslator
             return;
         }
 
-        foreach ((Label label, Status status, int position) in _failures)
+        foreach ((Label label, Status status, Body body, int position) in _failures)
         {
             _il.MarkLabel(label);
+            if (body != _root)
+            {
+                PushInlined(body);
+            }
+
             _il.Emit(OpCodes.Ldarg_0);
-            _il.Emit(OpCodes.Ldarg_1);
+            LoadFrame(body);
             _il.Emit(OpCodes.Ldc_I4, (int)status);
             _il.Emit(OpCodes.Ldloc, _budget);
-            LoadPointer(_function->Code + position);
+            LoadPointer(body.Function->Code + position);
             Call(typeof(CompiledCode), nameof(CompiledCode.Fail));
+            for (Body inlined = body; inlined.Caller is { } caller; inlined = caller)
+            {
+                // Without handlers, it always gives ~status.
+                _il.Emit(OpCodes.Not);
+                _il.Emit(OpCodes.Stloc, _status);
+                _il.Emit(OpCodes.Ldarg_0);
+                LoadFrame(caller);
+                _il.Emit(OpCodes.Ldloc, _status);
+                LoadPointer(caller.Function->Code + inlined.CallPosition);
+                Call(typeof(CompiledCode), nameof(CompiledCode.Propagate));
+            }
+
             _il.Emit(OpCodes.Br, Unwound);
         }
 
@@ -294,7 +471,7 @@ internal sealed unsafe partial class FunctionTranslator
                 _il.Emit(OpCodes.Ldloc, _budget);
             }
 
-            LoadPointer(_function->Code + position);
+            LoadPointer(Function->Code + position);
             Call(typeof(CompiledCode), hasBegun ? nameof(CompiledCode.Propagate) : nameof(CompiledCode.Fail));
             _il.Emit(OpCodes.Br, Unwound);
         }
@@ -303,9 +480,9 @@ internal sealed unsafe partial class FunctionTranslator
         _il.MarkLabel(Unwound);
         LocalBuilder outcome = _il.DeclareLocal(typeof(int));
         _il.Emit(OpCodes.Stloc, outcome);
-        if (_function->HandlerCount > 0)
+        if (Function->HandlerCount > 0)
         {
-            var handlers = new Label[_function->HandlerCount];
+            var handlers = new Label[Function->HandlerCount];
             for (int i = 0; i < handlers.Length; i++)
             {
                 handlers[i] = _il.DefineLabel();
@@ -318,8 +495,8 @@ internal sealed unsafe partial class FunctionTranslator
             {
                 _il.MarkLabel(handlers[i]);
                 ReloadBudget();
-                ReloadLocals(_function->Handlers[i].Register);
-                _il.Emit(OpCodes.Br, _labels[_function->Handlers[i].Target]);
+                ReloadLocals(Function->Handlers[i].Register);
+                _il.Emit(OpCodes.Br, _body.Labels[Function->Handlers[i].Target]);
             }
         }
         else

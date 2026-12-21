@@ -178,6 +178,125 @@ public sealed unsafe class IlTranslatorTests
         }
     }
 
+    /// <summary>Short functions, whose code goes in the place of the calls, inside of one another.</summary>
+    private const string Short = """
+        struct Vector {
+            var x: int
+            var y: int
+            readonly fn dot(other: Vector) -> int => x * other.x + y * other.y
+            readonly fn turned() -> Vector => Vector(-y, x)
+        }
+        class Node {
+            var next: Node? = null
+            weak var back: Node? = null
+            let items: int[]
+            constructor(items: int[]) { this.items = items }
+            fn at(i: int) -> int => items[i]
+            fn share(i: int, by: int) -> int => at(i) / by
+            fn link(node: Node) { next = node; node.back = this }
+            fn after() -> Node? => next
+        }
+        fn swap(a: int, b: int) -> (int, int) => (b, a)
+        fn half(x: float) -> float => x * 0.5
+        fn quarter(x: float) -> float => half(half(x))
+        fn fresh(size: int) -> int[] => Array(size)
+
+        fn work(i: int, by: int) -> int {
+            let node = Node(fresh(4))
+            node.link(Node([i, i + 1, i + 2]))
+            var total = node.after()!.share(i % 4, by)
+            let (a, b) = swap(i, total)
+            total += a * 3 + b
+            let v = Vector(a, b)
+            let w = v.turned()
+            total += v.dot(w.turned()) + int(quarter(float(i)))
+            return total
+        }
+        public fn run(n: int) -> i64 {
+            var total: i64 = 0
+            for i in 0..n {
+                try { total += i64(work(i, i % 5)) } catch e { total = total * 3 + (e.message == "" ? 1 : 2) }
+            }
+            return total
+        }
+        public fn fail(i: int, by: int) -> int => work(i, by)
+        public fn deep(n: int) -> int => n == 0 ? work(1, 1) : deep(n - 1)
+        """;
+
+    [Fact]
+    public void ShortFunctionsFailAsIfTheyHadBeenCalled()
+    {
+        // The twin compares the traces, the budget and the objects alive.
+        using var script = new CompiledScript(Short);
+        Assert.Equal(Status.Ok, script.TryCall("fail", out _, 1, 1));
+        Assert.Equal(Status.Exception, script.TryCall("fail", out _, 3, 1));
+        Assert.Equal(Status.Exception, script.TryCall("fail", out _, 1, 0));
+        Assert.NotEqual(0ul, script.Call("run", 50));
+    }
+
+    [Fact]
+    public void ShortFunctionsHaveTheSameLimits()
+    {
+        using var whole = new CompiledScript(Short, new InstanceOptions { InstructionBudget = 1_000_000 });
+        Assert.NotEqual(0ul, whole.Call("run", 7));
+        int cost = (int)(1_000_000 - whole.Instance.RemainingBudget);
+        for (int budget = 1; budget < cost; budget += 1 + (cost / 200))
+        {
+            using var script = new CompiledScript(Short, new InstanceOptions { InstructionBudget = budget });
+            Assert.Equal(Status.BudgetExhausted, script.TryCall("run", out _, 7));
+        }
+
+        var statuses = new HashSet<Status>();
+        for (int depth = 1; depth <= 8; depth++)
+        {
+            using var script = new CompiledScript(Short, new InstanceOptions { CallDepth = depth });
+            statuses.Add(script.TryCall("fail", out _, 1, 1));
+        }
+
+        Assert.Equal([Status.Ok, Status.StackOverflow], statuses.Order());
+
+        // From every distance to the end of the value stack.
+        statuses.Clear();
+        for (int size = 1024; size < 1088; size += 8)
+        {
+            using var script = new CompiledScript(Short, new InstanceOptions { StackBytes = size });
+            for (int n = 0; n < 130; n++)
+            {
+                statuses.Add(script.TryCall("deep", out _, (uint)n));
+            }
+        }
+
+        Assert.Equal([Status.Ok, Status.StackOverflow], statuses.Order());
+    }
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(400)]
+    [InlineData(700)]
+    public void ShortFunctionsDoNotMakeTheirCallerTooLongToCompile(int calls)
+    {
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        instance.Load(Assembler.Assemble($$"""
+            module m
+            fn one(n: i32) -> (i32) {
+              DivS32 n, n, n
+              DivS32 n, n, n
+              DivS32 n, n, n
+              DivS32 n, n, n
+              Ret1 n
+            }
+            public fn f(n: i32) -> (i32) {
+              Mov w0, n
+            {{string.Concat(Enumerable.Repeat("  Call w0, one\n", calls))}}  Ret1 w0
+            }
+            """));
+        FunctionHandle f = instance.GetFunction("m", "f");
+        Assert.Equal(CompiledCode.Reach, f.Function->Reach);
+        var results = new ulong[1];
+        Assert.Equal(Status.Ok, instance.Invoke(f, [7], results));
+        Assert.Equal(1ul, results[0]);
+    }
+
     [Fact]
     public void CoroutinesCallCompiledFunctions()
     {

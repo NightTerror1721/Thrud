@@ -11,6 +11,9 @@ internal sealed unsafe partial class FunctionTranslator
 
     /// <summary>The local of each kind of each register, created when first used.</summary>
     private readonly LocalBuilder?[] _locals;
+
+    /// <summary>The place of each register in the frame, for those that are in memory.</summary>
+    private readonly int[] _slots;
     private readonly Dictionary<(Type Type, int Index), LocalBuilder> _scratch = [];
 
     private static Type TypeOf(Kind kind) => kind switch
@@ -233,12 +236,17 @@ internal sealed unsafe partial class FunctionTranslator
         }
     }
 
-    private void LoadRegisterAddress(int register)
+    private void LoadRegisterAddress(int register) => LoadSlotAddress(_slots[register]);
+
+    /// <summary>The start of the frame of a function. It may not have any register.</summary>
+    private void LoadFrame(Body body) => LoadSlotAddress(body.Slot);
+
+    private void LoadSlotAddress(int slot)
     {
         _il.Emit(OpCodes.Ldarg_1);
-        if (register > 0)
+        if (slot > 0)
         {
-            _il.Emit(OpCodes.Ldc_I4, register * sizeof(ulong));
+            _il.Emit(OpCodes.Ldc_I4, slot * sizeof(ulong));
             _il.Emit(OpCodes.Add);
         }
     }

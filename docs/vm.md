@@ -620,6 +620,17 @@ A function that was translated has a pointer in `RuntimeFunction.Entry`, `Status
 - **Errors.** A compiled function that fails jumps to code at its end, which saves the point of execution and calls the same unwinder. If the function has a handler for it, the unwinder gives its index and the code jumps there; if not, it releases the frame and the function returns the status, and the caller does the same with its own handlers. There are no .NET exceptions.
 - **The .NET stack.** Compiled calls use it, and its size depends on the thread, while the limit of nested calls (`CallDepth`) must not. Each compiled function compares the stack pointer with a limit on entry; past it, asks .NET whether there is room; and when there is not, runs on the interpreter, which does not use the .NET stack for calls. So recursion as deep as the limit works on any thread, and `StackOverflow` comes at the same call.
 
+### Short functions
+
+**Implemented 21 December 2026.** The code of a short function goes in the place of the calls to it, so that a getter, an operator of a struct or a constructor costs what its instructions cost. Its registers become more IL locals of the caller, and arguments and results are copies between locals.
+
+- **Which ones:** up to 24 words of bytecode, called with `Call`, without handlers, and that call nothing or only other functions like them (up to 3 levels and 48 words in total). `CallVirt`, `CallIface` and `CallFunc` do not say which function runs, so they stay as calls. A function takes up to 600 words from others; if its IL is then too long to compile, up to 150, and if it still is, none. A call that makes what the next instruction throws stays as a call: it is code that seldom runs, and it would only make the function around it longer.
+- **Nothing else changes.** The budget is charged as if it had been called. Room in the value stack and in the call records is checked before the call, or once on entry for the calls in loops; if there is none, it makes the real calls, which are also in its code, so `StackOverflow` comes at the same call.
+- **Errors.** There is no call record while the inlined code runs. When one of its instructions fails, the code at the end of the method makes the records that are missing and goes on as if the functions had been called, so traces and handlers are the same.
+- **Only inside a module**, as [language.md](language.md#inlining) decides for all the backends.
+
+This is not the inlining of the compiler's optimizer (phase 14), which will help the three backends and let the code of both functions be optimized together. This one works on bytecode and only removes what a call costs in IL.
+
 ### What stays on the interpreter
 
 - `co fn` functions, and those that contain `CoResume`.

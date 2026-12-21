@@ -176,6 +176,22 @@ internal static unsafe class CompiledCode
         return Unwinder.LeaveCompiled(s, Unwinder.Begin(s, status));
     }
 
+    /// <summary>
+    /// Makes the record of a call that was replaced by the code of the function, because that code has failed. From
+    /// here on, everything is as if it had been called. The method has already checked that there is room.
+    /// </summary>
+    /// <param name="frame">The frame of the caller.</param>
+    /// <param name="ip">The call.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void PushInlined(ExecState* s, ulong* frame, RuntimeFunction* f, Instruction* ip)
+    {
+        CallRecord* record = ++s->CallTop;
+        record->ReturnIp = (nuint)(ip + 1) | ReturnTag.Compiled;
+        record->Function = f;
+        record->CallerBase = frame;
+        record->Environment = 0;
+    }
+
     /// <summary>A function that a compiled one was calling has failed, and its frame is gone.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Propagate(ExecState* s, ulong* frame, Status status, Instruction* ip)
