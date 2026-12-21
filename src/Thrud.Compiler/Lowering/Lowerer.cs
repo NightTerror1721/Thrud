@@ -167,9 +167,21 @@ public sealed partial class Lowerer
             return;
         }
 
-        _output.Add(new BoundStatementStart(statement.Syntax));
+        _output.Add(_copies == 0 ? new BoundStatementStart(statement.Syntax) : new BoundStatementStart(statement.Syntax) { IsCopy = true });
         switch (statement)
         {
+            case BoundReturn returnThrough when CrossesCleanup(0):
+                LowerReturnThroughCleanup(returnThrough);
+                break;
+            case BoundGoto jump:
+                LowerJump(jump);
+                break;
+            case BoundTry attempt:
+                LowerTry(attempt);
+                break;
+            case BoundThrow throwStatement:
+                _output.Add(new BoundThrow(throwStatement.Syntax, LowerExpression(throwStatement.Exception, used: true), throwStatement.IsRethrow));
+                break;
             case BoundExpressionStatement expression:
                 LowerExpressionStatement(expression);
                 break;
@@ -214,7 +226,7 @@ public sealed partial class Lowerer
                 _output.Add(new BoundReturn(returnStatement.Syntax, value));
                 break;
             }
-            case BoundGoto or BoundUnreachable:
+            case BoundUnreachable:
                 _output.Add(statement);
                 break;
             default:
@@ -225,6 +237,12 @@ public sealed partial class Lowerer
     private void LowerExpressionStatement(BoundExpressionStatement statement)
     {
         BoundExpression expression = statement.Expression is BoundDiscard discard ? discard.Value : statement.Expression;
+        if (expression is BoundThrowExpression thrown)
+        {
+            _output.Add(new BoundThrow(thrown.Syntax, LowerExpression(thrown.Exception, used: true), isRethrow: false));
+            return;
+        }
+
         if (expression is BoundAssignment { Value: var branching, Target: var target } && IsValueBranch(branching) && IsSimpleTarget(target))
         {
             // Each branch writes the target itself.
@@ -273,25 +291,27 @@ public sealed partial class Lowerer
     private void LowerWhile(BoundWhile loop)
     {
         LabelSymbol top = NewLabel("top");
+        LabelSymbol continueLabel = LoopLabel(loop.ContinueLabel), breakLabel = LoopLabel(loop.BreakLabel);
         EnterLoop();
-        _output.Add(new BoundGoto(loop.Syntax, loop.ContinueLabel));
+        _output.Add(new BoundGoto(loop.Syntax, continueLabel));
         _output.Add(new BoundLabelStatement(loop.Syntax, top));
         LowerStatement(loop.Body);
-        _output.Add(new BoundLabelStatement(loop.Syntax, loop.ContinueLabel));
+        _output.Add(new BoundLabelStatement(loop.Syntax, continueLabel));
         LowerBranch(loop.Condition.Syntax, loop.Condition, top, jumpIfTrue: true);
-        _output.Add(new BoundLabelStatement(loop.Syntax, loop.BreakLabel));
+        _output.Add(new BoundLabelStatement(loop.Syntax, breakLabel));
         ExitLoop();
     }
 
     private void LowerDoWhile(BoundDoWhile loop)
     {
         LabelSymbol top = NewLabel("top");
+        LabelSymbol continueLabel = LoopLabel(loop.ContinueLabel), breakLabel = LoopLabel(loop.BreakLabel);
         EnterLoop();
         _output.Add(new BoundLabelStatement(loop.Syntax, top));
         LowerStatement(loop.Body);
-        _output.Add(new BoundLabelStatement(loop.Syntax, loop.ContinueLabel));
+        _output.Add(new BoundLabelStatement(loop.Syntax, continueLabel));
         LowerBranch(loop.Condition.Syntax, loop.Condition, top, jumpIfTrue: true);
-        _output.Add(new BoundLabelStatement(loop.Syntax, loop.BreakLabel));
+        _output.Add(new BoundLabelStatement(loop.Syntax, breakLabel));
         ExitLoop();
     }
 
@@ -308,6 +328,7 @@ public sealed partial class Lowerer
         TypeSymbol type = counter.Type;
         BoundExpression start = LowerExpression(loop.Start, used: true);
         BoundExpression end = LowerExpression(loop.End, used: true);
+        LabelSymbol continueLabel = LoopLabel(loop.ContinueLabel), breakLabel = LoopLabel(loop.BreakLabel);
         EnterLoop();
         NoteDeclaration(counter);
         _output.Add(new BoundLocalDeclaration(syntax, counter, null));
@@ -326,7 +347,7 @@ public sealed partial class Lowerer
 
         LabelSymbol top = NewLabel("top");
         BinaryOperator entry = loop.IsInclusive ? BinaryOperator.LessOrEqual : BinaryOperator.Less;
-        _output.Add(new BoundConditionalGoto(syntax, Comparison(syntax, entry, Read(), end), loop.BreakLabel, jumpIfTrue: false));
+        _output.Add(new BoundConditionalGoto(syntax, Comparison(syntax, entry, Read(), end), breakLabel, jumpIfTrue: false));
         if (loop.IsInclusive)
         {
             LabelSymbol next = NewLabel("next");
@@ -335,19 +356,19 @@ public sealed partial class Lowerer
             _output.Add(new BoundExpressionStatement(syntax, Increment()));
             _output.Add(new BoundLabelStatement(syntax, top));
             LowerStatement(loop.Body);
-            _output.Add(new BoundLabelStatement(syntax, loop.ContinueLabel));
+            _output.Add(new BoundLabelStatement(syntax, continueLabel));
             _output.Add(new BoundConditionalGoto(syntax, Comparison(syntax, BinaryOperator.Less, Read(), end), next, jumpIfTrue: true));
         }
         else
         {
             _output.Add(new BoundLabelStatement(syntax, top));
             LowerStatement(loop.Body);
-            _output.Add(new BoundLabelStatement(syntax, loop.ContinueLabel));
+            _output.Add(new BoundLabelStatement(syntax, continueLabel));
             _output.Add(new BoundExpressionStatement(syntax, Increment()));
             _output.Add(new BoundConditionalGoto(syntax, Comparison(syntax, BinaryOperator.Less, Read(), end), top, jumpIfTrue: true));
         }
 
-        _output.Add(new BoundLabelStatement(syntax, loop.BreakLabel));
+        _output.Add(new BoundLabelStatement(syntax, breakLabel));
         ExitLoop();
     }
 
@@ -461,6 +482,12 @@ public sealed partial class Lowerer
                 return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check);
             case BoundTypeTest test:
                 return new BoundTypeTest(test.Syntax, LowerExpression(test.Operand, true), test.Tested);
+            case BoundTryValue attempt:
+                return LowerTryValue(attempt);
+            case BoundThrowExpression thrown:
+                // No value: the code after the throw never runs, but its place still needs one of its type.
+                _output.Add(new BoundThrow(thrown.Syntax, LowerExpression(thrown.Exception, used: true), isRethrow: false));
+                return Zero(thrown.Syntax, thrown.Type.Special == SpecialType.Never ? TypeSymbol.I32 : thrown.Type);
             case BoundAssignment { Property: { } property } assignment:
                 return LowerPropertyAssignment(assignment, property, used);
             case BoundAssignment assignment when assignment.Variable is null && IsMapStore(assignment.Target, out BoundFieldAccess mapValue, out BoundElementAccess entry, out BoundCall at):

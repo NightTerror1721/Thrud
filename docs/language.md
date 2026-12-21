@@ -2300,7 +2300,6 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
 | String format and builder | Interpolation with a format | Intrinsics |
 | Metadata | Attributes, default values, constants, generics between modules | Section planned in [modules.md](modules.md) |
-| Library exceptions | `ArgumentException`, `FormatException` and `CancelledException` are not in the VM's `std` types | Add them to the standard types, or write them in Thrud in `std` |
 | Scheduler | `waitFor` with a timeout, `bindTo`, and failing the wait when the event's object is destroyed | Part of the runtime's scheduler, which does not exist yet. No opcodes |
 | Variance at run time | `is` and `as` with variant interfaces | `IsIface`, `IsTypeDyn` and `CheckTypeDyn` accept an implemented interface of the same generic definition whose arguments convert through variance, and `IsType` and `CheckType` do the same for instantiations of a variant generic class, needed for `x is readonly List<Creature>`. A slower path only when the target is a variant interface; the result can be cached per type pair. No new opcodes |
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |

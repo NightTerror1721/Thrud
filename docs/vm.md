@@ -460,6 +460,8 @@ The VM side of the host boundary (architecture.md, "Host boundary"):
 
 **Exceptions are objects.** They are instances of the standard class `Exception` or of a subclass, so users define their own by inheriting from it. Each one carries a message, an optional inner exception and the stack trace (function and instruction offsets, turned into text and lines from the debug section only when asked for).
 
+The standard classes are types of the `std` module that every module imports by name: `Exception`, `ArithmeticException`, `DivideByZeroException`, `OverflowException`, `IndexOutOfRangeException`, `NullReferenceException`, `InvalidCastException`, `InvalidCharException`, `InvalidHandleException`, `InvalidCoroutineException`, `InvalidOperationException`, `KeyNotFoundException`, `HostException`, and, for the library, `ArgumentException`, `FormatException` and `CancelledException` (added 21 December 2026).
+
 **Three sources, one mechanism:**
 
 | Source | Becomes |

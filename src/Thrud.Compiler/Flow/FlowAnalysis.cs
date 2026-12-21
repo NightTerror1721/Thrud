@@ -158,11 +158,17 @@ public sealed class FlowAnalysis
 
         foreach (BoundStatement statement in _graph.Statements)
         {
-            if (statement is BoundLocalDeclaration declaration && declaration.Local.Index < 0 && Width(declaration.Local) > 0)
+            LocalSymbol? local = statement switch
             {
-                declaration.Local.Index = _bits;
-                _bits += Width(declaration.Local);
-                _locals.Add(declaration.Local);
+                BoundLocalDeclaration declaration => declaration.Local,
+                BoundCatchEntry entry => entry.Exception,
+                _ => null,
+            };
+            if (local is not null && local.Index < 0 && Width(local) > 0)
+            {
+                local.Index = _bits;
+                _bits += Width(local);
+                _locals.Add(local);
             }
         }
 
@@ -268,6 +274,27 @@ public sealed class FlowAnalysis
                 }
             }
         }
+
+        // A handler: what the region had where it opened, and what any part of it may have given since.
+        if (block.Catches is { } sources)
+        {
+            foreach ((BasicBlock source, bool opensRegion) in sources)
+            {
+                if (source.IsReachable)
+                {
+                    ReadOnlySpan<ulong> row = output.AsSpan(source.Index * stride, stride);
+                    for (int w = 0; w < _words; w++)
+                    {
+                        if (opensRegion)
+                        {
+                            state.Assigned[w] &= row[w];
+                        }
+
+                        state.Maybe[w] |= row[_words + w];
+                    }
+                }
+            }
+        }
     }
 
     private void Transfer(BasicBlock block, State state)
@@ -303,6 +330,12 @@ public sealed class FlowAnalysis
                     break;
                 case BoundReturn returnStatement:
                     Return(returnStatement, state);
+                    break;
+                case BoundThrow throwStatement:
+                    Visit(throwStatement.Exception, state);
+                    break;
+                case BoundCatchEntry { Exception.Index: >= 0 } entry:
+                    state.SetRange(entry.Exception.Index, Width(entry.Exception), true);
                     break;
             }
         }
@@ -624,7 +657,7 @@ public sealed class FlowAnalysis
         {
             for (int i = block.Start; i < block.End; i++)
             {
-                if (_graph.Statements[i] is BoundStatementStart start)
+                if (_graph.Statements[i] is BoundStatementStart { IsCopy: false } start)
                 {
                     if (!block.IsReachable && previousReachable)
                     {

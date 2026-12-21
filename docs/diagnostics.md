@@ -207,6 +207,9 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2145 | error | The event '{0}' of the struct {1} must be static: a copy of a struct would copy its subscribers. |
 | TH2146 | error | The parameters of the event '{0}' cannot be ref, in or out, or have default values. |
 | TH2147 | error | Only {0} can raise the event '{1}'; elsewhere it allows only '+=' and '-='. |
+| TH2148 | error | This catch is never reached: an earlier one of the same try catches every {0}. |
+| TH2149 | error | 'throw' without a value rethrows the exception being caught, so it can only be inside a catch. |
+| TH2150 | error | A {0} block cannot be left with '{1}': it runs while leaving, and must end where it ends. |
 
 ## Flow
 

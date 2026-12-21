@@ -1660,7 +1660,116 @@ internal static class Workloads
                 }
                 """,
         },
+
+        // A call inside a try 100,000 times, which throws a class of the script once in a hundred: the cost of the
+        // protected code, which should be none, and of a throw caught one frame up, with its trace.
+        new("exceptions", Exceptions,
+            """
+            local function check(i)
+              if i % 100 == 0 then error({ code = i }) end
+              return i
+            end
+            function run()
+              local sum = 0
+              for i = 0, 99999 do
+                local ok, r = pcall(check, i)
+                if ok then sum = (sum + r) % 1000003 else sum = (sum + r.code) % 1000003 end
+              end
+              return sum
+            end
+            """,
+            """
+            import type std.Exception
+            class GameError : Exception {
+              code: i32
+            }
+            fn check(i: i32) -> (i32) {
+              strong e, text
+              var k, r
+              LoadK32 k, 100
+              RemS32 r, i, k
+              JmpNeK32 r, 0, ok
+              New e, GameError
+              StFld32 i, e, GameError.code
+              LoadStr text, "bad"
+              StFldRef text, e, Exception.message
+              Throw e
+            ok:
+              Ret1 i
+            }
+            public fn run() -> (i32) {
+              strong e
+              var sum, i, n, k, c
+              LoadK32 sum, 0
+              LoadK32 i, 0
+              LoadK32 n, 100000
+              LoadK32 k, 1000003
+            loop:
+              Mov w0, i
+            start:
+              Call w0, check
+            end:
+              Add32 sum, sum, w0
+              RemS32 sum, sum, k
+            next:
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              Ret1 sum
+            handler:
+              LdFld32 c, e, GameError.code
+              Add32 sum, sum, c
+              RemS32 sum, sum, k
+              Jmp next
+              try start..end catch GameError -> handler, e
+            }
+            """)
+        {
+            Source = """
+                class GameError: Exception {
+                  var code: int
+                  constructor(code: int): super("bad") { this.code = code }
+                }
+                fn check(i: int) -> int {
+                  if i % 100 == 0 { throw GameError(i) }
+                  return i
+                }
+                public fn run() -> int {
+                  var sum = 0
+                  for i in 0..100_000 {
+                    try { sum = (sum + check(i)) % 1_000_003 } catch e: GameError { sum = (sum + e.code) % 1_000_003 }
+                  }
+                  return sum
+                }
+                """,
+        },
     ];
+
+    /// <summary>The C# version throws and catches .NET exceptions, which cost far more than a script's.</summary>
+    private static long Exceptions()
+    {
+        long sum = 0;
+        for (int i = 0; i < 100_000; i++)
+        {
+            try
+            {
+                sum = (sum + Check(i)) % 1_000_003;
+            }
+            catch (GameError e)
+            {
+                sum = (sum + e.Code) % 1_000_003;
+            }
+        }
+
+        return sum;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Check(int i) => i % 100 == 0 ? throw new GameError(i) : i;
+
+    private sealed class GameError(int code) : Exception("bad")
+    {
+        public int Code { get; } = code;
+    }
 
     private static readonly Func<long, long, long>[] s_funcs =
     [

@@ -758,6 +758,55 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Exceptions: a class of exception per function, thrown by a check, caught by class and by a condition, with a
+    /// finally that a return and a break leave through, and a try?.
+    /// </summary>
+    public static string GenerateExceptions(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Log { var v: int = 0; fn add(x: int) { v = v * 10 + x } }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Error{f}: Exception {{\n")
+                .Append("  var code: int\n")
+                .Append($"  constructor(code: int): super(\"error {f}\") {{ this.code = code }}\n")
+                .Append("}\n\n")
+                .Append($"fn check{f}(n: int) -> int {{\n")
+                .Append($"  if n % {f % 5 + 2} == 0 {{ throw Error{f}(n) }}\n")
+                .Append("  return n\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int, l: Log) -> int {{\n")
+                .Append("  var total = 0\n")
+                .Append("  for i in 0..n {\n")
+                .Append("    try {\n")
+                .Append($"      total += check{f}(i)\n")
+                .Append("      if total > 1000 { break }\n")
+                .Append($"    }} catch e: Error{f} if e.code > 3 {{\n")
+                .Append("      total -= e.code\n")
+                .Append("    } catch e {\n")
+                .Append("      l.add(1)\n")
+                .Append("    } finally {\n")
+                .Append("      l.add(2)\n")
+                .Append("    }\n")
+                .Append("  }\n")
+                .Append($"  let x = try? check{f}(n) ?? 0\n")
+                .Append("  try {\n")
+                .Append("    return total + x\n")
+                .Append("  } finally {\n")
+                .Append("    l.add(3)\n")
+                .Append("  }\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

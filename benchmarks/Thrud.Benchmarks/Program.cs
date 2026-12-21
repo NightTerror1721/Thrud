@@ -18,7 +18,8 @@ if (args is ["--parse", ..])
 // on one of lists, "--stages maps" on one of maps and sets, "--stages spans" on one of spans and "--stages fixed"
 // on one of fixed arrays, span literals and params, "--stages stackstructs" on one of stack structs, "--stages host"
 // on one of calls to a host module, "--stages functions" on one of functions as values, "--stages lambdas" on
-// one of lambdas and closures and "--stages events" on one of callers and events.
+// one of lambdas and closures, "--stages events" on one of callers and events and "--stages exceptions" on one of
+// exceptions.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

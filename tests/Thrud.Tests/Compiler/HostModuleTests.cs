@@ -32,6 +32,7 @@ public sealed unsafe class HostModuleTests
         extern fn bump(ref v: int, by: int)
         extern fn total(xs: Span<int>) -> i64
         extern fn teamOf(i: int) -> Team
+        extern fn explode(kind: int) -> int
         """;
 
     private sealed class World
@@ -97,6 +98,13 @@ public sealed unsafe class HostModuleTests
         return Status.Ok;
     }
 
+    private static Status Explode(HostContext* context, ulong* window) => window[0] switch
+    {
+        0 => context->Fail("no puede ser"),
+        1 => throw new InvalidOperationException("roto"),
+        _ => Status.Ok,
+    };
+
     private static ThrudRuntime Runtime()
     {
         var runtime = new ThrudRuntime();
@@ -106,6 +114,7 @@ public sealed unsafe class HostModuleTests
         runtime.Register("game.api", "bump", "(ptr, i32) -> ()", &Bump);
         runtime.Register("game.api", "total", "(ptr, i32) -> (i64)", &Total);
         runtime.Register("game.api", "teamOf", "(i32) -> (i32)", &TeamOf);
+        runtime.Register("game.api", "explode", "(i32) -> (i32)", &Explode);
         return runtime;
     }
 
@@ -146,6 +155,10 @@ public sealed unsafe class HostModuleTests
     [InlineData("import game.api.{Limit, Team, teamOf}\npublic fn run() -> int { var n = 0; for i in 0..Limit { if teamOf(i) == Team.Blue { n += 1 } }; return n }", 2)]
     // Extern functions as values: LoadHostFunc, then CallFunc, which runs the host function as CallHost would.
     [InlineData("import game.api.{count}\npublic fn run() -> int { let f: fn() -> int = count; return f() * 2 }", 6)]
+    // A failure of the host, or a .NET exception it lets escape, is a HostException the script catches like its own.
+    [InlineData("import game.api.{explode}\npublic fn run() -> int { try { return explode(0) } catch e: HostException { return e.message == \"no puede ser\" ? 1 : 0 } }", 1)]
+    [InlineData("import game.api.{explode}\npublic fn run() -> int { try { return explode(1) } catch e: HostException if e.hostType == \"System.InvalidOperationException\" { return 2 } }", 2)]
+    [InlineData("import game.api.{explode}\npublic fn run() -> int { let n = try? explode(1); return n ?? 3 }", 3)]
     [InlineData("import game.api.{teamOf, Team}\nfn countOf(of: fn(int) -> Team, t: Team) -> int { var n = 0; for i in 0..4 { if of(i) == t { n += 1 } }; return n }\npublic fn run() -> int => countOf(teamOf, Team.Red)", 2)]
     [InlineData("import game.api.{bump}\npublic fn run() -> int { let f = bump; var v = 1; f(ref v, 4); return v }", 5)]
     [InlineData("import game.api.{count}\nfn local() -> int => 3\npublic fn run() -> int { let f = count; let g: fn() -> int = local; return f == g ? 0 : f() + g() }", 6)]

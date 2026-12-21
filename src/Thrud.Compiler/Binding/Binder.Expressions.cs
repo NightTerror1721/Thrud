@@ -111,8 +111,12 @@ internal sealed partial class Binder
                 return BindName(name, target);
             case PrefixUnarySyntax { Operator.Kind: SyntaxKind.Minus, Operand: LiteralExpressionSyntax literal } negation:
                 return BindLiteral(negation, literal.Token, target, negative: true);
+            case PrefixUnarySyntax { Operator.Kind: SyntaxKind.TryQuestion } tryValue:
+                return BindTryValue(tryValue, target);
             case PrefixUnarySyntax prefix:
                 return BindPrefix(prefix, target);
+            case ThrowExpressionSyntax throwExpression:
+                return BindThrowExpression(throwExpression, target);
             case PostfixUnarySyntax { Operator.Kind: SyntaxKind.PlusPlus or SyntaxKind.MinusMinus } postfix:
                 return BindIncrement(postfix, postfix.Operand, postfix.Operator, isPrefix: false);
             case PostfixUnarySyntax { Operator.Kind: SyntaxKind.Bang } unwrap:

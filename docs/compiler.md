@@ -882,6 +882,42 @@ Compile cost. On every file of earlier parts the output is byte for byte the sam
 
 Each event adds two functions and a field to its type, and each lambda is a function, which is what binding and emitting cost here. Whether `x.e += f` is a subscription is decided from the names of the module's events before the receiver is bound, so a receiver that is no event's is bound once, and a file without events pays nothing for them.
 
+### Phase 7: errors and cleanup
+
+**Decided (21 Dec 2026):** the phase is built in three pull requests. The first gives exceptions: the standard exception classes, classes of the script that derive from them, `throw` as a statement and an expression, `throw` alone, `try` with `catch`, filters and `finally`, and `try?`. The second adds `defer`, `using` and `Closeable`. The third adds `checked`, with the opcodes it needs in the VM. The VM already has `Throw`, `Rethrow`, the table of handlers and the unwinder ([vm.md](vm.md#errors-and-exceptions)), so the first two pull requests change the compiler only, except for the three standard exceptions the VM lacks.
+
+**First pull request, done (21 Dec 2026):** the standard exception classes, classes of the script that derive from them with `super(message)`, `throw` as a statement and inside an expression (`x ?? throw e`, `c ? a : throw e`), `throw` alone in a `catch`, `try` with `catch` clauses by class and with `if` conditions, `finally`, and `try?`. Exceptions of the script, of the VM (`/` by zero, an index out of range, `x!`, `as!`) and of the host are caught the same way. The programs run on the VM with the check that no object is left alive, the exceptions included, and an uncaught exception reaches the host with its trace.
+
+Decided while building it (21 Dec 2026):
+
+- **The standard classes are the VM's `std` types**, which every module imports by name when it uses one; they are not declared in the module. `ArgumentException`, `FormatException` and `CancelledException` are added to the VM's standard types, under `Exception`. Each class but `HostException` has a constructor `(message: string, inner: Exception? = null)`, which the module that calls it emits as an ordinary function, `<std X>.constructor`: a module emits only those it calls. `HostException` is sealed and has no constructor, since only the VM makes it. `trace` as text gives TH2001 until the library of strings: the VM keeps the trace as function and instruction pairs, and turns them into text only when asked.
+- **A `try` is regions of code with handlers**, and nothing runs on entering or leaving one. The clauses without a condition, up to the first with one, are entries of the function's table of handlers with their classes, so the VM chooses among them. From the first clause with a condition on, one entry catches what those clauses can (any, or the class of a single clause), and code tests each one's class with `IsType` and its condition, then throws the exception again with `Rethrow`, which keeps its trace. So a filtered clause costs nothing until an exception reaches it, and an exception that no clause takes goes on as if the try were not there.
+- **A `finally` is a copy of its code at each way out**: after the body and the catches, before each `return`, `break` and `continue` that leaves it, and in a handler that catches anything, runs it and rethrows. Around each copy the regions inside the try are closed and opened again after the jump, so an exception in the copy goes to the handlers outside the try, as it would from the finally itself. A `return` evaluates its value before the finally runs. The loops inside a copy get labels of their own. Only the copy in the handler is checked for unreachable code, so a `try` whose body always returns is no warning.
+- **`try? e`** is `t = e` inside a region whose handler catches anything and sets `t` to null. Its operand must have a value (TH2034).
+- **A `throw` takes the reference from its register**, as `Throw` does: a new object or the result of a call is thrown as it is, and a variable or a field is copied into a register of its own first, since a handler in the same function may still read it.
+- **The exception of a handler arrives in an owned register**, which releases what it held. The allocator adds an edge from every block of a region to each of its handlers, so a value read in a handler lives through the whole region, and the register of the exception is not shared with a value alive when the exception is thrown. Flow analysis gives a handler what was surely assigned where its region opened, and what may have been anywhere in it.
+- **Errors**: a clause after one without a condition that catches its class or a parent is TH2148; `throw` alone outside a `catch` is TH2149; `return`, `break` or `continue` that would leave a `finally` is TH2150; throwing or catching something that is not an exception is TH2008.
+
+**Measured (21 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
+
+| Program | Compiled ÷ hand-written bytecode | Lua ÷ compiled | Compiled ÷ C# |
+|---|---|---|---|
+| `exceptions` (a call inside a try 100,000 times, which throws a class of the script once in a hundred, caught by class one frame up) | 1.05 to 1.12, median 1.05 | 5.40 to 6.26, median 6.12 | 0.7 to 0.8, median 0.8 |
+
+The protected code is the same as without the try, plus one jump over the handler at the end of the body; a throw costs the object, its trace and a search of the table per frame left. C# is slower here because a .NET exception costs about 1.5 µs each in this program, most of the time it takes. The compiled version calls the constructor of `GameError`, which calls that of `Exception`; the hand-written one stores the fields in place.
+
+Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request. On a generated file of exceptions (`--stages exceptions`: 10,021 lines, 171 KiB; per function of about thirty lines, a class of exception with a constructor, a check that throws it, and a function with a loop around a try with a filtered clause, a catch-all and a finally that a `break` leaves through, a `try?`, and a `return` through a finally), CoreCLR, three runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.2 to 4.8 ms | 1,281 bytes |
+| Bind | 3.1 to 4.9 ms | 785 bytes |
+| Lower | 1.5 to 2.1 ms | 417 bytes |
+| Flow analysis | 3.9 to 5.2 ms | 436 bytes |
+| Emit | 6.5 to 9.0 ms | 583 bytes |
+
+The register allocator shares one list of handlers among the blocks that are in the same regions, which took its allocation from 112 to 35 bytes per line; a file without `try` pays nothing for them.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

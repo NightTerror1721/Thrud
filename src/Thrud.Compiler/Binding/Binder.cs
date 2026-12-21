@@ -279,7 +279,8 @@ internal sealed partial class Binder
         }
     }
 
-    private readonly record struct LoopContext(string? Label, LabelSymbol Break, LabelSymbol Continue);
+    /// <param name="Cleanups">How many finally blocks were around the loop: a jump from inside more of them would leave one.</param>
+    private readonly record struct LoopContext(string? Label, LabelSymbol Break, LabelSymbol Continue, int Cleanups);
 
     /// <summary>
     /// Locals and parameters first, then the members of the struct around, then the module: one symbol, or the
@@ -349,6 +350,11 @@ internal sealed partial class Binder
         {
             // A repeated name was reported with the signature.
             _scope.TryAdd(parameter);
+        }
+
+        if (function.IsStandardConstructor)
+        {
+            return BindStandardConstructor(function);
         }
 
         if (function.FunctionKind == FunctionKind.Constructor)
@@ -474,6 +480,10 @@ internal sealed partial class Binder
                 return BindReturn(returnStatement);
             case LoopJumpStatementSyntax jump:
                 return BindLoopJump(jump);
+            case JumpStatementSyntax { Kind: SyntaxKind.ThrowStatement } throwStatement:
+                return BindThrow(throwStatement);
+            case TryStatementSyntax tryStatement:
+                return BindTry(tryStatement);
             case MatchStatementSyntax match:
                 return BindMatchStatement(match);
             case FunctionDeclarationSyntax function:
@@ -747,7 +757,7 @@ internal sealed partial class Binder
             Error(Codes.DuplicateLoopLabel, label!.Name, name);
         }
 
-        var context = new LoopContext(name, new LabelSymbol("break", _loops.Count), new LabelSymbol("continue", _loops.Count));
+        var context = new LoopContext(name, new LabelSymbol("break", _loops.Count), new LabelSymbol("continue", _loops.Count), _cleanups);
         _loops.Add(context);
         return context;
     }
@@ -937,6 +947,11 @@ internal sealed partial class Binder
 
     private BoundStatement BindReturn(JumpStatementSyntax syntax)
     {
+        if (_cleanups > 0)
+        {
+            Error(Codes.LeaveCleanup, syntax.Keyword, _cleanupWord!, "return");
+        }
+
         if (_function is null)
         {
             return new BoundReturn(syntax, null);
@@ -1000,6 +1015,13 @@ internal sealed partial class Binder
             }
 
             loop = _loops[index];
+        }
+
+        if (loop.Cleanups < _cleanups)
+        {
+            // Its loop is outside the finally: no jump, so that every copy of the finally stays whole.
+            Error(Codes.LeaveCleanup, syntax.Keyword, _cleanupWord!, syntax.Keyword.Text);
+            return new BoundBlock(syntax, []);
         }
 
         return new BoundGoto(syntax, isBreak ? loop.Break : loop.Continue);
