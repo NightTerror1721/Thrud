@@ -912,7 +912,9 @@ internal static unsafe class Interpreter
                     s->Ip = ip;
                     s->Base = r;
                     s->CallTop = record;
+                    s->Budget = budget;
                     status = Coroutines.Yield(s);
+                    budget = s->Budget;
                     if (status != Status.Ok)
                     {
                         goto fail;
@@ -1370,11 +1372,12 @@ internal static unsafe class Interpreter
 
         call:
             slot = r + ip->A;
-            if (slot + function->FrameSize > s->StackEnd || record + 1 >= s->CallEnd)
+            if (slot + function->Reach > s->StackEnd || record + 1 >= s->CallEnd)
             {
                 goto callSlow;
             }
 
+        callFits:
             if ((budget -= CallCost) < 0)
             {
                 goto budgetExhausted;
@@ -1507,6 +1510,24 @@ internal static unsafe class Interpreter
             continue;
 
         callSlow:
+            if (function->Reach != function->FrameSize)
+            {
+                if (CompiledCode.HasStack(s))
+                {
+                    goto callCompiled;
+                }
+
+                if (slot + function->FrameSize <= s->StackEnd && record + 1 < s->CallEnd)
+                {
+                    goto callFits;
+                }
+            }
+
+            if ((budget -= CallCost) < 0)
+            {
+                goto budgetExhausted;
+            }
+
             s->Ip = ip;
             s->CallTop = record;
             status = Frames.PushSlow(s, function, slot, slot, (nuint)(ip + 1), r, environment);
@@ -1525,12 +1546,28 @@ internal static unsafe class Interpreter
                 Frames.Prepare(r, function);
             }
 
-            if ((budget -= CallCost) < 0)
+            continue;
+
+        callCompiled:
+            s->Ip = ip;
+            s->Base = r;
+            s->CallTop = record;
+            s->Budget = budget;
+            status = CompiledCode.CallSlow(s, function, slot, environment);
+
+            // As after a host call. The results are already in the window.
+            record = s->CallTop;
+            budget = s->Budget;
+            if (status == Status.Ok)
             {
-                goto budgetExhausted;
+                ip++;
+                continue;
             }
 
-            continue;
+            s->Ip = ip;
+            s->Base = r;
+            status = Unwinder.Propagate(s, status);
+            goto unwound;
 
         leaveSlow:
             s->Base = r;
@@ -1577,6 +1614,8 @@ internal static unsafe class Interpreter
             s->CallTop = record;
             s->Budget = budget;
             status = Unwinder.Unwind(s, status);
+
+        unwound:
             if (status != Status.Ok)
             {
                 return status;
@@ -1594,7 +1633,7 @@ internal static unsafe class Interpreter
 
     /// <summary>Calls a game function. Apart, so that the try block does not affect the interpreter's loop.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Status CallHost(ExecState* s, RuntimeFunction* function, ulong* window, ulong environment)
+    public static Status CallHost(ExecState* s, RuntimeFunction* function, ulong* window, ulong environment)
     {
         try
         {

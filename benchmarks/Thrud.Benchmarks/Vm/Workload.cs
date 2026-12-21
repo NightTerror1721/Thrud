@@ -23,6 +23,8 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
     private FunctionHandle _run;
     private Instance? _compiled;
     private FunctionHandle _compiledRun;
+    private Instance? _translated;
+    private FunctionHandle _translatedRun;
 
     public int EventCalls { get; init; }
 
@@ -68,6 +70,13 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
             using ThrudModule compiled = Compile("module bench\n" + Source, $"{name}.thrud");
             Check(_compiled.Load(compiled), _compiled);
             _compiledRun = _compiled.GetFunction("bench", "run");
+
+            if (IlBackend.Create() is { } translator)
+            {
+                _translated = runtime.CreateInstance(new InstanceOptions { Translator = translator });
+                Check(_translated.Load(compiled), _translated);
+                _translatedRun = _translated.GetFunction("bench", "run");
+            }
         }
 
         if (LuaJit.IsAvailable)
@@ -78,10 +87,11 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         long expected = RunCSharp();
         if (RunLua() != expected || RunThrud() != expected || RunThrud() != RunCSharp()
             || (_compiled is not null && (RunCompiled() != expected || RunCompiled() != expected))
+            || (_translated is not null && (RunIl() != expected || RunIl() != expected))
             || (_luaJit is not null && (RunLuaJit() != expected || RunLuaJit() != expected)))
         {
             throw new InvalidOperationException(
-                $"{name}: C# gives {expected}, Lua {RunLua()}, LuaJIT {(_luaJit is null ? "-" : RunLuaJit())}, Thrud {RunThrud()} and compiled Thrud {(_compiled is null ? "-" : RunCompiled())}.");
+                $"{name}: C# gives {expected}, Lua {RunLua()}, LuaJIT {(_luaJit is null ? "-" : RunLuaJit())}, Thrud {RunThrud()} compiled Thrud {(_compiled is null ? "-" : RunCompiled())} and in IL {(_translated is null ? "-" : RunIl())}.");
         }
     }
 
@@ -90,6 +100,8 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         _instance?.Dispose();
         _compiled?.Dispose();
         _compiled = null;
+        _translated?.Dispose();
+        _translated = null;
         _lua?.Dispose();
         _luaJit?.Dispose();
         _luaJit = null;
@@ -149,6 +161,12 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
 
     /// <summary>What the compiler makes of <see cref="Source"/>.</summary>
     public long RunCompiled() => Run(_compiled!, _compiledRun);
+
+    /// <summary>Whether the bytecode can be translated to IL: only with a JIT.</summary>
+    public bool HasIl => _translated is not null;
+
+    /// <summary>The same bytecode as <see cref="RunCompiled"/>, translated to IL.</summary>
+    public long RunIl() => Run(_translated!, _translatedRun);
 
     private static ThrudModule Compile(string source, string path)
     {

@@ -21,4 +21,13 @@
     <ProjectReference Include="..\..\src\Thrud.Compiler\Thrud.Compiler.csproj" />
   </ItemGroup>
 
+  <!-- The translation to IL needs a JIT. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <DefineConstants>$(DefineConstants);NATIVE_AOT</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PublishAot)' != 'true'">
+    <ProjectReference Include="..\..\src\Thrud.Jit\Thrud.Jit.csproj" />
+  </ItemGroup>
+
 </Project>

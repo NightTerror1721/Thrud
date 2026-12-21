@@ -19,9 +19,15 @@ internal static unsafe class Unwinder
     /// with every frame up to the host's call already gone.
     /// </returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Status Unwind(ExecState* s, Status status)
+    public static Status Unwind(ExecState* s, Status status) => Propagate(s, Begin(s, status));
+
+    /// <summary>
+    /// The first part of a failure, before leaving any frame: charges it, creates the exception and leaves it in
+    /// <c>s-&gt;Exception</c>, or describes the error for the host.
+    /// </summary>
+    /// <returns><see cref="Status.Exception"/>, or a status that scripts cannot catch.</returns>
+    public static Status Begin(ExecState* s, Status status)
     {
-        ObjectHeader* exception = null;
         if (status < Status.BudgetExhausted && (s->Budget -= ExceptionCost) < 0)
         {
             SetException(s, null);
@@ -30,25 +36,33 @@ internal static unsafe class Unwinder
 
         if (status < Status.BudgetExhausted)
         {
-            exception = TakeException(s);
+            ObjectHeader* exception = TakeException(s);
             if (status != Status.Exception || exception == null)
             {
                 Heap.Release(s, (ulong)exception);
                 exception = CreateException(s, status == Status.Exception ? Status.HostError : status);
             }
 
-            status = Status.Exception;
-        }
-        else
-        {
-            s->Host.Instance.RecordTrap(status);
+            s->Exception = exception;
+            return Status.Exception;
         }
 
+        s->Host.Instance.RecordTrap(status);
+        return status;
+    }
+
+    /// <summary>
+    /// The rest of <see cref="Unwind"/>: looks for a handler from the instruction at <c>s-&gt;Ip</c>, for a failure
+    /// that has begun there or in compiled code called from there.
+    /// </summary>
+    public static Status Propagate(ExecState* s, Status status)
+    {
+        ObjectHeader* exception = status == Status.Exception ? TakeException(s) : null;
         while (true)
         {
             CallRecord* record = s->CallTop;
             RuntimeFunction* f = record->Function;
-            if (exception != null && TryFindHandler(s, f, exception))
+            if (exception != null && FindHandler(s, f, exception) >= 0)
             {
                 return Status.Ok;
             }
@@ -77,6 +91,28 @@ internal static unsafe class Unwinder
                 s->Base = record->CallerBase;
             }
         }
+    }
+
+    /// <summary>Like <see cref="Propagate"/>, but only for the current frame, which runs compiled code.</summary>
+    /// <returns>The index of the handler that takes over, or <c>~status</c> if the frame is gone.</returns>
+    public static int LeaveCompiled(ExecState* s, Status status)
+    {
+        RuntimeFunction* f = s->CallTop->Function;
+        if (status == Status.Exception && f->HandlerCount > 0)
+        {
+            ObjectHeader* exception = TakeException(s);
+            int handler = FindHandler(s, f, exception);
+            if (handler >= 0)
+            {
+                return handler;
+            }
+
+            s->Exception = exception;
+        }
+
+        Frames.Release(s, s->Base, f);
+        s->CallTop--;
+        return ~(int)status;
     }
 
     /// <summary>Prepares <see cref="OpCode.Throw"/>: takes the exception and gives it its stack trace.</summary>
@@ -116,7 +152,9 @@ internal static unsafe class Unwinder
         return exception;
     }
 
-    private static bool TryFindHandler(ExecState* s, RuntimeFunction* f, ObjectHeader* exception)
+    /// <summary>Gives the exception to the first handler of a function that takes it.</summary>
+    /// <returns>Its index, or -1.</returns>
+    private static int FindHandler(ExecState* s, RuntimeFunction* f, ObjectHeader* exception)
     {
         int position = (int)(s->Ip - f->Code);
         for (int i = 0; i < f->HandlerCount; i++)
@@ -130,11 +168,11 @@ internal static unsafe class Unwinder
                 *register = (ulong)exception;
                 Heap.Release(s, old);
                 s->Ip = f->Code + handler->Target;
-                return true;
+                return i;
             }
         }
 
-        return false;
+        return -1;
     }
 
     private static ObjectHeader* CreateException(ExecState* s, Status status)
@@ -204,12 +242,13 @@ internal static unsafe class Unwinder
             }
 
             count++;
-            if ((record->ReturnIp & ReturnTag.Host) != 0)
+            nuint caller = record->ReturnIp & ReturnTag.Compiled;
+            if (caller == ReturnTag.Host)
             {
                 return;
             }
 
-            if ((record->ReturnIp & ReturnTag.Coroutine) != 0)
+            if (caller == ReturnTag.Coroutine)
             {
                 context = context->Resumer;
                 ip = context->Ip;

@@ -94,7 +94,7 @@ public sealed class LinkingTests
         // Together in the wrong order, or the library first.
         foreach (bool isTogether in (bool[])[true, false])
         {
-            using Instance instance = new ThrudRuntime().CreateInstance();
+            using Instance instance = Backends.CreateInstance();
             if (isTogether)
             {
                 instance.Load(game, library);
@@ -123,7 +123,7 @@ public sealed class LinkingTests
               Ret1 w0
             }
             """);
-        using (Instance instance = new ThrudRuntime().CreateInstance())
+        using (Instance instance = Backends.CreateInstance())
         {
             instance.Load(module);
             module.Dispose();
@@ -135,7 +135,7 @@ public sealed class LinkingTests
         }
 
         Assert.Equal(0, module.Code.Length);
-        using Instance late = new ThrudRuntime().CreateInstance();
+        using Instance late = Backends.CreateInstance();
         Assert.Throws<ObjectDisposedException>(() => late.Load(module));
     }
 
@@ -167,7 +167,7 @@ public sealed class LinkingTests
               Ret1 n
             }
             """);
-        using Instance instance = new ThrudRuntime().CreateInstance();
+        using Instance instance = Backends.CreateInstance();
         Assert.Throws<ModuleLoadException>(() => instance.Load(even));
         Assert.Equal(Status.Ok, instance.Load(even, odd));
         var results = new ulong[1];
@@ -193,7 +193,7 @@ public sealed class LinkingTests
               Ret0
             }
             """);
-        using Instance instance = new ThrudRuntime().CreateInstance();
+        using Instance instance = Backends.CreateInstance();
         instance.Load(library);
         var error = Assert.Throws<ModuleLoadException>(() => instance.Load(user));
         Assert.Contains(message, error.Message, StringComparison.Ordinal);
@@ -205,7 +205,7 @@ public sealed class LinkingTests
         using ThrudModule old = Assembler.Assemble(Library);
         using ThrudModule current = Assembler.Assemble(Library.Replace("legs: i32", "wings: i32\n  legs: i32", StringComparison.Ordinal));
         using ThrudModule game = Assembler.Assemble(Game, old);
-        using Instance instance = new ThrudRuntime().CreateInstance();
+        using Instance instance = Backends.CreateInstance();
         var error = Assert.Throws<ModuleLoadException>(() => instance.Load(current, game));
         Assert.Contains("another version of 'lib.Animal'", error.Message, StringComparison.Ordinal);
     }
@@ -214,7 +214,7 @@ public sealed class LinkingTests
     public void MissingVirtualMethodsFailTheLoad()
     {
         using ThrudModule library = Assembler.Assemble(Library.Replace("abstract ", "", StringComparison.Ordinal));
-        using Instance instance = new ThrudRuntime().CreateInstance();
+        using Instance instance = Backends.CreateInstance();
         var error = Assert.Throws<ModuleLoadException>(() => instance.Load(library));
         Assert.Contains("has no implementation", error.Message, StringComparison.Ordinal);
     }
@@ -240,7 +240,7 @@ public sealed class LinkingTests
               Panic "no"
             }
             """);
-        using Instance first = new ThrudRuntime().CreateInstance(), second = new ThrudRuntime().CreateInstance();
+        using Instance first = Backends.CreateInstance(), second = Backends.CreateInstance();
         Assert.Equal(Status.Ok, first.Load(module));
         Assert.Equal(Status.Ok, second.Load(module));
         Assert.Equal(1, BitConverter.ToInt32(first.GetGlobal("m", "ready")));

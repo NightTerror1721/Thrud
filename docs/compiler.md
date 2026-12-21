@@ -165,7 +165,7 @@ Each rewrite turns a construct into simpler ones, so the backends handle few nod
 
 - **Lexer and parser:** tests of the tree and of the diagnostics for each construct of the grammar, and a test that rebuilds the exact text of every file from its tree.
 - **Diagnostics:** each code has at least one test that triggers it.
-- **End to end:** small programs in `tests/Thrud.Tests/Compiler/CompilerTests.cs`, each with the result or the exception it must give. Every case is compiled, verified when it is loaded, and run. **Decided (18 Dec 2026):** the cases are written inline, as test data, while they are short; longer programs, from phase 3 on, go in `.thrud` files in `tests/Thrud.Tests/Compiler/Cases` with the expected output in comments. When the IL and C# backends exist, every case runs on all three and the results are compared.
+- **End to end:** small programs in `tests/Thrud.Tests/Compiler/CompilerTests.cs`, each with the result or the exception it must give. Every case is compiled, verified when it is loaded, and run. **Decided (18 Dec 2026):** the cases are written inline, as test data, while they are short; longer programs, from phase 3 on, go in `.thrud` files in `tests/Thrud.Tests/Compiler/Cases` with the expected output in comments. Every case runs on the VM and on IL, and the results are compared ([vm.md](vm.md#checking-that-both-backends-agree)); when the C# backend exists, on all three.
 - **Fuzzing** of the lexer and parser with random and mutated files: they must never throw, loop or overflow the stack.
 - **Benchmarks:**
   - Speed of the compiled code: each VM benchmark is rewritten in Thrud and compared with its hand-written bytecode version, against Lua and C#.

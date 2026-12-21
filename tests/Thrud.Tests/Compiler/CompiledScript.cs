@@ -10,13 +10,20 @@ namespace Thrud.Tests.Compiler;
 /// <summary>A module compiled from Thrud, loaded in its own instance.</summary>
 internal sealed class CompiledScript : IDisposable
 {
-    public CompiledScript(string source)
+    private readonly Twin? _twin;
+
+    /// <param name="hashesAddresses">See <see cref="Twin"/>.</param>
+    public CompiledScript(string source, InstanceOptions? options = null, bool hashesAddresses = false)
     {
         CompileResult result = Compile(source);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
-        Instance = new ThrudRuntime().CreateInstance();
-        Status status = Instance.Load(ThrudModule.Load(result.Modules[0].File));
+        var runtime = new ThrudRuntime();
+        options = (options ?? new InstanceOptions()) with { Translator = Backends.First };
+        ThrudModule module = ThrudModule.Load(result.Modules[0].File);
+        Instance = runtime.CreateInstance(options);
+        Status status = Instance.Load(module);
         Assert.True(status == Status.Ok, $"{status}: {Instance.LastTrap}");
+        _twin = Twin.Create(Instance, options, runtime, module, hashesAddresses);
     }
 
     public Instance Instance { get; }
@@ -47,10 +54,16 @@ internal sealed class CompiledScript : IDisposable
         FunctionHandle handle = Instance.GetFunction("test", function);
         Assert.False(handle.IsNull, $"'{function}' does not exist.");
         var results = new ulong[Math.Max(handle.ResultCount, 1)];
+        _twin?.Start();
         Status status = Instance.Invoke(handle, arguments, results);
+        _twin?.Repeat(function, arguments, results, status);
         result = results[0];
         return status;
     }
 
-    public void Dispose() => Instance.Dispose();
+    public void Dispose()
+    {
+        _twin?.Dispose();
+        Instance.Dispose();
+    }
 }

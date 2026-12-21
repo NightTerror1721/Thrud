@@ -114,6 +114,8 @@ internal sealed unsafe class Linker(Instance instance)
             f->Code = code + definition.CodeOffset;
             f->Module = context;
             f->FrameSize = frame.Size;
+            f->Reach = frame.Size;
+            f->IsCoroutine = definition.Flags.HasFlag(FunctionFlags.Coroutine);
             f->FirstOwned = frame.FirstOwned;
             f->StrongCount = frame.Strong;
             f->WeakCount = frame.Weak;

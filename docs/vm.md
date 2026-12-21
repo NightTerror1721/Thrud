@@ -354,7 +354,7 @@ How these language features map to the VM (**decided 16 December 2026**, Marc):
 
 Three real limitations, and how the design deals with them:
 
-1. **The IL and C# backends cannot suspend.** Code they generate runs on the .NET stack, which cannot be saved and restored without .NET's own state machines. So functions that can suspend are **marked** in the language (`co fn`, syntax to be settled; marking **decided 16 December 2026**): only a `co fn` may yield or call another `co fn`, and the compiler knows statically which code may suspend. Every other function is compiled to IL or C# as usual. `co fn` functions run on the VM (later the IL and C# backends could turn them into state machines, which the marking also makes possible). Calls between `co fn` functions are ordinary calls on the coroutine's stack: no `await` at each call, and the stack is still a real stack.
+1. **The IL and C# backends cannot suspend.** Code they generate runs on the .NET stack, which cannot be saved and restored without .NET's own state machines. So functions that can suspend are **marked** in the language (`co fn`, syntax to be settled; marking **decided 16 December 2026**): only a `co fn` may yield or call another `co fn`, and the compiler knows statically which code may suspend. Every other function is compiled to IL or C# as usual. `co fn` functions run on the VM (later the IL and C# backends could turn them into state machines, which the marking also makes possible). Calls between `co fn` functions are ordinary calls on the coroutine's stack: no `await` at each call, and the stack is still a real stack. The verifier rejects a direct call from another function to a `co fn`, but a virtual call or a function value can still reach one, so `Yield` also checks that every active function of the coroutine is a `co fn`, and raises `InvalidCoroutine` otherwise (**decided 21 December 2026**). The rule is the same on every backend, whether or not that function was compiled. The check costs one comparison per active call, and 1 of the budget for every 8.
 2. **No suspending across a host call.** If a script calls the game and the game calls back into a script, the callback cannot yield: the game's C# frames are in between. The VM raises `InvalidCoroutine`, as Lua does with "attempt to yield across a C-call boundary". With `co fn` marking the compiler rejects most of these cases before they run.
 3. **Budget.** The instruction budget is charged per resume, so a coroutine cannot dodge it by yielding.
 
@@ -499,11 +499,12 @@ The standard classes are types of the `std` module that every module imports by 
 - A **jump with offset ≤ 0** subtracts `1 − offset`: the number of instructions in the loop body, the jump included, so even a jump to itself costs 1. The offset is in the instruction, so the charge costs one subtraction and one branch, and needs no extra operand.
 - `Switch` tables may only jump forward, so they never charge.
 - A **call** subtracts a fixed cost, `CallCost` = 4, plus 1 for every 8 registers that the frame must zero (owned references and memory area). Most functions own fewer than 8, so they pay only the fixed part; without it, calling a function with a huge frame would be almost free. Creating a coroutine costs the same, over its whole frame.
+- A call **from the host** subtracts only the part of the frame, not the fixed 4 (**21 December 2026**: before, it was free).
 - An **exception** subtracts 100, caught or not. A handler can be placed before the code that fails, which makes a loop without any backward jump.
 - Instructions and intrinsics whose work depends on a size (`NewArray`, `string.concat`, `array.copy`…) subtract 1 per 16 bytes. Otherwise a short loop creating large arrays would run for minutes within its budget. `string.index_of` charges what it really compares, because with repetitive strings that is far more than the length of the text.
 - When the counter goes below zero, `BudgetExhausted`.
 
-The IL backend can charge exactly the same amounts, since they are constants of the bytecode, which keeps both backends equivalent on when they stop. The budget is not a precise instruction count, but it is deterministic and bounds the work.
+The IL backend charges exactly the same amounts at the same points, since they are constants of the bytecode, so both backends stop at the same instruction with the same budget left. The tests compare it. The budget is not a precise instruction count, but it is deterministic and bounds the work.
 
 Backward jumps and calls are also **safe points**: the full state is in the instance's stacks at that moment, which makes it possible, later, to pause a script there and resume it (coroutines, or spreading work over frames). That is out of scope for the first VM.
 
@@ -587,15 +588,50 @@ static Status Run(ExecState* s)
 
 ## Translation to IL
 
-The IL backend (`Thrud.Jit`) translates each bytecode function to one `DynamicMethod`, only where `RuntimeFeature.IsDynamicCodeCompiled` is true:
+**Implemented 21 December 2026.** The IL backend (`Thrud.Jit`) translates each bytecode function to one `DynamicMethod`, only where `RuntimeFeature.IsDynamicCodeCompiled` is true. It is opt-in, per instance:
 
-- Each register becomes an IL local of its type, which lets the JIT keep it in a CPU register. **Measured 16 December 2026:** in the dispatch loop this matched plain C#.
-- The owned reference area stays in the instance's value stack, so unwinding after a trap works the same way for both backends (architecture.md).
-- Calls between translated functions are direct IL calls; calls to functions that were not translated go through the interpreter.
-- Budget and limit checks are emitted with the same constants as the VM.
-- Traps return the same `Status` and `TrapInfo`.
+```csharp
+runtime.CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+```
 
-Since every instruction has a fixed meaning and no instruction depends on runtime type information, the translation is a single pass with a register-to-local mapping and no global analysis.
+Without a JIT the option is ignored, and so it is in a debuggable instance, because breakpoints are an instruction of the interpreter. `Thrud.Runtime` does not reference `Thrud.Jit`: it only knows the base class `CodeTranslator`, so ahead-of-time builds leave the translator out.
+
+Every instruction has a fixed meaning and none depends on run-time type information, so the translation is a single pass over the bytecode, after another one that decides where each register lives. The code is made for one instance: the addresses of its globals, types, literals and functions are constants in it.
+
+### Registers
+
+| Register | Where it lives |
+|---|---|
+| Most of them | IL locals, which the JIT keeps in CPU registers |
+| Owned references | A local **and** the instance's value stack: compiled code reads the local, and unwinding after an error reads the stack, the same way for both backends |
+| Call windows, the values of `Box` and `CoCreate`, and the exception of `Throw` | Only the value stack, because something else reads or writes them there |
+| Memory area | The value stack, as in the interpreter |
+
+Bytecode registers have no type, and the compiler reuses them. A register gets one local for each type that some instruction reads from it (`int`, `long`, `float`, `double`), and a write updates all of them, converting the bits. Nearly always there is only one; when there are more, the JIT deletes the writes that nobody reads. A copy takes the types of its destination.
+
+### Calls
+
+A function that was translated has a pointer in `RuntimeFunction.Entry`, `Status (ExecState*, ulong* frame)`. The caller, compiled or not, pushes the call record first; the callee removes it and leaves its results at the start of the frame. The rest have a pointer to a method that runs them on the interpreter, so compiled code calls everything the same way: directly, through the pointer in the function descriptor, with arguments and results in the window.
+
+- **The interpreter pays nothing** for calls between interpreted functions. Its only check, whether the frame fits in the stack, uses `RuntimeFunction.Reach`, which is the frame size in interpreted functions and more than any stack in compiled ones, so these take the slow path of the check, and there they are told apart.
+- **Records of calls from or to compiled code** carry a tag. The interpreter returns to .NET when it leaves such a call, and the unwinder stops there. Stack traces ignore it: they are the same on both backends.
+- **Errors.** A compiled function that fails jumps to code at its end, which saves the point of execution and calls the same unwinder. If the function has a handler for it, the unwinder gives its index and the code jumps there; if not, it releases the frame and the function returns the status, and the caller does the same with its own handlers. There are no .NET exceptions.
+- **The .NET stack.** Compiled calls use it, and its size depends on the thread, while the limit of nested calls (`CallDepth`) must not. Each compiled function compares the stack pointer with a limit on entry; past it, asks .NET whether there is room; and when there is not, runs on the interpreter, which does not use the .NET stack for calls. So recursion as deep as the limit works on any thread, and `StackOverflow` comes at the same call.
+
+### What stays on the interpreter
+
+- `co fn` functions, and those that contain `CoResume`.
+- Functions with more than 1,000 registers or 15,000 instructions, or that give more than 60,000 bytes of IL, where the JIT stops optimizing.
+
+### When it compiles
+
+All the functions of a module are compiled when it is loaded, on several threads (`IlTranslator.MaxThreads`, by default one per processor), before any of its code runs. Compiling each function on its first call would stop the game for about 0.3 ms every time, in the middle of a frame. Compiling only the functions that are used most, in the background, is a candidate for later: most functions of a mod run rarely, and the JIT takes far longer than the rest of the compiler and the loader together.
+
+### Checking that both backends agree
+
+The results, the errors, their traces and lines, the live objects and the **budget left** must be the same. Every call that the tests make through `Script` (assembly) or `CompiledScript` (Thrud) is repeated on the other backend in a second instance, and all of that is compared (`tests/Thrud.Tests/Twin.cs`). With `THRUD_BACKEND=il`, the tests use IL for the first instance too, which covers those that work directly with it, such as the ones with game functions. `tests/Thrud.Tests/Jit` adds what only this backend can get wrong: a program that stops at about 200 different points because the budget ends, and at others because memory does, recursion on a thread with a small stack, and calls between compiled code, coroutines and the game.
+
+Two things can differ. A chain of calls between scripts and the game is limited by the .NET stack as well, so the number of nested entries that fit can change. And maps whose keys are objects place them by address, so the steps of a search, and their charge, change from one instance to another, also on the same backend.
 
 ## Benchmarks for the implementation
 

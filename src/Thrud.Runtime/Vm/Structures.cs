@@ -102,6 +102,19 @@ internal unsafe struct RuntimeFunction
     /// <summary>Set only for game functions.</summary>
     public delegate*<HostContext*, ulong*, Status> Host;
 
+    /// <summary>
+    /// How to call it from compiled code, with its record already pushed: its own compiled code, or
+    /// <see cref="CompiledCode.Interpret"/>. Null in an instance without a <see cref="CodeTranslator"/>.
+    /// </summary>
+    public delegate*<ExecState*, ulong*, Status> Entry;
+
+    /// <summary>
+    /// What the interpreter compares with the space left in the stack: <see cref="FrameSize"/>, or
+    /// <see cref="CompiledCode.Reach"/> if it is compiled. Then the call never seems to fit, so finding
+    /// compiled functions costs nothing to the calls between interpreted ones.
+    /// </summary>
+    public long Reach;
+
     /// <summary>In registers.</summary>
     public int FrameSize;
 
@@ -122,6 +135,9 @@ internal unsafe struct RuntimeFunction
 
     /// <summary>Index in the instance's list of functions, for traces.</summary>
     public int Id;
+
+    /// <summary>Whether it is a <c>co fn</c>.</summary>
+    public bool IsCoroutine;
 
     public int* MemoryRefs;
     public int* MemoryWeakRefs;
@@ -171,6 +187,12 @@ internal static class ReturnTag
 
     /// <summary>The frame is the first of a coroutine.</summary>
     public const nuint Coroutine = 4;
+
+    /// <summary>
+    /// The caller is compiled code, or the callee is. The interpreter and the unwinder stop here as if the caller
+    /// were the host, but a stack trace goes on: the pointer says where the call is.
+    /// </summary>
+    public const nuint Compiled = Host | Coroutine;
 }
 
 /// <summary>Header of a piece of value stack. The registers follow it.</summary>
@@ -240,6 +262,9 @@ internal unsafe struct ExecState
     public TypeDescriptor** Types;
     public delegate*<ExecState*, ulong*, Status>* Intrinsics;
     public StackContext* Context;
+
+    /// <summary>Compiled code does not start with the .NET stack below this address. See <see cref="CompiledCode"/>.</summary>
+    public nuint NativeLimit;
 
     /// <summary>Exception on its way to the host, with one count.</summary>
     public ObjectHeader* Exception;

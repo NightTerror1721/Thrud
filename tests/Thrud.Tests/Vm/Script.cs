@@ -1,5 +1,6 @@
 using Thrud.Compiler.Assembly;
 using Thrud.Runtime;
+using Thrud.Runtime.Bytecode;
 using Xunit;
 
 namespace Thrud.Tests.Vm;
@@ -8,11 +9,16 @@ namespace Thrud.Tests.Vm;
 internal sealed class Script : IDisposable
 {
     private readonly int _initialBlocks;
+    private readonly Twin? _twin;
 
     public Script(string text, InstanceOptions? options = null, ThrudRuntime? runtime = null)
     {
-        Instance = (runtime ?? new ThrudRuntime()).CreateInstance(options);
-        Assert.Equal(Status.Ok, Instance.Load(Assembler.Assemble("module test\n" + text)));
+        options = (options ?? new InstanceOptions()) with { Translator = Backends.First };
+        runtime ??= new ThrudRuntime();
+        ThrudModule module = Assembler.Assemble("module test\n" + text);
+        Instance = runtime.CreateInstance(options);
+        Assert.Equal(Status.Ok, Instance.Load(module));
+        _twin = Twin.Create(Instance, options, runtime, module);
         _initialBlocks = Instance.LiveBlocks;
     }
 
@@ -35,7 +41,9 @@ internal sealed class Script : IDisposable
         FunctionHandle handle = Instance.GetFunction("test", function);
         Assert.False(handle.IsNull, $"'{function}' does not exist.");
         var results = new ulong[Math.Max(handle.ResultCount, 1)];
+        _twin?.Start();
         Status status = Instance.Invoke(handle, arguments, results);
+        _twin?.Repeat(function, arguments, results, status);
         result = results[0];
         return status;
     }
@@ -63,5 +71,9 @@ internal sealed class Script : IDisposable
     /// <summary>Checks that nothing created since loading is still alive.</summary>
     public void AssertNoLeaks() => Assert.Equal(_initialBlocks, Instance.LiveBlocks);
 
-    public void Dispose() => Instance.Dispose();
+    public void Dispose()
+    {
+        _twin?.Dispose();
+        Instance.Dispose();
+    }
 }
