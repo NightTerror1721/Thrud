@@ -34,56 +34,106 @@ From the repository root, Release:
 | Command | What it measures |
 |---|---|
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --quick [name]` | Every VM program in C#, Lua, LuaJIT and Thrud (hand-written bytecode), in seconds; median of the second half of 0.8 s of runs. Also works with NativeAOT |
-| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | The programs the compiler can build: C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed. With the variable `THRUD_ONLY` set to a program's name, only that program |
+| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | Every program in C#, Lua, LuaJIT, hand-written bytecode and compiled Thrud; then the compiler's speed. With the variable `THRUD_ONLY` set to a program's name, only that program |
+| `dotnet publish -c Release -r win-x64 benchmarks/Thrud.Benchmarks -p:PublishAot=true`, then the published program with `--compiled` or `--quick` | The same with NativeAOT. It needs the Visual Studio C++ tools, with `vswhere` on the PATH |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
 | `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs\|host\|functions]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
-| `dotnet run -c Release --project benchmarks/Thrud.HostPrototype -- [bodies]` | The prototype host: one frame of moving bodies in C#, in a Thrud script crossing the boundary in three ways, and in Lua 5.4 in two (see [Prototype host](#prototype-host)). Published with NativeAOT (`dotnet publish -c Release -r win-x64`), the same |
+| `dotnet run -c Release --project benchmarks/Thrud.HostPrototype -- [bodies]` | The prototype host: one frame of moving bodies in C#, in a Thrud script crossing the boundary in three ways, in Lua 5.4 in two and in LuaJIT in three (see [Prototype host](#prototype-host)). Published with NativeAOT (`dotnet publish -c Release -r win-x64`), the same |
 
-The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4 and bytecode versions side by side, and the ones the compiler can build also have their Thrud source.
+The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4, bytecode and Thrud versions side by side.
 
 ## Comparison
 
-**Measured 18 December 2026** on a Ryzen 7 9800X3D, Windows 11, .NET 10.0.16, CoreCLR, LuaJIT 2.1 at commit `b82d612`. Each cell is the median of three runs of `--quick`, each run itself a median; µs, lower is better. "Thrud ÷ C#" is how many times slower than C# Thrud is; "Lua ÷ Thrud" and "LuaJIT ÷ Thrud" are how many times faster than each Lua Thrud is (below 1 means slower). Runs differ by up to about 30 % in some programs (`loop` and `dictionary` most), so read the ratios to one significant figure.
+**Measured 21 December 2026** on a Ryzen 7 9800X3D, Windows 11, LuaJIT 2.1 at commit `b82d612`, with `--compiled`: every program, on both runtimes, with everything the language had after phase 7. `checked` came with phase 7c, after the others were measured: a whole run repeated with that VM gave the same results within the noise (Thrud 5 % faster on CoreCLR and 2 % on NativeAOT). Each cell is the median of five runs, alternating CoreCLR and NativeAOT, each run itself a median; µs, lower is better. Every version of a program gives exactly the same result.
 
-| Program | C# | Lua | LuaJIT | Thrud | Thrud ÷ C# | Lua ÷ Thrud | LuaJIT ÷ Thrud |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| loop | 773.2 | 6,409.7 | 960.9 | 3,423.1 | 4.4 | 1.87 | 0.28 |
-| fib | 1,101.3 | 7,515.3 | 748.6 | 3,007.8 | 2.7 | 2.50 | 0.25 |
-| nbody | 38.8 | 1,156.8 | 70.2 | 668.9 | 17.2 | 1.73 | 0.10 |
-| nbody-local | 38.8 | 1,174.2 | 84.5 | 630.5 | 16.3 | 1.86 | 0.13 |
-| events | 45.8 | 949.9 | 600.9 | 240.5 | 5.3 | 3.95 | 2.50 |
-| host | 152.6 | 2,539.5 | 1,770.7 | 628.0 | 4.1 | 4.04 | 2.82 |
-| strings | 113.2 | 2,058.9 | 535.6 | 961.3 | 8.5 | 2.14 | 0.56 |
-| dictionary | 466.5 | 1,871.5 | 323.8 | 4,978.6 | 10.7 | 0.38 | 0.07 |
-| sieve | 115.6 | 2,640.0 | 540.4 | 951.4 | 8.2 | 2.77 | 0.57 |
-| trees | 119.2 | 4,681.2 | 1,195.4 | 989.8 | 8.3 | 4.73 | 1.21 |
-| virtual1 | 344.5 | 24,300.4 | 2,127.6 | 7,934.6 | 23.0 | 3.06 | 0.27 |
-| virtual3 | 1,113.5 | 29,166.8 | 6,118.2 | 9,640.9 | 8.7 | 3.03 | 0.63 |
-| iface1 | 1,588.3 | 24,976.5 | 2,126.0 | 7,186.4 | 4.5 | 3.48 | 0.30 |
-| iface3 | 1,770.2 | 26,147.1 | 5,980.4 | 11,152.1 | 6.3 | 2.34 | 0.54 |
-| states | 480.0 | 11,743.8 | 428.0 | 6,805.9 | 14.2 | 1.73 | 0.06 |
+- **Bytecode** is the program written by hand in bytecode, and **Compiled** is what the compiler makes of its Thrud source. Both run in the VM's interpreter: the IL and C# backends do not exist yet. CoreCLR or NativeAOT is what compiles the interpreter, and the C# column.
+- "Compiled ÷ C#" is how many times slower than C# Thrud is; "Lua ÷ compiled" and "LuaJIT ÷ compiled" are how many times faster than each Lua Thrud is (below 1 means slower).
+- The machine had other programs open, Unity among them, and single runs of one program differ by up to 2 times. Read the ratios to one significant figure, and those between 0.8 and 1.2 as a tie.
 
-Compiled programs (`--compiled`, same machine, median of three runs). "Compiled ÷ bytecode" compares the compiler's output with the hand-written bytecode; each column's median is taken on its own, so in `loop` and `nbody-local` that ratio shows mostly the noise between runs (the single runs gave 0.72 to 1.22).
+### On CoreCLR
+
+.NET 10.0.16.
 
 | Program | C# | Lua | LuaJIT | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled | LuaJIT ÷ compiled |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| loop | 772.4 | 7,769.8 | 967.3 | 6,775.9 | 5,049.4 | 0.75 | 6.5 | 1.54 | 0.19 |
-| fib | 1,101.1 | 7,063.3 | 753.6 | 3,317.5 | 3,258.0 | 0.98 | 3.0 | 2.17 | 0.23 |
-| nbody-local | 39.4 | 1,202.6 | 70.3 | 654.9 | 790.5 | 1.21 | 20.1 | 1.52 | 0.09 |
-| trees | 163.4 | 6,885.4 | 1,419.1 | 1,354.2 | 1,396.8 | 1.03 | 8.5 | 4.93 | 1.02 |
-| states | 781.3 | 13,027.0 | 432.4 | 8,813.9 | 8,775.3 | 1.00 | 11.2 | 1.48 | 0.05 |
+| loop | 777.6 | 6,143.4 | 964.8 | 5,214.0 | 5,037.2 | 0.97 | 6.5 | 1.22 | 0.19 |
+| fib | 1,107.9 | 6,929.1 | 744.6 | 3,294.5 | 3,413.2 | 1.04 | 3.1 | 2.03 | 0.22 |
+| nbody | 39.1 | 1,270.3 | 71.8 | 618.2 | 851.6 | 1.38 | 21.8 | 1.49 | 0.08 |
+| nbody-local | 40.1 | 1,218.3 | 70.4 | 647.4 | 604.2 | 0.93 | 15.1 | 2.02 | 0.12 |
+| events | 45.8 | 1,002.6 | 649.3 | 261.2 | 246.3 | 0.94 | 5.4 | 4.07 | 2.64 |
+| host | 154.6 | 2,627.3 | 1,794.4 | 640.6 | 685.4 | 1.07 | 4.4 | 3.83 | 2.62 |
+| strings | 117.0 | 2,213.6 | 569.1 | 990.3 | 727.1 | 0.73 | 6.2 | 3.04 | 0.78 |
+| dictionary | 518.3 | 2,050.6 | 308.1 | 4,369.6 | 3,187.8 | 0.73 | 6.2 | 0.64 | 0.10 |
+| sieve | 116.2 | 2,985.4 | 658.8 | 1,232.1 | 1,304.6 | 1.06 | 11.2 | 2.29 | 0.50 |
+| lists | 300.7 | 12,701.3 | 3,966.9 | 3,432.8 | 3,942.8 | 1.15 | 13.1 | 3.22 | 1.01 |
+| maps | 435.7 | 1,870.1 | 211.8 | 7,205.5 | 7,320.2 | 1.02 | 16.8 | 0.26 | 0.03 |
+| spans | 111.5 | 2,346.4 | 244.2 | 2,746.3 | 2,700.8 | 0.98 | 24.2 | 0.87 | 0.09 |
+| fixed | 234.6 | 14,579.4 | 5,629.3 | 6,824.1 | 7,289.7 | 1.07 | 31.1 | 2.00 | 0.77 |
+| stackstructs | 114.0 | 4,771.8 | 594.4 | 1,769.8 | 2,328.7 | 1.32 | 20.4 | 2.05 | 0.26 |
+| trees | 119.9 | 4,840.7 | 1,151.2 | 1,080.8 | 1,140.9 | 1.06 | 9.5 | 4.24 | 1.01 |
+| virtual1 | 365.4 | 27,543.7 | 2,203.4 | 9,527.4 | 10,469.9 | 1.10 | 28.7 | 2.63 | 0.21 |
+| virtual3 | 1,154.4 | 30,740.1 | 6,319.0 | 9,900.4 | 10,984.6 | 1.11 | 9.5 | 2.80 | 0.58 |
+| iface1 | 1,608.7 | 26,419.5 | 2,213.2 | 7,987.3 | 9,468.4 | 1.19 | 5.9 | 2.79 | 0.23 |
+| iface3 | 1,768.4 | 29,523.5 | 6,047.4 | 11,679.9 | 12,368.7 | 1.06 | 7.0 | 2.39 | 0.49 |
+| states | 482.3 | 10,344.2 | 427.9 | 6,749.8 | 7,020.1 | 1.04 | 14.6 | 1.47 | 0.06 |
+| funcs | 2,535.1 | 22,883.4 | 5,901.9 | 15,040.9 | 14,111.7 | 0.94 | 5.6 | 1.62 | 0.42 |
+| closures | 2,520.6 | 19,709.5 | 5,599.7 | 14,663.5 | 18,220.0 | 1.24 | 7.2 | 1.08 | 0.31 |
+| subscribers | 3,902.2 | 22,959.4 | 9,787.7 | 15,534.4 | 17,545.4 | 1.13 | 4.5 | 1.31 | 0.56 |
+| exceptions | 1,461.1 | 7,450.7 | 2,365.4 | 1,139.5 | 1,466.9 | 1.29 | 1.0 | 5.08 | 1.61 |
+| cleanup | 633.8 | 9,585.1 | 1,003.3 | 3,619.6 | 3,510.2 | 0.97 | 5.5 | 2.73 | 0.29 |
+| checked | 2,957.9 | 22,729.3 | 5,605.8 | 5,634.5 | 6,269.6 | 1.11 | 2.1 | 3.63 | 0.89 |
+| **Geometric mean** | | | | | | **1.05** | **8.3** | **1.98** | **0.35** |
+
+### On NativeAOT
+
+.NET 10.0.15 (the version of the ILCompiler package), default options.
+
+| Program | C# | Lua | LuaJIT | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled | LuaJIT ÷ compiled |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| loop | 766.1 | 6,009.9 | 957.1 | 4,921.2 | 4,878.2 | 0.99 | 6.4 | 1.23 | 0.20 |
+| fib | 670.4 | 6,768.4 | 747.2 | 3,473.4 | 3,568.3 | 1.03 | 5.3 | 1.90 | 0.21 |
+| nbody | 36.9 | 1,193.6 | 70.0 | 623.5 | 666.4 | 1.07 | 18.1 | 1.79 | 0.11 |
+| nbody-local | 36.9 | 1,185.5 | 70.1 | 649.0 | 590.5 | 0.91 | 16.0 | 2.01 | 0.12 |
+| events | 28.6 | 1,158.3 | 691.9 | 270.0 | 269.0 | 1.00 | 9.4 | 4.31 | 2.57 |
+| host | 76.3 | 3,195.2 | 1,718.0 | 639.6 | 705.1 | 1.10 | 9.2 | 4.53 | 2.44 |
+| strings | 183.4 | 2,070.3 | 543.3 | 1,083.9 | 773.5 | 0.71 | 4.2 | 2.68 | 0.70 |
+| dictionary | 844.7 | 1,894.2 | 294.3 | 4,399.3 | 3,928.6 | 0.89 | 4.7 | 0.48 | 0.07 |
+| sieve | 122.7 | 2,557.6 | 564.5 | 1,186.8 | 1,210.4 | 1.02 | 9.9 | 2.11 | 0.47 |
+| lists | 462.2 | 10,794.4 | 3,666.6 | 4,053.3 | 4,407.4 | 1.09 | 9.5 | 2.45 | 0.83 |
+| maps | 671.6 | 1,830.1 | 210.4 | 8,337.0 | 8,181.3 | 0.98 | 12.2 | 0.22 | 0.03 |
+| spans | 110.3 | 2,271.0 | 235.0 | 2,692.1 | 2,634.8 | 0.98 | 23.9 | 0.86 | 0.09 |
+| fixed | 279.8 | 14,500.8 | 5,513.0 | 6,725.1 | 7,161.9 | 1.06 | 25.6 | 2.02 | 0.77 |
+| stackstructs | 110.0 | 4,616.7 | 534.9 | 1,748.6 | 2,217.9 | 1.27 | 20.2 | 2.08 | 0.24 |
+| trees | 157.9 | 4,605.0 | 1,115.2 | 1,140.8 | 1,158.7 | 1.02 | 7.3 | 3.97 | 0.96 |
+| virtual1 | 458.3 | 24,143.6 | 2,141.9 | 8,187.0 | 9,839.9 | 1.20 | 21.5 | 2.45 | 0.22 |
+| virtual3 | 421.2 | 34,862.8 | 7,200.5 | 10,217.3 | 10,851.2 | 1.06 | 25.8 | 3.21 | 0.66 |
+| iface1 | 464.2 | 24,557.0 | 2,121.7 | 7,970.2 | 9,807.1 | 1.23 | 21.1 | 2.50 | 0.22 |
+| iface3 | 476.3 | 26,107.8 | 6,471.1 | 12,122.3 | 12,265.1 | 1.01 | 25.8 | 2.13 | 0.53 |
+| states | 765.6 | 10,034.8 | 427.2 | 6,778.2 | 6,924.5 | 1.02 | 9.0 | 1.45 | 0.06 |
+| funcs | 2,820.4 | 18,065.1 | 5,939.0 | 16,505.7 | 17,430.7 | 1.06 | 6.2 | 1.04 | 0.34 |
+| closures | 2,534.6 | 16,911.5 | 5,601.5 | 17,192.6 | 18,640.4 | 1.08 | 7.4 | 0.91 | 0.30 |
+| subscribers | 3,933.8 | 24,533.5 | 9,792.4 | 20,276.0 | 17,527.4 | 0.86 | 4.5 | 1.40 | 0.56 |
+| exceptions | 575.2 | 6,397.6 | 2,379.1 | 1,217.0 | 1,372.7 | 1.13 | 2.4 | 4.66 | 1.73 |
+| cleanup | 509.7 | 12,739.7 | 1,006.1 | 4,452.0 | 4,232.8 | 0.95 | 8.3 | 3.01 | 0.24 |
+| checked | 2,956.7 | 22,667.4 | 5,601.6 | 7,154.5 | 9,644.9 | 1.35 | 3.3 | 2.35 | 0.58 |
+| **Geometric mean** | | | | | | **1.03** | **9.8** | **1.85** | **0.33** |
 
 ### Reading the results
 
-The four languages fall in this order: C#, then LuaJIT, then Thrud, then Lua 5.4.
+The four languages fall in this order on both runtimes: C#, then LuaJIT, then Thrud, then Lua 5.4.
 
-- **Against Lua 5.4**, Thrud's interpreter is 1.7 to 4.7 times as fast in every program but `dictionary`, whose hash table is written in bytecode while Lua's is C. The native `Map` of phase 5 makes it a quarter faster, still below Lua (see [Programs added later](#programs-added-later)).
-- **Against LuaJIT**, the interpreter is faster only where the work crosses into the host or allocates: `host` (2.8×), `events` (2.5×) and `trees` (1.2×). Those are the cases the design optimizes, and the ones LuaJIT's trace compiler does not compile: calls to C functions through the Lua API run interpreted. Everywhere else LuaJIT is 1.6 to 16 times faster than the interpreter: `states` 16×, `dictionary` 14×, `nbody` 10×, `fib` 4×, `loop` 3.6×.
-- **LuaJIT against C#**: LuaJIT takes 0.7 to 1.3 times C#'s time in `fib`, `dictionary`, `states`, `loop` and `iface1`, and 2 to 13 times elsewhere, most in host calls (`events` 13×, `host` 12×) and allocation (`trees` 10×). So LuaJIT's speed is reachable only by compiling to machine code: the IL backend and the C# backend are what can match or pass it, as an interpreter cannot. The interpreter's target stays Lua 5.4 and the host crossings.
-- C# is 3 to 23 times faster than the interpreter. That gap is what the IL and C# backends exist for.
-### Programs added later
+- **CoreCLR against NativeAOT.** Thrud runs at the same speed on both: the geometric mean of the 26 programs differs by 4 %, less than the noise. The exception is `checked`, 1.5 times slower on NativeAOT in every run; the cause is not known yet. The ratio to C# changes because C# does: NativeAOT is about 1.6 times slower in `strings`, `dictionary`, `lists`, `maps` and `states`, and faster in calls (`fib`, `events`, `host`), in `virtual3` and the interface programs, and in `exceptions`.
+- **Against Lua 5.4**, compiled Thrud is twice as fast on average, and clearly faster in 22 of the 26 programs on CoreCLR and in 21 on NativeAOT: most in `exceptions` (5×), `trees`, `events` and `host` (4×). It loses in `maps` (0.2 to 0.3), `dictionary` (0.5 to 0.6) and `spans` (0.9). `closures` is a tie on both runtimes, and `funcs` on NativeAOT.
+- **Against LuaJIT**, compiled Thrud is three times slower on average. It is faster where the work crosses into the host (`events` and `host`, 2.4 to 2.6×) or throws (`exceptions`, 1.6 to 1.7×), and ties in `trees`, `lists` and, on CoreCLR, `checked`. LuaJIT is furthest ahead where it compiles a whole loop to machine code: `maps` 35 to 39×, `states` 16×, `dictionary` 10 to 13×, `spans` 11×, `nbody` 10 to 12×.
+- **Against C#**, compiled Thrud is 8 times slower on average on CoreCLR and 10 on NativeAOT, from 2 to 7 times in `checked`, `fib`, `loop`, `strings` and the programs of function values, to 20 to 31 in loops over memory (`fixed`, `spans`, `stackstructs`) and in `virtual1`. `exceptions` is a tie on CoreCLR, where throwing a .NET exception is slow, and 2.4 on NativeAOT, where it is cheaper. That gap is what the IL and C# backends exist for, and so is LuaJIT's lead: an interpreter does not reach either.
+- **The compiler's output matches the hand-written bytecode**: 1.05 on CoreCLR and 1.03 on NativeAOT on average. The programs that stay above on both runtimes are `stackstructs` (1.3) and `virtual1` and `iface1` (1.1 to 1.2); [compiler.md](compiler.md) has why for each part.
+- **Where the interpreter is furthest behind** is maps: they are the only programs where Lua 5.4 is clearly faster, because it reads a table in one instruction, while a lookup in Thrud is a call to a native function and about ten instructions around it ([compiler.md](compiler.md#phase-5-data) has the detail). `spans` is next, with two instructions per element where Lua uses one.
 
-These came after the comparison above, so they have no LuaJIT column yet; it is filled when the table is measured again with LuaJIT.
+**The compiler itself**, on the generated file of 10,014 lines, median of the five runs: 13 ms on CoreCLR once the JIT has compiled it (10 to 19), and 32 ms on NativeAOT (30 to 41). So NativeAOT compiles 2.4 times slower in the long run, but it has no cold start: the small script of the [prototype host](#prototype-host) takes 1.3 ms the first time, against 149 ms on CoreCLR.
+
+### The programs of phases 5 to 7
+
+The first programs are described in [vm.md](vm.md). These came with the parts of the language that they measure:
 
 | Program | Added | What it does |
 |---|---|---|
@@ -99,36 +149,7 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | cleanup | 21 Dec 2026 | A function 100,000 times that takes a resource with `using`, changes a field with `defer` and returns. In Lua, two `<close>` variables; in C#, `using` and `try`/`finally` |
 | checked | 21 Dec 2026 | A loop of 1,000,000 turns with a conversion to `u8`, a product, a sum and a sum of 64 bits, all inside `checked`. In Lua, each result compared with its limits; in C#, its own `checked` |
 
-**Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs (five for `stackstructs`), µs, the median of each column:
-
-| Program | C# | Lua | Bytecode | Compiled | Compiled ÷ bytecode | Compiled ÷ C# | Lua ÷ compiled |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| lists | 298.1 | 10,533.6 | 3,084.1 | 3,671.6 | 1.19 | 12.3 | 2.87 |
-| maps | 417.5 | 1,794.2 | 6,842.5 | 6,822.9 | 1.00 | 16.3 | 0.26 |
-| spans | 107.7 | 2,244.1 | 2,618.1 | 2,623.2 | 1.00 | 24.4 | 0.86 |
-| fixed | 231.2 | 13,990.8 | 6,674.0 | 7,211.7 | 1.08 | 31.1 | 1.94 |
-| stackstructs | 103.7 | 4,825.6 | 1,738.8 | 2,216.9 | 1.27 | 21.4 | 2.17 |
-| funcs ¹ | 2,504.6 | 17,922.8 | 10,702.3 | 11,162.5 | 1.04 | 4.5 | 1.61 |
-| closures ² | 2,495.0 | 16,675.8 | 11,662.0 | 15,199.0 | 1.30 | 6.1 | 1.10 |
-| subscribers ³ | 4,023.8 | 28,844.1 | 16,686.8 | 16,103.8 | 0.97 | 4.0 | 1.79 |
-| exceptions ⁴ | 1,626.0 | 7,585.3 | 1,177.2 | 1,260.9 | 1.05 | 0.8 | 6.12 |
-| cleanup ⁵ | 812.5 | 15,351.5 | 5,826.7 | 6,189.3 | 1.07 | 7.6 | 2.49 |
-| checked ⁶ | 2,957.0 | 22,973.3 | – | 5,589.6 | 6,222.0 | 1.11 | 2.1 | 3.68 |
-| dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
-
-¹ Measured the same day, four runs, after the others. Calling a value costs C# a delegate call; the 4.5 is the smallest gap to C# of these programs, since C# pays for the indirect calls too.
-
-² Measured the same day, four runs, after `funcs`. The compiled version counts the environment of each closure it calls, which the hand-written one borrows; that is the 1.30 ([compiler.md](compiler.md#phase-6-functions-as-values) has why).
-
-³ Measured the same day, seven runs, with Unity open on the machine: each run's ratio to the hand-written bytecode went from 0.68 to 1.27. A raise borrows the environment of each subscriber, as the hand-written version does, since nothing writes an array of subscribers once it is made; before that the compiled version was 1.34.
-
-⁴ Measured 21 December 2026, three runs. The only program where the compiled version is faster than C#: a .NET exception costs about 1.5 µs, and a script's is an object and a search of the table of handlers ([compiler.md](compiler.md#phase-7-errors-and-cleanup) has the rest).
-
-⁵ Measured 21 December 2026, three runs; each run's ratio to the hand-written bytecode went from 0.95 to 1.16. C# inlines the two small methods; LuaJIT has no `<close>`, so its version calls the cleanup at the end.
-
-⁶ Measured 21 December 2026, three runs. The same loop without `checked` takes a similar time ([compiler.md](compiler.md#phase-7-errors-and-cleanup)). LuaJIT was not built on the machine.
-
-`dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).
+LuaJIT has no `<close>`, so its version of `cleanup` calls the cleanup at the end. In `events` and `host` the compiled script takes the creature as an `i64`, since handles of the host come with phase 13; the host functions behind are the same.
 
 ## Prototype host
 
@@ -142,24 +163,30 @@ Step 4 of the [roadmap](architecture.md#roadmap): `benchmarks/Thrud.HostPrototyp
 | Thrud, entry per body | The host calls `step(b, dt) -> Body` once per body, with `Instance.Invoke` |
 | Lua, host calls per body | As the second Thrud version, with C functions of the Lua API that return and take six numbers |
 | Lua, bodies in tables | Lua's own tables, with no crossing: what the interpreter costs alone |
+| LuaJIT, host calls per body; bodies in tables | The same two scripts in LuaJIT |
+| LuaJIT, FFI on host memory | One call into the script per frame, which reads and writes the host's memory through an FFI pointer: LuaJIT's equivalent of the batched entry, but with raw memory access that nothing checks |
 
-**Measured 20 December 2026**, same machine, 10,000 bodies, median frame of the second half of 0.8 s of frames, two runs on CoreCLR and three on NativeAOT, which differ by under 3 %:
+**Measured 21 December 2026**, same machine, 10,000 bodies, median frame of the second half of 0.8 s of frames, median of five runs on each runtime:
 
 | Version | CoreCLR µs/frame | ns/body | ÷ C# | NativeAOT µs/frame | ns/body | ÷ C# |
 |---|---:|---:|---:|---:|---:|---:|
-| C# | 8.9 | 0.9 | 1.0 | 13.4 | 1.3 | 1.0 |
-| Thrud, batched entry | 238 | 23.8 | 26.7 | 244 | 24.4 | 18.2 |
-| Thrud, host calls per body | 400 | 40.0 | 44.9 | 401 | 40.1 | 30.0 |
-| Thrud, entry per body | 470 | 47.0 | 52.8 | 500 | 50.0 | 37.3 |
-| Lua, host calls per body | 1,140 | 114 | 128 | 1,463 | 146 | 109 |
-| Lua, bodies in tables | 526 | 52.7 | 59.2 | 500 | 50.0 | 37.3 |
+| C# | 8.9 | 0.9 | 1.0 | 13.5 | 1.4 | 1.0 |
+| Thrud, batched entry | 252.0 | 25.2 | 28.3 | 254.1 | 25.4 | 18.8 |
+| Thrud, host calls per body | 414.7 | 41.5 | 46.6 | 417.6 | 41.8 | 30.9 |
+| Thrud, entry per body | 509.5 | 51.0 | 57.2 | 519.4 | 51.9 | 38.5 |
+| Lua, host calls per body | 1,206.4 | 120.6 | 135.6 | 1,527.5 | 152.8 | 113.1 |
+| Lua, bodies in tables | 556.7 | 55.7 | 62.6 | 533.2 | 53.3 | 39.5 |
+| LuaJIT, host calls per body | 884.6 | 88.5 | 99.4 | 995.7 | 99.6 | 73.8 |
+| LuaJIT, bodies in tables | 37.1 | 3.7 | 4.2 | 36.8 | 3.7 | 2.7 |
+| LuaJIT, FFI on host memory | 15.4 | 1.5 | 1.7 | 15.5 | 1.6 | 1.1 |
 
 Reading it:
 
-- **Batched entry is the fastest way, and the one to design for.** Thrud's batched script is twice as fast as Lua with its bodies in its own tables, and 4.8 to 6 times as fast as Lua crossing to the host. Its 24 ns per body are the interpreter's: about 30 instructions per body, half of them loads and stores of the body's fields, plus a call to `advance` that is not inlined (inlining is phase 14). That is the same ratio to C# as the other compiled programs (`stackstructs` 21×), and the gap the IL and C# backends exist for.
-- **A call to the host costs about 8 ns**, with six `f32` in or out: the version with two per body takes 16 ns more per body than the batched one. In Lua the same call costs about 31 ns on CoreCLR and 48 ns on NativeAOT, where KeraLua's callbacks into .NET are slower. So calls to the host one object at a time stay usable in Thrud, though here they add two thirds to the script's own work.
-- **A call from the host into the script costs about 23 ns**, more than two calls to the host: the entry per body takes that much more per body than the batched one, where the work in the script is the same plus a copy of the body in and out. `Invoke` saves and restores the state of the caller, resets the instruction budget, checks the queue of deferred releases and copies the arguments and results; most of that is needed once per entry, not once per object. So per-object entries from the host are the slow path, and batched entry points stay the design (see [compiler.md](compiler.md#prototype-host)).
-- **NativeAOT** runs Thrud at the same speed as CoreCLR (within 3 % in the batched version, 6 % in the entry per body). C#'s own loop is 1.5 times slower there, without the JIT's dynamic optimizations, so the ratios to C# are lower on NativeAOT.
-- **Compiling the script** takes 115 to 160 ms the first time on CoreCLR, almost all of it the JIT compiling the compiler, and 1.5 ms on NativeAOT, where the compiler is already machine code. A game that compiles mods at load time on CoreCLR pays that start once.
+- **Batched entry is the fastest way, and the one to design for.** Thrud's batched script is twice as fast as Lua with its bodies in its own tables, and 4.8 to 6 times as fast as Lua crossing to the host. Its 25 ns per body are the interpreter's: about 30 instructions per body, half of them loads and stores of the body's fields, plus a call to `advance` that is not inlined (inlining is phase 14). That is the same ratio to C# as the other compiled programs (`stackstructs` 21×), and the gap the IL and C# backends exist for.
+- **A call to the host costs about 8 ns**, with six `f32` in or out: the version with two per body takes 16 ns more per body than the batched one. In Lua the same call costs about 32 ns on CoreCLR and 50 ns on NativeAOT, where KeraLua's callbacks into .NET are slower. So calls to the host one object at a time stay usable in Thrud, though here they add two thirds to the script's own work.
+- **A call from the host into the script costs about 26 ns**, more than two calls to the host: the entry per body takes that much more per body than the batched one, where the work in the script is the same plus a copy of the body in and out. `Invoke` saves and restores the state of the caller, resets the instruction budget, checks the queue of deferred releases and copies the arguments and results; most of that is needed once per entry, not once per object. So per-object entries from the host are the slow path, and batched entry points stay the design (see [compiler.md](compiler.md#prototype-host)).
+- **LuaJIT** is the fastest script when it does not cross through C functions: 7 times as fast as Thrud's batched entry with the bodies in its tables, and 16 times through FFI, at 1.1 to 1.7 times C#'s time. Its traces are machine code, which is what the IL and C# backends have to give Thrud. FFI reads any address without checks, so it is not something to give to untrusted mods; through C functions, which are the safe way, LuaJIT pays 42 to 48 ns per call and is half as fast as Thrud.
+- **NativeAOT** runs Thrud at the same speed as CoreCLR (within 2 % in every version). C#'s own loop is 1.5 times slower there, without the JIT's dynamic optimizations, so the ratios to C# are lower on NativeAOT.
+- **Compiling the script** takes 125 to 190 ms the first time on CoreCLR, almost all of it the JIT compiling the compiler, and 1.2 to 1.5 ms on NativeAOT, where the compiler is already machine code. A game that compiles mods at load time on CoreCLR pays that start once.
 
 These numbers are derived from differences between versions, not measured on their own, so they are approximate.

@@ -8,7 +8,8 @@ namespace Thrud.HostPrototype;
 /// </summary>
 internal sealed class LuaScripts : IDisposable
 {
-    private const string Source = """
+    /// <summary>It is also Lua 5.1, so <see cref="LuaJitScripts"/> runs it too.</summary>
+    internal const string Source = """
         local g = 9.8
         local function advance(px, py, pz, vx, vy, vz, dt)
           px = px + vx * dt

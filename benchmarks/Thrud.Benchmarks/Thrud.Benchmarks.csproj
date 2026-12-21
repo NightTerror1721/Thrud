@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!-- Published with -p:PublishAot=true, only the quick modes run: BenchmarkDotNet and DynamicMethod need a JIT. -->
+    <NoWarn Condition="'$(PublishAot)' == 'true'">$(NoWarn);IL3050;IL2026</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

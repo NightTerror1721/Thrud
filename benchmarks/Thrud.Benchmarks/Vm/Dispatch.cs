@@ -18,7 +18,7 @@ internal static class Dispatch
     ];
 
     private static Workload Make(string name, bool isInterface, string[] kinds) =>
-        new(name, () => CSharp(isInterface, kinds), Lua(kinds), Thrud(isInterface, kinds));
+        new(name, () => CSharp(isInterface, kinds), Lua(kinds), Thrud(isInterface, kinds)) { Source = Source(isInterface, kinds) };
 
     private static long CSharp(bool isInterface, string[] kinds)
     {
@@ -162,6 +162,57 @@ internal static class Dispatch
               AddK32 rounds, rounds, 1
               JmpLtS32 rounds, limit, outer
               Ret1 sum
+            }
+            """;
+    }
+
+    /// <summary>The program in Thrud.</summary>
+    private static string Source(bool isInterface, string[] kinds)
+    {
+        string fill = string.Concat(kinds.Select((kind, j) => $"""
+                    shapes[i + {j}] = {kind}()
+
+            """));
+        string type = isInterface ? "Shape" : "Base";
+        return $$"""
+            interface Shape { fn area() -> int }
+
+            abstract class Base : Shape {
+                abstract fn area() -> int
+            }
+
+            class Sq : Base {
+                let s = 5
+                override fn area() -> int => s * s
+            }
+
+            class Rect : Base {
+                let w = 3
+                let h = 4
+                override fn area() -> int => w * h
+            }
+
+            class Tri : Base {
+                let b = 4
+                let h = 6
+                override fn area() -> int => b * h >> 1
+            }
+
+            public fn run() -> i64 {
+                let shapes: {{type}}[] = Array({{Count}}, fill: Sq())
+                var i = 0
+                while i < shapes.length {
+            {{fill}}        i += 3
+                }
+
+                var sum: i64 = 0
+                for round in 0..{{Rounds}} {
+                    for shape in shapes {
+                        sum += shape.area()
+                    }
+                }
+
+                return sum
             }
             """;
     }
