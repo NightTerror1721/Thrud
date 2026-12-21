@@ -184,6 +184,12 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         return made;
     }
 
+    /// <summary>
+    /// <c>Closeable</c>, the interface of <c>using</c>, when the module names it: an interface of the module, made
+    /// from the declaration of the library, since a script module sees no other script module yet.
+    /// </summary>
+    internal StructSymbol? Closeable { get; set; }
+
     /// <summary><c>Exception</c>, the class of everything that can be thrown.</summary>
     internal StructSymbol ExceptionClass => Standard("Exception")!;
 

@@ -23,6 +23,28 @@ internal static class LuaJitPrograms
             end
             """,
 
+        // Lua 5.1 has no to-be-closed variables: the cleanup is called on the way out, as LuaJIT code does it.
+        "cleanup" => """
+            local function take(p, i)
+              p.open = p.open + 1
+              p.total = (p.total + i) % 1000003
+              return p
+            end
+            local function step(p, i)
+              local lease = take(p, i)
+              local n = lease.open
+              p.total = (p.total * 3 + 1) % 1000003
+              lease.open = lease.open - 1
+              return n
+            end
+            function run()
+              local p = { open = 0, total = 0 }
+              local sum = 0
+              for i = 0, 99999 do sum = (sum + step(p, i)) % 1000003 end
+              return (sum + p.total + p.open) % 1000003
+            end
+            """,
+
         "states" => """
             local band = require("bit").band
             function run()

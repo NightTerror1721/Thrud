@@ -93,9 +93,7 @@ public sealed class Compilation
             {
                 if (module.Bodies.TryGetValue(function, out BoundBlock? body))
                 {
-                    LoweredFunction lowered = Lowerer.Lower(function, body);
-                    FlowAnalysis.Analyze(lowered, bag, tree.Source);
-                    functions.Add(lowered);
+                    functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), bag, tree.Source));
                 }
             }
 

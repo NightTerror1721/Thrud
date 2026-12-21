@@ -807,6 +807,45 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Cleanup: a closeable class per function, taken with using, a defer that a call can throw past, one that
+    /// nothing can, and a loop whose body defers and continues.
+    /// </summary>
+    public static string GenerateCleanup(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Log { var v: int = 0; fn add(x: int) { v = v * 10 + x } }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Lease{f}: Closeable {{\n")
+                .Append("  let log: Log\n")
+                .Append("  constructor(log: Log) { this.log = log }\n")
+                .Append($"  fn close() {{ log.add({f % 9}) }}\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int, l: Log) -> int {{\n")
+                .Append($"  using lease = Lease{f}(l)\n")
+                .Append("  var total = 0\n")
+                .Append("  defer { l.add(total % 10) }\n")
+                .Append("  for i in 0..n {\n")
+                .Append("    var step = i\n")
+                .Append("    defer { step = step * 2 + 1 }\n")
+                .Append($"    if i % {f % 4 + 2} == 0 {{ continue }}\n")
+                .Append("    l.add(step)\n")
+                .Append("    total += step\n")
+                .Append("  }\n")
+                .Append("  if total > 100 { return total }\n")
+                .Append("  return total + n\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

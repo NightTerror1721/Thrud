@@ -1742,7 +1742,183 @@ internal static class Workloads
                 }
                 """,
         },
+
+        // A function 100,000 times that takes a resource with using and changes a field with defer: the cost of
+        // cleanup that runs on every way out, also for an exception, when nothing is thrown.
+        new("cleanup", Cleanup,
+            """
+            local Pool = {}
+            Pool.__close = function(p) p.open = p.open - 1 end
+            local Finish = {}
+            Finish.__close = function(f) local p = f.p; p.total = (p.total * 3 + 1) % 1000003 end
+            local function take(p, i)
+              p.open = p.open + 1
+              p.total = (p.total + i) % 1000003
+              return p
+            end
+            local function step(p, fin, i)
+              local lease <close> = take(p, i)
+              local done <close> = fin
+              return lease.open
+            end
+            function run()
+              local p = setmetatable({ open = 0, total = 0 }, Pool)
+              local fin = setmetatable({ p = p }, Finish)
+              local sum = 0
+              for i = 0, 99999 do sum = (sum + step(p, fin, i)) % 1000003 end
+              return (sum + p.total + p.open) % 1000003
+            end
+            """,
+            """
+            class Pool {
+              open: i32
+              total: i32
+            }
+            fn take(p: ref, i: i32) -> (ref) {
+              strong r
+              var t, k
+              LdFld32 t, p, Pool.open
+              AddK32 t, t, 1
+              StFld32 t, p, Pool.open
+              LdFld32 t, p, Pool.total
+              Add32 t, t, i
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              StFld32 t, p, Pool.total
+              RefCopy r, p
+              RefTake w0, r
+              Ret1 w0
+            }
+            fn close(p: ref) -> () {
+              var t
+              LdFld32 t, p, Pool.open
+              AddK32 t, t, -1
+              StFld32 t, p, Pool.open
+              Ret0
+            }
+            fn finish(p: ref) -> () {
+              var t, k
+              LdFld32 t, p, Pool.total
+              MulK32 t, t, 3
+              AddK32 t, t, 1
+              LoadK32 k, 1000003
+              RemS32 t, t, k
+              StFld32 t, p, Pool.total
+              Ret0
+            }
+            fn step(p: ref, i: i32) -> (i32) {
+              strong lease, e
+              var n
+              Mov w0, p
+              Mov w1, i
+              Call w0, take
+              RefMove lease, w0
+            start:
+              LdFld32 n, lease, Pool.open
+            end:
+              Mov w0, p
+              Call w0, finish
+              Mov w0, lease
+              Call w0, close
+              Ret1 n
+            handler:
+              Mov w0, p
+              Call w0, finish
+              Mov w0, lease
+              Call w0, close
+              Rethrow e
+              try start..end catch any -> handler, e
+            }
+            public fn run() -> (i32) {
+              strong p
+              var sum, i, n, k, t
+              New p, Pool
+              LoadK32 sum, 0
+              LoadK32 i, 0
+              LoadK32 n, 100000
+              LoadK32 k, 1000003
+            loop:
+              Mov w0, p
+              Mov w1, i
+              Call w0, step
+              Add32 sum, sum, w0
+              RemS32 sum, sum, k
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              LdFld32 t, p, Pool.total
+              Add32 sum, sum, t
+              LdFld32 t, p, Pool.open
+              Add32 sum, sum, t
+              RemS32 sum, sum, k
+              Ret1 sum
+            }
+            """)
+        {
+            Source = """
+                class Pool: Closeable {
+                  var open: int = 0
+                  var total: int = 0
+                  fn take(i: int) -> Pool { open += 1; total = (total + i) % 1_000_003; return this }
+                  fn close() { open -= 1 }
+                }
+                fn step(p: Pool, i: int) -> int {
+                  using lease = p.take(i)
+                  defer { p.total = (p.total * 3 + 1) % 1_000_003 }
+                  return lease.open
+                }
+                public fn run() -> int {
+                  let p = Pool()
+                  var sum = 0
+                  for i in 0..100_000 { sum = (sum + step(p, i)) % 1_000_003 }
+                  return (sum + p.total + p.open) % 1_000_003
+                }
+                """,
+        },
     ];
+
+    private sealed class Pool : IDisposable
+    {
+        public int Open;
+        public int Total;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public Pool Take(int i)
+        {
+            Open++;
+            Total = (Total + i) % 1_000_003;
+            return this;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Dispose() => Open--;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Step(Pool p, int i)
+    {
+        using Pool lease = p.Take(i);
+        try
+        {
+            return lease.Open;
+        }
+        finally
+        {
+            p.Total = ((p.Total * 3) + 1) % 1_000_003;
+        }
+    }
+
+    /// <summary>The C# version uses using and try/finally, the closest it has to defer.</summary>
+    private static long Cleanup()
+    {
+        var p = new Pool();
+        long sum = 0;
+        for (int i = 0; i < 100_000; i++)
+        {
+            sum = (sum + Step(p, i)) % 1_000_003;
+        }
+
+        return (sum + p.Total + p.Open) % 1_000_003;
+    }
 
     /// <summary>The C# version throws and catches .NET exceptions, which cost far more than a script's.</summary>
     private static long Exceptions()

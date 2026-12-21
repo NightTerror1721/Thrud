@@ -230,7 +230,7 @@ internal sealed partial class FunctionEmitter
             Ir ir = _code[i];
             switch (ir.Kind)
             {
-                case IrKind.Line or IrKind.Keep:
+                case IrKind.Line or IrKind.Keep or IrKind.Region:
                     continue;
                 case IrKind.Label:
                     return true;

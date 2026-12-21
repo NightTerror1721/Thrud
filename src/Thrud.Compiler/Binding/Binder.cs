@@ -413,14 +413,7 @@ internal sealed partial class Binder
         List<BoundStatement> statements = WithKeepAlives(() =>
         {
             var bound = new List<BoundStatement>();
-            foreach (SyntaxElement item in block.Items.Items)
-            {
-                if (item is StatementSyntax statement)
-                {
-                    bound.Add(BindStatement(statement));
-                }
-            }
-
+            BindStatements(block.Items.Items, 0, bound);
             return bound;
         });
 
@@ -486,6 +479,14 @@ internal sealed partial class Binder
                 return BindTry(tryStatement);
             case MatchStatementSyntax match:
                 return BindMatchStatement(match);
+            case DeferStatementSyntax or UsingStatementSyntax:
+            {
+                // Alone as the body of an if or a loop: the block ends with it.
+                var bound = new List<BoundStatement>();
+                BindStatements([syntax], 0, bound);
+                return bound.Count == 1 ? bound[0] : new BoundBlock(syntax, bound);
+            }
+
             case FunctionDeclarationSyntax function:
                 Error(Codes.NotSupportedYet, function.Name, "nested functions");
                 return new BoundBlock(syntax, []);

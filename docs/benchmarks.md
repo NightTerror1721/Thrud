@@ -96,6 +96,7 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | subscribers | 20 Dec 2026 | An event of a class with four subscribers, lambdas that change a shared variable, raised 250,000 times by a method of the class. In Lua, a table of four closures walked with a numeric `for`; in C#, an `event Action<long>` raised with `?.Invoke` |
 | closures | 20 Dec 2026 | An array of four closures, three that keep a number and one that changes a shared variable, one called per iteration with the running sum plus the index, 1,000,000 times. In Lua, a table of four closures with an upvalue; in C#, an array of `Func<long, long>` of lambdas |
 | exceptions | 21 Dec 2026 | A call inside a `try` 100,000 times, which throws an exception class of the script once in a hundred, caught by class one frame up. In Lua, `pcall` and `error` with a table; in C#, a class derived from `Exception` and `try`/`catch` |
+| cleanup | 21 Dec 2026 | A function 100,000 times that takes a resource with `using`, changes a field with `defer` and returns. In Lua, two `<close>` variables; in C#, `using` and `try`/`finally` |
 
 **Measured 20 December 2026**, same machine, CoreCLR, `--compiled`, three runs (five for `stackstructs`), µs, the median of each column:
 
@@ -110,6 +111,7 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 | closures ² | 2,495.0 | 16,675.8 | 11,662.0 | 15,199.0 | 1.30 | 6.1 | 1.10 |
 | subscribers ³ | 4,023.8 | 28,844.1 | 16,686.8 | 16,103.8 | 0.97 | 4.0 | 1.79 |
 | exceptions ⁴ | 1,626.0 | 7,585.3 | 1,177.2 | 1,260.9 | 1.05 | 0.8 | 6.12 |
+| cleanup ⁵ | 812.5 | 15,351.5 | 5,826.7 | 6,189.3 | 1.07 | 7.6 | 2.49 |
 | dictionary | 466.4 | 1,804.9 | 3,974.8 | 3,011.5 | 0.76 | 6.5 | 0.60 |
 
 ¹ Measured the same day, four runs, after the others. Calling a value costs C# a delegate call; the 4.5 is the smallest gap to C# of these programs, since C# pays for the indirect calls too.
@@ -119,6 +121,8 @@ These came after the comparison above, so they have no LuaJIT column yet; it is 
 ³ Measured the same day, seven runs, with Unity open on the machine: each run's ratio to the hand-written bytecode went from 0.68 to 1.27. A raise borrows the environment of each subscriber, as the hand-written version does, since nothing writes an array of subscribers once it is made; before that the compiled version was 1.34.
 
 ⁴ Measured 21 December 2026, three runs. The only program where the compiled version is faster than C#: a .NET exception costs about 1.5 µs, and a script's is an object and a search of the table of handlers ([compiler.md](compiler.md#phase-7-errors-and-cleanup) has the rest).
+
+⁵ Measured 21 December 2026, three runs; each run's ratio to the hand-written bytecode went from 0.95 to 1.16. C# inlines the two small methods; LuaJIT has no `<close>`, so its version calls the cleanup at the end.
 
 `dictionary` is in the comparison above, with its hash table written in bytecode; since the fourth part of phase 5 it also has a Thrud version, which uses the native `Map` and is a quarter faster than that bytecode, though still slower than Lua ([compiler.md](compiler.md#phase-5-data) has why).
 

@@ -83,13 +83,7 @@ internal sealed partial class Binder
         BoundBlock? finallyBlock = null;
         if (syntax.Finally is { } finallyClause)
         {
-            int outer = _cleanups;
-            string? word = _cleanupWord;
-            _cleanups++;
-            _cleanupWord = "finally";
-            finallyBlock = BindCleanBlock(finallyClause.Body);
-            _cleanups = outer;
-            _cleanupWord = word;
+            finallyBlock = BindCleanup(finallyClause.Body, "finally");
             RestoreNarrowing(before);
         }
 
