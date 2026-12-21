@@ -52,6 +52,10 @@ public sealed class ExceptionTests
     [InlineData("public fn run() -> int { try { try { fail(8) } catch e: GameError { throw Exception(\"wrap\", e) } } catch e { return (e.inner as GameError)!.code }; return 0 }", 8)]
     // Thrown from a variable and from a field, which keep their own references.
     [InlineData("public fn run() -> int { let g = GameError(3); var n = 0; for i in 0..3 { try { throw g } catch e: GameError { n += e.code } }; return n + g.code }", 12)]
+    [InlineData("fn mk(c: int) -> GameError => GameError(c)\npublic fn run() -> int { try { throw mk(5) } catch e: GameError { return e.code } }", 5)]
+    [InlineData("class Holder { var err: GameError = GameError(4) }\npublic fn run() -> int { let h = Holder(); var n = 0; for i in 0..2 { try { throw h.err } catch e: GameError { n += e.code } }; return n + h.err.code }", 12)]
+    // A try with nothing in it protects no instruction: its handlers have no entry in the table.
+    [InlineData("public fn run() -> int { try { } catch { return 1 }; let l = Log(); try { } finally { l.add(2) }; return l.v }", 2)]
     // Exceptions of the VM.
     [InlineData("public fn run() -> int { var z = 0; try { return 10 / z } catch e: DivideByZeroException { return -1 } }", -1)]
     [InlineData("public fn run() -> int { let a = [1, 2, 3]; var i = 5; try { return a[i] } catch e: IndexOutOfRangeException { return -2 } }", -2)]
