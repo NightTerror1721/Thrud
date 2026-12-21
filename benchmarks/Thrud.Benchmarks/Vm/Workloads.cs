@@ -1743,6 +1743,68 @@ internal static class Workloads
                 """,
         },
 
+        // Integer arithmetic of a loop a million times inside checked: products, sums, a conversion to u8 and a sum of
+        // 64 bits. Lua compares the results with the limits, as its integers have 64 bits.
+        new("checked", CheckedMath,
+            """
+            function run()
+              local gold, score = 0, 0
+              for i = 0, 999999 do
+                local hit = i % 200
+                if hit > 255 or hit < 0 then error("overflow") end
+                gold = gold * 3
+                if gold > 2147483647 or gold < -2147483648 then error("overflow") end
+                gold = gold + hit
+                if gold > 2147483647 or gold < -2147483648 then error("overflow") end
+                gold = gold % 1000003
+                score = score + gold
+                if score > 9007199254740991 then error("overflow") end
+              end
+              return score % 1000003
+            end
+            """,
+            """
+            public fn run() -> (i32) {
+              var gold, score, i, n, k, hits, three, t
+              LoadK32 gold, 0
+              LoadK32 score, 0
+              LoadK32 i, 0
+              LoadK32 n, 1000000
+              LoadK32 k, 1000003
+              LoadK32 hits, 200
+              LoadK32 three, 3
+            loop:
+              RemS32 t, i, hits
+              Chk8U t, t
+              MulChkS32 gold, gold, three
+              AddChkS32 gold, gold, t
+              RemS32 gold, gold, k
+              ExtS32To64 t, gold
+              AddChkS64 score, score, t
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              RemS64 score, score, k
+              Chk64ToS32 score, score
+              Ret1 score
+            }
+            """)
+        {
+            Source = """
+                public fn run() -> int {
+                  var gold = 0
+                  var score: i64 = 0
+                  checked {
+                    for i in 0..1_000_000 {
+                      let hit = u8(i % 200)
+                      gold = (gold * 3 + hit) % 1_000_003
+                      score += gold
+                    }
+                    return int(score % 1_000_003)
+                  }
+                }
+                """,
+        },
+
         // A function 100,000 times that takes a resource with using and changes a field with defer: the cost of
         // cleanup that runs on every way out, also for an exception, when nothing is thrown.
         new("cleanup", Cleanup,
@@ -1904,6 +1966,24 @@ internal static class Workloads
         finally
         {
             p.Total = ((p.Total * 3) + 1) % 1_000_003;
+        }
+    }
+
+    /// <summary>The C# version uses its own checked.</summary>
+    private static long CheckedMath()
+    {
+        int gold = 0;
+        long score = 0;
+        checked
+        {
+            for (int i = 0; i < 1_000_000; i++)
+            {
+                byte hit = (byte)(i % 200);
+                gold = ((gold * 3) + hit) % 1_000_003;
+                score += gold;
+            }
+
+            return (int)(score % 1_000_003);
         }
     }
 

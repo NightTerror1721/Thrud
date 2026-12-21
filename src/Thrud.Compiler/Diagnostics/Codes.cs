@@ -222,7 +222,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor NotConstant = E(4001, "The value of a constant must be known while compiling.");
     public static readonly DiagnosticDescriptor ConstantCycle = E(4002, "The value of '{0}' depends on itself.");
     public static readonly DiagnosticDescriptor ConstantDivisionByZero = E(4003, "This division by zero would throw when it runs.");
-    public static readonly DiagnosticDescriptor ConstantOverflow = E(4004, "This division overflows {0}, and would throw when it runs.");
+    public static readonly DiagnosticDescriptor ConstantOverflow = E(4004, "This operation overflows {0}, and would throw when it runs.");
 
     // Warnings.
     public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "This /// comment is not followed by a declaration.");

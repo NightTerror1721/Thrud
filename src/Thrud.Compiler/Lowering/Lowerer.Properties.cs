@@ -50,7 +50,7 @@ public sealed partial class Lowerer
         BoundExpression read = Get(prepared);
         if (!used || increment.IsPrefix)
         {
-            BoundExpression updated = Arithmetic(syntax, op, read, One(syntax, place.Type));
+            BoundExpression updated = Arithmetic(syntax, op, read, One(syntax, place.Type), increment.IsChecked);
             return used ? Store(syntax, prepared, updated, effects) : Sequence(syntax, effects, Set(prepared, updated));
         }
 
@@ -58,7 +58,7 @@ public sealed partial class Lowerer
         var old = new LocalSymbol("<old>", syntax.FirstToken!.Source, syntax.Span, place.Type, isMutable: false);
         var oldValue = new BoundVariableExpression(syntax, old);
         effects.Add(new BoundAssignment(syntax, old, read, isInitialization: true));
-        effects.Add(Set(prepared, Arithmetic(syntax, op, oldValue, One(syntax, place.Type))));
+        effects.Add(Set(prepared, Arithmetic(syntax, op, oldValue, One(syntax, place.Type), increment.IsChecked)));
         return new BoundSequence(syntax, effects, oldValue);
     }
 
