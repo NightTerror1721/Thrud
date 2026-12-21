@@ -32,15 +32,12 @@ internal sealed partial class Binder
         }
     }
 
-    /// <summary>The rest of the block, in a scope of its own, so that the cleanup sees only what was declared before it.</summary>
-    private BoundBlock BindRest(SyntaxNode syntax, IReadOnlyList<SyntaxElement> items, int start)
+    /// <summary>
+    /// The rest of the block, in a scope of its own, so that the cleanup sees only what was declared before it.
+    /// Gives the narrowing from before it, which the cleanup starts from, as a finally does.
+    /// </summary>
+    private BoundBlock BindRest(SyntaxNode syntax, IReadOnlyList<SyntaxElement> items, int start, out NarrowingState before)
     {
-        Scope? saved = _scope;
-        _scope = new Scope(_scope);
-        var rest = new List<BoundStatement>();
-        BindStatements(items, start, rest);
-        _scope = saved;
-
         // The cleanup runs after any of it, so what it changes may have either value there.
         for (int i = start; i < items.Count; i++)
         {
@@ -50,13 +47,21 @@ internal sealed partial class Binder
             }
         }
 
+        before = SaveNarrowing();
+        Scope? saved = _scope;
+        _scope = new Scope(_scope);
+        var rest = new List<BoundStatement>();
+        BindStatements(items, start, rest);
+        _scope = saved;
+        RestoreNarrowing(before);
         return new BoundBlock(syntax, rest);
     }
 
     private BoundStatement BindDefer(DeferStatementSyntax syntax, IReadOnlyList<SyntaxElement> items, int start)
     {
-        BoundBlock rest = BindRest(syntax, items, start);
+        BoundBlock rest = BindRest(syntax, items, start, out NarrowingState before);
         BoundBlock cleanup = BindCleanup(syntax.Body, "defer");
+        RestoreNarrowing(before);
         return new BoundTry(syntax, rest, [], cleanup, ExceptionClass);
     }
 
@@ -95,7 +100,7 @@ internal sealed partial class Binder
         }
 
         bound.Add(new BoundLocalDeclaration(syntax, local, value));
-        BoundBlock rest = BindRest(syntax, items, start);
+        BoundBlock rest = BindRest(syntax, items, start, out _);
         BoundStatement? close = type.IsError ? null : BindClose(syntax, local);
         if (close is null)
         {

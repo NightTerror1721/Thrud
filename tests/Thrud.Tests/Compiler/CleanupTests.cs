@@ -54,6 +54,12 @@ public sealed class CleanupTests
     [InlineData("public fn run() -> int { let l = Log(); return f(l) * 10 + l.v }\nfn f(l: Log) -> int { using s: Shop = Stall(l); return s.price() }", 79)]
     [InlineData("public fn run() -> int { let l = Log(); f(l, null); f(l, Menu(l, 6)); return l.v }\nfn f(l: Log, m: Menu?) { using x = m; l.add(1) }", 116)]
     [InlineData("public fn run() -> int { let l = Log(); try { f(l) } catch { l.add(8) }; return l.v }\nfn f(l: Log) { using m = Menu(l, 3); defer { l.add(4) }; throw Oops() }", 438)]
+    // A close of a parent class, and code after a return, which is not emitted.
+    [InlineData("class Base: Closeable { let log: Log; constructor(log: Log) { this.log = log }; fn close() { log.add(5) } }\nclass Child: Base { constructor(log: Log): super(log) { } }\npublic fn run() -> int { let l = Log(); f(l); return l.v }\nfn f(l: Log) { using c = Child(l); l.add(1) }", 15)]
+    [InlineData("fn g() -> int => 3\npublic fn run() -> int { return 4; try { return g() } catch { return 5 } }", 4)]
+    [InlineData("public fn run() -> int { let l = Log(); f(l); return l.v }\nfn f(l: Log) { return; using m = Menu(l, 1); defer { l.add(2) } }", 0)]
+    // The cleanup does not see a narrowing of what follows it.
+    [InlineData("public fn run() -> int { let l = Log(); f(l, null); f(l, 3); return l.v }\nfn f(l: Log, x: int?) { defer { l.add(x ?? 7) }; if x == null { return }; l.add(x) }", 733)]
     public void Runs(string source, long expected) => Assert.Equal(expected, Run(source));
 
     [Theory]
