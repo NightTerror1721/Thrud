@@ -70,7 +70,11 @@ internal static class RegisterAllocator
     /// The virtual registers, counted from 0, that start a pair: they and the next one get adjacent slots, for
     /// the instructions that read or write a view or a range as two registers.
     /// </param>
-    public static (int[] Slots, int Count, int Strong, int Weak) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, HashSet<int> pairs)
+    /// <param name="regions">
+    /// The regions of code that handlers protect: a block in one can go to each of its handlers, so what a handler
+    /// reads lives through the whole region.
+    /// </param>
+    public static (int[] Slots, int Count, int Strong, int Weak) Allocate(List<Ir> code, int virtuals, int labels, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, HashSet<int> pairs, List<RegionCode> regions)
     {
         if (virtuals == 0)
         {
@@ -129,6 +133,9 @@ internal static class RegisterAllocator
             }
 
             ends[b] = ir.Length;
+
+            // The handlers a block can reach: those of the regions open in it. Most functions have none.
+            List<int>?[]? raises = regions.Count > 0 ? RaisesOf(ir, starts, ends, blockCount, regions, labelBlock) : null;
             for (b = 0; b < blockCount; b++)
             {
                 jumps[b] = -1;
@@ -177,6 +184,10 @@ internal static class RegisterAllocator
                     {
                         UseDef(instruction.A, Access.Read, use, def);
                     }
+                    else if (instruction.Kind == IrKind.Catch)
+                    {
+                        UseDef(instruction.A, Access.Write, use, def);
+                    }
                 }
             }
 
@@ -198,6 +209,14 @@ internal static class RegisterAllocator
                             foreach (int label in tables[-2 - jumps[b]])
                             {
                                 o |= Set(all, words, labelBlock[label], 2)[w];
+                            }
+                        }
+
+                        if (raises?[b] is { } handlers)
+                        {
+                            foreach (int handler in handlers)
+                            {
+                                o |= Set(all, words, handler, 2)[w];
                             }
                         }
 
@@ -234,6 +253,10 @@ internal static class RegisterAllocator
                 else if (instruction.Kind == IrKind.Keep)
                 {
                     Touch(instruction.A, Access.Read, i, start, end);
+                }
+                else if (instruction.Kind == IrKind.Catch)
+                {
+                    Touch(instruction.A, Access.Write, i, start, end);
                 }
             }
 
@@ -328,6 +351,69 @@ internal static class RegisterAllocator
             ArrayPool<int>.Shared.Return(ints);
             ArrayPool<ulong>.Shared.Return(bits);
         }
+    }
+
+    /// <summary>
+    /// For each block, the blocks of the handlers of the regions open anywhere in it; null for a block in none.
+    /// Blocks in the same regions share one list.
+    /// </summary>
+    private static List<int>?[] RaisesOf(ReadOnlySpan<Ir> ir, Span<int> starts, Span<int> ends, int blockCount, List<RegionCode> regions, Span<int> labelBlock)
+    {
+        var raises = new List<int>?[blockCount];
+        var open = new List<int>();
+        List<int>? shared = null;
+        for (int b = 0; b < blockCount; b++)
+        {
+            bool changed = false;
+            for (int i = starts[b]; i < ends[b]; i++)
+            {
+                if (ir[i].Kind == IrKind.Region)
+                {
+                    changed = true;
+                    if (ir[i].B == 1)
+                    {
+                        open.Add(ir[i].A);
+                    }
+                }
+            }
+
+            if (!changed)
+            {
+                raises[b] = open.Count > 0 ? shared ??= TargetsOf(open, regions, labelBlock) : null;
+                continue;
+            }
+
+            // The regions open at its start or opened in it, then those still open after it.
+            raises[b] = TargetsOf(open, regions, labelBlock);
+            for (int i = starts[b]; i < ends[b]; i++)
+            {
+                if (ir[i].Kind == IrKind.Region && ir[i].B == 0)
+                {
+                    open.Remove(ir[i].A);
+                }
+            }
+
+            shared = null;
+        }
+
+        return raises;
+    }
+
+    private static List<int> TargetsOf(List<int> open, List<RegionCode> regions, Span<int> labelBlock)
+    {
+        var targets = new List<int>();
+        foreach (int region in open)
+        {
+            foreach ((int label, _, _) in regions[region].Handlers)
+            {
+                if (!targets.Contains(labelBlock[label]))
+                {
+                    targets.Add(labelBlock[label]);
+                }
+            }
+        }
+
+        return targets;
     }
 
     private static Span<int> Take(ref Span<int> rest, int length)

@@ -325,6 +325,27 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>The automatic constructor of a class whose fields all start at zero or null: New is enough, without a call.</summary>
     public bool IsEmptyConstructor { get; internal set; }
 
+    /// <summary>The constructor of an exception class of <c>std</c>: it gives the fields their arguments.</summary>
+    public bool IsStandardConstructor { get; internal set; }
+
+    /// <summary>
+    /// For a constructor of <c>std</c> not called yet: the module it joins when a call to it is bound, so that a
+    /// module emits only those it calls.
+    /// </summary>
+    internal ModuleSymbol? PendingModule { get; set; }
+
+    /// <summary>A function a call is bound to: a constructor of <c>std</c> joins its module the first time.</summary>
+    internal static FunctionSymbol Used(FunctionSymbol function)
+    {
+        if (function.PendingModule is { } module)
+        {
+            function.PendingModule = null;
+            module.AddMember(function);
+        }
+
+        return function;
+    }
+
     /// <summary>
     /// Whether it may store a reference to a field or a global, itself or through what it calls, which can
     /// release an object; set by the emitter, for the modules that have references.
@@ -615,6 +636,12 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 
     /// <summary>A <see cref="TypeDeclarationSyntax"/>, or an <see cref="EnumDeclarationSyntax"/> for an enum.</summary>
     public DeclarationSyntax Declaration { get; } = declaration;
+
+    /// <summary>
+    /// For a class of <c>std</c>, the runtime's module, its name there: the module imports it instead of defining
+    /// it, and has no declaration of it.
+    /// </summary>
+    public string? StandardName { get; internal init; }
 
     public bool IsPublic { get; } = isPublic;
 

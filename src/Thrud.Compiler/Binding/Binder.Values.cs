@@ -221,6 +221,10 @@ internal sealed partial class Binder
                 case EventSymbol:
                     Error(Codes.NotSupportedYet, nameToken, "events as values");
                     return new BoundErrorExpression(syntax);
+                case null when name == "trace" && owner.DerivesFrom(_owner.Module.ExceptionClass):
+                    // The trace as text comes with the library of strings.
+                    Error(Codes.NotSupportedYet, nameToken, "the trace of an exception");
+                    return new BoundErrorExpression(syntax);
                 default:
                     Error(Codes.NoMember, nameToken, owner.Name, name);
                     return new BoundErrorExpression(syntax);

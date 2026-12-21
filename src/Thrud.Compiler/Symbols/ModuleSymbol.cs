@@ -154,9 +154,38 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// <summary>A module that the host registers: it can declare <c>extern</c> functions, and emits no file.</summary>
     public bool IsHost { get; init; }
 
-    /// <summary>The symbols with this name: several functions, or one global or constant; its own, else imported ones.</summary>
+    /// <summary>
+    /// The symbols with this name: several functions, or one global or constant; its own, else imported ones,
+    /// else a class of <c>std</c>.
+    /// </summary>
     public IReadOnlyList<Symbol> Lookup(string name) =>
-        _members.TryGetValue(name, out List<Symbol>? found) ? found : _imports?.TryGetValue(name, out List<Symbol>? imported) == true ? imported : [];
+        _members.TryGetValue(name, out List<Symbol>? found) ? found
+        : _imports?.TryGetValue(name, out List<Symbol>? imported) == true ? imported
+        : StandardClasses.IsStandard(name) ? [Standard(name)!]
+        : [];
+
+    private Dictionary<string, StructSymbol>? _standard;
+
+    /// <summary>A class of <c>std</c>, made the first time the module names it; null for a name that is none.</summary>
+    internal StructSymbol? Standard(string name)
+    {
+        if (!StandardClasses.IsStandard(name))
+        {
+            return null;
+        }
+
+        _standard ??= new Dictionary<string, StructSymbol>(StringComparer.Ordinal);
+        if (!_standard.TryGetValue(name, out StructSymbol? made))
+        {
+            made = StandardClasses.Make(this, name);
+            _standard.Add(name, made);
+        }
+
+        return made;
+    }
+
+    /// <summary><c>Exception</c>, the class of everything that can be thrown.</summary>
+    internal StructSymbol ExceptionClass => Standard("Exception")!;
 
     /// <summary>The symbols imported with this name, if any.</summary>
     public IReadOnlyList<Symbol>? Imported(string name) => _imports?.GetValueOrDefault(name);

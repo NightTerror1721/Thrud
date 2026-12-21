@@ -153,6 +153,14 @@ internal static class ModuleEmitter
         {
             if (!_indexes.TryGetValue(type, out int index))
             {
+                if (type.Struct is { StandardName: { } standard })
+                {
+                    // A class of std: the runtime has it, with its layout.
+                    index = builder.ImportType(Thrud.Runtime.StandardTypes.ModuleName, standard);
+                    _indexes.Add(type, index);
+                    return index;
+                }
+
                 string[] names = [.. Enumerable.Range(0, type.Members.Count).Select(type.PartName)];
                 index = builder.DefineType(Definition(type, type.Struct?.Name ?? type.Name, names));
                 _indexes.Add(type, index);
@@ -304,7 +312,7 @@ internal static class ModuleEmitter
     private static void Assemble(ModuleBuilder builder, string name, Signature signature, FunctionFlags flags, FunctionCode code)
     {
         List<Ir> ir = code.Code;
-        (int[] slots, int count, int strong, int weak) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned, code.Weak, code.Pairs);
+        (int[] slots, int count, int strong, int weak) = RegisterAllocator.Allocate(ir, code.Virtuals, code.Labels, code.Tables, code.Owned, code.Weak, code.Pairs, code.Regions);
 
         // Jumps too far for their 16-bit offset, found by repeating the layout; almost always none.
         HashSet<int>? expanded = null;
@@ -382,6 +390,10 @@ internal static class ModuleEmitter
         }
 
         int first = frame.FirstLocal + count, second = first + 1;
+
+        // The parts of code that each region protects: a region closed around a copy of a finally has several.
+        List<(int Region, Label Start, Label End)>? segments = code.Regions.Count > 0 ? [] : null;
+        Dictionary<int, (Label Label, int Position)>? open = segments is null ? null : [];
         for (int i = 0; i < ir.Count; i++)
         {
             Ir instruction = ir[i];
@@ -394,8 +406,30 @@ internal static class ModuleEmitter
                 case IrKind.Line:
                     function.SetLine(instruction.A);
                     break;
-                case IrKind.Keep:
+                case IrKind.Keep or IrKind.Catch:
                     break;
+                case IrKind.Region when instruction.B == 1:
+                {
+                    Label start = function.DefineLabel();
+                    function.Mark(start);
+                    open![instruction.A] = (start, positions[i]);
+                    break;
+                }
+
+                case IrKind.Region:
+                {
+                    (Label start, int from) = open![instruction.A];
+                    open.Remove(instruction.A);
+                    if (positions[i] > from)
+                    {
+                        Label end = function.DefineLabel();
+                        function.Mark(end);
+                        segments!.Add((instruction.A, start, end));
+                    }
+
+                    break;
+                }
+
                 case IrKind.Label:
                     function.Mark(labels[instruction.Label]);
                     break;
@@ -435,6 +469,26 @@ internal static class ModuleEmitter
                     }
 
                     break;
+            }
+        }
+
+        if (segments is { Count: > 0 })
+        {
+            WriteHandlers(function, code, segments, labels, Map);
+        }
+    }
+
+    /// <summary>
+    /// The table of handlers: for each part of a region, its handlers in order. Inner regions come first, since
+    /// the VM takes the first entry that covers the instruction and catches the exception.
+    /// </summary>
+    private static void WriteHandlers(FunctionBuilder function, FunctionCode code, List<(int Region, Label Start, Label End)> segments, Label[] labels, Func<int, int> map)
+    {
+        foreach ((int region, Label start, Label end) in segments.OrderByDescending(s => code.Regions[s.Region].Depth))
+        {
+            foreach ((int label, int type, int register) in code.Regions[region].Handlers)
+            {
+                function.AddHandler(start, end, labels[label], type, map(register));
             }
         }
     }

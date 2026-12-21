@@ -31,6 +31,9 @@ internal enum StandardType
     InvalidOperationException,
     KeyNotFoundException,
     HostException,
+    ArgumentException,
+    FormatException,
+    CancelledException,
     Count,
 }
 

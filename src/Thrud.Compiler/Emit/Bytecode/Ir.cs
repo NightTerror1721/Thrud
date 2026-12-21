@@ -26,7 +26,22 @@ internal enum IrKind : byte
     /// to the end of a statement, so that its slot is not reused while a borrowed copy of its reference is in use.
     /// </summary>
     Keep,
+
+    /// <summary>
+    /// No instruction: the handlers of region <see cref="Ir.A"/> of the function protect the code from here when
+    /// <see cref="Ir.B"/> is 1, and up to here when it is 0.
+    /// </summary>
+    Region,
+
+    /// <summary>
+    /// No instruction: a handler starts here, and the VM has written the exception in the owned register in
+    /// <see cref="Ir.A"/>. A write for the allocator.
+    /// </summary>
+    Catch,
 }
+
+/// <summary>The handlers of a region of a function: for each, the IR label it starts at, the type it catches or -1, and its register.</summary>
+internal readonly record struct RegionCode(int Depth, (int Label, int Type, int Register)[] Handlers);
 
 /// <summary>
 /// One instruction of a function before registers are allocated. Register operands use the encoding of
@@ -101,5 +116,5 @@ internal static class Registers
     }
 
     /// <summary>Whether control never continues to the next instruction.</summary>
-    public static bool EndsBlock(OpCode op) => op is OpCode.Jmp or OpCode.Ret or OpCode.Ret1 or OpCode.Ret0 or OpCode.Panic;
+    public static bool EndsBlock(OpCode op) => op is OpCode.Jmp or OpCode.Ret or OpCode.Ret1 or OpCode.Ret0 or OpCode.Panic or OpCode.Throw or OpCode.Rethrow;
 }

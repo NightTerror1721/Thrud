@@ -10,8 +10,11 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// The code of one function, before its registers are placed. The list belongs to the emitter that made it and
 /// is reused by its next function.
 /// </summary>
-internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, List<int> memoryRefs, HashSet<int> pairs)
+internal readonly struct FunctionCode(List<Ir> code, int virtuals, int window, int labels, int memoryBytes, List<int[]> tables, HashSet<int> owned, HashSet<int> weak, List<int> memoryRefs, HashSet<int> pairs, List<RegionCode> regions)
 {
+    /// <summary>The regions that <see cref="IrKind.Region"/> marks open and close, with their handlers.</summary>
+    public List<RegionCode> Regions { get; } = regions;
+
     /// <summary>The virtual registers, counted from 0, that start a pair: a span, or a range for ViewSlice.</summary>
     public HashSet<int> Pairs { get; } = pairs;
 
@@ -67,6 +70,8 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private (BoundElementAccess Element, Place Place)? _viewTarget;
     private readonly Dictionary<LabelSymbol, int> _labels = [];
+    private readonly List<RegionCode> _regions = [];
+    private readonly Dictionary<HandlerRegion, int> _regionIds = [];
     private readonly SourceText _source;
     private FunctionSymbol? _function;
     private int _virtuals;
@@ -95,6 +100,8 @@ internal sealed partial class FunctionEmitter
         _memory.Clear();
         _parameters.Clear();
         _labels.Clear();
+        _regions.Clear();
+        _regionIds.Clear();
         _virtuals = 0;
         _labelCount = 0;
         _window = 0;
@@ -158,7 +165,62 @@ internal sealed partial class FunctionEmitter
             _code.Insert(0, new Ir { Kind = IrKind.Instruction, Op = OpCode.FramePtr, A = _frame, Wide = 0 });
         }
 
-        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak, _memoryRefs, _pairs);
+        return new FunctionCode(_code, _virtuals, _window, _labelCount, _memoryBytes, _tables, _owned, _weak, _memoryRefs, _pairs, _regions);
+    }
+
+    /// <summary>The number of a region in the function, with its handlers, given the first time it is seen.</summary>
+    private int RegionId(HandlerRegion region)
+    {
+        if (!_regionIds.TryGetValue(region, out int id))
+        {
+            var handlers = new (int Label, int Type, int Register)[region.Handlers.Count];
+            for (int i = 0; i < handlers.Length; i++)
+            {
+                ExceptionHandler handler = region.Handlers[i];
+                int register = Local(handler.Exception);
+                if (!IsOwned(register))
+                {
+                    throw new InvalidOperationException($"The exception of a handler must arrive in an owned register: {handler.Exception.Name}.");
+                }
+
+                handlers[i] = (LabelOf(handler.Target), handler.Type is { } type ? TypeIndexOf(type.Body) : -1, register);
+            }
+
+            id = _regions.Count;
+            _regions.Add(new RegionCode(region.Depth, handlers));
+            _regionIds.Add(region, id);
+        }
+
+        return id;
+    }
+
+    /// <summary>
+    /// <c>Throw</c> or <c>Rethrow</c>, which take the reference from an owned register: a new object or a call's
+    /// result as it is; a variable or a field counted into a register of its own, since a handler of the
+    /// function may still read it.
+    /// </summary>
+    private void EmitThrow(BoundThrow statement)
+    {
+        int register;
+        switch (Unconverted(statement.Exception))
+        {
+            case BoundCall { IsConstruction: true } construction:
+                register = NewOwned();
+                EmitConstruction(construction, register);
+                break;
+            case BoundCall call:
+                register = EmitCall(call, null, raw: true);
+                break;
+            default:
+            {
+                int value = ObjectValue(statement.Exception, borrow: true);
+                register = NewOwned();
+                Instruction(OpCode.RefCopy, register, value);
+                break;
+            }
+        }
+
+        Instruction(statement.IsRethrow ? OpCode.Rethrow : OpCode.Throw, register);
     }
 
     private bool MayFallThrough()
@@ -635,6 +697,18 @@ internal sealed partial class FunctionEmitter
                 break;
             }
 
+            case BoundRegionStart start:
+                _code.Add(new Ir { Kind = IrKind.Region, A = RegionId(start.Region), B = 1 });
+                break;
+            case BoundRegionEnd end:
+                _code.Add(new Ir { Kind = IrKind.Region, A = RegionId(end.Region), B = 0 });
+                break;
+            case BoundCatchEntry entry:
+                _code.Add(new Ir { Kind = IrKind.Catch, A = Local(entry.Exception) });
+                break;
+            case BoundThrow throwStatement:
+                EmitThrow(throwStatement);
+                break;
             case BoundUnreachable { Message: { } message }:
                 Instruction(OpCode.Panic, 0, wide: LiteralIndexOf(message));
                 break;

@@ -25,6 +25,15 @@ public sealed class BasicBlock(int index, int start)
 
     internal void AddPredecessor(BasicBlock block) => (_predecessors ??= new List<BasicBlock>(2)).Add(block);
 
+    /// <summary>
+    /// The blocks that an exception thrown here can reach, and those it can come from: a block inside a region
+    /// reaches each of its handlers. A source that only opens the region gives the state where it starts.
+    /// </summary>
+    internal List<BasicBlock>? Raises;
+    internal List<(BasicBlock Block, bool OpensRegion)>? Catches;
+
+    public IReadOnlyList<(BasicBlock Block, bool OpensRegion)> ExceptionSources => Catches ?? (IReadOnlyList<(BasicBlock, bool)>)[];
+
     /// <summary>Whether control can leave the end of the function from here, without a return.</summary>
     public bool FallsOffEnd { get; internal set; }
 
@@ -52,6 +61,11 @@ public sealed class ControlFlowGraph
     {
         var blocks = new List<BasicBlock>();
         BasicBlock? current = null;
+
+        // The regions open where each block starts, and the blocks that open one, when the code has handlers.
+        List<HandlerRegion>? open = null;
+        List<(BasicBlock Block, HandlerRegion[] Regions)>? inRegions = null;
+        List<(BasicBlock Block, HandlerRegion Region)>? opening = null;
         for (int i = 0; i < statements.Count; i++)
         {
             if (statements[i] is BoundLabelStatement || current is null)
@@ -63,17 +77,33 @@ public sealed class ControlFlowGraph
 
                 current = new BasicBlock(blocks.Count, i);
                 blocks.Add(current);
+                if (open is { Count: > 0 })
+                {
+                    (inRegions ??= []).Add((current, [.. open]));
+                }
             }
 
-            if (statements[i] is BoundLabelStatement label)
+            switch (statements[i])
             {
-                label.Label.Block = current.Index;
-            }
-
-            if (statements[i] is BoundGoto or BoundConditionalGoto or BoundReturn or BoundSwitch or BoundUnreachable)
-            {
-                current.End = i + 1;
-                current = null;
+                case BoundLabelStatement label:
+                    label.Label.Block = current.Index;
+                    break;
+                case BoundGoto or BoundConditionalGoto or BoundReturn or BoundSwitch or BoundUnreachable or BoundThrow:
+                    current.End = i + 1;
+                    current = null;
+                    break;
+                case BoundRegionStart start:
+                    // A block of its own ends here, with the state the handlers see at least.
+                    (open ??= []).Add(start.Region);
+                    (opening ??= []).Add((current, start.Region));
+                    current.End = i + 1;
+                    current = null;
+                    break;
+                case BoundRegionEnd end:
+                    open!.Remove(end.Region);
+                    current.End = i + 1;
+                    current = null;
+                    break;
             }
         }
 
@@ -94,7 +124,7 @@ public sealed class ControlFlowGraph
             BoundStatement? last = block.End > block.Start ? statements[block.End - 1] : null;
             switch (last)
             {
-                case BoundReturn or BoundUnreachable:
+                case BoundReturn or BoundUnreachable or BoundThrow:
                     break;
                 case BoundSwitch table:
                 {
@@ -137,6 +167,31 @@ public sealed class ControlFlowGraph
             }
         }
 
+        if (inRegions is not null)
+        {
+            foreach ((BasicBlock block, HandlerRegion[] regions) in inRegions)
+            {
+                foreach (HandlerRegion region in regions)
+                {
+                    foreach (ExceptionHandler handler in region.Handlers)
+                    {
+                        Raise(block, blocks[handler.Target.Block], opensRegion: false);
+                    }
+                }
+            }
+        }
+
+        if (opening is not null)
+        {
+            foreach ((BasicBlock block, HandlerRegion region) in opening)
+            {
+                foreach (ExceptionHandler handler in region.Handlers)
+                {
+                    Raise(block, blocks[handler.Target.Block], opensRegion: true);
+                }
+            }
+        }
+
         var stack = new Stack<BasicBlock>();
         blocks[0].IsReachable = true;
         stack.Push(blocks[0]);
@@ -145,6 +200,14 @@ public sealed class ControlFlowGraph
             BasicBlock block = stack.Pop();
             Visit(block.First, stack);
             Visit(block.Second, stack);
+            if (block.Raises is { } raises)
+            {
+                foreach (BasicBlock handler in raises)
+                {
+                    Visit(handler, stack);
+                }
+            }
+
             if (block.More is { } more)
             {
                 foreach (BasicBlock successor in more)
@@ -155,6 +218,12 @@ public sealed class ControlFlowGraph
         }
 
         return new ControlFlowGraph(statements, blocks);
+    }
+
+    private static void Raise(BasicBlock from, BasicBlock handler, bool opensRegion)
+    {
+        (from.Raises ??= []).Add(handler);
+        (handler.Catches ??= []).Add((from, opensRegion));
     }
 
     private static void FallThrough(BasicBlock block, BasicBlock? next)

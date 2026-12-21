@@ -245,7 +245,8 @@ internal sealed partial class Binder
     /// <summary>Whether a statement never continues to the one after it: it returns, jumps, throws or panics.</summary>
     private static bool Leaves(BoundStatement statement) => statement switch
     {
-        BoundReturn or BoundGoto or BoundUnreachable => true,
+        BoundReturn or BoundGoto or BoundUnreachable or BoundThrow => true,
+        BoundTry attempt => (attempt.Finally is { } cleanup && Leaves(cleanup)) || (Leaves(attempt.Body) && attempt.Catches.All(c => Leaves(c.Body))),
         BoundBlock block => block.Statements.Count > 0 && Leaves(block.Statements[^1]),
         BoundIf { Else: { } otherwise } choice => Leaves(choice.Then) && Leaves(otherwise),
         BoundExpressionStatement expression => expression.Expression.Type.Special == SpecialType.Never,

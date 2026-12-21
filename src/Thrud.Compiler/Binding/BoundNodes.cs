@@ -483,7 +483,7 @@ public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList
     /// </summary>
     public bool IsConstruction => Function.IsClassConstructor && Receiver is null;
 
-    public FunctionSymbol Function { get; } = function;
+    public FunctionSymbol Function { get; } = FunctionSymbol.Used(function);
 
     /// <summary>The struct a method works on, evaluated before the arguments; null for other functions.</summary>
     public virtual BoundExpression? Receiver => null;
@@ -694,7 +694,11 @@ public sealed class BoundLabelStatement(SyntaxNode syntax, LabelSymbol label) : 
 /// Marks where a statement of the source starts, in lowered code: flow analysis reports unreachable code from
 /// it and the emitter takes the line from it.
 /// </summary>
-public sealed class BoundStatementStart(SyntaxNode syntax) : BoundStatement(syntax);
+public sealed class BoundStatementStart(SyntaxNode syntax) : BoundStatement(syntax)
+{
+    /// <summary>A statement of a copy of a finally, on a way out of its try: it is not reported unreachable, since its original is checked.</summary>
+    public bool IsCopy { get; init; }
+}
 
 /// <summary>
 /// The end of the block of the spans made from an array that <see cref="Local"/> holds: the array stays alive to

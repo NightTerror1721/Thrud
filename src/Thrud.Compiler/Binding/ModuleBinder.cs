@@ -1463,9 +1463,9 @@ internal sealed partial class ModuleBinder
 
     private void CompleteSignature(FunctionSymbol function)
     {
-        if (function.Event is not null)
+        if (function.Event is not null || function.IsStandardConstructor)
         {
-            // Made complete with its event.
+            // Made complete with its event, or with its class of std.
             return;
         }
 

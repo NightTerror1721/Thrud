@@ -206,6 +206,9 @@ public static class Codes
     public static readonly DiagnosticDescriptor EventInStruct = E(2145, "The event '{0}' of the struct {1} must be static: a copy of a struct would copy its subscribers.");
     public static readonly DiagnosticDescriptor EventParameter = E(2146, "The parameters of the event '{0}' cannot be ref, in or out, or have default values.");
     public static readonly DiagnosticDescriptor RaiseOutside = E(2147, "Only {0} can raise the event '{1}'; elsewhere it allows only '+=' and '-='.");
+    public static readonly DiagnosticDescriptor CatchUnreachable = E(2148, "This catch is never reached: an earlier one of the same try catches every {0}.");
+    public static readonly DiagnosticDescriptor RethrowOutsideCatch = E(2149, "'throw' without a value rethrows the exception being caught, so it can only be inside a catch.");
+    public static readonly DiagnosticDescriptor LeaveCleanup = E(2150, "A {0} block cannot be left with '{1}': it runs while leaving, and must end where it ends.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -260,7 +263,7 @@ public static class Codes
         ParentOpen, ParentNeedsArguments, CastNeverSucceeds, SuperAbstract, OverrideReturnType, CastNeedsReference, DuplicateSuper,
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
-        LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside,
+        LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle,
