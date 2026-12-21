@@ -73,7 +73,7 @@ public sealed class MapTests(ITestOutputHelper output)
 
     private static long Run(string source)
     {
-        using var script = new CompiledScript(Types + source);
+        using var script = new CompiledScript(Types + source, hashesAddresses: true);
         int before = script.Instance.LiveBlocks;
         ulong value = script.Call("run");
         Assert.Equal(before, script.Instance.LiveBlocks);
@@ -145,7 +145,7 @@ public sealed class MapTests(ITestOutputHelper output)
     {
         if (expected == -1)
         {
-            using var script = new CompiledScript(Types + source);
+            using var script = new CompiledScript(Types + source, hashesAddresses: true);
             int before = script.Instance.LiveBlocks;
             Assert.Equal(Thrud.Runtime.Status.Exception, script.TryCall("run", out _));
             script.Instance.Release(script.Instance.TakeException());
@@ -166,7 +166,7 @@ public sealed class MapTests(ITestOutputHelper output)
     [InlineData("public fn run() -> int { let m = [1: Item(1), 2: Item(2)]; for (k, _) in m { m.clear() }; return 0 }", "InvalidOperationException")]
     public void Throws(string source, string exception)
     {
-        using var script = new CompiledScript(Types + source);
+        using var script = new CompiledScript(Types + source, hashesAddresses: true);
         int before = script.Instance.LiveBlocks;
         Assert.Equal(Thrud.Runtime.Status.Exception, script.TryCall("run", out _));
         ulong thrown = script.Instance.TakeException();

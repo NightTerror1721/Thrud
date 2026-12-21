@@ -74,6 +74,12 @@ public sealed record InstanceOptions
     /// <summary>Gives the instance its own copy of the code, so that breakpoints can be set.</summary>
     public bool IsDebuggable { get; init; }
 
+    /// <summary>
+    /// Compiles the functions of the modules when they are loaded, where the platform can. Null, the default,
+    /// leaves everything to the interpreter. The results are the same. A debuggable instance ignores it.
+    /// </summary>
+    public CodeTranslator? Translator { get; init; }
+
     /// <summary>Anything that host functions need to find, through <see cref="HostContext.UserData"/>.</summary>
     public object? UserData { get; init; }
 }

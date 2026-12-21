@@ -127,7 +127,7 @@ public sealed unsafe class HostModuleTests
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         Assert.Single(result.Modules);
         var world = new World();
-        Instance instance = Runtime().CreateInstance(new InstanceOptions { UserData = world });
+        Instance instance = Runtime().CreateInstance(new InstanceOptions { UserData = world, Translator = Backends.First });
         Status status = instance.Load(ThrudModule.Load(result.Modules[0].File));
         Assert.True(status == Status.Ok, $"{status}: {instance.LastTrap}");
         return (instance, world);

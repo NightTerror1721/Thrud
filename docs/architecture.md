@@ -27,7 +27,7 @@ typed bytecode ─────► VM (every platform)
 
 `Thrud.Runtime` depends on nothing else. A host program can ship only the runtime if it does not need to compile scripts on the user's machine. Integrations with particular engines or programs will be separate extensions, outside the core, built only on the public host API and on the language's own mechanisms, and usable by any other program in the same way.
 
-`Thrud.Runtime` contains the VM ([vm.md](vm.md)). `Thrud.Compiler` contains only the bytecode assembler for now; its plan is in [compiler.md](compiler.md). `Thrud.Jit` is empty.
+`Thrud.Runtime` contains the VM ([vm.md](vm.md)). `Thrud.Compiler` contains the compiler ([compiler.md](compiler.md)) and the bytecode assembler. `Thrud.Jit` translates bytecode to IL ([vm.md](vm.md#translation-to-il)).
 
 ## Platforms
 
@@ -174,7 +174,7 @@ struct Mover {
 2. Implement it, with programs written directly in bytecode, and measure it against Lua and C#. **Done 16 December 2026**; results in [vm.md](vm.md#measured-results).
 3. Design the language ([language.md](language.md)), **done 17 December 2026**. Then build the whole compiler in phases, as planned in [compiler.md](compiler.md#phases) (**decided 17 December 2026**); the phases also cover the language parts of steps 7 and 8, and say where steps 4 to 6 fit between them.
 4. **Prototype host:** a plain .NET program, with no engine, where the same script moves thousands of host objects through bindings and batches, on CoreCLR and NativeAOT. Measure the cost of crossing the boundary and correct the design before growing the language. **Done 20 December 2026**; results in [benchmarks.md](benchmarks.md#prototype-host) and what they change in [compiler.md](compiler.md#prototype-host).
-5. Add IL and the tests that compare backends.
+5. Add IL and the tests that compare backends. **First part done 21 December 2026** (translation of every function that cannot suspend, and every test on both backends): design in [vm.md](vm.md#translation-to-il), results in [benchmarks.md](benchmarks.md#comparison). Passing arguments in CPU registers and compiling only the functions that are used most are still to be measured.
 6. Bindings generator.
 7. Arrays, strings and classes, with reference counting.
 8. C# generation, mod loading and tools.

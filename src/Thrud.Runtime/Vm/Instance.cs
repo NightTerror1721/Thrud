@@ -46,6 +46,9 @@ public sealed unsafe partial class Instance : IDisposable
     private readonly Dictionary<string, LinkedModule> _modules = [];
     private readonly List<(LinkedModule? Module, FunctionDefinition Function)> _functions = [];
     private readonly ConcurrentQueue<ulong> _releases = new();
+
+    /// <summary>Keeps alive the code that functions point to.</summary>
+    private readonly List<object> _compiledCode = [];
     private ExecState* _state;
     private string _hostErrorType = "";
     private string _hostErrorMessage = "";
@@ -130,7 +133,13 @@ public sealed unsafe partial class Instance : IDisposable
     /// <exception cref="ModuleLoadException">Something the modules import is missing or does not match.</exception>
     public Status Load(params ReadOnlySpan<ThrudModule> modules)
     {
-        foreach (LinkedModule module in new Linker(this).Link(modules))
+        LinkedModule[] linked = new Linker(this).Link(modules);
+        if (Options.Translator is { } translator && !Options.IsDebuggable && translator.IsAvailable)
+        {
+            _compiledCode.Add(translator.Translate(this, linked));
+        }
+
+        foreach (LinkedModule module in linked)
         {
             if (module.Module.Initializer >= 0)
             {
@@ -406,23 +415,38 @@ public sealed unsafe partial class Instance : IDisposable
         Status status = Push(s, f, environment, arguments);
         if (status == Status.Ok)
         {
+            ulong* frame = s->Base;
+            nuint nativeLimit = s->NativeLimit;
+            bool isOwnChunk = false;
+            if (Options.Translator is not null)
+            {
+                s->NativeLimit = CompiledCode.CurrentLimit();
+                isOwnChunk = CompiledCode.TakeChunk(s->CallTop);
+            }
+
             s->HostDepth++;
             try
             {
-                status = Interpreter.Run(s);
+                status = f->Entry != null ? f->Entry(s, frame) : CompiledCode.Interpret(s, frame);
             }
             finally
             {
-                // Run does not throw, except for a bug in the VM or in a debugger. Then this lets Dispose work.
+                // Scripts do not throw, except for a bug in the VM or in a debugger. Then this lets Dispose work.
                 s->HostDepth--;
+                s->NativeLimit = nativeLimit;
             }
 
             if (status == Status.Ok)
             {
                 for (int i = 0; i < results.Length; i++)
                 {
-                    results[i] = s->Base[i];
+                    results[i] = frame[i];
                 }
+            }
+
+            if (isOwnChunk)
+            {
+                Frames.PopChunk(s);
             }
         }
         else
@@ -472,12 +496,6 @@ public sealed unsafe partial class Instance : IDisposable
             s->Base = window;
         }
 
-        if (f->Cleanup != 0)
-        {
-            Frames.Prepare(s->Base, f);
-        }
-
-        s->Ip = f->Code;
         return Status.Ok;
     }
 

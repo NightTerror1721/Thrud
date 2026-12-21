@@ -210,6 +210,7 @@ public sealed unsafe partial class Instance
             stubs[i].ParameterCount = MaxResumeValues + 1;
             stubs[i].ResultCount = MaxResumeResults + 1;
             stubs[i].FrameSize = frame.Size;
+            stubs[i].Reach = frame.Size;
             stubs[i].Id = id;
         }
 

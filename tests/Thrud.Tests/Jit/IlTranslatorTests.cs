@@ -1,0 +1,349 @@
+using Thrud.Compiler.Assembly;
+using Thrud.Jit;
+using Thrud.Runtime;
+using Thrud.Runtime.Bytecode;
+using Thrud.Tests.Compiler;
+using Thrud.Tests.Vm;
+using Xunit;
+
+namespace Thrud.Tests.Jit;
+
+/// <summary>
+/// What only the translation to IL can get wrong: running out of something at any point, and the calls between
+/// compiled code, the interpreter and the game. All the other tests use both backends too, through <see cref="Twin"/>.
+/// </summary>
+public sealed unsafe class IlTranslatorTests
+{
+    /// <summary>A little of everything, so that a limit can stop it in many different places.</summary>
+    private const string Mixture = """
+        interface Named { fn name() -> string }
+        abstract class Shape {
+            var next: Shape? = null
+            abstract fn area() -> float
+        }
+        class Square: Shape, Named {
+            let side: float
+            constructor(side: float) { this.side = side }
+            override fn area() -> float => side * side
+            fn name() -> string => "square of {side}"
+        }
+        class Circle: Shape, Named {
+            let radius: float
+            constructor(radius: float) { this.radius = radius }
+            override fn area() -> float => radius * radius * 3.0
+            fn name() -> string => "circle"
+        }
+        class Failure: Exception {
+            let code: int
+            constructor(code: int): super("failure") { this.code = code }
+        }
+
+        fn make(i: int) -> Shape {
+            if i % 2 == 0 { return Square(float(i)) }
+            return Circle(float(i))
+        }
+
+        fn fib(n: int) -> int => n < 2 ? n : fib(n - 1) + fib(n - 2)
+
+        fn risky(n: int) -> int {
+            let guard = [n, n + 1]
+            if n % 3 == 0 { throw Failure(n) }
+            if n % 5 == 0 { return guard[n] }
+            return guard[1]
+        }
+
+        fn careful(n: int) -> int {
+            var total = 0
+            try {
+                total = risky(n)
+            } catch e: Failure {
+                total = e.code * 2
+            } finally {
+                total += 1
+            }
+            return total
+        }
+
+        public fn run(n: int) -> i64 {
+            var first: Shape? = null
+            var total: i64 = 0
+            for i in 0..n {
+                let s = make(i)
+                s.next = first
+                first = s
+                try { total += i64(careful(i)) } catch { total -= 1 }
+            }
+            var s: Shape? = first
+            while s != null {
+                let shape = s
+                total += i64(shape.area())
+                if let named = shape as Named { total += named.name() == "square of 4" ? 1 : 2 }
+                s = shape.next
+            }
+            let add = (x: int) => x + n
+            let numbers = List<int>()
+            for i in 0..n { numbers.add(add(i)) }
+            for x in numbers { total += i64(x) }
+            return total + i64(fib(6))
+        }
+        """;
+
+    [Fact]
+    public void CompilesWhenTheModuleIsLoaded()
+    {
+        // Without this, all the other tests would pass even if everything stayed on the interpreter.
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        instance.Load(Assembler.Assemble("module m\npublic fn f() {\n  Ret0\n}\npublic co fn g() {\n  Ret0\n}\n"));
+        Assert.Equal(CompiledCode.Reach, instance.GetFunction("m", "f").Function->Reach);
+
+        // Coroutines stay on the interpreter.
+        Assert.NotEqual(CompiledCode.Reach, instance.GetFunction("m", "g").Function->Reach);
+    }
+
+    [Fact]
+    public void TheBudgetEndsAtTheSamePoint()
+    {
+        using var whole = new CompiledScript(Mixture, new InstanceOptions { InstructionBudget = 1_000_000 });
+        Assert.NotEqual(0ul, whole.Call("run", 7));
+        int cost = (int)(1_000_000 - whole.Instance.RemainingBudget);
+        for (int budget = 1; budget < cost; budget += 1 + (cost / 200))
+        {
+            using var script = new CompiledScript(Mixture, new InstanceOptions { InstructionBudget = budget });
+            Assert.Equal(Status.BudgetExhausted, script.TryCall("run", out _, 7));
+        }
+    }
+
+    [Fact]
+    public void MemoryEndsAtTheSamePoint()
+    {
+        var statuses = new HashSet<Status>();
+        for (int size = 64; size <= 400; size += 8)
+        {
+            using var script = new CompiledScript(Mixture, new InstanceOptions { HeapBytes = size * 1024 });
+            statuses.Add(script.TryCall("run", out _, 2000));
+        }
+
+        Assert.Equal([Status.Ok, Status.OutOfMemory], statuses.Order());
+    }
+
+    private const string Recursion = """
+        class Failure: Exception {
+            let code: int
+            constructor(code: int): super("failure") { this.code = code }
+        }
+        public fn sum(n: int) -> int {
+            let guard = [n]
+            return n == 0 ? 0 : sum(n - 1) % 1000 + guard[0]
+        }
+        fn dive(n: int) -> int {
+            let guard = [n]
+            if n == 0 { throw Failure(guard[0]) }
+            try {
+                return dive(n - 1)
+            } catch e: Failure if n % 100 == 0 {
+                throw Failure(e.code + n % 7)
+            }
+        }
+        public fn fail(n: int) -> int {
+            try { return dive(n) } catch e: Failure { return e.code }
+        }
+        """;
+
+    [Theory]
+    [InlineData(10_000, 5_000)]
+    [InlineData(100_000, 90_000)]
+    [InlineData(100_000, 100_001)]
+    public void DeepRecursionDoesNotDependOnTheThread(int callDepth, int depth)
+    {
+        Exception? error = null;
+        var thread = new Thread(Run, 512 * 1024);
+        thread.Start();
+        thread.Join();
+        Assert.Null(error);
+
+        void Run()
+        {
+            try
+            {
+                using var script = new CompiledScript(
+                    Recursion, new InstanceOptions { CallDepth = callDepth, StackBytes = 32 * 1024 * 1024 });
+                Status status = depth < callDepth ? Status.Ok : Status.StackOverflow;
+                Assert.Equal(status, script.TryCall("sum", out _, (uint)depth));
+                Assert.Equal(status, script.TryCall("fail", out _, (uint)depth));
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+        }
+    }
+
+    [Fact]
+    public void CoroutinesCallCompiledFunctions()
+    {
+        using var script = new Script("""
+            class Guard {
+              x: i32
+            }
+            fn half(n: i32, by: i32) -> (i32) {
+              strong guard
+              New guard, Guard
+              DivS32 n, n, by
+              Ret1 n
+            }
+            co fn halves(n: i32) -> (i32) {
+              var by, result
+              LoadK32 by, 2
+            loop:
+              Mov w0, n
+              Mov w1, by
+              Call w0, half
+              Mov result, w0
+              Yield result, 1
+              AddK32 by, by, -1
+              JmpGeSK32 by, 0, loop
+              Ret1 n
+            }
+            fn start(n: i32) -> (ref) {
+              strong c
+              window 3
+              LoadFunc w0, halves
+              ZeroN w1, 1
+              Mov w2, n
+              CoCreate c, w0, 1
+              RefTake w0, c
+              Ret1 w0
+            }
+            fn next(c: ref) -> (i32) {
+              window 2
+              ZeroN w0, 1
+              CoResume w0, c, 1
+              Ret1 w1
+            }
+            ; 12/2 + 12/1, and then a division by 0 that goes through the coroutine
+            public fn f(n: i32) -> (i32) {
+              strong c, e
+              var sum
+              Mov w0, n
+              Call w0, start
+              RefMove c, w0
+              LoadK32 sum, 0
+            loop:
+              Mov w0, c
+              Call w0, next
+            end:
+              Add32 sum, sum, w0
+              Jmp loop
+            failed:
+              Ret1 sum
+              try loop..end catch any -> failed, e
+            }
+            """);
+        Assert.Equal(18ul, script.Call("f", 12));
+        script.AssertNoLeaks();
+    }
+
+    [Fact]
+    public void ACoroutineCannotStopInsideAnOrdinaryFunction()
+    {
+        using var script = new Script("""
+            co fn inner(n: i32) -> (i32) {
+              Mov w0, n
+              Yield w0, 1
+              Ret1 n
+            }
+            fn middle(n: i32) -> (i32) {
+              var function, environment
+              window 1
+              LoadFunc function, inner
+              ZeroN environment, 1
+              Mov w0, n
+              CallFunc w0, function
+              Ret1 w0
+            }
+            co fn outer(n: i32) -> (i32) {
+              Mov w0, n
+              Call w0, middle
+              Ret1 w0
+            }
+            public fn f(n: i32) -> (i32) {
+              strong c
+              window 3
+              LoadFunc w0, outer
+              ZeroN w1, 1
+              Mov w2, n
+              CoCreate c, w0, 1
+              ZeroN w0, 1
+              CoResume w0, c, 1
+              Ret1 w1
+            }
+            """);
+        script.Fails("InvalidCoroutineException", "f", 1);
+        script.AssertNoLeaks();
+    }
+
+    private sealed class Game
+    {
+        public FunctionHandle Callback;
+    }
+
+    private static Status CallBack(HostContext* context, ulong* window)
+    {
+        Span<ulong> results = stackalloc ulong[1];
+        Status status = context->Instance.Invoke(((Game)context->UserData!).Callback, [window[0]], results);
+        window[0] = results[0];
+        return status;
+    }
+
+    [Theory]
+    [InlineData(5, 1_000_000, Status.Ok)]
+    [InlineData(-5, 1_000_000, Status.Exception)]
+    [InlineData(5, 10, Status.BudgetExhausted)]
+    [InlineData(100_000, 100_000_000, Status.StackOverflow)]
+    public void CallsThroughTheGameEndTheSame(int n, long budget, Status expected)
+    {
+        var outcomes = new List<(ulong, TrapInfo, string, long, int)>();
+        foreach (CodeTranslator? translator in (CodeTranslator?[])[null, new IlTranslator()])
+        {
+            var game = new Game();
+            var runtime = new ThrudRuntime();
+            runtime.Register("game", "call_back", "(i32) -> (i32)", &CallBack);
+            using Instance instance = runtime.CreateInstance(
+                new InstanceOptions { UserData = game, InstructionBudget = budget, Translator = translator });
+            instance.Load(Assembler.Assemble("""
+                module test
+                import host game.call_back(i32) -> (i32)
+                class Guard {
+                  x: i32
+                }
+                public fn f(n: i32) -> (i32) {
+                  strong guard
+                  New guard, Guard
+                  JmpEqK32 n, 0, end
+                  JmpEqK32 n, -8, fail
+                  AddK32 w0, n, -1
+                  CallHost w0, call_back
+                  Add32 n, n, w0
+                end:
+                  Ret1 n
+                fail:
+                  LoadK32 w0, 0
+                  DivS32 n, n, w0
+                  Ret1 n
+                }
+                """));
+            game.Callback = instance.GetFunction("test", "f");
+            var results = new ulong[1];
+            Assert.Equal(expected, instance.Invoke(game.Callback, [(uint)n], results));
+            ulong exception = instance.TakeException();
+            outcomes.Add((results[0], instance.LastTrap, instance.DescribeException(exception), instance.RemainingBudget, instance.LiveBlocks));
+            instance.Release(exception);
+        }
+
+        // How many calls through the game fit in the .NET stack is the only thing that can change.
+        if (expected != Status.StackOverflow)
+        {
+            Assert.Equal(outcomes[0], outcomes[1]);
+        }
+    }
+}

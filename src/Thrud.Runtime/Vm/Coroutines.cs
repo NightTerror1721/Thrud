@@ -113,9 +113,9 @@ internal static unsafe class Coroutines
     public static Status Yield(ExecState* s)
     {
         StackContext* context = s->Context;
-        if (context == &s->Main || context->HostDepth != s->HostDepth)
+        if (context == &s->Main || context->HostDepth != s->HostDepth || !CanSuspend(s))
         {
-            // Not in a coroutine, or the game's own frames are in between.
+            // Not in a coroutine, or the game's own frames or those of a normal function are in between.
             return Status.InvalidCoroutine;
         }
 
@@ -181,6 +181,23 @@ internal static unsafe class Coroutines
 
     private static ObjectHeader* ObjectOf(StackContext* context) =>
         (ObjectHeader*)((byte*)context - sizeof(ulong)) - 1;
+
+    /// <summary>
+    /// Whether every active call of the coroutine is to a <c>co fn</c>. The others can be compiled, and then
+    /// they have frames in the .NET stack; a virtual call or a function value can reach a <c>co fn</c> from them.
+    /// Looking at many calls is charged, so that it cannot be a way around the budget.
+    /// </summary>
+    private static bool CanSuspend(ExecState* s)
+    {
+        CallRecord* record = s->CallTop;
+        while (record->Function->IsCoroutine && (record->ReturnIp & ReturnTag.Compiled) != ReturnTag.Coroutine)
+        {
+            record--;
+        }
+
+        s->Budget -= (s->CallTop - record) >> 3;
+        return record->Function->IsCoroutine;
+    }
 
     private static void End(ExecState* s, StackContext* context)
     {
