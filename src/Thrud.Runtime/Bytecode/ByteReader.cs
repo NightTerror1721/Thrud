@@ -61,11 +61,20 @@ internal ref struct ByteReader(ReadOnlySpan<byte> data)
         }
     }
 
-    public Signature Signature()
+    /// <param name="known">The signatures already read from the module, by their text: most functions repeat one.</param>
+    public Signature Signature(Dictionary<string, Signature> known)
     {
+        string text = String();
+        if (known.TryGetValue(text, out Signature? signature))
+        {
+            return signature;
+        }
+
         try
         {
-            return Bytecode.Signature.Parse(String());
+            signature = Bytecode.Signature.Parse(text);
+            known.Add(text, signature);
+            return signature;
         }
         catch (FormatException e)
         {
@@ -75,7 +84,8 @@ internal ref struct ByteReader(ReadOnlySpan<byte> data)
 
     public int[] Int32Array()
     {
-        var result = new int[Count(4)];
+        int count = Count(4);
+        int[] result = count == 0 ? [] : new int[count];
         for (int i = 0; i < result.Length; i++)
         {
             result[i] = Int32();

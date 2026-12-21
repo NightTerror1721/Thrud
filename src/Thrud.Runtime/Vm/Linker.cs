@@ -12,6 +12,9 @@ internal sealed unsafe class Linker(Instance instance)
     private readonly NativeBlocks _blocks = instance.Blocks;
     private readonly Dictionary<string, Draft> _drafts = [];
 
+    /// <summary>The module and the index of each descriptor, made the first time that one is looked for.</summary>
+    private Dictionary<nint, (Draft Draft, int Index)>? _definitions;
+
     public LinkedModule[] Link(ReadOnlySpan<ThrudModule> modules)
     {
         // Every symbol of every module first, so that they can refer to each other in any order.
@@ -46,9 +49,9 @@ internal sealed unsafe class Linker(Instance instance)
                 ResolveType(draft, i);
             }
 
-            foreach (TypeDefinition type in draft.Module.Types)
+            for (int i = 0; i < draft.Module.Types.Count; i++)
             {
-                SetTypeArguments(draft, type);
+                SetTypeArguments(draft, i);
             }
         }
 
@@ -67,9 +70,9 @@ internal sealed unsafe class Linker(Instance instance)
 
         foreach (Draft draft in order)
         {
-            foreach (TypeDefinition type in draft.Module.Types)
+            for (int i = 0; i < draft.Module.Types.Count; i++)
             {
-                BuildMethods(draft, type);
+                BuildMethods(draft, i);
             }
         }
 
@@ -295,10 +298,10 @@ internal sealed unsafe class Linker(Instance instance)
         }
     }
 
-    private void SetTypeArguments(Draft draft, TypeDefinition definition)
+    private void SetTypeArguments(Draft draft, int index)
     {
-        TypeDescriptor* type = draft.Context->Types[draft.IndexOf(definition)];
-        int[] arguments = definition.TypeArguments;
+        TypeDescriptor* type = draft.Context->Types[index];
+        int[] arguments = draft.Module.Types[index].TypeArguments;
         type->TypeArguments = _blocks.AllocatePointers<TypeDescriptor>(arguments.Length);
         for (int i = 0; i < arguments.Length; i++)
         {
@@ -457,9 +460,9 @@ internal sealed unsafe class Linker(Instance instance)
     // ---- Virtual and interface methods ----
 
     /// <summary>Builds the vtable and the itables of a class, after those of its parent.</summary>
-    private void BuildMethods(Draft draft, TypeDefinition definition)
+    private void BuildMethods(Draft draft, int index)
     {
-        int index = draft.IndexOf(definition);
+        TypeDefinition definition = draft.Module.Types[index];
         TypeDescriptor* type = draft.Context->Types[index];
         if (definition.Kind is TypeKind.Array or TypeKind.Interface or TypeKind.Struct || type->VTable != null)
         {
@@ -469,7 +472,7 @@ internal sealed unsafe class Linker(Instance instance)
         TypeDescriptor* parent = definition.Parent >= 0 ? draft.Context->Types[definition.Parent] : null;
         if (parent != null && parent->VTable == null && FindDefinition(parent) is { } found)
         {
-            BuildMethods(found.Draft, found.Definition);
+            BuildMethods(found.Draft, found.Index);
         }
 
         // Never null, even when empty: that is how to know that it is built.
@@ -551,23 +554,29 @@ internal sealed unsafe class Linker(Instance instance)
         }
     }
 
-    private InterfaceMethodDefinition[] MethodsOf(TypeDescriptor* type) => FindDefinition(type)?.Definition.Methods ?? [];
+    private InterfaceMethodDefinition[] MethodsOf(TypeDescriptor* type) =>
+        FindDefinition(type) is { } found ? found.Draft.Module.Types[found.Index].Methods : [];
 
-    /// <summary>The definition of a descriptor, in the modules being linked or in those already there.</summary>
-    private (Draft Draft, TypeDefinition Definition)? FindDefinition(TypeDescriptor* type)
+    /// <summary>
+    /// The definition of a descriptor, in the modules being linked or in those already there. Only once all the
+    /// types are resolved.
+    /// </summary>
+    private (Draft Draft, int Index)? FindDefinition(TypeDescriptor* type)
     {
-        foreach (Draft draft in _drafts.Values.Concat(instance.LoadedModules.Select(m => new Draft(m))))
+        if (_definitions is null)
         {
-            for (int i = 0; i < draft.Module.Types.Count; i++)
+            _definitions = [];
+            foreach (Draft draft in _drafts.Values.Concat(instance.LoadedModules.Select(m => new Draft(m))))
             {
-                if (draft.Context->Types[i] == type)
+                for (int i = 0; i < draft.Module.Types.Count; i++)
                 {
-                    return (draft, draft.Module.Types[i]);
+                    // Modules can share a descriptor: the first one stays.
+                    _definitions.TryAdd((nint)draft.Context->Types[i], (draft, i));
                 }
             }
         }
 
-        return null;
+        return _definitions.TryGetValue((nint)type, out (Draft, int) found) ? found : null;
     }
 
     private static bool HasSameShape(RuntimeFunction* a, RuntimeFunction* b) =>
@@ -642,18 +651,5 @@ internal sealed unsafe class Linker(Instance instance)
 
         public string TypeName(int index) =>
             index < Module.Types.Count ? Module.Types[index].Name : TypeImports[index - Module.Types.Count].Name;
-
-        public int IndexOf(TypeDefinition definition)
-        {
-            for (int i = 0; i < Module.Types.Count; i++)
-            {
-                if (ReferenceEquals(Module.Types[i], definition))
-                {
-                    return i;
-                }
-            }
-
-            throw new ArgumentException("The type is not of this module.", nameof(definition));
-        }
     }
 }

@@ -540,6 +540,8 @@ Mods are distributed as source and compiled at load time (architecture.md), so t
 - a call overwrites its window and everything after it;
 - a counted reference outside the owned area is moved, released or returned exactly once, and before anything that can fail.
 
+**It must cost little**, because it runs on every load. One verifier goes through all the functions of a module with the same buffers, so what it allocates does not depend on the amount of code, and the text of an error is written only when there is one. States are kept only at jump targets, one byte for each register, and the pending targets are followed in the order of the code, which repeats less.
+
 **What it does not prove.** Bytecode from an untrusted source is **not safe** even if it passes, so a game must only load modules it compiled itself:
 
 - Field offsets, virtual slots and interface slots, because instructions do not say the class of the object.
