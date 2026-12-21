@@ -92,7 +92,7 @@ internal static class Dispatch
             ? """
                   CallIface w0, Shape, Shape.area
               """
-            : "      CallVirt w0, Base.area";
+            : "      CallVirt w0, Base.area, Base";
         return $$"""
             interface Shape {
               area() -> (i32)

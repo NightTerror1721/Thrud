@@ -33,7 +33,7 @@ public sealed class LinkingTests
         }
         public fn noise_of(a: ref) -> (i32) {
           Mov w0, a
-          CallVirt w0, Animal.noise
+          CallVirt w0, Animal.noise, Animal
           Ret1 w0
         }
         """;

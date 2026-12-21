@@ -25,6 +25,8 @@ public sealed unsafe partial class Instance
     /// <summary>Text for an error of the VM. The instance keeps it alive.</summary>
     internal ulong MessageFor(Status status) => _messages[(int)status];
 
+    internal int TypeCount => _typeNames.Count;
+
     internal TypeDescriptor* AddType(string name)
     {
         ExecState* s = _state;

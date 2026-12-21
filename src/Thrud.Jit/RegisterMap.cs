@@ -28,7 +28,8 @@ internal sealed unsafe class RegisterMap
 
     /// <param name="count">How many registers there are, those of the inlined functions included.</param>
     /// <param name="bodies">The function of the method and the inlined ones.</param>
-    public RegisterMap(int count, List<Body> bodies)
+    /// <param name="virtualCalls">The virtual calls of the function of the method with inlined functions, by position.</param>
+    public RegisterMap(int count, List<Body> bodies, Dictionary<int, List<(Body Body, Target Target)>> virtualCalls)
     {
         _isMemory = new bool[count];
         _isOwned = new bool[count];
@@ -44,7 +45,7 @@ internal sealed unsafe class RegisterMap
 
         foreach (Body body in bodies)
         {
-            Add(body);
+            Add(body, body == root ? virtualCalls : []);
             for (int i = 0; body != root && i < body.Function->ParameterCount; i++)
             {
                 _copies.Add((body.First + i, body.Window + i));
@@ -82,7 +83,7 @@ internal sealed unsafe class RegisterMap
         }
     }
 
-    private void Add(Body body)
+    private void Add(Body body, Dictionary<int, List<(Body Body, Target Target)>> virtualCalls)
     {
         RuntimeFunction* f = body.Function;
         _isOwned.AsSpan(body.First + f->FirstOwned, f->FirstMemory - f->FirstOwned).Fill(true);
@@ -91,6 +92,12 @@ internal sealed unsafe class RegisterMap
             Instruction ins = body.Code[i];
             if (body.Inlined.ContainsKey(i))
             {
+                continue;
+            }
+
+            if (virtualCalls.TryGetValue(i, out List<(Body Body, Target Target)>? inlined))
+            {
+                AddVirtual(ins.A, inlined[0].Body.Function);
                 continue;
             }
 
@@ -106,6 +113,20 @@ internal sealed unsafe class RegisterMap
 
             Add(ins, body);
         }
+    }
+
+    /// <summary>
+    /// The window of a virtual call with inlined functions. If the function is another one, it reads and writes all of it.
+    /// </summary>
+    private void AddVirtual(int window, RuntimeFunction* f)
+    {
+        AddKind(window, Kind.I64);
+        for (int i = 0; i < f->ParameterCount; i++)
+        {
+            AddKind(window + i, Kind.Bits64);
+        }
+
+        _isWide.AsSpan(window, f->ResultCount).Fill(true);
     }
 
     private void Add(Instruction ins, Body body)

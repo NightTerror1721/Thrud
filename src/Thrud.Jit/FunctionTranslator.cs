@@ -24,6 +24,9 @@ internal sealed unsafe partial class FunctionTranslator
     private const int MaxCode = 3000;
     private const int MaxRegisters = 300;
 
+    /// <summary>With more types, it is faster to look for the function and compare that.</summary>
+    private const int MaxTypeChecks = 4;
+
     private readonly ILGenerator _il;
     private readonly int _maxAddedCode;
     private readonly ExecState* _state;
@@ -33,6 +36,9 @@ internal sealed unsafe partial class FunctionTranslator
 
     /// <summary>The root and the functions whose code replaces a call.</summary>
     private readonly List<Body> _bodies = [];
+
+    /// <summary>For the virtual calls with inlined functions, by position: each one, and the types that run it.</summary>
+    private readonly Dictionary<int, List<(Body Body, Target Target)>> _virtualCalls = [];
     private readonly RegisterMap _registers;
 
     /// <summary>
@@ -54,7 +60,8 @@ internal sealed unsafe partial class FunctionTranslator
 
     /// <param name="maxAddedCode">How much code of other functions it can take, in place of the calls to them.</param>
     public FunctionTranslator(
-        ILGenerator il, Instance instance, RuntimeFunction* function, ReadOnlySpan<Instruction> code, int maxAddedCode)
+        ILGenerator il, Instance instance, Subtypes subtypes, RuntimeFunction* function, ReadOnlySpan<Instruction> code,
+        int maxAddedCode)
     {
         _il = il;
         _maxAddedCode = maxAddedCode;
@@ -62,8 +69,8 @@ internal sealed unsafe partial class FunctionTranslator
         _body = _root = new Body(function, code, first: 0, il.DefineLabel());
         _bodies.Add(_root);
         int registers = function->FrameSize, added = 0;
-        FindInlined(instance, _root, ref registers, ref added);
-        _registers = new RegisterMap(registers, _bodies);
+        FindInlined(instance, subtypes, _root, ref registers, ref added);
+        _registers = new RegisterMap(registers, _bodies, _virtualCalls);
         _locals = new LocalBuilder?[registers * KindCount];
         _slots = new int[registers];
         foreach (Body body in _bodies)
@@ -76,7 +83,7 @@ internal sealed unsafe partial class FunctionTranslator
 
         _budget = il.DeclareLocal(typeof(long));
         _status = il.DeclareLocal(typeof(Status));
-        _hasRoom = _root.Inlined.Values.Any(b => b.IsInLoop) ? il.DeclareLocal(typeof(bool)) : null;
+        _hasRoom = _bodies.Exists(b => b.Depth == 1 && b.IsInLoop) ? il.DeclareLocal(typeof(bool)) : null;
     }
 
     public bool HasInlined => _bodies.Count > 1;
@@ -114,10 +121,17 @@ internal sealed unsafe partial class FunctionTranslator
     /// <summary>Chooses the calls to replace by the code of the function.</summary>
     /// <param name="registers">How many registers there are until now.</param>
     /// <param name="added">How much code the inlined functions of the root add.</param>
-    private void FindInlined(Instance instance, Body caller, ref int registers, ref int added)
+    private void FindInlined(Instance instance, Subtypes subtypes, Body caller, ref int registers, ref int added)
     {
         for (int i = 0; i < caller.Code.Length; i += OpCodeInfo.Get(caller.Code[i].Op).Length)
         {
+            if (caller.Code[i].Op is OpCode.CallVirt or OpCode.CallIface)
+            {
+                // Only in the root, as the functions that go in the place of a call do not have any.
+                FindVirtual(instance, subtypes, i, ref registers, ref added);
+                continue;
+            }
+
             if (caller.Code[i].Op != OpCode.Call)
             {
                 continue;
@@ -127,22 +141,54 @@ internal sealed unsafe partial class FunctionTranslator
             if (caller == _root)
             {
                 // The functions that this one calls go with it. What is thrown is made once, so it is not worth it.
-                if (caller.Code[i + 1].Op == OpCode.Throw || f->Module != Context || registers > MaxRegisters
-                    || !Body.CanInline(instance, f, depth: 1, out int length) || added + length > _maxAddedCode
-                    || _root.Code.Length + added + length > MaxCode)
+                if (caller.Code[i + 1].Op == OpCode.Throw || !TryAdd(instance, f, registers, ref added))
                 {
                     continue;
                 }
-
-                added += length;
             }
 
-            var body = new Body(f, instance.OriginalCode(f->Id), registers, _il.DefineLabel(), caller, i);
-            registers += f->FrameSize;
-            caller.Inlined.Add(i, body);
-            _bodies.Add(body);
-            FindInlined(instance, body, ref registers, ref added);
+            caller.Inlined.Add(i, AddBody(instance, subtypes, f, caller, i, ref registers, ref added));
         }
+    }
+
+    private void FindVirtual(Instance instance, Subtypes subtypes, int position, ref int registers, ref int added)
+    {
+        var inlined = new List<(Body Body, Target Target)>();
+        foreach (Target target in subtypes.TargetsOf(_root.Code[position], Context))
+        {
+            if (TryAdd(instance, target.Function, registers, ref added))
+            {
+                inlined.Add((AddBody(instance, subtypes, target.Function, _root, position, ref registers, ref added), target));
+            }
+        }
+
+        if (inlined.Count > 0)
+        {
+            _virtualCalls.Add(position, inlined);
+        }
+    }
+
+    /// <summary>Whether the root can take the code of a function and of those that it calls.</summary>
+    private bool TryAdd(Instance instance, RuntimeFunction* f, int registers, ref int added)
+    {
+        if (f->Module != Context || registers > MaxRegisters || !Body.CanInline(instance, f, depth: 1, out int length)
+            || added + length > _maxAddedCode || _root.Code.Length + added + length > MaxCode)
+        {
+            return false;
+        }
+
+        added += length;
+        return true;
+    }
+
+    private Body AddBody(
+        Instance instance, Subtypes subtypes, RuntimeFunction* f, Body caller, int position, ref int registers, ref int added)
+    {
+        var body = new Body(f, instance.OriginalCode(f->Id), registers, _il.DefineLabel(), caller, position);
+        registers += f->FrameSize;
+        _bodies.Add(body);
+        FindInlined(instance, subtypes, body, ref registers, ref added);
+        return body;
     }
 
     private void FindLabels()
@@ -212,7 +258,7 @@ internal sealed unsafe partial class FunctionTranslator
             Label isKnown = _il.DefineLabel();
             _il.Emit(OpCodes.Ldc_I4_0);
             _il.Emit(OpCodes.Stloc, _hasRoom);
-            CheckRoom(_root.Inlined.Values.Where(b => b.IsInLoop), isKnown);
+            CheckFits(_bodies.Where(b => b.Depth == 1 && b.IsInLoop), isKnown);
             _il.Emit(OpCodes.Ldc_I4_1);
             _il.Emit(OpCodes.Stloc, _hasRoom);
             _il.MarkLabel(isKnown);
@@ -310,24 +356,65 @@ internal sealed unsafe partial class FunctionTranslator
     /// <summary>The code of a function instead of a call to it, with the same effects, also on the budget.</summary>
     private void Inline(Body body)
     {
-        Body caller = _body;
-        int position = _position;
         Label next = _il.DefineLabel();
-        if (caller == _root)
+        if (_body == _root)
         {
-            Label call = _il.DefineLabel();
-            _calls.Add((call, next, body));
-            if (body.IsInLoop)
+            CheckRoom([body], next);
+        }
+
+        EmitInlined(body);
+        _il.MarkLabel(next);
+    }
+
+    /// <summary>The code of the functions that a virtual call can run, as far as is known, after looking at which one it is.</summary>
+    private void InlineVirtual(Instruction ins, List<(Body Body, Target Target)> inlined)
+    {
+        Label next = _il.DefineLabel();
+        Label call = CheckRoom(inlined.ConvertAll(i => i.Body), next);
+        Label[] labels = [.. inlined.Select(_ => _il.DefineLabel())];
+        if (inlined.Sum(i => i.Target.Types.Count) <= MaxTypeChecks)
+        {
+            // The type is in the object, and the function is three reads further.
+            Load(ins.A, Kind.I64);
+            Call(typeof(Operations), nameof(Operations.TypeOf));
+            LocalBuilder type = Keep(typeof(int));
+            for (int i = 0; i < labels.Length; i++)
             {
-                _il.Emit(OpCodes.Ldloc, _hasRoom!);
-                _il.Emit(OpCodes.Brfalse, call);
+                foreach (int id in inlined[i].Target.Types)
+                {
+                    _il.Emit(OpCodes.Ldloc, type);
+                    _il.Emit(OpCodes.Ldc_I4, id);
+                    _il.Emit(OpCodes.Beq, labels[i]);
+                }
             }
-            else
+        }
+        else
+        {
+            LoadVirtual(ins);
+            LocalBuilder function = Keep(typeof(RuntimeFunction*));
+            for (int i = 0; i < labels.Length; i++)
             {
-                CheckRoom([body], call);
+                _il.Emit(OpCodes.Ldloc, function);
+                LoadPointer(inlined[i].Target.Function);
+                _il.Emit(OpCodes.Beq, labels[i]);
             }
         }
 
+        _il.Emit(OpCodes.Br, call);
+        for (int i = 0; i < labels.Length; i++)
+        {
+            _il.MarkLabel(labels[i]);
+            EmitInlined(inlined[i].Body);
+            _il.Emit(OpCodes.Br, next);
+        }
+
+        _il.MarkLabel(next);
+    }
+
+    private void EmitInlined(Body body)
+    {
+        Body caller = _body;
+        int position = _position;
         Charge(Interpreter.CallCost);
         for (int i = 0; i < body.Function->ParameterCount; i++)
         {
@@ -340,11 +427,30 @@ internal sealed unsafe partial class FunctionTranslator
         ReleaseFrame();
         _body = caller;
         _position = position;
-        _il.MarkLabel(next);
+    }
+
+    /// <summary>Checks that there is room for the functions that can go in the place of a call of the root.</summary>
+    /// <param name="next">What goes after the call.</param>
+    /// <returns>Where the real call is.</returns>
+    private Label CheckRoom(List<Body> bodies, Label next)
+    {
+        Label call = _il.DefineLabel();
+        _calls.Add((call, next, bodies[0]));
+        if (bodies[0].IsInLoop)
+        {
+            _il.Emit(OpCodes.Ldloc, _hasRoom!);
+            _il.Emit(OpCodes.Brfalse, call);
+        }
+        else
+        {
+            CheckFits(bodies, call);
+        }
+
+        return call;
     }
 
     /// <summary>Whether the frames and the call records of these functions, and of those inside of them, fit.</summary>
-    private void CheckRoom(IEnumerable<Body> bodies, Label noRoom)
+    private void CheckFits(IEnumerable<Body> bodies, Label noRoom)
     {
         _il.Emit(OpCodes.Ldarg_1);
         _il.Emit(OpCodes.Ldc_I4, bodies.Max(b => b.End) * sizeof(ulong));
@@ -358,19 +464,29 @@ internal sealed unsafe partial class FunctionTranslator
         _il.Emit(OpCodes.Bge_Un, noRoom);
     }
 
-    /// <summary>The real calls, for when there is no room for the inlined ones.</summary>
+    /// <summary>The real calls, for when there is no room for the inlined ones or the function is another one.</summary>
     private void EmitCalls()
     {
         foreach ((Label label, Label next, Body body) in _calls)
         {
             _il.MarkLabel(label);
             _position = body.CallPosition;
+
+            // The functions that a virtual call can run take and return the same.
             for (int i = 0; i < body.Function->ParameterCount; i++)
             {
                 StoreResult(body.Window + i, body.Window + i);
             }
 
-            CallKnown(body.Window, body.Function);
+            if (_virtualCalls.ContainsKey(_position))
+            {
+                CallVirtual(_root.Code[_position]);
+            }
+            else
+            {
+                CallKnown(body.Window, body.Function);
+            }
+
             for (int i = 0; i < body.Function->ResultCount; i++)
             {
                 ReloadLocals(body.Window + i);
