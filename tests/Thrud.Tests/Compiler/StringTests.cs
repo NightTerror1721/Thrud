@@ -1,3 +1,6 @@
+using Thrud.Jit;
+using Thrud.Runtime;
+using Thrud.Runtime.Bytecode;
 using Xunit;
 
 namespace Thrud.Tests.Compiler;
@@ -149,6 +152,51 @@ public sealed class StringTests(ITestOutputHelper output)
         script.Instance.Output = null;
         script.Call("run");
         Assert.Equal(3, lines.Count);
+    }
+
+    [Fact]
+    public void TheOutputCanCallTheScriptAndFail()
+    {
+        // Without a Twin, because the output belongs to one instance.
+        foreach (CodeTranslator? translator in (CodeTranslator?[])[null, new IlTranslator()])
+        {
+            using ThrudModule module = ThrudModule.Load(CompiledScript.Compile("""
+                public fn other(n: int) -> int {
+                    let a = n * 2
+                    let list = [a, a + 1, a + 2]
+                    return list[0] + list[1] + list[2]
+                }
+                fn inner(n: int) -> int {
+                    let list = [n, n + 1]
+                    let b = n * 10
+                    print("inner")
+                    return list[0] + list[1] + b
+                }
+                public fn run(n: int) -> int {
+                    let c = n + 100
+                    let x = inner(n)
+                    return x + c
+                }
+                """).Modules[0].File);
+            using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = translator });
+            Assert.Equal(Status.Ok, instance.Load(module));
+            FunctionHandle run = instance.GetFunction("test", "run"), other = instance.GetFunction("test", "other");
+            var results = new ulong[1];
+            var nested = new ulong[1];
+            instance.Output = (i, _) => Assert.Equal(Status.Ok, i.Invoke(other, [50], nested));
+            Assert.Equal(Status.Ok, instance.Invoke(run, [3], results));
+            Assert.Equal((140ul, 303ul), (results[0], nested[0]));
+
+            instance.Output = (_, _) => throw new InvalidOperationException("the log is closed");
+            Assert.Equal(Status.Exception, instance.Invoke(run, [3], results));
+            ulong exception = instance.TakeException();
+            Assert.Contains("the log is closed", instance.DescribeException(exception), StringComparison.Ordinal);
+            instance.Release(exception);
+
+            instance.Output = null;
+            Assert.Equal(Status.Ok, instance.Invoke(run, [3], results));
+            Assert.Equal(140ul, results[0]);
+        }
     }
 
     [Theory]

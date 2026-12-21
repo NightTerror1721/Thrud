@@ -17,8 +17,6 @@ namespace Thrud.Jit;
 /// </remarks>
 internal sealed unsafe partial class FunctionTranslator
 {
-    private const int CallRecordBytes = 32;
-
     /// <summary>From this number of owned registers, the runtime's loop releases them.</summary>
     private const int MaxInlineReleases = 6;
 
@@ -216,7 +214,7 @@ internal sealed unsafe partial class FunctionTranslator
 
         _il.Emit(OpCodes.Ldarg_0);
         LoadState(nameof(ExecState.CallTop));
-        _il.Emit(OpCodes.Ldc_I4, CallRecordBytes);
+        _il.Emit(OpCodes.Ldc_I4, sizeof(CallRecord));
         _il.Emit(OpCodes.Sub);
         _il.Emit(OpCodes.Stfld, StateField(nameof(ExecState.CallTop)));
         _il.Emit(OpCodes.Ldarg_0);

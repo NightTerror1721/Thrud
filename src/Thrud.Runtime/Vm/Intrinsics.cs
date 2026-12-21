@@ -273,8 +273,15 @@ public static unsafe partial class Intrinsics
     {
         ReadOnlySpan<byte> bytes = Strings.Bytes(w[0]);
         Charge(s, bytes.Length);
-        s->Host.Instance.Print(bytes);
-        return Status.Ok;
+        try
+        {
+            s->Host.Instance.Print(bytes);
+            return Status.Ok;
+        }
+        catch (Exception e)
+        {
+            return s->Host.Instance.SetHostError(e.GetType().FullName ?? "", e.Message);
+        }
     }
 
     /// <summary>Either side may be null, which equals only null: <c>string?</c> compares with no test before.</summary>

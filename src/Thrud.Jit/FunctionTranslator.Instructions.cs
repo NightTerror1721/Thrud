@@ -82,6 +82,13 @@ internal sealed unsafe partial class FunctionTranslator
                 FinishHostCall();
                 return;
             case OpCode.CallIntrinsic:
+                // The output of print belongs to the game, which can call back.
+                _il.Emit(OpCodes.Ldarg_0);
+                LoadPointer(_function->Code + _position);
+                _il.Emit(OpCodes.Stfld, StateField(nameof(ExecState.Ip)));
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldarg_1);
+                _il.Emit(OpCodes.Stfld, StateField(nameof(ExecState.Base)));
                 _il.Emit(OpCodes.Ldarg_0);
                 _il.Emit(OpCodes.Ldloc, _budget);
                 _il.Emit(OpCodes.Stfld, StateField(nameof(ExecState.Budget)));

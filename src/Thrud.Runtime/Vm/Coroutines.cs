@@ -190,18 +190,13 @@ internal static unsafe class Coroutines
     private static bool CanSuspend(ExecState* s)
     {
         CallRecord* record = s->CallTop;
-        while (record->Function->IsCoroutine)
+        while (record->Function->IsCoroutine && (record->ReturnIp & ReturnTag.Compiled) != ReturnTag.Coroutine)
         {
-            if ((record->ReturnIp & ReturnTag.Compiled) == ReturnTag.Coroutine)
-            {
-                s->Budget -= (s->CallTop - record) >> 3;
-                return true;
-            }
-
             record--;
         }
 
-        return false;
+        s->Budget -= (s->CallTop - record) >> 3;
+        return record->Function->IsCoroutine;
     }
 
     private static void End(ExecState* s, StackContext* context)

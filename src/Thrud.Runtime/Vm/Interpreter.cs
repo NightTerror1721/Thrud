@@ -74,8 +74,13 @@ internal static unsafe class Interpreter
                     environment = 0;
                     goto callHost;
                 case OpCode.CallIntrinsic:
+                    // The output of print belongs to the game, which can call back.
+                    s->Ip = ip;
+                    s->Base = r;
+                    s->CallTop = record;
                     s->Budget = budget;
                     status = s->Intrinsics[ip->Bx](s, r + ip->A);
+                    record = s->CallTop;
                     budget = s->Budget;
                     if (status != Status.Ok)
                     {

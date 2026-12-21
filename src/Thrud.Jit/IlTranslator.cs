@@ -21,7 +21,8 @@ public sealed unsafe class IlTranslator : CodeTranslator
     /// <summary>Each instruction takes some IL, so there is no need to try with functions longer than this.</summary>
     private const int MaxInstructions = 15_000;
 
-    public override bool IsAvailable => RuntimeFeature.IsDynamicCodeCompiled;
+    /// <remarks>Without a JIT there is nothing to gain, and the convention of calls assumes addresses of 64 bits.</remarks>
+    public override bool IsAvailable => RuntimeFeature.IsDynamicCodeCompiled && Environment.Is64BitProcess;
 
     /// <summary>
     /// How many threads compile at the same time while a module is loaded, the caller's included. The JIT takes
