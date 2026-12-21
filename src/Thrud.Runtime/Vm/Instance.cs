@@ -554,7 +554,8 @@ public sealed unsafe partial class Instance : IDisposable
         return new BreakpointHit(module?.Module.Name ?? "host", definition.Name, instruction, line);
     }
 
-    private ReadOnlySpan<Instruction> OriginalCode(int function)
+    /// <summary>The code of a script function, without breakpoints.</summary>
+    internal ReadOnlySpan<Instruction> OriginalCode(int function)
     {
         (LinkedModule? module, FunctionDefinition definition) = _functions[function];
         return module!.Module.CodeOf(definition);

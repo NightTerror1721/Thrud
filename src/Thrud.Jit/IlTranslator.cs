@@ -75,7 +75,7 @@ public sealed unsafe class IlTranslator : CodeTranslator
             InitLocals = false,
         };
         ILGenerator il = method.GetILGenerator(Math.Min(code.Length * 32, MaxIlBytes));
-        new FunctionTranslator(il, instance.State, module, function, code).Translate();
+        new FunctionTranslator(il, instance, function, code).Translate();
         if (il.ILOffset > MaxIlBytes)
         {
             return null;

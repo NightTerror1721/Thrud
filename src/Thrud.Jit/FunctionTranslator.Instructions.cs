@@ -40,12 +40,13 @@ internal sealed unsafe partial class FunctionTranslator
                 return;
             case OpCode.Call:
             {
-                RuntimeFunction* f = Context->Functions[ins.Bx];
-                LoadCallStart(ins.A);
-                LoadPointer(f);
-                _il.Emit(OpCodes.Ldc_I4, f->FrameSize);
-                _il.Emit(OpCodes.Ldc_I8, 0L);
-                FinishCall();
+                if (_body.Inlined.TryGetValue(_position, out Body? body))
+                {
+                    Inline(body);
+                    return;
+                }
+
+                CallKnown(ins.A, Context->Functions[ins.Bx]);
                 return;
             }
 
@@ -84,7 +85,7 @@ internal sealed unsafe partial class FunctionTranslator
             case OpCode.CallIntrinsic:
                 // The output of print belongs to the game, which can call back.
                 _il.Emit(OpCodes.Ldarg_0);
-                LoadPointer(_function->Code + _position);
+                LoadPointer(Function->Code + _position);
                 _il.Emit(OpCodes.Stfld, StateField(nameof(ExecState.Ip)));
                 _il.Emit(OpCodes.Ldarg_0);
                 _il.Emit(OpCodes.Ldarg_1);
@@ -101,17 +102,17 @@ internal sealed unsafe partial class FunctionTranslator
             case OpCode.Ret:
                 for (int i = 0; i < ins.B; i++)
                 {
-                    StoreResult(i, ins.A + i);
+                    Return(i, ins.A + i);
                 }
 
-                _il.Emit(OpCodes.Br, _leave);
+                _il.Emit(OpCodes.Br, _body.Leave);
                 return;
             case OpCode.Ret1:
-                StoreResult(0, ins.A);
-                _il.Emit(OpCodes.Br, _leave);
+                Return(0, ins.A);
+                _il.Emit(OpCodes.Br, _body.Leave);
                 return;
             case OpCode.Ret0:
-                _il.Emit(OpCodes.Br, _leave);
+                _il.Emit(OpCodes.Br, _body.Leave);
                 return;
             case OpCode.Throw or OpCode.Rethrow:
                 _il.Emit(OpCodes.Ldarg_0);
@@ -119,7 +120,7 @@ internal sealed unsafe partial class FunctionTranslator
                 LoadRegisterAddress(ins.A);
                 _il.Emit(op == OpCode.Rethrow ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0);
                 _il.Emit(OpCodes.Ldloc, _budget);
-                LoadPointer(_function->Code + _position);
+                LoadPointer(Function->Code + _position);
                 Call(typeof(CompiledCode), nameof(CompiledCode.Throw));
                 if (!_registers.IsMemory(ins.A))
                 {
@@ -158,7 +159,7 @@ internal sealed unsafe partial class FunctionTranslator
                 StoreConstant(ins.A, (ulong)(long)ins.Bx);
                 return;
             case OpCode.LoadK64:
-                StoreConstant(ins.A, _code[_position + 1].Bits);
+                StoreConstant(ins.A, _body.Code[_position + 1].Bits);
                 return;
             case OpCode.LoadConstN:
                 for (int i = 0; i < ins.C; i++)
@@ -231,7 +232,7 @@ internal sealed unsafe partial class FunctionTranslator
                 StoreReference(ins.A, isWeak: op == OpCode.StIndWeak);
                 return;
             case OpCode.FramePtr:
-                LoadRegisterAddress(_function->FirstMemory);
+                LoadRegisterAddress(_body.First + Function->FirstMemory);
                 AddOffset(ins.Bx);
                 StoreAddress(ins.A);
                 return;
@@ -256,7 +257,7 @@ internal sealed unsafe partial class FunctionTranslator
                 return;
             case OpCode.ElemPtr:
             {
-                ulong extension = _code[_position + 1].Bits;
+                ulong extension = _body.Code[_position + 1].Bits;
                 LoadElementAddress(ins, (uint)extension, HeaderBytes + (long)(extension >> 32));
                 StoreAddress(ins.A);
                 return;
@@ -264,7 +265,7 @@ internal sealed unsafe partial class FunctionTranslator
 
             case OpCode.ViewPtr:
             {
-                ulong extension = _code[_position + 1].Bits;
+                ulong extension = _body.Code[_position + 1].Bits;
                 Load(ins.C, Kind.I32);
                 LocalBuilder index = Keep(typeof(int));
                 _il.Emit(OpCodes.Ldloc, index);
@@ -486,7 +487,7 @@ internal sealed unsafe partial class FunctionTranslator
     /// <summary>A jump that takes its condition, if any, from the stack.</summary>
     private void Jump(IlOp jump, int offset)
     {
-        Label target = _labels[_position + offset];
+        Label target = _body.Labels[_position + offset];
         if (offset > 0)
         {
             _il.Emit(jump, target);
@@ -513,12 +514,12 @@ internal sealed unsafe partial class FunctionTranslator
         var targets = new Label[table.Length - 1];
         for (int i = 0; i < targets.Length; i++)
         {
-            targets[i] = _labels[_position + table[i + 1]];
+            targets[i] = _body.Labels[_position + table[i + 1]];
         }
 
         Load(ins.A, Kind.I32);
         _il.Emit(OpCodes.Switch, targets);
-        _il.Emit(OpCodes.Br, _labels[_position + table[0]]);
+        _il.Emit(OpCodes.Br, _body.Labels[_position + table[0]]);
     }
 
     private void Charge(int cost)
@@ -563,6 +564,15 @@ internal sealed unsafe partial class FunctionTranslator
         _il.Emit(OpCodes.Ldarg_0);
         _il.Emit(OpCodes.Ldarg_1);
         LoadRegisterAddress(window);
+    }
+
+    private void CallKnown(int window, RuntimeFunction* f)
+    {
+        LoadCallStart(window);
+        LoadPointer(f);
+        _il.Emit(OpCodes.Ldc_I4, f->FrameSize);
+        _il.Emit(OpCodes.Ldc_I8, 0L);
+        FinishCall();
     }
 
     private void CallUnknown(int window, LocalBuilder function, LocalBuilder? environment)
@@ -612,7 +622,7 @@ internal sealed unsafe partial class FunctionTranslator
     private void FinishCall()
     {
         _il.Emit(OpCodes.Ldloc, _budget);
-        LoadPointer(_function->Code + _position);
+        LoadPointer(Function->Code + _position);
         Call(typeof(CompiledCode), nameof(CompiledCode.Call));
         CheckStatus(hasBegun: true);
     }
@@ -620,12 +630,27 @@ internal sealed unsafe partial class FunctionTranslator
     private void FinishHostCall()
     {
         _il.Emit(OpCodes.Ldloc, _budget);
-        LoadPointer(_function->Code + _position);
+        LoadPointer(Function->Code + _position);
         Call(typeof(CompiledCode), nameof(CompiledCode.CallHost));
         CheckStatus(hasBegun: false);
     }
 
-    /// <summary>Results go to the start of the frame, over the parameters, whose locals nobody reads any more.</summary>
+    /// <summary>
+    /// Results go to the start of the frame, over the parameters, whose locals nobody reads any more; and those of an
+    /// inlined function, to the caller's registers.
+    /// </summary>
+    private void Return(int index, int register)
+    {
+        if (_body == _root)
+        {
+            StoreResult(index, register);
+        }
+        else
+        {
+            Copy(_body.Window + index, register);
+        }
+    }
+
     private void StoreResult(int index, int register)
     {
         if (index == register && _registers.IsMemory(register))
@@ -724,7 +749,7 @@ internal sealed unsafe partial class FunctionTranslator
         Load(ins.B + 1, Kind.I32);
         _il.Emit(OpCodes.Bgt_Un, Failure(Status.IndexOutOfRange));
         LoadAddress(ins.B, 0);
-        AddElement(start, (uint)_code[_position + 1].Bits, 0);
+        AddElement(start, (uint)_body.Code[_position + 1].Bits, 0);
         StoreAddress(ins.A);
         _il.Emit(OpCodes.Ldloc, end);
         _il.Emit(OpCodes.Ldloc, start);
