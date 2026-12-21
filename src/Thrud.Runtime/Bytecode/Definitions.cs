@@ -165,7 +165,8 @@ public sealed class FunctionDefinition
 
     public HandlerDefinition[] Handlers { get; init; } = [];
 
-    public LineEntry[] Lines { get; init; } = [];
+    /// <summary>Source lines, which are read after everything else.</summary>
+    public LineEntry[] Lines { get; internal set; } = [];
 }
 
 /// <summary>

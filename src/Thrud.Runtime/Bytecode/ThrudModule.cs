@@ -115,11 +115,12 @@ public sealed unsafe class ThrudModule : IDisposable
 
         module.Name = header.String();
         module.Initializer = header.Int32();
-        module.ReadTypes(Reader(file, sections[(int)Section.Types]));
-        module.ReadImports(Reader(file, sections[(int)Section.Imports]));
+        var signatures = new Dictionary<string, Signature>();
+        module.ReadTypes(Reader(file, sections[(int)Section.Types]), signatures);
+        module.ReadImports(Reader(file, sections[(int)Section.Imports]), signatures);
         module.ReadCodeAndConstants(
             Slice(file, sections[(int)Section.Code]), Reader(file, sections[(int)Section.Constants]));
-        module.ReadFunctions(Reader(file, sections[(int)Section.Functions]));
+        module.ReadFunctions(Reader(file, sections[(int)Section.Functions]), signatures);
         module.ReadGlobals(Reader(file, sections[(int)Section.Globals]));
         module.ReadDebug(Reader(file, sections[(int)Section.Debug]));
         module.CheckIndexes();
@@ -163,7 +164,7 @@ public sealed unsafe class ThrudModule : IDisposable
         CodeLength = 0;
     }
 
-    private void ReadTypes(ByteReader r)
+    private void ReadTypes(ByteReader r, Dictionary<string, Signature> signatures)
     {
         var types = new TypeDefinition[r.Count(16)];
         for (int i = 0; i < types.Length; i++)
@@ -194,7 +195,7 @@ public sealed unsafe class ThrudModule : IDisposable
             var methods = new InterfaceMethodDefinition[r.Count(8)];
             for (int m = 0; m < methods.Length; m++)
             {
-                methods[m] = new InterfaceMethodDefinition(r.String(), r.Signature());
+                methods[m] = new InterfaceMethodDefinition(r.String(), r.Signature(signatures));
             }
 
             types[i] = new TypeDefinition
@@ -209,14 +210,14 @@ public sealed unsafe class ThrudModule : IDisposable
         Types = types;
     }
 
-    private void ReadImports(ByteReader r)
+    private void ReadImports(ByteReader r, Dictionary<string, Signature> signatures)
     {
         var imports = new ImportDefinition[r.Count(8)];
         for (int i = 0; i < imports.Length; i++)
         {
             ImportKind kind = r.Enum(ImportKind.Global);
             string module = r.String(), name = r.String();
-            Signature? signature = kind is ImportKind.Function or ImportKind.HostFunction ? r.Signature() : null;
+            Signature? signature = kind is ImportKind.Function or ImportKind.HostFunction ? r.Signature(signatures) : null;
             imports[i] = new ImportDefinition(kind, module, name, signature, r.UInt64(), r.Enum(FieldKind.Struct));
         }
 
@@ -264,18 +265,19 @@ public sealed unsafe class ThrudModule : IDisposable
         Literals = literals;
     }
 
-    private void ReadFunctions(ByteReader r)
+    private void ReadFunctions(ByteReader r, Dictionary<string, Signature> signatures)
     {
         var functions = new FunctionDefinition[r.Count(40)];
         for (int i = 0; i < functions.Length; i++)
         {
             string name = r.String();
-            Signature signature = r.Signature();
+            Signature signature = r.Signature(signatures);
             var flags = (FunctionFlags)r.UInt16();
             int codeOffset = r.Int32(), codeLength = r.Int32();
             var frame = new FrameLayout(r.UInt16(), r.UInt16(), r.UInt16(), r.Int32(), r.UInt16(), r.UInt16());
             int[] refs = r.Int32Array(), weak = r.Int32Array();
-            var handlers = new HandlerDefinition[r.Count(20)];
+            int handlerCount = r.Count(20);
+            HandlerDefinition[] handlers = handlerCount == 0 ? [] : new HandlerDefinition[handlerCount];
             for (int h = 0; h < handlers.Length; h++)
             {
                 handlers[h] = new HandlerDefinition(r.Int32(), r.Int32(), r.Int32(), r.Int32(), r.Int32());
@@ -284,10 +286,8 @@ public sealed unsafe class ThrudModule : IDisposable
             Check(codeOffset >= 0 && codeLength > 0 && (long)codeOffset + codeLength <= CodeLength, name, "code range");
             Check(frame.MemoryBytes is >= 0 and <= ushort.MaxValue * 8 && frame.Size <= ushort.MaxValue, name, "frame");
             Check(frame.Shared >= Math.Max(signature.Parameters.Length, signature.Results.Length), name, "frame");
-            foreach (int offset in refs.Concat(weak))
-            {
-                Check(offset >= 0 && offset % 8 == 0 && offset + 8 <= frame.MemoryBytes, name, "memory area");
-            }
+            CheckOffsets(refs, frame, name);
+            CheckOffsets(weak, frame, name);
 
             functions[i] = new FunctionDefinition
             {
@@ -297,6 +297,14 @@ public sealed unsafe class ThrudModule : IDisposable
         }
 
         Functions = functions;
+
+        static void CheckOffsets(int[] offsets, FrameLayout frame, string name)
+        {
+            foreach (int offset in offsets)
+            {
+                Check(offset >= 0 && offset % 8 == 0 && offset + 8 <= frame.MemoryBytes, name, "memory area");
+            }
+        }
     }
 
     private void ReadGlobals(ByteReader r)
@@ -319,8 +327,8 @@ public sealed unsafe class ThrudModule : IDisposable
         }
 
         SourceName = r.String();
-        var functions = (FunctionDefinition[])Functions;
-        for (int i = 0; i < functions.Length; i++)
+        IReadOnlyList<FunctionDefinition> functions = Functions;
+        for (int i = 0; i < functions.Count; i++)
         {
             var lines = new LineEntry[r.Count(8)];
             for (int l = 0; l < lines.Length; l++)
@@ -328,13 +336,7 @@ public sealed unsafe class ThrudModule : IDisposable
                 lines[l] = new LineEntry(r.Int32(), r.Int32());
             }
 
-            FunctionDefinition f = functions[i];
-            functions[i] = new FunctionDefinition
-            {
-                Name = f.Name, Signature = f.Signature, Flags = f.Flags, CodeOffset = f.CodeOffset,
-                CodeLength = f.CodeLength, Frame = f.Frame, MemoryRefs = f.MemoryRefs,
-                MemoryWeakRefs = f.MemoryWeakRefs, Handlers = f.Handlers, Lines = lines,
-            };
+            functions[i].Lines = lines;
         }
     }
 

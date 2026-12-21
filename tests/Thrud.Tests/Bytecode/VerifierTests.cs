@@ -207,6 +207,42 @@ public sealed class VerifierTests
         }
     }
 
+    [Fact]
+    public void MemoryDoesNotGrowWithTheFunctions()
+    {
+        // Loading a module verifies all of it, so the verifier reuses its buffers.
+        using ThrudModule few = Repeat(10);
+        using ThrudModule many = Repeat(1_000);
+        Verifier.Verify(few);
+        long growth = Allocated(many) - Allocated(few);
+
+        // Only the table of signatures has an entry for each function, and it is copied as it grows.
+        Assert.InRange(growth, 0, 990 * 40);
+
+        static long Allocated(ThrudModule module)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Verifier.Verify(module);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        static ThrudModule Repeat(int count)
+        {
+            var builder = new ModuleBuilder("m");
+            for (int i = 0; i < count; i++)
+            {
+                FunctionBuilder f = builder.DefineFunction($"f{i}", Signature.Parse("(i32)"), new FrameLayout(1, 0, 0, 0, 1, 0));
+                f.EmitWide(OpCode.LoadK32, 1, 1);
+                Label end = f.DefineLabel();
+                f.EmitJump(OpCode.JmpIf, end, 0);
+                f.Mark(end);
+                f.Emit(OpCode.Ret0);
+            }
+
+            return ThrudModule.Load(builder.Build());
+        }
+    }
+
     private static void Verify(string text)
     {
         using ThrudModule module = Assembler.Assemble(text);

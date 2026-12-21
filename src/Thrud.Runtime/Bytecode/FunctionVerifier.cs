@@ -1,33 +1,76 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Held = Thrud.Runtime.Bytecode.Verifier.Held;
 
 namespace Thrud.Runtime.Bytecode;
 
 /// <summary>
-/// Verifies one function in two passes. The first one checks each instruction on its own. The second one
+/// Verifies functions in two passes. The first one checks each instruction on its own. The second one
 /// follows the paths of the code with what each register holds, until nothing changes.
 /// </summary>
-internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefinition function)
+/// <remarks>
+/// This runs every time a module is loaded, so one object verifies all the functions of a module with the same
+/// buffers, and the text of an error is written only when there is one.
+/// </remarks>
+internal sealed unsafe class FunctionVerifier(Verifier.ModuleFacts module)
 {
     /// <summary>Limits the memory that a hostile function can make the verifier use.</summary>
     private const long MaxStates = 64 * 1024 * 1024;
 
-    private readonly Instruction[] _code = module.Module.CodeOf(function).ToArray();
-    private readonly FrameLayout _frame = function.Frame;
-    private readonly bool[] _isStart = new bool[function.CodeLength];
+    // What _marks says of a word of the code. A jump target has its number instead, from 0 in the order of the code.
+    private const int NotAnInstruction = -1;
+    private const int Start = -2;
+    private const int Target = -3;
 
-    /// <summary>What registers hold when reaching each jump target. The owned and memory areas are not used.</summary>
-    private readonly Dictionary<int, Held[]> _targets = [];
-    private readonly SortedSet<int> _pending = [];
-    private Held[] _held = [];
+    private FunctionDefinition _function = null!;
+    private Instruction* _code;
+    private int _length;
     private int _position;
+
+    // The limits of the areas of the frame.
+    private int _firstOwned;
+    private int _firstWeak;
+    private int _firstMemory;
+    private int _firstLocal;
+    private int _size;
+
+    private int[] _marks = [];
+
+    /// <summary>Where each jump target is.</summary>
+    private int[] _positions = [];
+    private int _targetCount;
+
+    /// <summary>What registers hold when reaching each jump target, one frame after another.</summary>
+    private Held[] _states = [];
+    private bool[] _isReached = [];
+
+    /// <summary>One bit for each target that must be followed, and the first word that can have any.</summary>
+    private ulong[] _pending = [];
+    private int _firstPending;
+
+    /// <summary>What registers hold now, and a copy for the instructions that need one.</summary>
+    private Held[] _held = [];
+    private Held[] _copy = [];
 
     private Instruction Current => _code[_position];
 
-    public void Verify()
+    /// <summary>What the registers of the function hold.</summary>
+    private Span<Held> Frame => _held.AsSpan(0, _size);
+
+    public void Verify(FunctionDefinition function)
     {
+        _function = function;
+        _code = module.Module.CodePointer + function.CodeOffset;
+        _length = function.CodeLength;
+        FrameLayout frame = function.Frame;
+        _firstOwned = frame.FirstOwned;
+        _firstWeak = frame.FirstWeak;
+        _firstMemory = frame.FirstMemory;
+        _firstLocal = frame.FirstLocal;
+        _size = frame.Size;
         CheckInstructions();
+        FindTargets();
         FollowPaths();
     }
 
@@ -35,39 +78,60 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
 
     private void CheckInstructions()
     {
-        var jumps = new List<(int From, int To)>();
+        Reserve(ref _marks, _length);
+        _marks.AsSpan(0, _length).Fill(NotAnInstruction);
         OpCodeInfo info = default;
-        for (_position = 0; _position < _code.Length; _position += info.Length)
+        for (_position = 0; _position < _length; _position += info.Length)
         {
             Instruction ins = Current;
             Require(OpCodeInfo.IsDefined(ins.Op) && ins.Op != OpCode.Break, "unknown instruction");
             info = OpCodeInfo.Get(ins.Op);
-            Require(_position + info.Length <= _code.Length, "the instruction is cut");
-            _isStart[_position] = true;
+            Require(_position + info.Length <= _length, "the instruction is cut");
+            _marks[_position] = Start;
             CheckOperand(info.A, info.Format == InstructionFormat.Ax ? ins.Bx : ins.A, ins);
             CheckOperand(info.B, info.IsWide ? ins.Bx : ins.B, ins);
             CheckOperand(info.C, ins.C, ins);
-            foreach (int target in TargetsOf(ins, info))
-            {
-                jumps.Add((_position, target));
-            }
         }
 
         Require(info.EndsBlock, "execution can go past the end of the function");
-        foreach ((int from, int to) in jumps)
+    }
+
+    /// <summary>Checks where jumps and handlers go, and gives each place a number.</summary>
+    private void FindTargets()
+    {
+        OpCodeInfo info;
+        int offset = 0;
+        for (_position = 0; _position < _length; _position += info.Length)
         {
-            _position = from;
-            Require((uint)to < (uint)_code.Length && _isStart[to], "jump to a place that is not an instruction");
-            _targets[to] = [];
+            info = OpCodeInfo.Get(Current.Op);
+            foreach (int jump in OffsetsOf(Current, info, ref offset))
+            {
+                // Wraps around instead of failing: the result is then out of range too.
+                int target = unchecked(_position + jump);
+                Require((uint)target < (uint)_length && _marks[target] != NotAnInstruction, "jump to a place that is not an instruction");
+                _marks[target] = Target;
+            }
         }
 
-        foreach (HandlerDefinition handler in function.Handlers)
+        foreach (HandlerDefinition handler in _function.Handlers)
         {
-            Require(_isStart[handler.Target], "exception handler at a place that is not an instruction");
-            _targets[handler.Target] = [];
+            _position = handler.Start;
+            Require(_marks[handler.Target] != NotAnInstruction, "exception handler at a place that is not an instruction");
+            _marks[handler.Target] = Target;
         }
 
-        Require((long)_targets.Count * _frame.Size <= MaxStates, "the function is too complex");
+        _targetCount = _marks.AsSpan(0, _length).Count(Target);
+        Reserve(ref _positions, _targetCount);
+        for (int i = 0, target = 0; target < _targetCount; i++)
+        {
+            if (_marks[i] == Target)
+            {
+                _positions[target] = i;
+                _marks[i] = target++;
+            }
+        }
+
+        Require((long)_targetCount * _size <= MaxStates, "the function is too complex");
     }
 
     private void CheckOperand(Operand operand, int value, Instruction ins)
@@ -95,7 +159,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             case Operand.Function:
                 Require((uint)value < (uint)module.Functions.Length, "function out of range");
                 Require(
-                    ins.Op != OpCode.Call || function.Flags.HasFlag(FunctionFlags.Coroutine)
+                    ins.Op != OpCode.Call || _function.Flags.HasFlag(FunctionFlags.Coroutine)
                         || value >= module.Module.Functions.Count
                         || !module.Module.Functions[value].Flags.HasFlag(FunctionFlags.Coroutine),
                     "only a co fn can call another one");
@@ -113,7 +177,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 CheckGlobal(value, ins.Op);
                 return;
             case Operand.FrameOffset:
-                Require((uint)value < (uint)_frame.MemoryBytes, "memory area offset out of range");
+                Require((uint)value < (uint)_function.Frame.MemoryBytes, "memory area offset out of range");
                 return;
             default:
                 CheckRegister(operand, value);
@@ -123,31 +187,43 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
 
     private void CheckRegister(Operand operand, int register)
     {
-        Require(register < _frame.Size, "register out of range");
-        Require(register < _frame.FirstMemory || register >= _frame.FirstLocal, "the memory area is not made of registers");
+        Require(register < _size, "register out of range");
+        Require(register < _firstMemory || register >= _firstLocal, "the memory area is not made of registers");
         switch (operand)
         {
             case Operand.DstOwned:
-                Require(IsStrong(register), $"r{register} is not an owned reference");
+                if (!IsStrong(register))
+                {
+                    throw Problem($"r{register} is not an owned reference");
+                }
+
                 break;
             case Operand.DstWeak:
-                Require(IsWeak(register), $"r{register} is not an owned weak reference");
+                if (!IsWeak(register))
+                {
+                    throw Problem($"r{register} is not an owned weak reference");
+                }
+
                 break;
             case Operand.Dst or Operand.DstAny or Operand.DstRef or Operand.DstPtr
                 or Operand.DstType or Operand.DstFunction or Operand.SrcDst:
-                Require(!IsOwned(register), $"r{register} is owned: only reference instructions can write it");
+                CheckNotOwned(register);
                 break;
             case Operand.DstView:
-                Require(register + 1 < _frame.Size, "register out of range");
-                Require(register + 1 < _frame.FirstMemory || register + 1 >= _frame.FirstLocal, "the memory area is not made of registers");
-                Require(!IsOwned(register) && !IsOwned(register + 1), $"r{register} or r{register + 1} is owned: only reference instructions can write it");
+                Require(register + 1 < _size, "register out of range");
+                Require(register + 1 < _firstMemory || register + 1 >= _firstLocal, "the memory area is not made of registers");
+                if (IsOwned(register) || IsOwned(register + 1))
+                {
+                    throw Problem($"r{register} or r{register + 1} is owned: only reference instructions can write it");
+                }
+
                 break;
             case Operand.View or Operand.Range:
-                Require(register + 1 < _frame.Size, "register out of range");
-                Require(register + 1 < _frame.FirstMemory || register + 1 >= _frame.FirstLocal, "the memory area is not made of registers");
+                Require(register + 1 < _size, "register out of range");
+                Require(register + 1 < _firstMemory || register + 1 >= _firstLocal, "the memory area is not made of registers");
                 break;
             case Operand.Window:
-                Require(register >= _frame.FirstLocal, "the call window must be after the owned registers");
+                Require(register >= _firstLocal, "the call window must be after the owned registers");
                 break;
             default:
                 break;
@@ -168,18 +244,22 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
     private void CheckType(int index, OpCode op)
     {
         Require((uint)index < (uint)module.Shapes.Length, "type out of range");
-        if (module.Shapes[index] is { } shape)
+        if (module.Shapes[index] is not { } shape)
         {
-            Require(
-                op switch
-                {
-                    OpCode.New => shape.Kind == TypeKind.Class && !shape.IsAbstract,
-                    OpCode.NewArray => shape.Kind == TypeKind.Array,
-                    OpCode.Box => shape.Kind == TypeKind.Boxed,
-                    OpCode.CallIface or OpCode.IsIface => shape.Kind == TypeKind.Interface,
-                    _ => true,
-                },
-                $"a type of kind {shape.Kind} is not valid here");
+            return;
+        }
+
+        bool isRight = op switch
+        {
+            OpCode.New => shape.Kind == TypeKind.Class && !shape.IsAbstract,
+            OpCode.NewArray => shape.Kind == TypeKind.Array,
+            OpCode.Box => shape.Kind == TypeKind.Boxed,
+            OpCode.CallIface or OpCode.IsIface => shape.Kind == TypeKind.Interface,
+            _ => true,
+        };
+        if (!isRight)
+        {
+            throw Problem($"a type of kind {shape.Kind} is not valid here");
         }
     }
 
@@ -194,9 +274,12 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
 
         bool isReference = op is OpCode.LdGlobRef or OpCode.LdGlobRefB or OpCode.StGlobRef;
         FieldKind? kind = module.Globals[offset];
-        Require(
-            kind is { } known && FieldKinds.SizeOf(known) == size && known != FieldKind.Weak && known == FieldKind.Ref == isReference,
-            $"there is no such global at offset {offset}");
+        bool isRight = kind is { } known && FieldKinds.SizeOf(known) == size && known != FieldKind.Weak
+            && known == FieldKind.Ref == isReference;
+        if (!isRight)
+        {
+            throw Problem($"there is no such global at offset {offset}");
+        }
     }
 
     private static int SizeOfGlobal(OpCode op) => op switch
@@ -207,67 +290,89 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         _ => 8,
     };
 
-    private IEnumerable<int> TargetsOf(Instruction ins, OpCodeInfo info)
+    /// <summary>How far the jumps of an instruction go.</summary>
+    /// <param name="single">Where to put the only one, if there is one.</param>
+    private ReadOnlySpan<int> OffsetsOf(Instruction ins, OpCodeInfo info, ref int single)
     {
-        if (ins.Op == OpCode.Switch)
+        if (info.A == Operand.Jump || info.B == Operand.Jump)
         {
-            int[] table = MemoryMarshal.Cast<byte, int>(module.Module.Constant(ins.Bx)).ToArray();
-            return table.Skip(1).Distinct().Select(offset => _position + offset);
+            single = ins.Bx;
+        }
+        else if (info.C == Operand.Jump)
+        {
+            single = (short)ins.C;
+        }
+        else
+        {
+            return ins.Op == OpCode.Switch ? MemoryMarshal.Cast<byte, int>(module.Module.Constant(ins.Bx))[1..] : [];
         }
 
-        int? jump = info.A == Operand.Jump || info.B == Operand.Jump ? ins.Bx
-            : info.C == Operand.Jump ? (short)ins.C
-            : null;
-
-        // Wraps around instead of failing: the result is then out of range too.
-        return jump is { } relative ? [unchecked(_position + relative)] : [];
+        return new ReadOnlySpan<int>(ref single);
     }
 
     // ---- Second pass ----
 
     private void FollowPaths()
     {
-        _held = new Held[_frame.Size];
-        Array.Fill(_held, Held.Nothing);
-        ReadOnlySpan<RegisterKind> parameters = function.Signature.Parameters;
+        Reserve(ref _held, _size);
+        Reserve(ref _copy, _size);
+        Reserve(ref _states, _targetCount * _size);
+        Reserve(ref _isReached, _targetCount);
+        Reserve(ref _pending, (_targetCount + 63) / 64);
+        _isReached.AsSpan(0, _targetCount).Clear();
+        _pending.AsSpan(0, (_targetCount + 63) / 64).Clear();
+        _firstPending = 0;
+
+        Frame.Fill(Held.Nothing);
+        ReadOnlySpan<RegisterKind> parameters = _function.Signature.Parameters;
         for (int i = 0; i < parameters.Length; i++)
         {
             _held[i] = ToHeld(parameters[i], isCounted: false);
         }
 
-        for (int i = _frame.FirstOwned; i < _frame.FirstLocal; i++)
+        _held.AsSpan(_firstOwned.._firstWeak).Fill(Held.Ref);
+        _held.AsSpan(_firstWeak.._firstMemory).Fill(Held.Weak);
+        _position = 0;
+        if (_marks[0] >= 0)
         {
-            _held[i] = IsStrong(i) ? Held.Ref : IsWeak(i) ? Held.Weak : Held.Nothing;
-        }
-
-        if (_targets.ContainsKey(0))
-        {
-            Reach(0, _held);
+            Reach(0, Frame);
         }
         else
         {
-            FollowBlock(0);
+            FollowBlock();
         }
 
-        while (_pending.Count > 0)
+        // In the order of the code, which is the one that repeats less.
+        int words = (_targetCount + 63) / 64;
+        while (_firstPending < words)
         {
-            int start = _pending.Min;
-            _pending.Remove(start);
-            _held = [.. _targets[start]];
-            FollowBlock(start);
+            ref ulong pending = ref _pending[_firstPending];
+            if (pending == 0)
+            {
+                _firstPending++;
+                continue;
+            }
+
+            int target = (_firstPending * 64) + BitOperations.TrailingZeroCount(pending);
+            pending &= pending - 1;
+            _position = _positions[target];
+            StateOf(target).CopyTo(_held);
+            FollowBlock();
         }
     }
 
-    private void FollowBlock(int start)
+    /// <summary>Follows the code from the current position to the next jump target or the end of the block.</summary>
+    private void FollowBlock()
     {
-        _position = start;
+        int offset = 0;
         while (true)
         {
-            OpCodeInfo info = OpCodeInfo.Get(Current.Op);
-            Step(Current, info);
-            foreach (int target in TargetsOf(Current, info))
+            Instruction ins = Current;
+            OpCodeInfo info = OpCodeInfo.Get(ins.Op);
+            Step(ins, info);
+            foreach (int jump in OffsetsOf(ins, info, ref offset))
             {
-                Reach(target, _held);
+                Reach(_position + jump, Frame);
             }
 
             if (info.EndsBlock)
@@ -276,38 +381,48 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             }
 
             _position += info.Length;
-            if (_targets.ContainsKey(_position))
+            if (_marks[_position] >= 0)
             {
-                int next = _position;
-                Reach(next, _held);
+                Reach(_position, Frame);
                 return;
             }
         }
     }
 
+    private Span<Held> StateOf(int target) => _states.AsSpan(target * _size, _size);
+
     /// <summary>Joins what registers hold with what they held before at a target, and follows it again if it changed.</summary>
-    private void Reach(int target, Held[] held)
+    private void Reach(int position, ReadOnlySpan<Held> held)
     {
-        Held[] known = _targets[target];
-        if (known.Length == 0)
+        int target = _marks[position];
+        Span<Held> known = StateOf(target);
+        if (!_isReached[target])
         {
-            _targets[target] = [.. held];
-            _pending.Add(target);
+            _isReached[target] = true;
+            held.CopyTo(known);
+        }
+        else if (MemoryMarshal.AsBytes(held).SequenceEqual(MemoryMarshal.AsBytes(known)))
+        {
             return;
         }
-
-        bool hasChanged = false;
-        for (int i = 0; i < held.Length; i++)
+        else
         {
-            Held joined = Join(known[i], held[i], i);
-            hasChanged |= joined != known[i];
-            known[i] = joined;
+            bool hasChanged = false;
+            for (int i = 0; i < known.Length; i++)
+            {
+                Held joined = Join(known[i], held[i], i);
+                hasChanged |= joined != known[i];
+                known[i] = joined;
+            }
+
+            if (!hasChanged)
+            {
+                return;
+            }
         }
 
-        if (hasChanged)
-        {
-            _pending.Add(target);
-        }
+        _pending[target / 64] |= 1ul << (target % 64);
+        _firstPending = Math.Min(_firstPending, target / 64);
     }
 
     private Held Join(Held a, Held b, int register)
@@ -318,11 +433,12 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         }
 
         (Held low, Held high) = a < b ? (a, b) : (b, a);
-        Require(
-            high is not (Held.CountedRef or Held.CountedWeak) || low is Held.Zero or Held.Anything,
-            $"the reference in r{register} is released on one path only");
-        bool isCounted = low is Held.CountedRef or Held.CountedWeak;
-        Require(!isCounted, $"the reference in r{register} is released on one path only");
+        if ((high is Held.CountedRef or Held.CountedWeak && low is not (Held.Zero or Held.Anything))
+            || low is Held.CountedRef or Held.CountedWeak)
+        {
+            throw Problem($"the reference in r{register} is released on one path only");
+        }
+
         return low switch
         {
             Held.Anything => high == Held.Nothing ? Held.Nothing : high == Held.Zero ? Held.Anything : high,
@@ -355,15 +471,25 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 return;
             case OpCode.MovN:
             {
-                Held[] values = [.. Range(ins.B, ins.C).Select(i => Borrowed(Use(i)))];
-                WriteRange(ins.A, values);
+                CheckRange(ins.B, ins.C);
+                for (int i = 0; i < ins.C; i++)
+                {
+                    _copy[i] = Borrowed(Use(ins.B + i));
+                }
+
+                CheckRange(ins.A, ins.C);
+                for (int i = 0; i < ins.C; i++)
+                {
+                    Write(ins.A + i, _copy[i]);
+                }
+
                 return;
             }
             case OpCode.ZeroN:
-                WriteRange(ins.A, [.. Enumerable.Repeat(Held.Zero, ins.B)]);
+                WriteRange(ins.A, ins.B, Held.Zero);
                 return;
             case OpCode.LoadConstN:
-                WriteRange(ins.A, [.. Enumerable.Repeat(Held.Scalar, ins.C)]);
+                WriteRange(ins.A, ins.C, Held.Scalar);
                 return;
             case OpCode.LoadK32 or OpCode.LoadKS64 when ins.Bx == 0:
                 Write(ins.A, Held.Zero);
@@ -372,7 +498,11 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 WriteIfNotOwned(ins.B, Held.Zero);
                 return;
             case OpCode.RefTake:
-                Require(IsOwned(ins.B), $"r{ins.B} is not owned");
+                if (!IsOwned(ins.B))
+                {
+                    throw Problem($"r{ins.B} is not owned");
+                }
+
                 Write(ins.A, IsStrong(ins.B) ? Held.CountedRef : Held.CountedWeak);
                 return;
             case OpCode.RefRelease or OpCode.WeakRelease or OpCode.Throw or OpCode.Rethrow:
@@ -398,24 +528,16 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 Clobber(ins.A, Held.Anything);
                 return;
             case OpCode.CoCreate:
-                foreach (int i in Range(ins.B + 2, ins.C))
-                {
-                    Use(i);
-                }
-
+                UseRange(ins.B + 2, ins.C);
                 return;
             case OpCode.CoResume:
-                foreach (int i in Range(ins.A, ins.C))
-                {
-                    Use(i);
-                }
-
+                UseRange(ins.A, ins.C);
                 Clobber(ins.A, Held.Anything);
                 Write(ins.A, Held.Scalar);
                 return;
             case OpCode.Yield:
-                Require(function.Flags.HasFlag(FunctionFlags.Coroutine), "Yield outside a co fn");
-                Require(ins.A >= _frame.FirstLocal, "the values of Yield must be after the owned registers");
+                Require(_function.Flags.HasFlag(FunctionFlags.Coroutine), "Yield outside a co fn");
+                Require(ins.A >= _firstLocal, "the values of Yield must be after the owned registers");
                 Clobber(ins.A, Held.Anything);
                 return;
             case OpCode.Box:
@@ -434,7 +556,11 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         {
             case Operand.Src when StoresBits(ins.Op) && register == ins.A:
                 // Function values are stored with the same instructions as 64-bit numbers.
-                Require(_held[register] is < Held.Pointer, $"r{register} does not hold a value that can be stored as bits");
+                if (_held[register] >= Held.Pointer)
+                {
+                    throw Problem($"r{register} does not hold a value that can be stored as bits");
+                }
+
                 break;
             case Operand.Src when ins.Op is OpCode.Eq64 or OpCode.Ne64 or OpCode.JmpEq64 or OpCode.JmpNe64 && _held[register] == Held.Function:
                 // Two function values are the same when their descriptors are: comparing pointers reads nothing.
@@ -456,14 +582,18 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
                 break;
             case Operand.Owned when ins.Op != OpCode.RefTake:
             case Operand.Movable:
-                Require(
-                    IsStrong(register) || _held[register] is Held.CountedRef or Held.Anything,
-                    $"r{register} does not hold a counted reference");
+                if (!IsStrong(register) && _held[register] is not (Held.CountedRef or Held.Anything))
+                {
+                    throw Problem($"r{register} does not hold a counted reference");
+                }
+
                 break;
             case Operand.OwnedWeak or Operand.MovableWeak:
-                Require(
-                    IsWeak(register) || _held[register] is Held.CountedWeak or Held.Anything,
-                    $"r{register} does not hold a counted weak reference");
+                if (!IsWeak(register) && _held[register] is not (Held.CountedWeak or Held.Anything))
+                {
+                    throw Problem($"r{register} does not hold a counted weak reference");
+                }
+
                 break;
             case Operand.Ptr:
                 RequireHeld(register, Held.Pointer);
@@ -536,7 +666,7 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         }
         else
         {
-            WriteRange(window, [.. Enumerable.Repeat(Held.Nothing, signature.Parameters.Length)]);
+            WriteRange(window, signature.Parameters.Length, Held.Nothing);
         }
 
         for (int i = 0; i < signature.Results.Length; i++)
@@ -549,17 +679,23 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
     {
         int first = ins.Op == OpCode.Ret0 ? 0 : ins.A;
         int count = ins.Op switch { OpCode.Ret0 => 0, OpCode.Ret1 => 1, _ => ins.B };
-        ReadOnlySpan<RegisterKind> results = function.Signature.Results;
-        Require(count == results.Length, $"the function returns {results.Length} registers, not {count}");
+        ReadOnlySpan<RegisterKind> results = _function.Signature.Results;
+        if (count != results.Length)
+        {
+            throw Problem($"the function returns {results.Length} registers, not {count}");
+        }
+
         for (int i = 0; i < count; i++)
         {
             int register = InFrame(first + i);
             Held expected = ToHeld(results[i], isCounted: true);
             if (expected is Held.CountedRef or Held.CountedWeak)
             {
-                Require(
-                    !IsOwned(register) && _held[register] <= Held.Zero || _held[register] == expected,
-                    $"the reference returned in r{register} does not carry a count");
+                if (_held[register] != expected && (IsOwned(register) || _held[register] > Held.Zero))
+                {
+                    throw Problem($"the reference returned in r{register} does not carry a count");
+                }
+
                 Write(register, Held.Zero);
             }
             else
@@ -610,32 +746,38 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
     /// <summary>An error now would lose a count that only a register outside the owned area knows about.</summary>
     private void CheckNothingCounted()
     {
-        // Throw takes its exception from such a register only if a call has just returned it.
-        bool isThrow = Current.Op is OpCode.Throw or OpCode.Rethrow;
-        for (int i = 0; i < _held.Length; i++)
+        ReadOnlySpan<byte> held = MemoryMarshal.AsBytes(Frame);
+        int register = held.IndexOfAnyInRange((byte)Held.CountedRef, (byte)Held.CountedWeak);
+        if (register >= 0 && Current.Op is OpCode.Throw or OpCode.Rethrow && register == Current.A)
         {
-            Require(
-                _held[i] is not (Held.CountedRef or Held.CountedWeak) || (isThrow && i == Current.A),
-                $"the reference in r{i} must be moved or released first");
+            // Throw takes its exception from such a register only if a call has just returned it.
+            int next = held[(register + 1)..].IndexOfAnyInRange((byte)Held.CountedRef, (byte)Held.CountedWeak);
+            register = next < 0 ? -1 : register + 1 + next;
+        }
+
+        if (register >= 0)
+        {
+            throw Problem($"the reference in r{register} must be moved or released first");
         }
     }
 
     private void ReachHandlers(Instruction ins, OpCodeInfo info)
     {
-        Held[]? state = null;
-        foreach (HandlerDefinition handler in function.Handlers)
+        Span<Held> state = default;
+        foreach (HandlerDefinition handler in _function.Handlers)
         {
             if (_position < handler.Start || _position >= handler.End)
             {
                 continue;
             }
 
-            if (state is null)
+            if (state.IsEmpty)
             {
-                state = [.. _held];
+                state = _copy.AsSpan(0, _size);
+                Frame.CopyTo(state);
                 if (info.A == Operand.Window || ins.Op == OpCode.Yield)
                 {
-                    state.AsSpan(ins.A).Fill(Held.Nothing);
+                    state[ins.A..].Fill(Held.Nothing);
                 }
                 else if (ins.Op is OpCode.Throw or OpCode.Rethrow && !IsOwned(ins.A))
                 {
@@ -649,36 +791,54 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
 
     // ---- Registers ----
 
-    private bool IsStrong(int register) => register >= _frame.FirstOwned && register < _frame.FirstWeak;
+    private bool IsStrong(int register) => register >= _firstOwned && register < _firstWeak;
 
-    private bool IsWeak(int register) => register >= _frame.FirstWeak && register < _frame.FirstMemory;
+    private bool IsWeak(int register) => register >= _firstWeak && register < _firstMemory;
 
-    private bool IsOwned(int register) => register >= _frame.FirstOwned && register < _frame.FirstLocal;
+    private bool IsOwned(int register) => register >= _firstOwned && register < _firstLocal;
 
     private int InFrame(int register)
     {
-        Require(register < _frame.Size, "register out of range");
+        Require(register < _size, "register out of range");
         return register;
     }
 
     private int Next(int register) => InFrame(register + 1);
 
-    private IEnumerable<int> Range(int first, int count)
+    private void CheckRange(int first, int count) => Require(first + count <= _size, "registers out of range");
+
+    private void CheckNotOwned(int register)
     {
-        Require(first + count <= _frame.Size, "registers out of range");
-        return Enumerable.Range(first, count);
+        if (IsOwned(register))
+        {
+            throw Problem($"r{register} is owned: only reference instructions can write it");
+        }
+    }
+
+    private void UseRange(int first, int count)
+    {
+        CheckRange(first, count);
+        for (int i = 0; i < count; i++)
+        {
+            Use(first + i);
+        }
     }
 
     private Held Use(int register)
     {
-        Require(_held[register] != Held.Nothing, $"r{register} is read before it has a value");
-        return _held[register];
+        Held held = _held[register];
+        return held != Held.Nothing ? held : throw Problem($"r{register} is read before it has a value");
     }
 
     private void RequireHeld(int register, Held expected)
     {
         Held held = _held[register];
-        bool isValid = held == expected || held switch
+        if (held == expected)
+        {
+            return;
+        }
+
+        bool isValid = held switch
         {
             Held.Anything or Held.Zero => true,
             Held.Raw64 => expected is Held.Scalar or Held.Function or Held.TypeHandle,
@@ -686,20 +846,29 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
             Held.CountedWeak => expected == Held.Weak,
             _ => false,
         };
-        Require(isValid, held == Held.Nothing
-            ? $"r{register} is read before it has a value"
-            : $"r{register} holds {held}, not {expected}");
+        if (!isValid)
+        {
+            throw Problem(held == Held.Nothing
+                ? $"r{register} is read before it has a value"
+                : $"r{register} holds {held}, not {expected}");
+        }
     }
 
     private void Write(int register, Held held)
     {
-        Require(!IsOwned(register), $"r{register} is owned: only reference instructions can write it");
-        Require(
-            _held[register] is not (Held.CountedRef or Held.CountedWeak) || Current.Op is OpCode.Ret or OpCode.Ret1
-                || held == Held.Zero && Current.Op is OpCode.RefMove or OpCode.WeakMove or OpCode.RefRelease or OpCode.WeakRelease or OpCode.Throw or OpCode.Rethrow,
-            $"the reference in r{register} is overwritten");
+        CheckNotOwned(register);
+        if (_held[register] is Held.CountedRef or Held.CountedWeak && !CanOverwrite(held))
+        {
+            throw Problem($"the reference in r{register} is overwritten");
+        }
+
         _held[register] = held;
     }
+
+    /// <summary>Whether the current instruction takes the count of the register that it writes.</summary>
+    private bool CanOverwrite(Held held) => Current.Op is OpCode.Ret or OpCode.Ret1
+        || (held == Held.Zero && Current.Op is OpCode.RefMove or OpCode.WeakMove or OpCode.RefRelease or OpCode.WeakRelease
+            or OpCode.Throw or OpCode.Rethrow);
 
     private void WriteIfNotOwned(int register, Held held)
     {
@@ -709,16 +878,17 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         }
     }
 
-    private void WriteRange(int first, Held[] held)
+    private void WriteRange(int first, int count, Held held)
     {
-        foreach (int register in Range(first, held.Length))
+        CheckRange(first, count);
+        for (int i = 0; i < count; i++)
         {
-            Write(register, held[register - first]);
+            Write(first + i, held);
         }
     }
 
     /// <summary>The frame of the function called starts at a register, so it overwrites all the following ones.</summary>
-    private void Clobber(int first, Held held) => _held.AsSpan(first).Fill(held);
+    private void Clobber(int first, Held held) => Frame[first..].Fill(held);
 
     private static bool StoresBits(OpCode op) => op is OpCode.StFld64 or OpCode.StElem64 or OpCode.StInd64 or OpCode.StGlob64;
 
@@ -739,18 +909,32 @@ internal sealed class FunctionVerifier(Verifier.ModuleFacts module, FunctionDefi
         _ => Held.Scalar,
     };
 
+    /// <summary>Makes room in a buffer, whose contents do not matter.</summary>
+    private static void Reserve<T>(ref T[] buffer, int length)
+    {
+        if (buffer.Length < length)
+        {
+            buffer = GC.AllocateUninitializedArray<T>((int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(length, 64)));
+        }
+    }
+
     private void Require([DoesNotReturnIf(false)] bool condition, string problem)
     {
         if (!condition)
         {
-            int line = 0;
-            foreach (LineEntry entry in function.Lines)
-            {
-                line = entry.Instruction <= _position ? entry.Line : line;
-            }
-
-            string place = line > 0 ? $"line {line}" : $"instruction {_position}";
-            throw new InvalidModuleException($"'{module.Module.Name}.{function.Name}', {place}: {problem}.");
+            throw Problem(problem);
         }
+    }
+
+    private InvalidModuleException Problem(string problem)
+    {
+        int line = 0;
+        foreach (LineEntry entry in _function.Lines)
+        {
+            line = entry.Instruction <= _position ? entry.Line : line;
+        }
+
+        string place = line > 0 ? $"line {line}" : $"instruction {_position}";
+        return new InvalidModuleException($"'{module.Module.Name}.{_function.Name}', {place}: {problem}.");
     }
 }

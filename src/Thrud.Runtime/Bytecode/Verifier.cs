@@ -27,11 +27,13 @@ public static class Verifier
     /// <param name="shapeOf">Finds a type by its index, or returns null if it is not known.</param>
     internal static void Verify(ThrudModule module, Func<int, TypeShape?> shapeOf)
     {
-        var context = new ModuleFacts(module, shapeOf);
+        var verifier = new FunctionVerifier(new ModuleFacts(module, shapeOf));
         foreach (FunctionDefinition function in module.Functions)
         {
-            new FunctionVerifier(context, function).Verify();
+            verifier.Verify(function);
         }
+
+        GC.KeepAlive(module);
     }
 
     /// <summary>What a register holds at a point of the code, from least to most committed.</summary>

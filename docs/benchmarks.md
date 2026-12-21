@@ -125,7 +125,20 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - **Calls** cost about 6 ns less than in the interpreter, but arguments still travel in memory. Passing them in CPU registers is what separates `fib` and the `virtual` programs from C#.
 - `exceptions` is 5 times faster than C#, because a Thrud exception does not use those of .NET.
 
-**Loading** the generated module of 10,014 lines (556 functions, 16,457 instructions) takes 4 to 7 ms on the interpreter, verification included, and 24 to 26 ms with IL on the 16 threads of this machine; with only one, 170 to 190 ms, a third of a millisecond per function. It allocates 14 MiB of managed memory without IL and 19 MiB with it. The 14 MiB were there before this backend, and they are more than half of what compiling the source allocates, so the loader is worth a look.
+**Loading** the generated module of 10,014 lines (556 functions, 16,457 instructions), **Measured (2026-12-21)** in three alternate runs of the version before and after making the loader cheaper:
+
+| | Time before | Time after | Memory before | Memory after |
+|---|---:|---:|---:|---:|
+| Interpreter, verification included | 16 to 18 ms | 4 to 6 ms | 16,988 KiB | 158 KiB |
+| IL, 16 threads | 37 to 45 ms | 24 to 27 ms | 21,801 KiB | 4,971 KiB |
+| IL, 1 thread | 208 to 220 ms | 190 to 199 ms | 19,100 KiB | 4,968 KiB |
+
+Memory is managed memory; the memory of the interpreter depends on how far the JIT has optimized the loader, so the "before" column has also given 14 MiB, with times of 4 to 7 ms. What changed:
+
+- **The verifier** was 97 % of the time. It wrote the text of every error before knowing whether there was one, and made its tables again for each function. Now it writes the text only when it fails and uses the same buffers for all the functions. In the larger generated modules (69,000 to 152,000 instructions) it went from 15 to 43 ms and 60 to 160 MiB, to 3 to 8 ms and less than 200 KiB.
+- **In a process that has just started**, when the JIT has not optimized anything yet, verifying went from 26 to about 10 ms, and from 160 to about 20 in the module with the most instructions.
+- **Reading the file** shares the signatures that are written the same: from 778 to 179 KiB.
+- **Linking** looked for each type in a list. With many types (the generated program of `defer` and `using`) it went from about 11 to about 2 ms.
 
 **The interpreter** did not get slower by being able to call compiled code: in alternate runs with the previous version, `fib`, `virtual1` and `iface1` gave the same times. `checked` did, by up to 1.5 times in some runs, although the JIT produces the same machine code for its instructions; NativeAOT had shown the same slowdown before. It depends on where the code ends up in memory, not on what it does.
 
