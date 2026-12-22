@@ -1056,6 +1056,11 @@ internal sealed partial class Binder
     private BoundExpression? BindAssignablePlace(ExpressionSyntax target, bool isIncrement)
     {
         target = Unparenthesize(target);
+        if (_owner.HasExtensions && target is NameExpressionSyntax alone && ReferenceEquals(Lookup(alone.Name.ValueText), s_languageMember))
+        {
+            target = ThisMember(alone);
+        }
+
         if (target is NameExpressionSyntax { Name: var name })
         {
             if (name.IsMissing)
@@ -1312,7 +1317,7 @@ internal sealed partial class Binder
         return BindNullConditional(syntax, member.Target, value =>
         {
             value = Constrained(value, name);
-            if (_owner.HasExtensions && ExtensionMembers(value.Type, name) is { } added)
+            if (_owner.HasExtensions && ExtensionMembers(syntax, value.Type, name) is { } added)
             {
                 return BindExtensionCall(syntax, member, value, name, added);
             }
@@ -1433,7 +1438,7 @@ internal sealed partial class Binder
                         return BindCall(syntax, name, functions, Inputs(arguments), receiver: null, deducesOwner: deduces);
                     }
 
-                    if (_owner.HasExtensions && (deduces ? OpenExtensionMembers(structure, name) : ExtensionMembers(structure.Type, name)) is { } given)
+                    if (_owner.HasExtensions && (deduces ? OpenExtensionMembers(structure, name) : ExtensionMembers(syntax, structure.Type, name)) is { } given)
                     {
                         return BindStaticExtensionCall(syntax, member, name, given, deduces);
                     }
@@ -1447,7 +1452,7 @@ internal sealed partial class Binder
                     return BindSuperCall(syntax, super, member, arguments);
                 }
 
-                if (_owner.HasExtensions && LanguageTarget(member.Target, name) is { } language && ExtensionMembers(language, name) is { } ofLanguage)
+                if (_owner.HasExtensions && LanguageTarget(member.Target, name) is { } language && ExtensionMembers(syntax, language, name) is { } ofLanguage)
                 {
                     return BindStaticExtensionCall(syntax, member, name, ofLanguage, deduces: false);
                 }
@@ -1465,7 +1470,7 @@ internal sealed partial class Binder
                 }
 
                 receiver = Constrained(receiver, name);
-                if (_owner.HasExtensions && ExtensionMembers(receiver.Type, name) is { } added)
+                if (_owner.HasExtensions && ExtensionMembers(syntax, receiver.Type, name) is { } added)
                 {
                     return BindExtensionCall(syntax, member, receiver, name, added);
                 }

@@ -14,6 +14,9 @@ internal sealed partial class ModuleBinder
     /// <summary>The extensions of the module: one for each type that is not generic, and one for each generic <c>extend</c>.</summary>
     private readonly List<StructSymbol> _extensions = [];
 
+    /// <summary>Those that are not generic, to find the one that another <c>extend</c> of the same type adds to.</summary>
+    private readonly Dictionary<(object Root, string Name), StructSymbol> _plainExtensions = [];
+
     /// <summary>The names of the members of extensions; null in a module without extensions, where nothing looks for one.</summary>
     private HashSet<string>? _extensionNames;
 
@@ -84,11 +87,16 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        StructSymbol? extension = generic is null ? _extensions.Find(e => e.Generic is null && e.Type.IsSameAs(type)) : null;
-        if (extension is null)
+        // By the name too: tuples with other names for their elements are the same type, but each block uses its own.
+        (object, string) key = (RootOf(type), type.Name);
+        if (generic is not null || !_plainExtensions.TryGetValue(key, out StructSymbol? extension) || !extension.Type.IsSameAs(type))
         {
             extension = StructSymbol.MakeExtension(type, _module.Tree.Source, syntax.Type.Span, syntax, generic, null);
             _extensions.Add(extension);
+            if (generic is null)
+            {
+                _plainExtensions.TryAdd(key, extension);
+            }
         }
 
         DeclareMembers(extension, syntax);

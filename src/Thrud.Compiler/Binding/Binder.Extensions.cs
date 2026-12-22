@@ -68,8 +68,21 @@ internal sealed partial class Binder
     /// nearest type, its own before its parents' and its interfaces', and one written for exactly the type before a
     /// generic one. Null for none.
     /// </summary>
-    private IReadOnlyList<Symbol>? ExtensionMembers(TypeSymbol type, string name) =>
-        _owner.IsExtensionName(name) && !HasMember(type, name) ? NearestExtensionMembers(type, name) : null;
+    private IReadOnlyList<Symbol>? ExtensionMembers(SyntaxNode syntax, TypeSymbol type, string name)
+    {
+        if (!_owner.IsExtensionName(name))
+        {
+            return null;
+        }
+
+        if (IsInstance && (Recorded(syntax, name) ?? (syntax is InvocationSyntax call ? Recorded(Unparenthesize(call.Target), name) : null)) is { } recorded)
+        {
+            // What the definition chose, also when the actual type has a member of the name or a nearer extension.
+            return recorded.Owner is { IsExtension: true } ? [(Symbol?)recorded.Property ?? recorded] : null;
+        }
+
+        return HasMember(type, name) ? null : NearestExtensionMembers(type, name);
+    }
 
     private IReadOnlyList<Symbol>? NearestExtensionMembers(TypeSymbol type, string name)
     {

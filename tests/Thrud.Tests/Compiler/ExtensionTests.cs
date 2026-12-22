@@ -482,6 +482,86 @@ public sealed class ExtensionTests
         }
         """));
 
+    /// <summary>Generic code uses what its definition chose, whatever the actual types have.</summary>
+    [Fact]
+    public void InstancesUseWhatTheDefinitionChose() => Assert.Equal("66 66 6666 6666 66 66 11 15", Run("""
+        interface Shape { fn area() -> int }
+        struct Dot: Shape { public var n: int
+         public fn area() -> int => n
+         public fn dbl() -> int => 100
+         public prop two: int => 100
+         public prop cb: fn() -> int => () => 7 }
+        struct Bx<T> { public var v: T }
+        extend Shape { prop cb: fn() -> int => () => 5
+         fn dbl() -> int => 1
+         prop two: int => 1 }
+        extend List<int> { fn kind() -> int => 5
+         prop pk: int => 5 }
+        extend List<T> { fn kind() -> int => 6
+         prop pk: int => 6 }
+        extend Bx<int> { readonly fn k() -> int => 5
+         prop p: int => 5
+         prop this[i: int]: int => 5
+         static fn s() -> int => 5
+         static prop sp: int => 5 }
+        extend Bx<T> { readonly fn k() -> int => 6
+         prop p: int => 6
+         prop this[i: int]: int => 6
+         static fn s() -> int => 6
+         static prop sp: int => 6 }
+        fn g<T>(l: List<T>) -> int => l.kind() * 10 + l.pk
+        fn h<T>(b: Bx<T>) -> int { var c = b; let f = c.k; return c.k() * 1000 + c.p * 100 + c[0] * 10 + f() }
+        fn st<T>(b: Bx<T>) -> int => Bx<T>.s() * 10 + Bx<T>.sp
+        fn sh<T: Shape>(x: T) -> int => x.dbl() * 10 + x.two
+        fn cb<T: Shape>(x: T) -> int => x.cb() + 10
+        public fn run() -> int {
+          let a: List<int> = [1]
+          let b: List<string> = ["a"]
+          print(g(a))
+          print(g(b))
+          print(h(Bx(1)))
+          print(h(Bx("a")))
+          print(st(Bx(1)))
+          print(st(Bx("a")))
+          print(sh(Dot(3)))
+          print(cb(Dot(3)))
+          return 1
+        }
+        """));
+
+    [Fact]
+    public void MembersOfTheLanguageAlone() => Assert.Equal("9 2 false 16 40 3 93", Run("""
+        extend List<int> { fn a() -> int { let f = () => length + (first ?? 0); add(9); return f() }
+         fn b() -> string => $"{length} {isEmpty}"
+         fn c() -> int { var t = 0; for i in 0..length { t += this[i] }; return t }
+         fn d() -> int { let length = 40; return length }
+         fn e(first: int) -> int => first }
+        extend (a: int, b: int) { readonly fn s() -> int => a * 10 + b
+         fn z() { a = 9; b += 1 } }
+        extend string { fn t() -> int => byteLength }
+        public fn run() -> int {
+          let l: List<int> = [7]
+          print(l.a())
+          print(l.b())
+          print(l.c())
+          print(l.d())
+          print(l.e(3))
+          var p = (a: 1, b: 2)
+          p.z()
+          print(p.s())
+          return 1 }
+        """));
+
+    [Fact]
+    public void TuplesWithOtherNamesAreExtendedApart() => Assert.Equal("1 4 1 1 1", Run("""
+        extend int { readonly fn a() -> int => 1 }
+        extend int { readonly fn b() -> int => a() }
+        extend (x: int, y: int) { fn mv() { (x, y) = (y, x) } }
+        extend (x: int, y: int) { fn mv2() { mv() } }
+        extend (a: int, b: int) { readonly fn q() -> int => a }
+        public fn run() -> int { print(1.b()); var t = (3, 4); t.mv2(); print(t.0); let u = (x: 1, y: 2); print(u.x); print((1, 2).q()); let w = (a: 1, b: 2); print(w.q()); return 1 }
+        """));
+
     [Theory]
     [InlineData("class C { }\nextend C { var x = 1 }", "TH2172")]
     [InlineData("class C { }\nextend C { constructor() { } }", "TH2172")]
