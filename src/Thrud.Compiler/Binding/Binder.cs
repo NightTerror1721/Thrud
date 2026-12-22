@@ -113,6 +113,13 @@ internal sealed partial class Binder
             return given.IsError ? given : given.GeneratorOf;
         }
 
+        if (syntax is NamedTypeSyntax { Path.Names: [{ ValueText: "Coroutine" }], TypeArguments.Arguments.Items: [TypeSyntax resultSyntax] } && Lookup("Coroutine") is null)
+        {
+            // void too: one that gives nothing.
+            TypeSymbol result = resultSyntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [{ ValueText: "void" }] } ? TypeSymbol.Void : BindValueType(resultSyntax);
+            return result.IsError ? result : result.CoroutineOf;
+        }
+
         if (syntax is NamedTypeSyntax { TypeArguments: not null } generic && BindMapType(generic) is { } collection)
         {
             return collection;
@@ -589,7 +596,9 @@ internal sealed partial class Binder
         // methods of the language, such as next() or the add() of a set, are calls like any other.
         bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } }
             || (syntax.Expression is InvocationSyntax && expression.Type.IsVoid)
-            || syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax };
+            || syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax }
+            || (syntax.Expression is PrefixUnarySyntax { Operator.Kind: SyntaxKind.Identifier } && expression.Type.IsCoroutine)
+            || (syntax.Expression is InvocationSyntax { Target: NameExpressionSyntax called } && s_waits.Contains(called.Name.ValueText));
         if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
             && !expression.Type.IsError && !isCall
             || (expression is BoundCall { Function.IsOperator: true } && syntax.Expression is not (AssignmentExpressionSyntax or PostfixUnarySyntax or PrefixUnarySyntax { Operator.Kind: SyntaxKind.PlusPlus or SyntaxKind.MinusMinus })))

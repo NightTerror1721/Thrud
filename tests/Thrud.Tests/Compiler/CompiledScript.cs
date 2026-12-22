@@ -23,7 +23,8 @@ internal sealed class CompiledScript : IDisposable
         Instance = runtime.CreateInstance(options);
         Status status = Instance.Load(module);
         Assert.True(status == Status.Ok, $"{status}: {Instance.LastTrap}");
-        _twin = Twin.Create(Instance, options, runtime, module, hashesAddresses);
+        Failures = Twin.FailuresOf(Instance);
+        _twin = Twin.Create(Instance, options, runtime, module, Failures, hashesAddresses);
     }
 
     public Instance Instance { get; }
@@ -60,6 +61,17 @@ internal sealed class CompiledScript : IDisposable
         result = results[0];
         return status;
     }
+
+    /// <summary>Runs a frame of a second, or of the time given.</summary>
+    public void Frame(double seconds = 1, double realSeconds = 1)
+    {
+        _twin?.Start();
+        Instance.RunFrame(seconds, realSeconds);
+        _twin?.RepeatFrame(seconds, realSeconds);
+    }
+
+    /// <summary>How the coroutines that nobody waited for failed.</summary>
+    public List<string> Failures { get; }
 
     public void Dispose()
     {

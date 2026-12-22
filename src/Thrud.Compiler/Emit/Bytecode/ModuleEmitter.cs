@@ -326,7 +326,7 @@ internal static class ModuleEmitter
                     return index;
                 }
 
-                if (type.IsGenerator && type != TypeSymbol.I32.GeneratorOf)
+                if ((type.IsGenerator || type.IsCoroutine) && type != TypeSymbol.I32.GeneratorOf)
                 {
                     // One class for all: a coroutine says nothing of what it gives.
                     index = IndexOf(TypeSymbol.I32.GeneratorOf);

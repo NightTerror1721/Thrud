@@ -25,16 +25,20 @@ internal sealed partial class FunctionEmitter
         return Registers.Window(_windowBase);
     }
 
-    /// <summary>The value that the resume just before left in the window, into its local.</summary>
-    private void EmitYielded(LocalSymbol local)
+    /// <summary>
+    /// The value that the resume just before left in the window, or a copy of the one at an address, with a register for
+    /// each part, into its local.
+    /// </summary>
+    private void EmitYielded(LocalSymbol local, BoundExpression? address)
     {
         TypeSymbol type = local.Type;
         int source = Registers.Window(1);
+        int pointer = address is null ? -1 : EmitExpression(address, null);
         if (!local.IsAddressTaken)
         {
             Take(Local(local));
         }
-        else if (type.HasReferences)
+        else if (type.HasReferences || pointer >= 0)
         {
             int taken = type.IsReference ? NewOwned() : NewValue(type);
             Take(taken);
@@ -49,7 +53,14 @@ internal sealed partial class FunctionEmitter
         {
             foreach (Leaf leaf in type.Leaves)
             {
-                Instruction(leaf.Type.IsReference ? OpCode.RefMove : OpCode.Mov, target + leaf.Slot, source + leaf.Slot);
+                if (pointer >= 0)
+                {
+                    Instruction(leaf.Type.IsReference ? OpCode.LdIndRef : LoadIndirect(leaf.Type), target + leaf.Slot, pointer, leaf.Slot * sizeof(ulong));
+                }
+                else
+                {
+                    Instruction(leaf.Type.IsReference ? OpCode.RefMove : OpCode.Mov, target + leaf.Slot, source + leaf.Slot);
+                }
             }
         }
     }
@@ -60,8 +71,15 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private void EmitYield(BoundYield statement)
     {
-        TypeSymbol type = statement.Value.Type;
         int window = Registers.Window(0);
+        if (statement.Value is null)
+        {
+            _window = Math.Max(_window, 1);
+            Instruction(OpCode.Yield, window, 0, 0);
+            return;
+        }
+
+        TypeSymbol type = statement.Value.Type;
         if (type.IsReference)
         {
             int counted = NewOwned();

@@ -2048,7 +2048,134 @@ internal static class Workloads
                 }
                 """,
         },
+
+        // A thousand coroutines that live for a hundred frames: what the scheduler adds to stop and go on.
+        new("waits", Waits,
+            """
+            local yield, create, resume = coroutine.yield, coroutine.create, coroutine.resume
+            local sum = 0
+            local function walk(step)
+              local x = step
+              for i = 0, 99 do
+                x = (x * 31 + i) % 65536
+                sum = (sum + x) % 16777216
+                yield()
+              end
+            end
+            function run()
+              sum = 0
+              local all = {}
+              for g = 0, 999 do
+                local c = create(walk)
+                resume(c, g)
+                all[g + 1] = c
+              end
+              for frame = 1, 100 do
+                for i = 1, 1000 do resume(all[i]) end
+              end
+              return sum
+            end
+            """,
+            """
+            global sum: i32
+            co fn walk(step: i32) {
+              var i, k, m, s
+              window 1
+              LoadK32 i, 0
+              LoadK32 k, 65535
+              LoadK32 m, 16777215
+            loop:
+              MulK32 step, step, 31
+              Add32 step, step, i
+              And32 step, step, k
+              LdGlob32 s, sum
+              Add32 s, s, step
+              And32 s, s, m
+              StGlob32 s, sum
+              Yield w0, 0, 0
+              AddK32 i, i, 1
+              JmpLtSK32 i, 100, loop
+              Ret0
+            }
+            public fn run() -> (i32) {
+              strong c
+              var g
+              window 3
+              LoadK32 g, 0
+              StGlob32 g, sum
+            next:
+              LoadFunc w0, walk
+              LoadK32 w1, 0
+              Mov w2, g
+              CoCreate c, w0, 1
+              Mov w0, c
+              CallIntrinsic w0, coroutine.start
+              AddK32 g, g, 1
+              JmpLtSK32 g, 1000, next
+              Ret1 g
+            }
+            public fn total() -> (i32) {
+              var s
+              LdGlob32 s, sum
+              Ret1 s
+            }
+            """)
+        {
+            Frames = 100,
+            Source = """
+                var sum: int = 0
+                co fn walk(step: int) {
+                  var x = step
+                  for i in 0..100 {
+                    x = (x * 31 + i) & 0xFFFF
+                    sum = (sum + x) & 0xFFFFFF
+                    waitFrame()
+                  }
+                }
+                public fn run() -> int {
+                  sum = 0
+                  for g in 0..1_000 { start walk(g) }
+                  return 0
+                }
+                public fn total() -> int => sum
+                """,
+        },
     ];
+
+    /// <summary>The C# version keeps an iterator for each one and moves them all in each frame.</summary>
+    private static long Waits()
+    {
+        s_sum = 0;
+        var all = new IEnumerator<int>[1_000];
+        for (int g = 0; g < all.Length; g++)
+        {
+            all[g] = Walk(g);
+            all[g].MoveNext();
+        }
+
+        for (int frame = 0; frame < 100; frame++)
+        {
+            foreach (IEnumerator<int> walk in all)
+            {
+                walk.MoveNext();
+            }
+        }
+
+        return s_sum;
+    }
+
+    private static int s_sum;
+
+    private static IEnumerator<int> Walk(int step)
+    {
+        int x = step;
+        for (int i = 0; i < 100; i++)
+        {
+            x = ((x * 31) + i) & 0xFFFF;
+            s_sum = (s_sum + x) & 0xFFFFFF;
+            yield return 0;
+        }
+    }
 
     /// <summary>The C# version uses an iterator, a state machine that the compiler writes.</summary>
     private static long Generators()

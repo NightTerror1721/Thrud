@@ -666,7 +666,7 @@ internal sealed partial class FunctionEmitter
                 EmitConstruction(construction, Local(declaration.Local));
                 break;
             case BoundLocalDeclaration { Initializer: BoundYielded } yielded:
-                EmitYielded(yielded.Local);
+                EmitYielded(yielded.Local, ((BoundYielded)yielded.Initializer).Address);
                 break;
             case BoundYield yield:
                 EmitYield(yield);
@@ -1185,7 +1185,7 @@ internal sealed partial class FunctionEmitter
         BoundTupleTarget targets => targets.Elements.Any(e => e is not null && Mentions(e, variable)),
         BoundStart start => Mentions(start.Call, variable),
         BoundResume resume => Mentions(resume.Generator, variable),
-        BoundYielded => false,
+        BoundYielded yielded => yielded.Address is { } address && Mentions(address, variable),
         _ => true,
     };
 

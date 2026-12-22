@@ -59,6 +59,7 @@ internal sealed partial class Binder
             : type.IsSet ? s_setMembers.Contains(name) || s_laterSetMembers.Contains(name)
             : type.IsArray || type.IsFixedArray || type.IsSpan ? s_arrayMembers.Contains(name) || s_laterListMembers.Contains(name) || s_laterSpanMembers.Contains(name)
             : type.IsGenerator ? name is "next" or "cancel"
+            : type.IsCoroutine ? s_coroutineMembers.Contains(name)
             : type.IsString ? s_stringMembers.Contains(name) || s_laterStringMembers.Contains(name) || name == "compareTo"
             : type.IsNumeric ? s_numberMembers.Contains(name) || (type.IsFloat ? s_floatMembers : s_integerMembers).Contains(name) || name == "compareTo"
             : type == TypeSymbol.Char ? s_charMembers.Contains(name) || name == "compareTo"

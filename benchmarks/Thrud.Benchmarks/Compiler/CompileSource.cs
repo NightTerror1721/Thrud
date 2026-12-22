@@ -895,6 +895,47 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Waits: per function of the file, a class with events and a co fn that waits for them, one that gives a result
+    /// after some time, and one that starts the others and waits for them in every way.
+    /// </summary>
+    public static string GenerateWaits(int lines)
+    {
+        var text = new StringBuilder("module generated\n\nvar total: int = 0\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Gate{f} {{\n")
+                .Append("  public event opened(by: string, times: int)\n")
+                .Append("  public event closed()\n")
+                .Append("  var count = 0\n")
+                .Append("  public fn open(by: string) { count++; opened(by, count) }\n")
+                .Append("  public co fn watch() {\n")
+                .Append("    while true {\n")
+                .Append("      let o = waitFor(opened)\n")
+                .Append("      total += o.by.byteLength + o.times\n")
+                .Append($"      if !waitFor(closed, timeout: {f % 5 + 1}) {{ return }}\n")
+                .Append("    }\n")
+                .Append("  }\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"co fn load{f}(n: int) -> int {{\n")
+                .Append("  for i in 0..n { waitFrame() }\n")
+                .Append($"  wait({f % 4}.5)\n")
+                .Append($"  waitUntil(() => total > {f % 9})\n")
+                .Append($"  return n * {f % 7 + 2}\n")
+                .Append("}\n\n")
+                .Append($"co fn boss{f}(gate: Gate{f}) {{\n")
+                .Append("  start gate.watch()\n")
+                .Append($"  let a = start load{f}({f % 6})\n")
+                .Append($"  let b = start load{f}(3)\n")
+                .Append("  if waitAny(a, b) == 0 { total += a.result ?? 0 }\n")
+                .Append("  waitAll(a, b)\n")
+                .Append($"  total += waitFor(start load{f}(1), timeout: 2.5) ?? waitFor(b)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
     /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
     /// between sizes, and an expression that is checked alone, inside a try.
     /// </summary>

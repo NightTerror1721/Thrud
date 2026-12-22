@@ -329,7 +329,7 @@ public sealed class GeneratorTests
     [InlineData("co fn f() yields int -> int { return }", "TH2173")]
     [InlineData("fn f() yields int { }", "TH2174")]
     [InlineData("co fn f() yields int { return 3 }", "TH2027")]
-    [InlineData("fn f() { start w(3) }", "TH2001")]
+    [InlineData("fn f() { start w(3) }", "")]
     [InlineData("fn f() { let v = g }", "TH2001")]
     [InlineData("stack struct R { var s: Span<int>\n readonly co fn m() yields int { yield s[0] } }", "TH2173")]
     [InlineData("extend Span<int> { co fn each() yields int { yield this[0] } }", "TH2173")]

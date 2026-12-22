@@ -242,6 +242,9 @@ public static class Codes
     public static readonly DiagnosticDescriptor WaitInCleanup = E(2179, "A {0} block cannot wait, so it cannot {1}.");
     public static readonly DiagnosticDescriptor StartNeedsCall = E(2180, "'start' runs a call of a co fn on its own, and this is not one.");
     public static readonly DiagnosticDescriptor StackOnlyAcrossWait = E(2181, "'{0}' is still used after this point, where the co fn stops and its caller goes on: a {1} cannot stay alive meanwhile.");
+    public static readonly DiagnosticDescriptor WaitOutsideCoroutine = E(2182, "'{0}' waits, and only a co fn can: write 'co fn', and run it with 'start'.");
+    public static readonly DiagnosticDescriptor CannotWaitFor = E(2183, "A value of type {0} is nothing to wait for: 'waitFor' takes an event or a coroutine, and 'waitAll' and 'waitAny', coroutines.");
+    public static readonly DiagnosticDescriptor WaitArguments = E(2184, "'{0}' takes {1}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -304,7 +307,7 @@ public static class Codes
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
-        CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait,
+        CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual,

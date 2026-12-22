@@ -200,6 +200,8 @@ internal sealed partial class ModuleBinder
                 return Misused(type.MapKey!, element, readOnly);
             case SpecialType.Class when type.IsGenerator:
                 return Misused(type.GeneratorElement!, position, readOnly: false);
+            case SpecialType.Class when type.IsCoroutine:
+                return Misused(type.CoroutineResult!, position, readOnly: false);
             case SpecialType.Class:
                 return Misused(type.MapKey!, Position.Both, readOnly) ?? Misused(type.Class!.MapValue!, element, readOnly);
             case SpecialType.Tuple:

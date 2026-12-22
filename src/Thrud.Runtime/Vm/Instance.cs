@@ -95,6 +95,8 @@ public sealed unsafe partial class Instance : IDisposable
         Intrinsics.CopyTable(s->Intrinsics);
         CreateStandardTypes();
         _resumeStubs = CreateResumeStubs();
+        _continueStub = CreateContinueStub();
+        _state->Scheduler.NextFrame = WaitQueue.EvenFrame;
     }
 
     ~Instance() => Free();
@@ -488,6 +490,11 @@ public sealed unsafe partial class Instance : IDisposable
             if (isOwnChunk)
             {
                 Frames.PopChunk(s);
+            }
+
+            if (s->Scheduler.HasWork && s->HostDepth == 0)
+            {
+                RunCoroutines(s, WaitQueue.None);
             }
         }
         else

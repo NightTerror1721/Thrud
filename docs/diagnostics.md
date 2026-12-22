@@ -241,6 +241,9 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2179 | error | A {0} block cannot wait, so it cannot {1}. |
 | TH2180 | error | 'start' runs a call of a co fn on its own, and this is not one. |
 | TH2181 | error | '{0}' is still used after this point, where the co fn stops and its caller goes on: a {1} cannot stay alive meanwhile. |
+| TH2182 | error | '{0}' waits, and only a co fn can: write 'co fn', and run it with 'start'. |
+| TH2183 | error | A value of type {0} is nothing to wait for: 'waitFor' takes an event or a coroutine, and 'waitAll' and 'waitAny', coroutines. |
+| TH2184 | error | '{0}' takes {1}. |
 
 ## Flow
 

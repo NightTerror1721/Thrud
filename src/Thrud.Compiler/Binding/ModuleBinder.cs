@@ -1,6 +1,7 @@
 using Thrud.Compiler.Diagnostics;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
+using Thrud.Compiler.Text;
 
 namespace Thrud.Compiler.Binding;
 
@@ -411,6 +412,42 @@ internal sealed partial class ModuleBinder : TypeCompleter
         Use(method, syntax, noHandles: true, isDispatched: true);
         AddLambda(starter, new BoundBlock(syntax, [body]));
         return starter;
+    }
+
+    private Dictionary<TypeSymbol, FunctionSymbol>? _wakers;
+
+    /// <summary>
+    /// The function that a coroutine subscribes to an event of this type to wait for it. Its environment is the
+    /// coroutine, and <c>coroutine.wake</c> takes its parameters from its frame: it is a <c>co fn</c> so that it always
+    /// has one, also where the others are compiled.
+    /// </summary>
+    internal FunctionSymbol WakerOf(TypeSymbol handler, SyntaxNode syntax)
+    {
+        _wakers ??= [];
+        if (_wakers.TryGetValue(handler, out FunctionSymbol? known))
+        {
+            return known;
+        }
+
+        SourceText source = _module.Tree.Source;
+        var waker = new FunctionSymbol("<wake>", source, syntax.Span, null, isPublic: false)
+        {
+            FunctionKind = FunctionKind.Function,
+            IsLambda = true,
+            IsCoroutine = true,
+            ExportName = $"<wake>.{_wakers.Count}",
+            Parameters = [.. handler.Signature!.Parameters.Select((p, i) => new ParameterSymbol($"p{i}", source, syntax.Span, p, i))],
+            ReturnType = TypeSymbol.Void,
+        };
+        if (_checked is null)
+        {
+            _module.AddMember(waker);
+            _wakers.Add(handler, waker);
+        }
+
+        var wake = new BoundCall(syntax, IntrinsicFunctions.CoroutineWake, [], []);
+        AddLambda(waker, new BoundBlock(syntax, [new BoundExpressionStatement(syntax, wake)]));
+        return waker;
     }
 
     public DiagnosticBag Diagnostics => _diagnostics;

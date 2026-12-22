@@ -76,6 +76,7 @@ public static class StandardTypes
         Status.InvalidCoroutine => StandardType.InvalidCoroutineException,
         Status.InvalidOperation => StandardType.InvalidOperationException,
         Status.KeyNotFound => StandardType.KeyNotFoundException,
+        Status.Cancelled => StandardType.CancelledException,
         _ => StandardType.HostException,
     };
 

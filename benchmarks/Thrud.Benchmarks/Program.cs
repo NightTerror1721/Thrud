@@ -29,8 +29,8 @@ if (args is ["--parse", ..])
 // "--stages equality" on one of comparisons, hashes and keys of any type, and
 // "--stages text" on one of texts of any type and comparisons with an order, and
 // "--stages extensions" on one of extensions, or "--stages extensions-off" on the same with the members in the types,
-// "--stages any" on one of values of any type held in any and compared with others, and "--stages generators" on one of
-// co fn and yield.
+// "--stages any" on one of values of any type held in any and compared with others, "--stages generators" on one of
+// co fn and yield, and "--stages waits" on one of start and the functions that wait.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);
