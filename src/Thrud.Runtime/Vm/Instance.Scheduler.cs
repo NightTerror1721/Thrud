@@ -59,6 +59,15 @@ public sealed unsafe partial class Instance
         if (isOutermost)
         {
             s->Budget = Options.InstructionBudget;
+            if (_hasReleases)
+            {
+                ReleaseQueued(s);
+            }
+        }
+
+        if (s->Exception != null)
+        {
+            Unwinder.SetException(s, null);
         }
 
         ObjectHeader* o;
@@ -71,7 +80,22 @@ public sealed unsafe partial class Instance
         coroutine = (ulong)o;
         if (status == Status.Ok)
         {
-            status = Schedule(s, o);
+            nuint nativeLimit = s->NativeLimit;
+            ulong hostEnvironment = s->Host.CurrentEnvironment;
+            if (Options.Translator is not null)
+            {
+                s->NativeLimit = CompiledCode.KnownLimit();
+            }
+
+            try
+            {
+                status = Schedule(s, o);
+            }
+            finally
+            {
+                s->NativeLimit = nativeLimit;
+                s->Host.CurrentEnvironment = hostEnvironment;
+            }
         }
 
         if (isOutermost && s->Scheduler.HasWork)

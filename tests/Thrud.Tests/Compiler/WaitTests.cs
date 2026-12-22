@@ -347,6 +347,29 @@ public sealed class WaitTests
         Assert.InRange((int)script.Call("count"), 90, 100);
     }
 
+    /// <summary>One that has ended, and then a wait that fails: the next wait is a whole one.</summary>
+    [Fact]
+    public void AWaitThatFailsLeavesNothingForTheNext()
+    {
+        using var script = new CompiledScript(Prelude + """
+            var me: Coroutine<void>? = null
+            co fn done() { }
+            co fn boss() {
+                waitFrame()
+                try { waitAny(start done(), me!) } catch e: InvalidCoroutineException { note(1) }
+                me = null
+                waitFrame()
+                note(2)
+            }
+            public fn run() { me = start boss() }
+            """);
+        script.Call("run");
+        script.Frame();
+        Assert.Equal("1", Got(script));
+        script.Frame();
+        Assert.Equal("2", Got(script));
+    }
+
     [Fact]
     public void AWaitTakesFewInstructions()
     {

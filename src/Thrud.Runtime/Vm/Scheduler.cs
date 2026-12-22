@@ -176,6 +176,7 @@ internal static unsafe class Scheduler
         {
             WaitState* wait = StateOf(s->Context);
             wait->Kind = WaitKind.Frame;
+            wait->IsWoken = false;
             ForgetAwaited(s, wait);
         }
     }
@@ -190,7 +191,6 @@ internal static unsafe class Scheduler
             Forget(s);
             return status != Status.Ok ? status : Status.InvalidCoroutine;
         }
-
 
         WaitState* wait = StateOf(current);
         WaitNode* last = wait->Awaited;
@@ -210,6 +210,7 @@ internal static unsafe class Scheduler
         var node = (WaitNode*)Heap.Allocate(s, sizeof(WaitNode));
         if (node == null)
         {
+            Forget(s);
             return Status.OutOfMemory;
         }
 
