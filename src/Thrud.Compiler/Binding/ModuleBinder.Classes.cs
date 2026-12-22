@@ -8,12 +8,13 @@ namespace Thrud.Compiler.Binding;
 internal sealed partial class ModuleBinder
 {
     /// <summary>
-    /// The parent and the interfaces of a class, and those an interface extends. The parent is a class and
-    /// goes first; the rest are interfaces.
+    /// The parent and the interfaces of a class, those an interface extends, and those a struct or an enum
+    /// implements. The parent is a class and goes first; the rest are interfaces. In an enum, its integer type
+    /// goes first.
     /// </summary>
     private void ResolveBases(StructSymbol structure)
     {
-        if (!structure.IsClass || structure.Declaration is not TypeDeclarationSyntax { Bases: { } bases })
+        if ((structure.Declaration is EnumDeclarationSyntax enumeration ? enumeration.Bases : (structure.Declaration as TypeDeclarationSyntax)?.Bases) is not { } bases)
         {
             return;
         }
@@ -22,6 +23,11 @@ internal sealed partial class ModuleBinder
         for (int i = 0; i < bases.Types.Count; i++)
         {
             TypeSyntax syntax = bases.Types[i];
+            if (i == 0 && structure.IsEnum && IntegerBase(syntax) is not null)
+            {
+                continue;
+            }
+
             TypeSymbol type = binder.BindValueType(syntax);
             if (type.IsError)
             {
@@ -31,7 +37,16 @@ internal sealed partial class ModuleBinder
             string? wrong = null;
             if (type.Class is not { } other)
             {
-                wrong = $"{type.Name} is not a class or an interface";
+                wrong = structure.IsClass ? $"{type.Name} is not a class or an interface"
+                    : structure.IsEnum && type.IsInteger ? "the type of its numbers goes first" : $"{type.Name} is not an interface";
+            }
+            else if (!structure.IsClass && !other.IsInterface)
+            {
+                wrong = $"{(structure.IsEnum ? "an enum" : "a struct")} has no parent, only interfaces";
+            }
+            else if (structure.IsStack)
+            {
+                wrong = "a stack struct cannot leave the stack, so it is never the value of an interface";
             }
             else if (other.IsInterface)
             {
@@ -163,7 +178,17 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private void BuildVirtuals(StructSymbol structure)
     {
-        if (!structure.IsClass || (structure.Parent is null && structure.Interfaces.Count == 0 && !structure.IsInterface && !HasVirtual(structure)))
+        if (!structure.IsClass)
+        {
+            if (structure.Interfaces.Count > 0)
+            {
+                Implement(structure);
+            }
+
+            return;
+        }
+
+        if (structure.Parent is null && structure.Interfaces.Count == 0 && !structure.IsInterface && !HasVirtual(structure))
         {
             return;
         }
@@ -212,6 +237,10 @@ internal sealed partial class ModuleBinder
             {
                 Error(Codes.OverrideSealed, name, method.Name, inherited.Owner!.Name);
             }
+            else if (inherited.IsReadonly && !method.IsReadonly && method.Property is null)
+            {
+                Error(Codes.NotReadonly, name, method.Name, inherited.Owner!.Name);
+            }
             else if (!inherited.ReturnType.IsSameAs(method.ReturnType) && !method.ReturnType.IsError && !inherited.ReturnType.IsError)
             {
                 Error(Codes.OverrideReturnType, name, method.Name, inherited.ReturnType.Name, inherited.Owner!.Name);
@@ -254,14 +283,50 @@ internal sealed partial class ModuleBinder
                 }
 
                 found ??= required;
+                CheckReadonly(structure, required, found);
                 structure.Implementations[required] = found;
                 if (found != required)
                 {
                     AddDispatched(required, found);
                 }
+                else
+                {
+                    CheckOneDefault(structure, required);
+                }
             }
         }
     }
+
+    /// <summary>Two interfaces, neither of which extends the other, that bring a default for the same member.</summary>
+    private void CheckOneDefault(StructSymbol structure, FunctionSymbol taken)
+    {
+        StructSymbol contract = taken.Owner!;
+        foreach (StructSymbol other in structure.AllInterfaces)
+        {
+            if (other == contract)
+            {
+                return;
+            }
+
+            if (Implementation(other, taken) is { IsAbstract: false } && !other.IsSubtypeOf(contract) && !contract.IsSubtypeOf(other))
+            {
+                Error(Codes.TwoDefaults, NameOf(structure), structure.Name, taken.Name, other.Name, contract.Name);
+                return;
+            }
+        }
+    }
+
+    /// <summary>A <c>readonly fn</c> of an interface is implemented only by another.</summary>
+    private void CheckReadonly(StructSymbol structure, FunctionSymbol required, FunctionSymbol found)
+    {
+        if (required.IsReadonly && !found.IsReadonly && required.Property is null)
+        {
+            Error(Codes.NotReadonly, found.Owner == structure && found.NameToken is { } name ? name : NameOf(structure), found.Name, required.Owner!.Name);
+        }
+    }
+
+    private static SyntaxToken NameOf(StructSymbol structure) =>
+        structure.Declaration is EnumDeclarationSyntax enumeration ? enumeration.Name : ((TypeDeclarationSyntax)structure.Declaration).Name;
 
     private static bool HasVirtual(StructSymbol structure)
     {

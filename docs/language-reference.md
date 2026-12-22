@@ -293,7 +293,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - No fields, constructors, operators, constants or static members. Everything is public.
 - Implementing members must be as visible as the interface. A field can implement a property; `{ get set }` needs a `var`. The result can be more specific than the interface asks.
-- Default implementations only use the interface itself. A type replaces them by declaring the member, without `override`.
+- Default implementations only use the interface itself. A type replaces them by declaring the member, without `override`. In a struct, `this` as a value inside one is a boxed copy; its members are used on the struct itself.
 - A `readonly fn` can implement an ordinary method, not the opposite. A struct cannot implement an interface with events.
 - One member can serve two interfaces. If both bring a default implementation, the type must write its own. If they differ only in the result, a type cannot implement both.
 

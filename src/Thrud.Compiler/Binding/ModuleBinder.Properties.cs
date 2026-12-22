@@ -90,6 +90,12 @@ internal sealed partial class ModuleBinder
             needsStorage = false;
         }
 
+        if (needsStorage && structure.IsEnum && !isStatic)
+        {
+            Error(Codes.EnumMember, syntax.Name, "properties with storage: its data goes in its cases");
+            return;
+        }
+
         if (needsStorage && isIndexer)
         {
             Error(Codes.IndexerNeedsBodies, syntax.Name);
@@ -166,7 +172,7 @@ internal sealed partial class ModuleBinder
                 IsPrivate = isPrivate,
                 IsProtected = isProtected,
                 FunctionKind = isStatic ? FunctionKind.Static : FunctionKind.Method,
-                IsReadonly = !isStatic && !structure.IsClass && (!isSetter || structure.IsReadonly),
+                IsReadonly = !isStatic && (!structure.IsClass || structure.IsInterface) && (!isSetter || structure.IsReadonly),
                 IsAbstract = accessorAbstract,
                 IsOverride = modifiers.Has(Modifiers.Override),
                 IsSealed = modifiers.Has(Modifiers.Sealed),
@@ -343,6 +349,7 @@ internal sealed partial class ModuleBinder
             FunctionKind = FunctionKind.Method,
             IsSetter = required.IsSetter,
             AccessorField = field,
+            IsReadonly = !type.IsClass && !required.IsSetter,
             ReturnType = required.IsSetter ? TypeSymbol.Void : field.Type,
             ExportName = $"{type.Name}.{field.Name}.{kind}",
         };
@@ -359,7 +366,7 @@ internal sealed partial class ModuleBinder
                 ? new GenericFunction { Definition = function, Arguments = generic.Arguments, Shared = new GenericDefinition(generic.Parameters), OwnStart = generic.Arguments.Length }
                 : InstanceOf(FieldAccessor(type.Definition.Fields[field.Ordinal], required), generic);
         }
-        else
+        else if (type.IsClass)
         {
             _module.AddMember(function);
         }

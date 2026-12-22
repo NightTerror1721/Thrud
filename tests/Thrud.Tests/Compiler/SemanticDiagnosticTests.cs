@@ -185,6 +185,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2160", "fn f<T>(x: T) where U: class { }")]
     [InlineData("TH2161", "fn f<T: int>(x: T) { }")]
     [InlineData("TH2162", "fn f<T>() -> T => T()")]
+    [InlineData("TH2163", "interface A { readonly fn f() }\nstruct S: A { fn f() { } }")]
+    [InlineData("TH2164", "interface A { fn f() { } }\ninterface B { fn f() { } }\nstruct S: A, B { }")]
     [InlineData("TH2151", "class A { fn close() { } }\nfn f() { using a = A() }")]
     [InlineData("TH2151", "fn f() { using a = 1 }")]
     [InlineData("TH2151", "interface Closeable { fn close() }\nclass A: Closeable { fn close() { } }\nfn f() { using a = A() }")]
@@ -208,6 +210,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9003", "fn f(a: int) { a + 1 }")]
     [InlineData("TH9004", "class C { }\nfn f(c: C?) { if let d = c { } }")]
     [InlineData("TH9005", "class A { weak var x: A? = null }\nfn f(a: A) { a.x = A() }")]
+    [InlineData("TH9007", "interface A { }\nstruct S: A { }\nfn f(s: S) -> A => s")]
     [InlineData("TH9006", "class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }")]
     public void MistakeGivesItsCode(string code, string source)
     {

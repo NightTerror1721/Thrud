@@ -221,6 +221,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor UnknownTypeParameter = E(2160, "'{0}' is not a type parameter of '{1}'.");
     public static readonly DiagnosticDescriptor ConstraintInvalid = E(2161, "{0} cannot be a constraint of '{1}': {2}.");
     public static readonly DiagnosticDescriptor NoConstructorConstraint = E(2162, "'{0}()' needs the constraint '{0}: constructor()'.");
+    public static readonly DiagnosticDescriptor NotReadonly = E(2163, "'{0}' must be a readonly fn, as it is in '{1}'.");
+    public static readonly DiagnosticDescriptor TwoDefaults = E(2164, "'{0}' must write its own '{1}': both '{2}' and '{3}' bring one.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -241,6 +243,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "The value of this expression is not used.");
     public static readonly DiagnosticDescriptor WeakOfNew = W(9005, "Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null.");
     public static readonly DiagnosticDescriptor ClosureCycle = W(9006, "The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this].");
+    public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant.");
     public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
@@ -276,9 +279,9 @@ public static class Codes
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
-        ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint,
+        ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed,
     ];
 }

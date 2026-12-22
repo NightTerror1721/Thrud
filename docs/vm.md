@@ -73,7 +73,7 @@ How object-oriented features map to the VM for value types:
 - **Mutating methods** (that change `this`) receive `this`'s fields and return them updated, copy-in copy-out as Swift's `inout`. The compiler writes them back to the register, field or element they came from. No pointer into registers is ever needed.
 - **Primitives are objects too**: `x.abs()` on an `i32` is a `Call` to a function of the standard library, or a single opcode when one exists (`AbsF32`).
 - **Interfaces** are implemented by value types like by classes. Code that is generic over an interface (`fn f<T: Damageable>(x: T)`) is **monomorphized**: compiled once per concrete type, with static calls and no boxing. Only when a value type is stored as an interface value (`let d: Damageable = health`) is it boxed, which allocates. The compiler reports every boxing, so it never happens unnoticed in a frame.
-- A boxed value is an ordinary heap object of a compiler-generated reference type with the same fields and the itables of the value type's interfaces. Unboxing is `CheckType` followed by field loads, and produces a copy.
+- A boxed value is an ordinary heap object of a compiler-generated reference type with the same fields and the itables of the value type's interfaces. The compiler makes it with `New` and a store for each field; `Box` does both when the fields are in adjacent registers. Unboxing is `CheckType` followed by field loads, and produces a copy.
 
 ### Nullable types
 

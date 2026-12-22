@@ -147,6 +147,12 @@ internal sealed class GenericDefinition(TypeParameterSymbol[] parameters)
     /// </summary>
     public Dictionary<(SyntaxNode, string), FunctionSymbol> Choices => field ??= [];
 
+    /// <summary>
+    /// The interface through which a member of a <c>T</c> is reached, by the syntax of the value and the name of the
+    /// member. An instance for a struct reaches the same member, whatever others the struct has.
+    /// </summary>
+    public Dictionary<(SyntaxNode, string), StructSymbol> Contracts => field ??= [];
+
     /// <summary>The types that locals without a written one take from their values, for those that name a parameter.</summary>
     public Dictionary<SyntaxNode, TypeSymbol> LocalTypes => field ??= [];
 

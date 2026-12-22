@@ -190,7 +190,8 @@ internal sealed partial class Binder
                 if (Unnarrowed(test.Value) is BoundVariableExpression { Variable: var tested } && CanNarrowType(tested)
                     && Conversions.ClassOf(tested.Type) is { } declared && typePattern.Tested != declared.Type)
                 {
-                    (facts ??= new(1)).Add((tested, typePattern.Tested));
+                    // One that holds a struct is still of its interface: the struct is a copy, which needs a name.
+                    (facts ??= new(1)).Add((tested, typePattern.Tested.Class is { Boxed: not null } ? declared.Type : typePattern.Tested));
                 }
 
                 break;

@@ -271,8 +271,9 @@ internal sealed partial class ModuleBinder
         else
         {
             CompleteFieldTypes(type);
-            CompletePropertyTypes(type);
         }
+
+        CompletePropertyTypes(type);
 
         foreach (EventSymbol symbol in type.Generic!.Events)
         {

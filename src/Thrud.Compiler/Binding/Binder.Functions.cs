@@ -182,6 +182,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        callee = Constrained(callee, "this");
         if (CallersOf(callee.Type) is { Count: > 0 } callers)
         {
             // curve(0.5): the caller of its type, fn this, a method like any other.

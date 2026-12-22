@@ -91,7 +91,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         foreach (StructSymbol structure in module.Structs)
         {
             binder.ResolveBases(structure);
-            hasBases |= structure.Parent is not null || structure.Interfaces.Count > 0;
+            hasBases |= structure.IsClass && (structure.Parent is not null || structure.Interfaces.Count > 0);
         }
 
         // Parents before their children, for vtables, layouts and constructors.
@@ -128,10 +128,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
         foreach (StructSymbol structure in module.Structs)
         {
-            if (!structure.IsEnum)
-            {
-                binder.CompletePropertyTypes(structure);
-            }
+            binder.CompletePropertyTypes(structure);
         }
 
         if (hasGenericTypes)
@@ -274,7 +271,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             {
                 bodies.Add(function, done);
             }
-            else if (function.Generic is not null)
+            else if (function.Generic is not null || function.Default is not null)
             {
                 bodies.Add(function, binder.BindInstance(function));
             }
@@ -741,9 +738,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
             Error(Codes.NotSupportedYet, typeParameters, "generic types in host modules");
         }
 
-        if (syntax.Bases is { } bases && !isClass)
+        if (syntax.Bases is { } bases && !isClass && _module.IsHost)
         {
-            Error(Codes.NotSupportedYet, bases, "interfaces of structs");
+            Error(Codes.NotSupportedYet, bases, "Thrud code in host modules");
         }
 
         if (syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
@@ -909,16 +906,11 @@ internal sealed partial class ModuleBinder : TypeCompleter
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
     {
         Modifiers allowed = structure.IsInterface ? Modifiers.Readonly
-            : structure.IsClass ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed
+            : structure.IsClass ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed | Modifiers.Readonly
             : Modifiers.Static | Modifiers.Readonly;
         Modifiers modifiers = CheckModifiers(syntax, allowed, structure.IsClass);
         bool isStatic = modifiers.Has(Modifiers.Static), isReadonly = modifiers.Has(Modifiers.Readonly);
-        if (isReadonly && structure.IsInterface)
-        {
-            // It matters once structs implement interfaces.
-            Error(Codes.NotSupportedYet, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.ReadonlyKeyword), "readonly methods of interfaces");
-            isReadonly = false;
-        }
+
 
         bool isAbstract = modifiers.Has(Modifiers.Abstract) || (structure.IsInterface && syntax.Body is null);
         if (isStatic && isReadonly)
@@ -1135,6 +1127,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 case VariableDeclarationSyntax variable:
                     Error(Codes.EnumMember, variable.Binding, "fields: its data goes in its cases");
                     break;
+                case PropertyDeclarationSyntax property:
+                    DeclareProperty(enumeration, property);
+                    break;
                 case ConstructorDeclarationSyntax constructor:
                     Error(Codes.EnumMember, constructor.ConstructorWord, "constructors");
                     break;
@@ -1156,6 +1151,10 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
     }
 
+    /// <summary>The type of the numbers of an enum, which its first base names when it is no interface.</summary>
+    private static TypeSymbol? IntegerBase(TypeSyntax syntax) =>
+        syntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [var only] } ? TypeSymbol.FromName(only.ValueText) : null;
+
     /// <summary>
     /// The integer type and the number of each case of an enum without data. A case without a number is the
     /// previous one plus 1; in a <c>[Flags]</c> enum, the next bit above every number before it.
@@ -1169,12 +1168,13 @@ internal sealed partial class ModuleBinder : TypeCompleter
             for (int i = 0; i < bases.Types.Count; i++)
             {
                 TypeSyntax baseSyntax = bases.Types[i];
-                TypeSymbol? type = baseSyntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [var only] } ? TypeSymbol.FromName(only.ValueText) : null;
-                if (i > 0 || type is null)
+                if (i > 0 || IntegerBase(baseSyntax) is not { } type)
                 {
-                    Error(Codes.NotSupportedYet, baseSyntax, "interfaces");
+                    // An interface: see ResolveBases.
+                    break;
                 }
-                else if (enumeration.HasData)
+
+                if (enumeration.HasData)
                 {
                     Error(Codes.EnumDataNumbers, baseSyntax);
                 }
