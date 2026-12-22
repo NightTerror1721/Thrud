@@ -224,6 +224,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2162 | error | '{0}()' needs the constraint '{0}: constructor()'. |
 | TH2163 | error | '{0}' must be a readonly fn, as it is in '{1}'. |
 | TH2164 | error | '{0}' must write its own '{1}': both '{2}' and '{3}' bring one. |
+| TH2165 | error | '{0}' is '{1} {0}' in '{2}', so its values can only {3}, and here they {4}. |
+| TH2166 | error | '{0}' has both '{1}' and '{2}', and one converts to the other. |
 
 ## Flow
 

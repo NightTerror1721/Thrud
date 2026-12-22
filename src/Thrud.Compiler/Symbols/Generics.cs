@@ -30,6 +30,9 @@ public sealed class TypeParameterSymbol : Symbol
     /// </summary>
     public TypeSymbol SharedType => field ??= new TypeSymbol(this, isShared: true);
 
+    /// <summary><c>in T</c> or <c>out T</c>, of a type.</summary>
+    public Variance Variance { get; internal init; }
+
     /// <summary><c>T: class</c>.</summary>
     public bool IsClass { get; internal set; }
 
@@ -227,6 +230,23 @@ internal sealed class GenericType
 
     /// <summary>Whether an argument is or has a type parameter.</summary>
     public bool HasParameter { get; init; }
+
+    /// <summary>Whether a parameter is <c>in T</c> or <c>out T</c>.</summary>
+    public bool HasVariance
+    {
+        get
+        {
+            foreach (TypeParameterSymbol parameter in Parameters)
+            {
+                if (parameter.Variance != Variance.None)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     /// <summary>In a definition: the types made from it, by their arguments.</summary>
     public Dictionary<GenericKey, StructSymbol> Instances => field ??= [];

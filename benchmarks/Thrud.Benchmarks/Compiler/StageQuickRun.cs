@@ -15,7 +15,7 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
         string text = kind switch
@@ -44,6 +44,7 @@ internal static class StageQuickRun
             "generics" => CompileSource.GenerateGenerics(10_000),
             "generictypes" => CompileSource.GenerateGenericTypes(10_000),
             "contracts" => CompileSource.GenerateContracts(10_000),
+            "variance" => CompileSource.GenerateVariance(10_000),
             _ => CompileSource.Generate(10_000),
         };
         var source = SourceText.From(text, "generated.thrud");
@@ -134,7 +135,7 @@ internal static class StageQuickRun
         // module emitter does, then register allocation on copies of the IR made outside the measure.
         Measure(samples, " IR", () =>
         {
-            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 };
+            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.IsInterface), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 };
             foreach (LoweredFunction function in functions)
             {
                 emitter.Emit(function);
@@ -142,7 +143,7 @@ internal static class StageQuickRun
 
             return 0;
         });
-        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 }.Emit(f))];
+        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.IsInterface), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 }.Emit(f))];
         Measure(samples, " Registers", () =>
         {
             foreach (FunctionCode function in code)

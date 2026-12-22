@@ -105,7 +105,12 @@ public sealed class TypeDefinition
 
     public VirtualMethod[] VirtualMethods { get; init; } = [];
 
-    public InterfaceImplementation[] Interfaces { get; init; } = [];
+    public InterfaceImplementation[] Interfaces { get => _interfaces; init => _interfaces = value; }
+
+    private InterfaceImplementation[] _interfaces = [];
+
+    /// <summary>For <see cref="ModuleBuilder.AddImplementation"/>.</summary>
+    internal void Add(InterfaceImplementation implementation) => _interfaces = [.. _interfaces, implementation];
 
     /// <summary>Only for interfaces.</summary>
     public InterfaceMethodDefinition[] Methods { get; init; } = [];

@@ -193,6 +193,7 @@ internal sealed partial class ModuleBinder
             return;
         }
 
+        CheckInstances(structure);
         List<FunctionSymbol> methods = [.. structure.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
         if (structure.IsInterface)
         {
@@ -341,7 +342,10 @@ internal sealed partial class ModuleBinder
         return false;
     }
 
-    /// <summary>A method of the class, or of a parent, that matches a method of an interface in name, parameters and result.</summary>
+    /// <summary>
+    /// A method of the class, or of a parent, that matches a method of an interface in name and parameters, with the
+    /// same result or a more specific one that needs no conversion.
+    /// </summary>
     private static FunctionSymbol? Implementation(StructSymbol structure, FunctionSymbol required)
     {
         for (StructSymbol? type = structure; type is not null; type = type.Parent)
@@ -349,7 +353,7 @@ internal sealed partial class ModuleBinder
             foreach (Symbol member in type.LookupOwn(required.Name))
             {
                 if (member is FunctionSymbol { FunctionKind: FunctionKind.Method, IsPrivate: false } found
-                    && SameParameters(found, required) && found.ReturnType.IsSameAs(required.ReturnType))
+                    && SameParameters(found, required) && Binder.KeepsRepresentation(found.ReturnType, required.ReturnType))
                 {
                     return found;
                 }

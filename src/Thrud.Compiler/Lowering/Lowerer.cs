@@ -478,6 +478,9 @@ public sealed partial class Lowerer
             case BoundConversion { IsExplicit: false, Operand.Type.IsValueNullable: true } narrowed when !narrowed.Type.IsNullable:
                 // Known not to be null: the value, without its flag.
                 return new BoundFieldAccess(narrowed.Syntax, LowerExpression(narrowed.Operand, true), narrowed.Operand.Type.Members[1], null, "value");
+            case BoundConversion { Type.NonNull.Struct.Generic: not null } variant when VariantTypes.ValueConverts(variant.Operand.Type, variant.Type):
+                // A readonly struct as another instance of it: the same registers.
+                return LowerExpression(variant.Operand, used);
             case BoundConversion conversion:
                 return new BoundConversion(conversion.Syntax, LowerExpression(conversion.Operand, true), conversion.Type, conversion.IsExplicit, conversion.Constant, conversion.Check, conversion.IsChecked);
             case BoundTypeTest test:

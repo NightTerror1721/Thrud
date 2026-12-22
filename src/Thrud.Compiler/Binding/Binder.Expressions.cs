@@ -415,6 +415,12 @@ internal sealed partial class Binder
             return new BoundConversion(syntax, expression, type, isExplicit, null);
         }
 
+        if (VariantTypes.ValueConverts(expression.Type, type))
+        {
+            // The same registers, which only have another type.
+            return new BoundConversion(syntax, expression, type, isExplicit: false, null);
+        }
+
         if (Conversions.IsBoxing(expression.Type, type))
         {
             _owner.Diagnostics.Add(Codes.ValueBoxed, Source, syntax.Span, expression.Type.NonNull.Name, type.NonNull.Name);
@@ -487,7 +493,8 @@ internal sealed partial class Binder
         || (expression is BoundAggregate { Type.IsTuple: true } tuple && type.IsTuple && tuple.Parts.Count == type.Elements.Count
             && tuple.Parts.Select((p, i) => ConvertsImplicitly(p, type.Elements[i])).All(ok => ok))
         || (!expression.Type.IsAggregate && !type.IsAggregate && Conversions.IsImplicit(expression.Type, type))
-        || Conversions.IsBoxing(expression.Type, type);
+        || Conversions.IsBoxing(expression.Type, type)
+        || VariantTypes.ValueConverts(expression.Type, type);
 
     // Names.
 
@@ -718,6 +725,14 @@ internal sealed partial class Binder
             left = Convert(left, common, left.Syntax, isExplicit: false);
             right = Convert(right, common, right.Syntax, isExplicit: false);
             return common;
+        }
+
+        if (VariantTypes.ValueConverts(left.Type, right.Type) || VariantTypes.ValueConverts(right.Type, left.Type))
+        {
+            TypeSymbol wider = VariantTypes.ValueConverts(left.Type, right.Type) ? right.Type : left.Type;
+            left = Convert(left, wider, left.Syntax, isExplicit: false);
+            right = Convert(right, wider, right.Syntax, isExplicit: false);
+            return wider;
         }
 
         bool leftNull = left.Type.Special == SpecialType.Null, rightNull = right.Type.Special == SpecialType.Null;

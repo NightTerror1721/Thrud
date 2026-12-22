@@ -13,6 +13,7 @@ internal sealed partial class ModuleBinder
     /// <summary>What a struct or an enum has for each member of each of its interfaces: its own, else the default.</summary>
     private void Implement(StructSymbol structure)
     {
+        CheckInstances(structure);
         foreach (StructSymbol contract in structure.AllInterfaces)
         {
             if (contract.Members.OfType<EventSymbol>().FirstOrDefault() is { } asked)
@@ -55,7 +56,13 @@ internal sealed partial class ModuleBinder
         structure.NeedVirtuals();
         if (!structure.Implementations.TryGetValue(required, out FunctionSymbol? found))
         {
-            return null;
+            // Through another instance of the interface, to which its own converts by variance.
+            if (structure.Implemented(required.Owner!) is not { } contract || contract == required.Owner)
+            {
+                return null;
+            }
+
+            return ImplementationOf(structure, MemberOf(contract, required.Generic!.Definition));
         }
 
         return found == required ? DefaultOf(structure, required) : found;

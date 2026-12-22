@@ -1084,6 +1084,39 @@ Compile cost. On a generated file (`--stages contracts`: 10,026 lines, 218 KiB; 
 
 Most of the time of emitting is not its own: writing the arrays of the module, 698 KB in one file, reaches the limit of the large object heap in most runs, and a collection of gen2 falls there. In one run measured by parts, making the code of all functions took 9 ms and writing the file, with that collection, 53 ms; on the file of generic types, writing it without a collection took 3 ms.
 
+**Fourth pull request, done (22 Dec 2026):** `in T` and `out T` in types, conversions between instances of interfaces and of `readonly struct`, `is`, `as` and `match` that follow them, and members whose result is more specific than the interface asks. The programs run on the VM and as IL with the same results. With it phase 8 is done.
+
+Decided while building it (22 Dec 2026):
+
+- **The compiler lists the converted interfaces in each class.** When a class that has `Source<Orc>` is written and the module uses `Source<Creature>` anywhere, the class gets that interface too, with the same methods behind. The design left this to the VM, comparing type arguments in `IsIface` and `CheckTypeDyn`. The list is better: a call or a test runs the code it already ran, with its cache, so nothing is slower during the frame, and no opcode or verifier rule changes. It only holds classes of which the program makes objects and interfaces that the module names, so it stays short. The linker will do the same between modules in phase 11, once instances carry their definition and arguments.
+- **A box of a `readonly struct` is tested through an interface without methods.** `x is Box<Creature>` must accept a boxed `Box<Orc>`, whose class is another. The boxes of all that convert have the hidden interface `Box<Creature>.<is>`, made only when some code tests for it. The conversion of the struct itself emits nothing.
+- **A variant parameter in a position that does not suit it** is TH2165, at the type where it is written. In a class or a struct only the read-only members count, as in the language.
+- **Two instances of an interface of which one converts to the other** are TH2166, also when one comes from the parent.
+- **An interface of itself.** `class C: Sink<Sink<C>>` can make a conversion ask the same question without end. The compiler looks 16 types deep and then answers no.
+- **Not built yet:** classes, structs that are not `readonly` and enums can declare `in T` and `out T`, and their positions are checked, but they convert only through `readonly`, and neither `readonly T` nor `readonly class` and `readonly enum` exist in the compiler. No phase of the table names them. A field such as `List<T>` in a `readonly struct` with `out T` gives TH2001 for the same reason: it is only safe once what the field refers to is read-only.
+
+**Measured (22 Dec 2026).** On the 23 files of earlier parts and on those of the second and third pull requests, the output is byte for byte the same as before, and binding the file of phase 2 allocates the same 467 bytes per line. In a loop of 100,000 turns, on CoreCLR, in microseconds, the same in two runs unless both are given:
+
+| What the loop does | Interpreter | IL |
+|---|---|---|
+| Calls through `Source<A>` an object that implements it | 1,088 to 1,115 | 76 |
+| Calls through `Source<A>` an object that implements `Source<B>` | 1,088 to 1,090 | 96 |
+| Alternates two objects, both of `Source<A>` | 1,364 to 1,369 | 129 |
+| Alternates objects of two classes of `Source<B>` | 1,457 to 1,460 | 143 |
+| `s is Source<B>` on a `Source<A>` | 459 to 460 | 53 |
+
+The interpreter takes the same with the conversion and without it. As IL, the call compares the type of the object with each known implementation in order; the first row is the first one of the list and the second row the second, which probably explains the 0.2 ns between them.
+
+Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; per group, an interface that gives values and one that receives them, a `readonly struct`, a class for each interface, two functions, and one that uses them through other instances and tests for one), CoreCLR, with `DOTNET_gcConcurrent=0`, five runs, of which the last three only measured binding and emitting. The longer times of emitting have a collection of gen2, and in one run its median allocated 2,773 bytes per line, without a known cause:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.1 ms | 1,749 bytes |
+| Bind | 11 to 16 ms | 2,364 bytes |
+| Lower | 0.7 ms | 175 bytes |
+| Flow analysis | 1.1 ms | 143 bytes |
+| Emit | 9 to 20 ms | 1,123 to 1,132 bytes |
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:

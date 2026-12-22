@@ -184,6 +184,14 @@ internal sealed partial class ModuleBinder : TypeCompleter
             binder.BuildVirtuals(structure);
         }
 
+        if (hasGenericTypes)
+        {
+            foreach (StructSymbol structure in module.Structs)
+            {
+                binder.CheckVariance(structure);
+            }
+        }
+
         binder.CheckOverloads(module.Functions.Concat(module.Generics).Where(f => f.Owner is null));
         foreach (StructSymbol structure in module.Structs)
         {
