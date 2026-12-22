@@ -222,10 +222,10 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 6 | **Functions as values** | Function types, lambdas, closures, bound methods, `fn this` callers, events with `+=` and `-=` | Plain functions as values allocate nothing |
 | 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([opcodes.md](opcodes.md#checked-arithmetic-and-conversions)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
 | 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance; structs that implement interfaces, with boxing and `readonly fn` in interfaces (moved from phase 4) | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
-| 9 | **Type operators** | Operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
+| 9 | **Read-only types and type operators** | First `readonly T`, `readonly class` and `readonly enum`, with variance through them; then operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
 | 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
 | 11 | **Modules** | Several modules and files, imports, visibility, cycle groups, initialization order, metadata section, attributes, reflection, exported constants and generic definitions | Modules compiled apart link and run; changing a public layout forces recompiling dependents |
-| 12 | **Compile time** | `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
+| 12 | **Compile time and immutable values** | `const T`, `freeze` and the `const` types, with the constants of reference types; `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
 | 13 | **Host** | `extern` declarations, `.d.thrud` files, host modules, `on` and `extern event`, `extern co fn`, `[Cost]`, permissions | A host module declared in `.d.thrud` and implemented in C# is called from a script |
 | 14 | **Optimizer** | Inlining, removing bounds checks that are proven, propagating constants and copies, removing dead code, more counting removal | Each optimization has a benchmark that justifies it |
 | 15 | **C# backend** | C# generation from lowered trees | Every end-to-end case gives the same result on the VM, IL and C# |
@@ -1056,7 +1056,7 @@ Decided while building it (22 Dec 2026):
 - **Boxing gives a warning**, TH9007, except when it is written: `barrel as! Damageable`. In generic code the warning is where the instance is used, since only there the type is known.
 - **`x is Barrel` does not narrow `x`.** What it holds is a copy, so it needs a name: `x is Barrel b`.
 - **Two defaults for the same member** are an error in the type that gets both (TH2164), in classes too, where it was not checked. An ordinary method that implements a `readonly fn` is TH2163.
-- **A `readonly fn` of a class cannot assign the fields of `this`, its properties, or call its methods that are not `readonly`** (TH2045). What `this` refers to is not read-only yet: that comes with `readonly T`.
+- **A `readonly fn` of a class cannot assign the fields of `this`, its properties, or call its methods that are not `readonly`** (TH2045). What `this` refers to is read-only too since [phase 9](#phase-9-read-only-types-and-type-operators).
 - **Not built yet** gives TH2001: interfaces of the structs of a host module. A member whose result is more specific than the interface asks comes with variance, and until then is TH2092.
 
 Building it found an error of earlier phases: a call that skips an optional parameter with a named argument, such as `f(b: 1)` with `a` and `b` optional, made the compiler fail.
@@ -1093,7 +1093,7 @@ Decided while building it (22 Dec 2026):
 - **A variant parameter in a position that does not suit it** is TH2165, at the type where it is written. In a class or a struct only the read-only members count, as in the language.
 - **Two instances of an interface of which one converts to the other** are TH2166, also when one comes from the parent.
 - **An interface of itself.** `class C: Sink<Sink<C>>` can make a conversion ask the same question without end. The compiler looks 16 types deep and then answers no.
-- **Not built yet:** classes, structs that are not `readonly` and enums can declare `in T` and `out T`, and their positions are checked, but they convert only through `readonly`, and neither `readonly T` nor `readonly class` and `readonly enum` exist in the compiler. No phase of the table names them. A field such as `List<T>` in a `readonly struct` with `out T` gives TH2001 for the same reason: it is only safe once what the field refers to is read-only.
+- **Not built yet:** classes, structs that are not `readonly` and enums can declare `in T` and `out T`, and their positions are checked, but they convert only through `readonly`, and neither `readonly T` nor `readonly class` and `readonly enum` exist in the compiler. They are the first part of phase 9. A field such as `List<T>` in a `readonly struct` with `out T` gives TH2001 for the same reason: it is only safe once what the field refers to is read-only.
 
 **Measured (22 Dec 2026).** On the 23 files of earlier parts and on those of the second and third pull requests, the output is byte for byte the same as before, and binding the file of phase 2 allocates the same 467 bytes per line. In a loop of 100,000 turns, on CoreCLR, in microseconds, the same in two runs unless both are given:
 
@@ -1116,6 +1116,39 @@ Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; p
 | Lower | 0.7 ms | 175 bytes |
 | Flow analysis | 1.1 ms | 143 bytes |
 | Emit | 9 to 20 ms | 1,123 to 1,132 bytes |
+
+### Phase 9: read-only types and type operators
+
+**Decided (22 Dec 2026, Marc):** the phase starts with `readonly T`, `readonly class` and `readonly enum`, which the design had and no phase named. They come before the operators because classes, enums and ordinary structs convert by variance only through them, and because what `this` refers to in a `readonly fn` is not read-only until they exist.
+
+`const T`, `freeze` and the `const` types ([language.md](language.md#immutable-const)), which had no phase either, go to phase 12.
+
+**Decided (22 Dec 2026, Marc):** the result of a `readonly fn` or a getter is as writable as the value it is called on ([language.md](language.md#read-only-readonly)). The alternative, writing `-> readonly T`, would give a read-only result also to who can change the object, and each container would need two methods.
+
+**First pull request, done (22 Dec 2026):** `readonly T` as a type, and the read-only `this` of a `readonly fn` and of getters. The second one brings `readonly class` and `readonly enum`, and the variance of classes, structs, enums and collections through `readonly`.
+
+- **A view is another type symbol of the same type**, made once for each type. It has the class, the struct or the elements of the type, and what is read through it is computed from it as a view: the element of a `readonly List<Item>` is a `readonly Item` because the list is a view. So nothing that reads a list, a map or a field knows about `readonly`.
+- **Tuples and fixed arrays have views as elements** instead of a view of their own, because they are copied. `readonly (T?)` is `(readonly T)?`, and `readonly List<readonly Item>` is `readonly List<Item>`. Numbers, `string`, enums without data and function types have no view. A view of a struct without references converts back to the struct, since reading it copies it.
+- **There are two kinds of view.** What a `readonly fn` or a getter reaches from `this` is read-only, and can also be returned as its own type. The compiler keeps it apart with a kind of view that programs cannot write, and that passes on through locals, conditions and tuples. As an argument of a generic function, in a collection held by a local or as the result of a lambda, it becomes an ordinary `readonly T`.
+- **Nothing reaches the module.** Views are dropped before emitting, and an array or a list of `readonly Item` has the same type at run time as one of `Item`. A program with `readonly` gives the same module, byte for byte, as without it, except for instances such as `Box<readonly Item>`, which are types apart so that `is` can tell them from `Box<Item>`.
+- **A `readonly fn` that calls a function with what it reaches** needs that function to take `readonly T`: `readonly fn map<U>(f: fn(readonly T) -> U)`. With `fn(T) -> U` it would hand out something that can change.
+- **`as`, `as!`, `is` and `match` keep the view**: none of them can remove it.
+- **A key only looked for can be a view**: `contains`, `containsKey`, `get` and `m[k]` accept a `readonly Item` in a map whose keys are `Item`. To add it, it must be an `Item`.
+- **A `readonly Span<T>` of a fixed array points to it**, also when the array is a `let` or a parameter, which an ordinary span copies.
+- **Getters of classes are now `readonly`** as the design says, so one that assigns a field is TH2045.
+- **Not built yet:** constraints such as `T: readonly Damageable` (TH2001), and recording `readonly` in the signatures of the module, which comes with imports between modules.
+
+Compile cost. On a generated file (`--stages readonly`: 10,013 lines; per group, a class with a list, an array and a map, its `readonly fn` and getters, and functions that take it as `readonly`), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs, next to the same file without the word (`--stages readonly-off`):
+
+| Stage | With `readonly` | Without | Allocated per line, with and without |
+|---|---|---|---|
+| Parse | 5.0 to 5.7 ms | 4.7 to 5.2 ms | 1,983 and 1,950 bytes |
+| Bind | 5.7 to 6.9 ms | 5.2 to 5.8 ms | 1,364 and 1,304 bytes |
+| Lower | 2.5 to 3.2 ms | 2.4 to 2.7 ms | 732 and 718 bytes |
+| Flow analysis | 3.9 to 4.9 ms | 3.8 to 4.5 ms | 314 bytes both |
+| Emit | 10.4 to 14.4 ms | 10.3 to 10.8 ms | 895 to 897 and 888 to 889 bytes |
+
+In files without `readonly`, binding allocates the same (classes), 8 bytes more per line (maps) or about 50 more (generic types, 1%), and the times do not change beyond the noise.
 
 ### Where the rest of the roadmap fits
 

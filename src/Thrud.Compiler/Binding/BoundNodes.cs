@@ -175,6 +175,9 @@ public sealed class BoundConversion(SyntaxNode syntax, BoundExpression operand, 
     /// <summary>A conversion to an integer that may not fit, inside <c>checked</c>: it throws when it does not.</summary>
     public bool IsChecked { get; } = isChecked;
 
+    /// <summary>Only another view of the same reference, as from <c>T</c> to <c>readonly T</c>: nothing runs.</summary>
+    public bool IsSameReference => Type.IsReference && Check == TypeCheck.None && Constant is null && Operand.Type.Writable == Type.Writable;
+
     /// <summary>An integer to char can fail, and so can <c>as!</c>.</summary>
     public override bool HasSideEffects => Operand.HasSideEffects || IsChecked || (Type == TypeSymbol.Char && Operand.Type != TypeSymbol.Char) || Check == TypeCheck.Trap;
 
@@ -268,7 +271,7 @@ public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bo
 /// a variable is a place.
 /// </summary>
 public sealed class BoundFieldAccess(SyntaxNode syntax, BoundExpression receiver, Member member, FieldSymbol? field, string name)
-    : BoundExpression(syntax, member.Type)
+    : BoundExpression(syntax, member.Type.As(receiver.Type.View))
 {
     public BoundExpression Receiver { get; } = receiver;
 
@@ -564,7 +567,7 @@ public sealed class BoundValueCall(SyntaxNode syntax, FunctionSymbol invoker, IR
 
 /// <summary>A call of a method on a struct.</summary>
 public class BoundMethodCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
-    : BoundCall(syntax, function, arguments, order, function.ReturnType)
+    : BoundCall(syntax, function, arguments, order, function.ReturnType.As(receiver.Type.View))
 {
     public override BoundExpression Receiver { get; } = receiver;
 }
@@ -910,7 +913,7 @@ public sealed class BoundUnreachable(SyntaxNode syntax, string? message = null) 
 /// lowering turns into calls of its accessors, or into its storage. Reads are bound as those calls already.
 /// </summary>
 public sealed class BoundPropertyAccess(SyntaxNode syntax, BoundExpression? receiver, PropertySymbol property, IReadOnlyList<BoundExpression> arguments, bool direct = false)
-    : BoundExpression(syntax, property.Type)
+    : BoundExpression(syntax, receiver is null ? property.Type : property.Type.As(receiver.Type.View))
 {
     /// <summary><c>super.p</c>: the accessors of the parent itself, never ones that override them.</summary>
     public bool Direct { get; } = direct;

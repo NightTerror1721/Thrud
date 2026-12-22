@@ -58,6 +58,7 @@ internal sealed partial class Binder
     /// <summary>A list that can be read again in the same member, with nothing in between: a variable, or a field of one.</summary>
     private static bool Rereadable(BoundExpression list) => list switch
     {
+        BoundConversion { IsSameReference: true } seen => Rereadable(seen.Operand),
         BoundVariableExpression { Variable.IsWeak: false } => true,
         BoundFieldAccess { Field.IsWeak: false } access => Rereadable(access.Receiver),
         _ => false,
@@ -323,6 +324,12 @@ internal sealed partial class Binder
     {
         string name = member.Name.ValueText;
         TypeSymbol element = list.Type.ListElement!;
+        if (name is "add" or "insert" or "pop" or "clear" or "reserve" or "removeAt" or "removeSwap" && !CanChangeThrough(list, syntax, $"'{name}' changes it"))
+        {
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
         switch (name)
         {
             case "add" when PlainArguments(arguments, 1):

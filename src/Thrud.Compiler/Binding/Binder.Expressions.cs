@@ -396,7 +396,7 @@ internal sealed partial class Binder
 
         if (IsSpanSource(expression.Type, type))
         {
-            return MakeSpan(expression, syntax);
+            return Convert(MakeSpan(expression, syntax, type.IsView), type, syntax, isExplicit: false);
         }
 
         if (type.IsValueNullable && !expression.Type.IsNullable)
@@ -418,12 +418,12 @@ internal sealed partial class Binder
         if (VariantTypes.ValueConverts(expression.Type, type))
         {
             // The same registers, which only have another type.
-            return new BoundConversion(syntax, expression, type, isExplicit: false, null);
+            return expression.Type.Widens(type) ? Seen(expression, type) : new BoundConversion(syntax, expression, type, isExplicit: false, null);
         }
 
         if (Conversions.IsBoxing(expression.Type, type))
         {
-            _owner.Diagnostics.Add(Codes.ValueBoxed, Source, syntax.Span, expression.Type.NonNull.Name, type.NonNull.Name);
+            _owner.Diagnostics.Add(Codes.ValueBoxed, Source, syntax.Span, expression.Type.NonNull.Name, type.NonNull.Writable.Name);
             return Boxed(expression, type, syntax);
         }
 
@@ -701,6 +701,13 @@ internal sealed partial class Binder
         if (left.Type.IsError || right.Type.IsError)
         {
             return TypeSymbol.Error;
+        }
+
+        if (left.Type.View != right.Type.View)
+        {
+            // Both as the stricter view of the two.
+            left = Convert(left, left.Type.As(right.Type.View), left.Syntax, isExplicit: false);
+            right = Convert(right, right.Type.As(left.Type.View), right.Syntax, isExplicit: false);
         }
 
         if (left.Type.IsSameAs(right.Type))
@@ -1045,7 +1052,7 @@ internal sealed partial class Binder
 
     /// <summary>The receiver of a method that changes it, which must be a place that can change.</summary>
     private BoundExpression? CheckMutablePlace(BoundExpression place, string action) =>
-        CanChange(place, wholeVariable: false, action) ? place : null;
+        CanChangeThrough(place, place.Syntax, action) && CanChange(place, wholeVariable: false, action) ? place : null;
 
     /// <summary>Whether the place can change; if not, reports why, with <paramref name="action"/> for the general case.</summary>
     private bool CanChange(BoundExpression place, bool wholeVariable, string action)
@@ -1083,16 +1090,16 @@ internal sealed partial class Binder
                     return false;
                 }
 
-                // The fields of an object change through any reference to it, but not through the this of a readonly fn.
-                return access.Receiver.Type.IsClass ? CanChangeThis(access.Receiver, place.Syntax, action) : CanChange(access.Receiver, wholeVariable: false, action);
+                // The fields of an object change through any reference to it that is not read-only.
+                return CanChangeThrough(access.Receiver, place.Syntax, action) && (access.Receiver.Type.IsClass || CanChange(access.Receiver, wholeVariable: false, action));
             case BoundPropertyAccess property:
                 return CanAssign(property, action);
             case BoundElementAccess element when FixedArrayOf(element) is { } fixedArray:
                 // An element of a fixed array changes it.
                 return CanChange(fixedArray, wholeVariable: false, action);
-            case BoundElementAccess:
-                // The elements of an array change through any reference to it.
-                return true;
+            case BoundElementAccess element:
+                // The elements of an array change through any reference to it that is not read-only.
+                return CanChangeThrough(element.Array, place.Syntax, action);
             default:
                 Error(Codes.ChangeReadonlyValue, place.Syntax, action);
                 return false;
@@ -1714,7 +1721,7 @@ internal sealed partial class Binder
             deducesOwner = false;
             if (receiver is { Type: { Class.IsInterface: false } or { Struct: not null } } && recorded.IsInterfaceMethod)
             {
-                receiver = new BoundConversion(receiver.Syntax, receiver, recorded.Owner!.Type, isExplicit: false, null);
+                receiver = new BoundConversion(receiver.Syntax, receiver, recorded.Owner!.Type.As(receiver.Type.View), isExplicit: false, null);
             }
         }
 
@@ -1956,7 +1963,7 @@ internal sealed partial class Binder
             }
 
             if (function.ChangesThis ? CheckMutablePlace(receiver, $"'{function.Name}' changes it") is null
-                : !function.IsReadonly && receiver.Type.IsClass && !CanChangeThis(receiver, syntax, $"'{function.Name}' may change it"))
+                : !function.IsReadonly && !CanChangeThrough(receiver, syntax, $"'{function.Name}' may change it"))
             {
                 return new BoundErrorExpression(syntax);
             }

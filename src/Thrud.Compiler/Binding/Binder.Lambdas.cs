@@ -443,6 +443,11 @@ internal sealed partial class Binder
             (method, receiver) = (own, value);
         }
 
+        if (!method.IsReadonly && !CanChangeThrough(receiver, syntax, $"'{name}' may change it"))
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
         if (method.ChangesThis)
         {
             Error(Codes.CannotCapture, syntax, name, "the method can change the struct, so the value would keep a stale copy; make the method readonly");
@@ -458,8 +463,17 @@ internal sealed partial class Binder
         NeedsActualContract(method);
         FunctionSymbol thunk = _owner.ThunkOf(method, syntax);
         Closure closure = thunk.Closure!;
+        TypeSymbol type = FunctionTypeOf(method);
+        if (receiver.Type.IsView)
+        {
+            // A readonly method, whose results are as writable as the value.
+            TypeSymbol result = method.ReturnType.As(receiver.Type.View).Named;
+            type = result == method.ReturnType ? type : _owner.Module.FunctionType([.. type.Signature!.Parameters], [.. type.Signature.Kinds], result);
+            receiver = new BoundConversion(syntax, receiver, receiver.Type.Writable, isExplicit: false, null);
+        }
+
         BoundExpression self = Convert(receiver, closure.Slots[0].Type, syntax, isExplicit: false);
-        return MakeClosure(syntax, thunk, FunctionTypeOf(method), [self]);
+        return MakeClosure(syntax, thunk, type, [self]);
     }
 
     /// <summary>The body of a lambda, in the binder made for it: an expression, a statement or a block.</summary>
@@ -542,7 +556,7 @@ internal sealed partial class Binder
             return TypeSymbol.Error;
         }
 
-        return value.Type;
+        return value.Type.Named;
     }
 
     /// <summary>

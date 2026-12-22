@@ -296,6 +296,14 @@ internal static class ModuleEmitter
         {
             if (!_indexes.TryGetValue(type, out int index))
             {
+                if (type.WithoutViews is var plain && plain != type)
+                {
+                    // Views are only for the compiler.
+                    index = IndexOf(plain);
+                    _indexes.Add(type, index);
+                    return index;
+                }
+
                 if (type.Struct is { StandardName: { } standard })
                 {
                     // A class of std: the runtime has it, with its layout.

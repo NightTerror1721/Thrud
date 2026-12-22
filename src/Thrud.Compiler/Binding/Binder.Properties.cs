@@ -333,7 +333,7 @@ internal sealed partial class Binder
             return true;
         }
 
-        return receiver.Type.IsClass ? CanChangeThis(receiver, place.Syntax, action) : CanChange(receiver, wholeVariable: false, action);
+        return CanChangeThrough(receiver, place.Syntax, action) && (receiver.Type.IsClass || CanChange(receiver, wholeVariable: false, action));
     }
 
     /// <summary>A compound assignment or an increment also reads the property.</summary>
@@ -371,7 +371,7 @@ internal sealed partial class Binder
             : new BoundFieldAccess(syntax, receiver!, function.AccessorField!.Member, function.AccessorField, function.AccessorField.Name);
         if (!function.IsSetter)
         {
-            return new BoundBlock(syntax, [new BoundReturn(syntax, storage)]);
+            return new BoundBlock(syntax, [new BoundReturn(syntax, Released(storage))]);
         }
 
         var value = new BoundVariableExpression(syntax, function.Parameters[^1]);

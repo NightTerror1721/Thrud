@@ -82,7 +82,7 @@ internal sealed partial class Binder
     {
         TypeSymbol? annotated = syntax.Type is { } annotation ? BindType(annotation.Type) : null;
         BoundExpression value = annotated is { IsError: false } ? BindConverted(syntax.Value.Value, annotated) : BindValue(syntax.Value.Value, null);
-        TypeSymbol type = annotated ?? value.Type;
+        TypeSymbol type = annotated ?? value.Type.ForLocal;
         LocalSymbol local;
         switch (syntax.Binding)
         {

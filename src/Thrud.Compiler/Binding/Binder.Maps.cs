@@ -312,7 +312,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression key = BindConverted(indexes[0], owner.MapKey!);
+        BoundExpression key = syntax == _placeSyntax ? BindConverted(indexes[0], owner.MapKey!) : BindSoughtKey(indexes[0], owner.MapKey!);
         if (key.Type.IsError)
         {
             return key;
@@ -370,6 +370,13 @@ internal sealed partial class Binder
         return new BoundErrorExpression(syntax);
     }
 
+    /// <summary>A key only to look for, which is not kept: a read-only view of one is enough.</summary>
+    private BoundExpression BindSoughtKey(ExpressionSyntax syntax, TypeSymbol key)
+    {
+        BoundExpression sought = BindValue(syntax, key);
+        return Convert(sought, key.As(sought.Type.View), syntax, isExplicit: false);
+    }
+
     /// <summary>The methods of maps and sets.</summary>
     private BoundExpression BindMapCall(InvocationSyntax syntax, BoundExpression map, MemberAccessSyntax member, IReadOnlyList<ArgumentSyntax> arguments)
     {
@@ -378,17 +385,23 @@ internal sealed partial class Binder
         TypeSymbol key = owner.MapKey!;
         bool isSet = owner.IsSet;
         string kind = isSet ? "Set" : "Map";
+        if (name is "add" or "remove" or "clear" && !CanChangeThrough(map, syntax, $"'{name}' changes it"))
+        {
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
         switch (name)
         {
             case "containsKey" when !isSet && PlainArguments(arguments, 1):
             case "contains" when isSet && PlainArguments(arguments, 1):
             {
-                BoundExpression probe = BindConverted((ExpressionSyntax)arguments[0].Value, key);
+                BoundExpression probe = BindSoughtKey((ExpressionSyntax)arguments[0].Value, key);
                 return probe.Type.IsError ? probe : Found(syntax, CallOf(syntax, IntrinsicFunctions.MapFind(key), map, probe));
             }
 
             case "get" when !isSet && PlainArguments(arguments, 1):
-                return BindMapGet(syntax, map, BindConverted((ExpressionSyntax)arguments[0].Value, key));
+                return BindMapGet(syntax, map, BindSoughtKey((ExpressionSyntax)arguments[0].Value, key));
             case "add" when isSet && PlainArguments(arguments, 1):
             {
                 _codeCalls++;
@@ -402,7 +415,7 @@ internal sealed partial class Binder
             case "remove" when PlainArguments(arguments, 1):
             {
                 _codeCalls++;
-                BoundExpression probe = BindConverted((ExpressionSyntax)arguments[0].Value, key);
+                BoundExpression probe = BindSoughtKey((ExpressionSyntax)arguments[0].Value, key);
                 if (probe.Type.IsError)
                 {
                     return probe;
@@ -452,7 +465,7 @@ internal sealed partial class Binder
         var statements = new List<BoundStatement>();
         BoundExpression target = Rereadable(map) ? map : Held(statements, map, "<map>");
         BoundExpression index = Held(statements, CallOf(syntax, IntrinsicFunctions.MapFind(owner.MapKey!), target, key), "<i>");
-        TypeSymbol result = owner.MapValue!.Nullable;
+        TypeSymbol result = map.Type.MapValue!.Nullable;
         MarkValueBranches();
         // The null last, so that a ?? after it can take its place.
         var value = new BoundConditional(syntax, Found(syntax, index),
@@ -492,7 +505,7 @@ internal sealed partial class Binder
         var statements = new List<BoundStatement>();
         BoundExpression target = Rereadable(map) ? map : Held(statements, map, "<map>");
         BoundExpression index = Held(statements, CallOf(syntax, IntrinsicFunctions.MapFind(owner.MapKey!), target, key), "<i>");
-        TypeSymbol result = owner.MapValue!.Nullable;
+        TypeSymbol result = map.Type.MapValue!.Nullable;
         var taken = new List<BoundStatement>();
         BoundExpression old = Held(taken, EntryPart(syntax, target, index, owner.MapEntry.EntryValue), "<value>");
         taken.Add(Statement(CallOf(syntax, IntrinsicFunctions.MapRemoveAt, target, index)));
@@ -523,8 +536,8 @@ internal sealed partial class Binder
         Scope? saved = _scope;
         _scope = new Scope(_scope);
         LocalSymbol? keyVariable = null, valueVariable = null, pairVariable = null;
-        TypeSymbol key = owner.MapKey!;
-        TypeSymbol? value = owner.MapValue;
+        TypeSymbol key = map.Type.MapKey!;
+        TypeSymbol? value = map.Type.MapValue;
         switch (syntax.Binding)
         {
             case NameBindingSyntax name:

@@ -130,6 +130,14 @@ internal sealed partial class Binder
                 return;
             }
 
+            if (pattern.IsView && actual.IsView)
+            {
+                // readonly T from a readonly Orc: T is Orc.
+                (pattern, actual) = (pattern.Writable, actual.Writable);
+            }
+
+            actual = actual.Named.Settled;
+
             if (pattern.Declared() is { HasParameter: true } wanted)
             {
                 if (InstanceIn(actual.NonNull, wanted.Definition) is { } found)
@@ -168,7 +176,7 @@ internal sealed partial class Binder
                     Add(pattern.MapKey!, actual.MapKey!);
                     if (pattern.IsMap)
                     {
-                        Add(pattern.Class!.MapValue!, actual.Class!.MapValue!);
+                        Add(pattern.MapValue!, actual.MapValue!);
                     }
 
                     break;
@@ -728,12 +736,12 @@ internal sealed partial class Binder
                 definition.Generic!.Shared.Contracts[(receiver.Syntax, member)] = owner;
             }
 
-            return new BoundConversion(receiver.Syntax, receiver, owner.Type, isExplicit: false, null);
+            return new BoundConversion(receiver.Syntax, receiver, owner.Type.As(receiver.Type.View), isExplicit: false, null);
         }
 
         return IsInstance && (receiver.Type.Struct is not null || (receiver.Type.Class is { } type && type.Lookup(member).Count == 0))
             && GenericAround!.Generic!.Shared.Contracts.TryGetValue((receiver.Syntax, member), out StructSymbol? contract)
-                ? new BoundConversion(receiver.Syntax, receiver, InInstance(contract.Type), isExplicit: false, null)
+                ? new BoundConversion(receiver.Syntax, receiver, InInstance(contract.Type).As(receiver.Type.View), isExplicit: false, null)
                 : receiver;
     }
 

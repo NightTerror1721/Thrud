@@ -188,10 +188,10 @@ internal sealed partial class Binder
             case BoundIsPattern { Pattern: BoundTypePattern typePattern } test when whenTrue:
                 // x is Enemy: x is one, while nothing assigns it. A name for it is the same object.
                 if (Unnarrowed(test.Value) is BoundVariableExpression { Variable: var tested } && CanNarrowType(tested)
-                    && Conversions.ClassOf(tested.Type) is { } declared && typePattern.Tested != declared.Type)
+                    && Conversions.ClassOf(tested.Type) is { } declared && typePattern.Tested.Writable != declared.Type)
                 {
                     // One that holds a struct is still of its interface: the struct is a copy, which needs a name.
-                    (facts ??= new(1)).Add((tested, typePattern.Tested.Class is { Boxed: not null } ? declared.Type : typePattern.Tested));
+                    (facts ??= new(1)).Add((tested, typePattern.Tested.Class is { Boxed: not null } ? declared.Type.As(tested.Type.View) : typePattern.Tested));
                 }
 
                 break;
@@ -307,7 +307,9 @@ internal sealed partial class Binder
             return right;
         }
 
-        TypeSymbol type = right.Type.IsSameAs(left.Type.NonNull) ? left.Type.NonNull : left.Type;
+        // A read-only right side makes the result read-only.
+        TypeSymbol nullable = left.Type.As(right.Type.View);
+        TypeSymbol type = right.Type.Widens(nullable.NonNull) ? nullable.NonNull : nullable;
         right = Convert(right, type, syntax.Right, isExplicit: false);
         if (right.Type.IsError)
         {
@@ -320,7 +322,7 @@ internal sealed partial class Binder
         }
 
         (BoundExpression read, BoundExpression? store) = Once(left);
-        BoundExpression value = type.IsNullable ? read : Narrow(read);
+        BoundExpression value = Convert(type.IsNullable ? read : Narrow(read), type, syntax.Left, isExplicit: false);
         MarkValueBranches();
         var conditional = new BoundConditional(syntax, NotNull(syntax, read), value, right, type);
         return store is null ? conditional : new BoundSequence(syntax, [store], conditional);
@@ -373,7 +375,7 @@ internal sealed partial class Binder
                 BoundConversion { IsExplicit: false, Type.IsNullable: true, Operand: var operand } when !operand.Type.IsNullable => operand,
                 _ => null,
             };
-            return value is not null && value.Type.IsSameAs(type) ? value : null;
+            return value is not null && value.Type.Widens(type) ? value : null;
         }
     }
 
@@ -575,7 +577,7 @@ internal sealed partial class Binder
             Error(Codes.LetOfNarrowable, syntax, variable.Name);
         }
 
-        var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, value.Type.NonNull, isMutable: false);
+        var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, value.Type.NonNull.ForLocal, isMutable: false);
         if (!name.Name.IsMissing)
         {
             Declare(local, name.Name);
@@ -629,7 +631,7 @@ internal sealed partial class Binder
             Error(Codes.LetOfNarrowable, syntax, variable.Name);
         }
 
-        var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, value.Type.IsError ? TypeSymbol.Error : value.Type.NonNull, syntax.Keyword.Kind == SyntaxKind.VarKeyword);
+        var local = new LocalSymbol(name.Name.ValueText, Source, name.Name.Span, value.Type.IsError ? TypeSymbol.Error : value.Type.NonNull.ForLocal, syntax.Keyword.Kind == SyntaxKind.VarKeyword);
         if (!name.Name.IsMissing)
         {
             Declare(local, name.Name);

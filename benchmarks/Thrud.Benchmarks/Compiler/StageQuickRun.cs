@@ -45,6 +45,8 @@ internal static class StageQuickRun
             "generictypes" => CompileSource.GenerateGenericTypes(10_000),
             "contracts" => CompileSource.GenerateContracts(10_000),
             "variance" => CompileSource.GenerateVariance(10_000),
+            "readonly" => CompileSource.GenerateReadonly(10_000),
+            "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),
         };
         var source = SourceText.From(text, "generated.thrud");

@@ -198,6 +198,11 @@ internal sealed partial class Binder
             return BindFixedArrayType(fixedArray, lengthSyntax);
         }
 
+        if (syntax is ModifiedTypeSyntax { Modifier.Kind: SyntaxKind.ReadonlyKeyword } view)
+        {
+            return BindType(view.Type).AsWritten;
+        }
+
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
         return TypeSymbol.Error;
     }
@@ -378,6 +383,12 @@ internal sealed partial class Binder
         FunctionSymbol function = _function!;
         _scope = new Scope(null);
         _capturedNames = CapturedNames(body);
+        if (function is { IsReadonly: true, This: { } self })
+        {
+            // Not with the signature, when the fields of structs may not have their types yet.
+            self.Type = self.Type.As(ViewKind.Reached);
+        }
+
         foreach (ParameterSymbol parameter in function.Parameters)
         {
             // A repeated name was reported with the signature.
@@ -416,7 +427,7 @@ internal sealed partial class Binder
                 List<BoundStatement>? saved = _keepAlive;
                 _keepAlive = null;
                 _blockDepth = 1;
-                statement = new BoundReturn(arrow, CheckSpanReturn(BindConverted(arrow.Expression, function.ReturnType)));
+                statement = new BoundReturn(arrow, CheckSpanReturn(BindResult(arrow.Expression, function.ReturnType)));
                 _blockDepth = 0;
                 if (_keepAlive is { } keeps)
                 {
@@ -614,7 +625,7 @@ internal sealed partial class Binder
         if (declared is null && initializer is not null && type.Special != SpecialType.Null)
         {
             initializer = WithRecordedType(syntax, initializer);
-            type = initializer.Type;
+            type = initializer.Type.ForLocal;
         }
 
         if (type.Special == SpecialType.Null)
@@ -892,6 +903,12 @@ internal sealed partial class Binder
         else
         {
             BoundExpression value = BindValue(collection, null);
+            if (syntax.RefKeyword is not null && !value.Type.IsFixedArray)
+            {
+                // Reported here; the loop is still bound, for its body.
+                CanChangeThrough(value, syntax.Collection, "it cannot be walked with for ref");
+            }
+
             if (value.Type.IsArray || value.Type.IsSpan)
             {
                 return BindForArray(syntax, value);
@@ -1040,8 +1057,36 @@ internal sealed partial class Binder
             return new BoundReturn(syntax, null);
         }
 
-        return new BoundReturn(syntax, CheckSpanReturn(BindConverted(syntax.Value, type)));
+        return new BoundReturn(syntax, CheckSpanReturn(BindResult(syntax.Value, type)));
     }
+
+    /// <summary>
+    /// The value a function returns. That of a <c>readonly fn</c> or a getter may be of what it reached from
+    /// <c>this</c>, as its own type: a caller with a read-only view gets it as read-only.
+    /// </summary>
+    private BoundExpression BindResult(ExpressionSyntax syntax, TypeSymbol type) =>
+        _function is { IsReadonly: true } ? Convert(Released(BindValue(syntax, type)), type, syntax, isExplicit: false) : BindConverted(syntax, type);
+
+    private static BoundExpression Released(BoundExpression value) =>
+        value.Type.Released is var released && released == value.Type ? value
+        : value is BoundAggregate { Type.IsTuple: true } tuple
+            ? new BoundAggregate(tuple.Syntax, released, [.. tuple.Parts.Select(Released)], tuple.EvaluationOrder)
+            : Seen(value, released);
+
+    /// <summary>
+    /// A value through another view of its type. The branches of a choice take it instead of the whole, so that the
+    /// code for them is that of the same program without views.
+    /// </summary>
+    private static BoundExpression Seen(BoundExpression value, TypeSymbol type) => value switch
+    {
+        _ when value.Type == type => value,
+        BoundLiteral { Constant: { } constant } => new BoundLiteral(value.Syntax, new ConstantValue(type, constant.Bits)),
+        BoundConditional choice => new BoundConditional(choice.Syntax, choice.Condition, Seen(choice.WhenTrue, type), Seen(choice.WhenFalse, type), type),
+        BoundSequence sequence => new BoundSequence(sequence.Syntax, sequence.SideEffects, Seen(sequence.Value, type)),
+        BoundBlockExpression { Type.IsStackOnly: false } block => new BoundBlockExpression(block.Syntax, block.Statements, Seen(block.Value, type)),
+        BoundConversion { IsExplicit: false, Check: TypeCheck.None, Constant: null, Type.IsReference: true } conversion => new BoundConversion(conversion.Syntax, conversion.Operand, type, isExplicit: false, null),
+        _ => new BoundConversion(value.Syntax, value, type, isExplicit: false, value.Constant is null ? null : new ConstantValue(type, 0)),
+    };
 
     private BoundStatement BindLoopJump(LoopJumpStatementSyntax syntax)
     {

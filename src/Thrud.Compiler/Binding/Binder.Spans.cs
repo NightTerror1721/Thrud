@@ -27,7 +27,8 @@ internal sealed partial class Binder
 
     /// <summary>Whether a value of <paramref name="from"/> converts to the span <paramref name="to"/>: an array or a list of the same elements.</summary>
     private static bool IsSpanSource(TypeSymbol from, TypeSymbol to) =>
-        to.IsSpan && (((from.IsArray || from.IsFixedArray) && from.ElementType!.IsSameAs(to.ElementType!)) || (from.IsList && from.ListElement!.IsSameAs(to.ElementType!)));
+        to.IsSpan && ((from.IsArray || from.IsFixedArray ? from.ElementType : from.ListElement) is { } element)
+        && (element.IsSameAs(to.ElementType!) ? from.View <= to.View : to.IsView && element.Widens(to.ElementType!));
 
     /// <summary>Reports a span where only locals, parameters and results can have one.</summary>
     private bool RejectStackOnly(TypeSymbol type, SyntaxNode syntax)
@@ -231,14 +232,16 @@ internal sealed partial class Binder
     /// is held in a hidden <c>let</c> first, and so is the array of a list, which the list replaces when it
     /// grows. That variable lives to the end of the block.
     /// </summary>
-    private BoundExpression MakeSpan(BoundExpression source, SyntaxNode syntax)
+    /// <param name="toRead">Nothing changes through the span, so one of a fixed array that cannot change points to it, not to a copy.</param>
+    private BoundExpression MakeSpan(BoundExpression source, SyntaxNode syntax, bool toRead = false)
     {
         if (source.Type.IsFixedArray)
         {
-            return MakeFixedSpan(source, syntax);
+            return toRead ? FixedView(source, syntax) : MakeFixedSpan(source, syntax);
         }
 
-        TypeSymbol span = (source.Type.IsArray ? source.Type.ElementType! : source.Type.ListElement!).SpanOf;
+        TypeSymbol held = source.Type.Writable;
+        TypeSymbol span = (held.IsArray ? held.ElementType! : held.ListElement!).SpanOf.As(source.Type.View);
         var statements = new List<BoundStatement>();
         BoundCall view;
         int scope = _blockDepth;

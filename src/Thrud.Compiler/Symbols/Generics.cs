@@ -339,7 +339,7 @@ internal static class GenericTypes
             case SpecialType.Array or SpecialType.Span or SpecialType.FixedArray:
                 return Any(type.ElementType!, test);
             case SpecialType.Class:
-                return (type.ListElement is { } item && Any(item, test)) || (type.MapKey is { } key && Any(key, test)) || (type.Class!.MapValue is { } value && Any(value, test));
+                return (type.Class!.ListElement is { } item && Any(item, test)) || (type.Class.MapKey is { } key && Any(key, test)) || (type.Class.MapValue is { } value && Any(value, test));
             case SpecialType.Tuple:
                 foreach (TypeSymbol element in type.Elements)
                 {
@@ -375,6 +375,12 @@ internal static class GenericTypes
         if (!type.HasParameter())
         {
             return type;
+        }
+
+        if (type.IsView && !type.IsNullable)
+        {
+            // The fields of a struct may not have their types yet.
+            return type.Writable.Substitute(parameters, arguments, module, start) is { } seen ? type.View == ViewKind.Readonly ? seen.AsWritten : seen.As(type.View) : null;
         }
 
         if (type.Declared() is { } declared)
