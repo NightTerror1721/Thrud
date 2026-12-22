@@ -105,18 +105,25 @@ public sealed partial class Lowerer
     public static LoweredFunction? LowerInitializer(ModuleSymbol module)
     {
         GlobalSymbol[] initialized = [.. module.Globals.Where(g => g.Initializer is { Constant: null })];
-        if (initialized.Length == 0 && module.StaticConstructors.Count == 0)
+        if (initialized.Length == 0 && module.StaticConstructors.Count == 0 && module.TypeInitializers.Count == 0)
         {
             return null;
         }
 
-        return LowerInitializer(initialized, module.StaticConstructors);
+        return LowerInitializer(module, initialized, module.StaticConstructors);
     }
 
-    private static LoweredFunction LowerInitializer(IEnumerable<GlobalSymbol> globals, IReadOnlyList<FunctionSymbol> statics)
+    private static LoweredFunction LowerInitializer(ModuleSymbol module, IEnumerable<GlobalSymbol> globals, IReadOnlyList<FunctionSymbol> statics)
     {
         var lowerer = new Lowerer(null);
         SyntaxNode? last = null;
+        foreach (FunctionSymbol type in module.TypeInitializers)
+        {
+            // Of generic types of other modules, before anything of this one can use them.
+            last = module.Tree.Root;
+            lowerer._output.Add(new BoundExpressionStatement(last, BoundCall.Create(last, type, [], [], null)));
+        }
+
         foreach (GlobalSymbol global in globals)
         {
             BoundExpression value = global.Initializer!;
@@ -131,6 +138,12 @@ public sealed partial class Lowerer
             lowerer._output.Add(new BoundStatementStart(syntax));
             lowerer._output.Add(new BoundExpressionStatement(syntax, BoundCall.Create(syntax, constructor, [], [], null)));
             last = syntax;
+        }
+
+        foreach (GlobalSymbol ready in module.Ready)
+        {
+            var done = new BoundLiteral(last!, new ConstantValue(TypeSymbol.Bool, 1));
+            lowerer._output.Add(new BoundExpressionStatement(last!, new BoundAssignment(last!, ready, done, isInitialization: true)));
         }
 
         lowerer._output.Add(new BoundReturn(last!, null));

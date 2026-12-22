@@ -1088,7 +1088,7 @@ Most of the time of emitting is not its own: writing the arrays of the module, 6
 
 Decided while building it (22 Dec 2026):
 
-- **The compiler lists the converted interfaces in each class.** When a class that has `Source<Orc>` is written and the module uses `Source<Creature>` anywhere, the class gets that interface too, with the same methods behind. The design left this to the VM, comparing type arguments in `IsIface` and `CheckTypeDyn`. The list is better: a call or a test runs the code it already ran, with its cache, so nothing is slower during the frame, and no opcode or verifier rule changes. It only holds classes of which the program makes objects and interfaces that the module names, so it stays short. The linker will do the same between modules in phase 11, once instances carry their definition and arguments.
+- **The compiler lists the converted interfaces in each class.** When a class that has `Source<Orc>` is written and the module uses `Source<Creature>` anywhere, the class gets that interface too, with the same methods behind. The design left this to the VM, comparing type arguments in `IsIface` and `CheckTypeDyn`. The list is better: a call or a test runs the code it already ran, with its cache, so nothing is slower during the frame, and no opcode or verifier rule changes. It only holds classes of which the program makes objects and interfaces that the module names, so it stays short. Between modules the linker completes the list (phase 11).
 - **A box of a `readonly struct` is tested through an interface without methods.** `x is Box<Creature>` must accept a boxed `Box<Orc>`, whose class is another. The boxes of all that convert have the hidden interface `Box<Creature>.<is>`, made only when some code tests for it. The conversion of the struct itself emits nothing.
 - **A variant parameter in a position that does not suit it** is TH2165, at the type where it is written. In a class or a struct only the read-only members count, as in the language.
 - **Two instances of an interface of which one converts to the other** are TH2166, also when one comes from the parent.
@@ -1297,7 +1297,7 @@ On the file of phase 2 every stage allocates what it did. On those of lists and 
 - **Finding a member:** extensions are indexed by the name of the member and the definition of the extended type. A member that the type does not have is looked for in its own extensions, those of its parents and those of its interfaces, so the cost does not grow with the extensions of other types. A module without extensions pays one comparison with null.
 - **Members of the language that are not built yet**, such as `List.sum`, count as members of the type (decided 22 Dec 2026): an extension with that name gets the warning today, and does not change meaning when the member arrives.
 - **Diagnostics:** TH2171, a type that cannot be extended; TH2172, a member that an extension cannot have; and the warning TH9011, a member that the type already has.
-- **Not built yet:** using the extensions that another Thrud module declares, which come in [phase 11](#phase-11-modules), and `co fn`, which came with coroutines (phase 10).
+- **Not built yet:** using the extensions that another Thrud module declares, which came with [phase 11](#phase-11-modules), and `co fn`, which came with coroutines (phase 10).
 
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs. The same member in the type and in an extension:
 
@@ -1521,9 +1521,9 @@ The 38 generated files of one module of earlier phases give the same module, byt
 - **Boxes.** With several scripts, every box has the methods to compare its value and to turn it into text, since another module can be the one that asks.
 - **Counting.** A virtual call whose method another module could override counts as one that writes references, as a call to another module does.
 - **Visibility.** What a declaration mentions must be seen by all who see the declaration (TH2190). An `override`, and a member that implements one of an interface, takes the visibility of the other when it writes none, and cannot write a narrower one, or for an `override` a different one (TH2191).
-- **Extensions** of a type of another module work in the module that declares them, and only there.
+- **Extensions** of a type of another module work in the module that declares them; in others, since the third pull request.
 - **A load that fails** takes its shared types out of the instance, and gives back to the others the methods that they had. The host can load the modules again once they are right.
-- **Not built yet:** the extensions that another module declares, which are not seen; and, with TH2001, generic types and functions of other modules, types that have one in a member that others see, and a default method of an interface of another module called on a struct or an enum. They are for the third pull request, since most of that code has to be compiled in the module that uses it.
+- **Not built yet:** the extensions that another module declares, which are not seen; and, with TH2001, generic types and functions of other modules, types that have one in a member that others see, and a default method of an interface of another module called on a struct or an enum. They came with the third pull request, since most of that code has to be compiled in the module that uses it.
 
 Compile cost. On a program of many files that use each other's types (`--stages moduletypes`: 10,194 lines and 361 KiB in all, some files in cycles; each declares a struct, an enum, an interface and a class that derives from that of another file, and makes, compares, matches and keeps in lists those of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run on a machine in use, so only the memory is exact:
 
@@ -1536,6 +1536,31 @@ Compile cost. On a program of many files that use each other's types (`--stages 
 | Emit | 27.6 ms | 1,269 bytes |
 
 What each line costs in memory does not grow with the program: it is the same, within 2%, for 2,500 and for 40,000 lines. The generated files of one module give the same bytes as before, 38 of 38, and allocate the same. In the program of many files of the first pull request, Bind goes from 770 to 799 bytes per line and the rest stays.
+
+**Third pull request, done (22 Dec 2026):** generic functions and types of other modules, the default methods of their interfaces on structs and enums, and the extensions that they declare.
+
+- **Each module file has the code of the generics that it uses.** Two that use `first<int>` have it twice, and neither depends on what the other has. The alternative, one copy in the module that declares it, would change that file with each new use, and a mod cannot change the files of the game. The symbols are the same for the whole compilation, and each module maps them to its own copies when it writes the code (`ModuleSymbol.Own`).
+- **Generic code is bound with the names of the module that declares it**: its imports, its private functions and its extensions, not those of the module that uses it. What the code needs of the first module is published for its mod as `Internal`. Its errors point at that file, and an error that only some type arguments give points at the place that asked for them (TH2159).
+- **The types are one for the instance**, as the lists and tuples of the second pull request, by a name with the module: `other::Pool<int>`. A module that only names a class defines it without methods, and the first that makes objects gives them.
+- **Static fields of generic types are one for the instance too**, in a shared global. Values that are not constants, and the static constructor, run once: a module that uses the type of another one calls first in its `<init>` a function that gives them, unless a hidden `<ready>` says that it is done. With several scripts, reaching one of these fields takes one instruction more, `ExtGlobPtr`, also in the module of the type.
+- **Variance.** An object that one module makes as a `Source<Orc>` is a `Source<Creature>` in another that it does not know. The compiler sees all the instances of the compilation and says in each file which convert to the interfaces it names; the linker gives them to the classes. A call or a test costs what it did.
+- **Groups.** Definitions of modules that import each other are checked together, before any copy is made: which need the class of their arguments, and which would grow without end (TH2157), can depend on all of them.
+- **Extensions** come with any import of their module, so an import used only for them is used (no TH9013). Two of different modules for the same type and name are ambiguous (TH2022), unless one is nearer; private members of others are not seen.
+- **`other.Pool<int>.made`, `other.Result<int>.Ok(1)` and `other.first<int>`** as a value work as they do without the module.
+- **Traces** name the module of the code: a failure inside `first<int>` of `other` is `other.first<int>`, with the line of that file, whichever file has the copy.
+- **Not built yet:** with modules compiled apart (fifth pull request), a change in the body of a generic does not make the files that copied it old, since only layouts are hashed; and conversions by variance are only known between modules compiled together. In a cycle, a static field of a generic type that is not a constant counts as an initial value of each module that uses it, so it gives the TH2001 of the first pull request until the fourth.
+
+Compile cost. On a program of many files that use each other's generic code (`--stages modulegenerics`: 10,198 lines and 306 KiB in all, some files in cycles; each declares a generic class with a static field, a generic struct and function, an interface with a default method and an extension, and uses those of two others with several types), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 7.5 ms | 3,079 bytes |
+| Bind, with the order of the modules | 16.3 ms | 2,551 bytes |
+| Lower | 5.2 ms | 916 bytes |
+| Flow analysis | 5.1 ms | 289 bytes |
+| Emit | 14.6 ms | 1,359 bytes |
+
+The 39 generated files of earlier phases give the same modules, byte for byte. Binding allocates 1.3% more in the one of extensions, 1.2% more in the one of generic types and 8% less in the program of the second pull request; emitting allocates 1% more in that last one.
 
 ### Where the rest of the roadmap fits
 

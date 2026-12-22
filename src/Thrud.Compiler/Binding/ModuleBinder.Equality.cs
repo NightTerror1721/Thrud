@@ -292,7 +292,7 @@ internal sealed partial class ModuleBinder
 
         HiddenContract hidden = kind == SynthesizedKind.Text ? _textContract ??= TextContract() : _equalityContract ??= EqualityContract();
         StructSymbol contract = hidden.Type;
-        SyntaxNode syntax = _module.Tree.Root;
+        SyntaxNode syntax = Names.Tree.Root;
         var methods = (List<Symbol>)contract.Members;
         FunctionSymbol function = kind == SynthesizedKind.Equals
             ? NewSynthesized("<equals>", TypeSymbol.Bool, ("a", TypeSymbol.Environment), ("b", TypeSymbol.Environment))
@@ -308,7 +308,7 @@ internal sealed partial class ModuleBinder
 
     private FunctionSymbol NewSynthesized(string name, TypeSymbol result, params (string Name, TypeSymbol Type)[] parameters)
     {
-        Text.SourceText source = _module.Tree.Source;
+        Text.SourceText source = Source;
         return new FunctionSymbol(name, source, default, null, isPublic: false)
         {
             FunctionKind = FunctionKind.Function,
@@ -341,7 +341,7 @@ internal sealed partial class ModuleBinder
             method.FunctionKind = FunctionKind.Method;
             method.IsVirtual = method.IsAbstract = method.IsReadonly = true;
             method.Slot = slot;
-            method.This = new ParameterSymbol("this", _module.Tree.Source, default, contract.Type, -1);
+            method.This = new ParameterSymbol("this", Source, default, contract.Type, -1);
             return method;
         }
     }
@@ -411,7 +411,12 @@ internal sealed partial class ModuleBinder
                 {
                     var required = (FunctionSymbol)member;
                     FunctionSymbol method = ContractMethod(type, required);
-                    type.Implementations[required] = method;
+                    if (!type.Implementations.TryAdd(required, method))
+                    {
+                        // A type of several modules, each with its own.
+                        _module.AddCopy(type.Implementations[required], method);
+                    }
+
                     AddDispatched(required, method);
                 }
             }
@@ -442,10 +447,10 @@ internal sealed partial class ModuleBinder
         method.FunctionKind = FunctionKind.Method;
         method.IsReadonly = true;
         method.ExportName = $"{type.Name}.<{required.Name}>";
-        method.This = new ParameterSymbol("this", _module.Tree.Source, default, type.Type, -1);
+        method.This = new ParameterSymbol("this", Source, default, type.Type, -1);
         _contractMethods.Add((type, required), method);
         _module.AddMember(method);
-        LambdaBodies.Add(method, new Binder(this, method).BindContractBody(_module.Tree.Root, method));
+        LambdaBodies.Add(method, new Binder(this, method).BindContractBody(Names.Tree.Root, method));
         return method;
     }
 

@@ -19,9 +19,10 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Imports
 
-**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events and types. Generic functions and types of another script, and extensions, come next ([compiler.md](compiler.md#phase-11-modules)).
+**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events, types, generic code and extensions. A cycle with initial values that are not constants in more than one module comes next ([compiler.md](compiler.md#phase-11-modules)).
 
 - `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
+- An import also brings the [extensions](language.md#extensions) of its module, whichever names it asks for, and those of what that module takes with `public import`.
 - A module can only import modules the host allows for that instance: a mod cannot reach the host's internal modules or another mod's private code.
 - **Import cycles are allowed**. See *Cycles* below.
 
@@ -56,9 +57,10 @@ Linking happens once per instance, when a module is loaded, after the modules it
 1. Each import is looked up by module and name, and its hash compared with the export. A mismatch, or a missing symbol, fails the load: the importing module was compiled against a different version and must be recompiled. Since mods are compiled from source at load time, this means recompiling, not failing for the player.
 2. **Functions:** each module has its own function table; entries for imported functions point to the other module's descriptors. `Call` indexes that table, so a call to another module costs exactly the same as a local call and needs no special opcode.
 3. **Globals:** the module's imported-globals table receives the address of each imported global; `ExtGlobPtr` loads it, and the `Ind` family reads and writes through it.
-4. **Types:** each module's type indexes map to entries of the instance's type table. A class can inherit from a class of another module: its fields go after the parent's (known from the parent's published layout) and its vtable is built at link time from the parent's. Each class also gets the interfaces of other modules to which its own convert by [variance](language.md#variance), with the same methods behind (planned: inside one module the compiler already writes them).
-5. **Shared types** (**implemented 22 December 2026**): a type that the compiler makes, such as `List<shop.items::Sword>`, a tuple or a box, belongs to no module. Each file that uses it defines it, with a name that says the module of every type in it. The first one makes the type of the instance and the others use it, if size, fields, parent and methods match; otherwise the load fails. Each can add interfaces that the ones before did not need.
-6. Static constructors run in the order described under *Cycles*.
+4. **Types:** each module's type indexes map to entries of the instance's type table. A class can inherit from a class of another module: its fields go after the parent's (known from the parent's published layout) and its vtable is built at link time from the parent's. Each class also gets the interfaces of other modules to which its own convert by [variance](language.md#variance), with the same methods behind (**implemented 22 December 2026**). Which types convert is decided by the compiler: a module that names `Source<a::Creature>` lists the names of those that convert to it, as `Source<a::Orc>`, and the linker gives the interface to every class that has one of them, also to those loaded before or after.
+5. **Shared types** (**implemented 22 December 2026**): a type that the compiler makes, such as `List<shop.items::Sword>`, a tuple or a box, belongs to no module. Each file that uses it defines it, with a name that says the module of every type in it. The first one makes the type of the instance and the others use it, if size, fields, parent and methods match; otherwise the load fails. Each can add interfaces that the ones before did not need, and the first that makes objects of a generic class gives it its virtual methods.
+6. **Shared globals** (**implemented 22 December 2026**): the static fields of a generic type, such as `Pool<int>.made`, are one for the whole instance, although every module that uses the type defines them. The first one loaded gives the storage and the initial bytes. All of them, the first too, import it by a name that says the type, from no module.
+7. Static constructors run in the order described under *Cycles*.
 
 **A load that fails leaves nothing behind** (**implemented 22 December 2026**): the instance goes on as if the modules had never come, and can load others with the same names.
 

@@ -43,7 +43,7 @@ internal sealed partial class ModuleBinder
             Error(Codes.AbstractInConcreteClass, syntax.Name, syntax.Name.ValueText, structure.Name);
         }
 
-        var property = new PropertySymbol(name, _module.Tree.Source, syntax.Name.Span, structure, syntax)
+        var property = new PropertySymbol(name, Source, syntax.Name.Span, structure, syntax)
         {
             IsStatic = isStatic,
             IsIndexer = isIndexer,
@@ -115,7 +115,7 @@ internal sealed partial class ModuleBinder
 
         if (needsStorage && isStatic)
         {
-            var global = new GlobalSymbol(name, _module.Tree.Source, syntax.Name.Span, TypeSymbol.Error, isMutable: true, isPublic: false, declaration: null)
+            var global = new GlobalSymbol(name, Source, syntax.Name.Span, TypeSymbol.Error, isMutable: true, isPublic: false, declaration: null)
             {
                 Owner = structure,
                 IsPrivate = true,
@@ -127,7 +127,7 @@ internal sealed partial class ModuleBinder
         else if (needsStorage)
         {
             // Hidden: only its accessors name it, and only its automatic accessors make it public.
-            var field = new FieldSymbol(name, _module.Tree.Source, syntax.Name.Span, structure, isMutable: true, isPrivate: true, declaration: null)
+            var field = new FieldSymbol(name, Source, syntax.Name.Span, structure, isMutable: true, isPrivate: true, declaration: null)
             {
                 Property = property,
                 Ordinal = structure.Fields.Count,
@@ -174,7 +174,7 @@ internal sealed partial class ModuleBinder
                 Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.AbstractKeyword), "abstract");
             }
 
-            var function = new FunctionSymbol($"{name}.{(isSetter ? "set" : "get")}", _module.Tree.Source, ((SyntaxElement?)accessorSyntax?.Keyword ?? syntax.Name).Span, syntax, isPublic && !isPrivate)
+            var function = new FunctionSymbol($"{name}.{(isSetter ? "set" : "get")}", Source, ((SyntaxElement?)accessorSyntax?.Keyword ?? syntax.Name).Span, syntax, isPublic && !isPrivate)
             {
                 Owner = structure,
                 Property = property,
@@ -300,14 +300,14 @@ internal sealed partial class ModuleBinder
         PropertySymbol property = function.Property!;
         if (function.IsSetter)
         {
-            parameters.Add(new ParameterSymbol("value", _module.Tree.Source, function.Location, property.Type, parameters.Count));
+            parameters.Add(new ParameterSymbol("value", Source, function.Location, property.Type, parameters.Count));
         }
 
         function.Parameters = parameters;
         function.ReturnType = function.IsSetter ? TypeSymbol.Void : property.Type;
         if (function.FunctionKind == FunctionKind.Method)
         {
-            function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly && !function.Owner.IsClass);
+            function.This = new ParameterSymbol("this", Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly && !function.Owner.IsClass);
         }
     }
 
@@ -367,7 +367,7 @@ internal sealed partial class ModuleBinder
 
         StructSymbol type = field.Owner;
         string kind = required.IsSetter ? "set" : "get";
-        var function = new FunctionSymbol($"{field.Name}.{kind}", _module.Tree.Source, field.Location, declaration: null, isPublic: type.IsPublic)
+        var function = new FunctionSymbol($"{field.Name}.{kind}", Source, field.Location, declaration: null, isPublic: type.IsPublic)
         {
             Owner = type,
             FunctionKind = FunctionKind.Method,
@@ -377,10 +377,10 @@ internal sealed partial class ModuleBinder
             ReturnType = required.IsSetter ? TypeSymbol.Void : field.Type,
             ExportName = $"{type.Name}.{field.Name}.{kind}",
         };
-        function.This = new ParameterSymbol("this", _module.Tree.Source, field.Location, type.Type, -1);
+        function.This = new ParameterSymbol("this", Source, field.Location, type.Type, -1);
         if (required.IsSetter)
         {
-            function.Parameters = [new ParameterSymbol("value", _module.Tree.Source, field.Location, field.Type, 0)];
+            function.Parameters = [new ParameterSymbol("value", Source, field.Location, field.Type, 0)];
         }
 
         if (type.Generic is { } generic)
@@ -431,12 +431,12 @@ internal sealed partial class ModuleBinder
         if (structure.StaticConstructor is { } other)
         {
             _diagnostics.Add(new Diagnostic(
-                Codes.StaticConstructorTwice, _module.Tree.Source, syntax.ConstructorWord.Span, [structure.Name],
-                [new RelatedLocation(_module.Tree.Source, other.Location, "the other one")]));
+                Codes.StaticConstructorTwice, Source, syntax.ConstructorWord.Span, [structure.Name],
+                [new RelatedLocation(Source, other.Location, "the other one")]));
             return;
         }
 
-        var function = new FunctionSymbol("static constructor", _module.Tree.Source, syntax.ConstructorWord.Span, syntax, isPublic: false)
+        var function = new FunctionSymbol("static constructor", Source, syntax.ConstructorWord.Span, syntax, isPublic: false)
         {
             Owner = structure,
             FunctionKind = FunctionKind.Static,

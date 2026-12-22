@@ -137,7 +137,7 @@ internal sealed partial class Binder
     /// </summary>
     private BoundBlock BindStandardConstructor(FunctionSymbol function)
     {
-        SyntaxNode at = _owner.Module.Tree.Root;
+        SyntaxNode at = _owner.Names.Tree.Root;
         StructSymbol root = ExceptionClass;
         var self = new BoundVariableExpression(at, function.This!);
         var statements = new List<BoundStatement>();

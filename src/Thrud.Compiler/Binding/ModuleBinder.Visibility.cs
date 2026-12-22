@@ -213,7 +213,7 @@ internal sealed partial class ModuleBinder
     }
 
     private void Report(DiagnosticDescriptor descriptor, TextSpan at, params object[] arguments) =>
-        _diagnostics.Add(new Diagnostic(descriptor, _module.Tree.Source, at, arguments, []));
+        _diagnostics.Add(new Diagnostic(descriptor, Source, at, arguments, []));
 
     private static string Word(Visibility level) => level switch
     {

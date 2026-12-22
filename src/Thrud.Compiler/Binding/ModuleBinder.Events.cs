@@ -41,7 +41,7 @@ internal sealed partial class ModuleBinder
         }
 
         bool isPublic = (modifiers.Has(Modifiers.Public) || structure?.IsInterface == true) && (structure?.IsPublic ?? true);
-        var symbol = new EventSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
+        var symbol = new EventSymbol(name, Source, syntax.Name.Span, syntax, isPublic)
         {
             Owner = structure,
             IsStatic = isStatic,
@@ -76,7 +76,7 @@ internal sealed partial class ModuleBinder
 
         if (isStatic)
         {
-            var global = new GlobalSymbol(name, _module.Tree.Source, syntax.Name.Span, TypeSymbol.Error, isMutable: true, isPublic: false, declaration: null)
+            var global = new GlobalSymbol(name, Source, syntax.Name.Span, TypeSymbol.Error, isMutable: true, isPublic: false, declaration: null)
             {
                 Owner = structure,
                 IsPrivate = true,
@@ -96,7 +96,7 @@ internal sealed partial class ModuleBinder
         else
         {
             // Hidden, as the storage of a property is: only the event names it.
-            var field = new FieldSymbol(name, _module.Tree.Source, syntax.Name.Span, structure!, isMutable: true, isPrivate: true, declaration: null)
+            var field = new FieldSymbol(name, Source, syntax.Name.Span, structure!, isMutable: true, isPrivate: true, declaration: null)
             {
                 Event = symbol,
                 Ordinal = structure!.Fields.Count,
@@ -111,7 +111,7 @@ internal sealed partial class ModuleBinder
     {
         StructSymbol? owner = symbol.Owner;
         string name = $"<{(removes ? "remove" : "add")} {symbol.Name}>";
-        var function = new FunctionSymbol(name, _module.Tree.Source, symbol.Location, declaration: null, symbol.IsPublic)
+        var function = new FunctionSymbol(name, Source, symbol.Location, declaration: null, symbol.IsPublic)
         {
             Owner = owner,
             FunctionKind = owner is null ? FunctionKind.Function : symbol.IsStatic ? FunctionKind.Static : FunctionKind.Method,
@@ -191,10 +191,10 @@ internal sealed partial class ModuleBinder
         foreach (FunctionSymbol function in (ReadOnlySpan<FunctionSymbol>)[symbol.Subscribe, symbol.Unsubscribe])
         {
             function.Pending = null;
-            function.Parameters = [new ParameterSymbol("handler", _module.Tree.Source, symbol.Location, handler, 0)];
+            function.Parameters = [new ParameterSymbol("handler", Source, symbol.Location, handler, 0)];
             if (function.FunctionKind == FunctionKind.Method)
             {
-                function.This = new ParameterSymbol("this", _module.Tree.Source, symbol.Location, symbol.Owner!.Type, -1);
+                function.This = new ParameterSymbol("this", Source, symbol.Location, symbol.Owner!.Type, -1);
             }
         }
     }

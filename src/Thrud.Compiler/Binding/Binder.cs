@@ -41,7 +41,7 @@ internal sealed partial class Binder
     /// <summary><c>this</c> where there is one: the receiver of a method, or the value a constructor builds.</summary>
     private VariableSymbol? This => _enclosing is { } enclosing ? enclosing.This : (VariableSymbol?)_function?.This ?? _function?.ConstructorThis;
 
-    private SourceText Source => _owner.Module.Tree.Source;
+    private SourceText Source => _owner.Source;
 
     private void Error(DiagnosticDescriptor descriptor, SyntaxElement where, params object[] arguments) =>
         _owner.Diagnostics.Add(descriptor, Source, where.Span, arguments);
@@ -431,7 +431,7 @@ internal sealed partial class Binder
             return own.Count == 1 && own[0] is not FunctionSymbol ? own[0] : own;
         }
 
-        IReadOnlyList<Symbol> members = _owner.Module.Lookup(name);
+        IReadOnlyList<Symbol> members = _owner.Names.Lookup(name);
         return members.Count switch
         {
             0 => null,

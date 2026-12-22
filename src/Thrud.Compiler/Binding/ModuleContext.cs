@@ -18,6 +18,12 @@ internal sealed class ModuleContext(TypePool? types = null)
     /// <summary>The binders of the modules that are being bound together, by their files; null for a module alone.</summary>
     public Dictionary<SourceText, ModuleBinder>? Group { get; set; }
 
+    /// <summary>The binder of every module bound so far, by its file: code of a generic is bound with the names of the module that declares it.</summary>
+    public Dictionary<SourceText, ModuleBinder> Binders { get; } = [];
+
+    /// <summary>The errors found while completing instances of generic types, which count only when their definition has none.</summary>
+    public List<(StructSymbol Type, Diagnostics.DiagnosticBag Found)> TypeErrors { get; } = [];
+
     public ModuleSymbol? Find(string name) => _modules.GetValueOrDefault(name);
 
     public bool TryAdd(ModuleSymbol module)

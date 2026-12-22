@@ -203,11 +203,22 @@ public sealed unsafe class ThrudModule : IDisposable
                 Name = name, Kind = kind, Flags = flags, Parent = parent, Size = size, Alignment = alignment,
                 Fields = fields, VTableLength = slots, VirtualMethods = virtuals, Interfaces = interfaces,
                 Methods = methods, ElementKind = r.Enum(FieldKind.Struct), ElementType = r.Int32(),
-                TypeArguments = r.Int32Array(), LayoutHash = r.UInt64(),
+                TypeArguments = r.Int32Array(), LayoutHash = r.UInt64(), ConvertedFrom = flags.HasFlag(TypeFlags.Converted) ? Names(ref r) : [],
             };
         }
 
         Types = types;
+
+        static string[] Names(ref ByteReader r)
+        {
+            var names = new string[r.Count(4)];
+            for (int i = 0; i < names.Length; i++)
+            {
+                names[i] = r.String();
+            }
+
+            return names;
+        }
     }
 
     private void ReadImports(ByteReader r, Dictionary<string, Signature> signatures)
@@ -316,8 +327,8 @@ public sealed unsafe class ThrudModule : IDisposable
             FieldKind kind = r.Enum(FieldKind.Struct);
             int typeIndex = r.Int32(), offset = r.Int32();
             byte visibility = r.Byte();
-            Check(visibility <= 2, name, "visibility");
-            globals[i] = new GlobalDefinition(name, kind, typeIndex, offset, visibility == 1, visibility == 2);
+            Check(visibility <= 3, name, "visibility");
+            globals[i] = new GlobalDefinition(name, kind, typeIndex, offset, visibility == 1, visibility == 2, visibility == 3);
         }
 
         Globals = globals;

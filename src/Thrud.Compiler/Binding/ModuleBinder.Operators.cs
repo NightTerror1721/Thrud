@@ -53,7 +53,7 @@ internal sealed partial class ModuleBinder
 
         string name = syntax.OperatorToken is null ? ConversionName : syntax.Fixity is { } form ? $"operator {form.ValueText} {text}" : "operator " + text;
         SyntaxElement at = (SyntaxElement?)syntax.OperatorToken ?? syntax.ConversionType!;
-        var function = new FunctionSymbol(name, _module.Tree.Source, at.Span, syntax, modifiers.Has(Modifiers.Public) && structure.IsPublic)
+        var function = new FunctionSymbol(name, Source, at.Span, syntax, modifiers.Has(Modifiers.Public) && structure.IsPublic)
         {
             Owner = structure,
             IsPrivate = modifiers.Has(Modifiers.Private),

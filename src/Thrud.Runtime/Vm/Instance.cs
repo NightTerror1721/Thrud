@@ -287,6 +287,17 @@ public sealed unsafe partial class Instance : IDisposable
         return text.ToString();
     }
 
+    /// <summary>
+    /// A function with its module. The copy of a generic of another one says which in its name, <c>other::first&lt;int&gt;</c>,
+    /// and is of that one: its lines are those of that file.
+    /// </summary>
+    private static string NameOf(string module, string function)
+    {
+        // Those in the type arguments come after it.
+        int home = function.IndexOf("::", StringComparison.Ordinal), arguments = function.IndexOf('<', StringComparison.Ordinal);
+        return home < 0 || (arguments >= 0 && arguments < home) ? $"{module}.{function}" : $"{function[..home]}.{function[(home + 2)..]}";
+    }
+
     /// <summary>Name of an object's class.</summary>
     public string TypeNameOf(ulong reference) => _typeNames[State->Types[((ObjectHeader*)reference)->Type]->Id];
 
@@ -407,7 +418,7 @@ public sealed unsafe partial class Instance : IDisposable
         string message = status == Status.Panic && s->PanicMessage >= 0
             ? GetString((ulong)f->Module->Literals[s->PanicMessage])
             : "";
-        LastTrap = new TrapInfo(status, $"{place.Module}.{place.Function}", place.Instruction, place.Line, message);
+        LastTrap = new TrapInfo(status, NameOf(place.Module, place.Function), place.Instruction, place.Line, message);
     }
 
     /// <summary>Tells the debugger and returns the opcode that the breakpoint replaced.</summary>
@@ -617,7 +628,7 @@ public sealed unsafe partial class Instance : IDisposable
             if ((uint)frames[i] < (uint)_functions.Count)
             {
                 BreakpointHit place = Locate(frames[i], frames[i + 1]);
-                text.Append("\n  at ").Append(place.Module).Append('.').Append(place.Function);
+                text.Append("\n  at ").Append(NameOf(place.Module, place.Function));
                 _ = place.Line > 0
                     ? text.Append(", line ").Append(place.Line)
                     : text.Append(", instruction ").Append(place.Instruction);

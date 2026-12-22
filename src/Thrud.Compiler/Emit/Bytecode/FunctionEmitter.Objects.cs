@@ -46,10 +46,17 @@ internal sealed partial class FunctionEmitter
     public required ModuleSymbol Module { get; init; }
 
     /// <summary>The index of a function in the code of this module.</summary>
-    private int IndexOf(FunctionSymbol function) =>
-        function.Code.Module is { } module && module != Module ? ImportedIndexOf(function) : function.Index;
+    private int IndexOf(FunctionSymbol function)
+    {
+        function = Module.Own(function);
+        return function.Code.Module is { } module && module != Module ? ImportedIndexOf(function) : function.Index;
+    }
 
-    private bool IsImported(GlobalSymbol global) => global.Module is { } module && module != Module;
+    /// <summary>Whether a call may store a reference: see <see cref="FunctionSymbol.WritesReferences"/>.</summary>
+    private bool Writes(FunctionSymbol function) => Module.Own(function).WritesReferences;
+
+    /// <summary>Whether a global is reached through a pointer: one of another module, or one that several share.</summary>
+    private bool IsImported(GlobalSymbol global) => global.IsShared || (global.Module is { } module && module != Module);
 
     /// <summary>The address of a global into a register.</summary>
     private void GlobalPointer(int pointer, GlobalSymbol global)
@@ -927,7 +934,7 @@ internal sealed partial class FunctionEmitter
     private static BoundExpression Unchecked(BoundExpression expression) =>
         expression is BoundConversion conversion && conversion.Operand.Type.IsReference ? Unchecked(conversion.Operand) : expression;
 
-    private static bool StatementStores(BoundStatement statement) => statement switch
+    private bool StatementStores(BoundStatement statement) => statement switch
     {
         BoundExpressionStatement s => Stores(s.Expression),
         BoundLocalDeclaration { Initializer: { } initializer } => Stores(initializer),
@@ -939,7 +946,7 @@ internal sealed partial class FunctionEmitter
     };
 
     /// <summary>Whether the expression stores a reference to a field or a global, or calls what may.</summary>
-    private static bool Stores(BoundExpression expression) => expression switch
+    private bool Stores(BoundExpression expression) => expression switch
     {
         BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment => false,
         BoundUnary unary => Stores(unary.Operand),
@@ -951,13 +958,13 @@ internal sealed partial class FunctionEmitter
         BoundArrayLength length => Stores(length.Array),
         BoundCheckedIndex check => Stores(check.Index) || Stores(check.Count),
         BoundNewArray array => Stores(array.Length),
-        BoundAggregate aggregate => aggregate.Parts.Any(Stores),
+        BoundAggregate aggregate => StoresAny(aggregate.Parts),
         BoundAssignment assignment => (assignment.Type.HasReferences && !IsOwnStorage(assignment, null)) || Stores(assignment.Value)
             || (assignment.Variable is null && Stores(assignment.Target)),
-        BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
-            || StoresBack(call, null) || (call.Receiver is { } receiver && Stores(receiver)) || call.Arguments.Any(Stores),
+        BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && Writes(call.Function) : Writes(call.Function))
+            || StoresBack(call, null) || (call.Receiver is { } receiver && Stores(receiver)) || StoresAny(call.Arguments),
         BoundReference reference => (reference.Place is { } place && Stores(place)) || (reference.Value is { } value && Stores(value)),
-        BoundSequence sequence => sequence.SideEffects.Any(Stores) || Stores(sequence.Value),
+        BoundSequence sequence => StoresAny(sequence.SideEffects) || Stores(sequence.Value),
         BoundDeconstruction deconstruction => Stores(deconstruction.Value) || TargetsStore(deconstruction.Target, deconstruction.Value.Type, null),
         _ => true,
     };
@@ -994,7 +1001,7 @@ internal sealed partial class FunctionEmitter
     /// Whether evaluating the expression may release an object that a borrowed reference points to: it stores a
     /// reference, or calls a function that may. True when unsure.
     /// </summary>
-    private static bool MayRelease(BoundExpression expression) => expression switch
+    private bool MayRelease(BoundExpression expression) => expression switch
     {
         BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment => false,
         BoundUnary unary => MayRelease(unary.Operand),
@@ -1006,17 +1013,43 @@ internal sealed partial class FunctionEmitter
         BoundArrayLength length => MayRelease(length.Array),
         BoundCheckedIndex check => MayRelease(check.Index) || MayRelease(check.Count),
         BoundNewArray array => MayRelease(array.Length),
-        BoundAggregate aggregate => aggregate.Parts.Any(MayRelease),
+        BoundAggregate aggregate => MayReleaseAny(aggregate.Parts),
         BoundAssignment assignment => assignment.Type.HasReferences || MayRelease(assignment.Value) || (assignment.Variable is null && MayRelease(assignment.Target)),
-        BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && call.Function.WritesReferences : call.Function.WritesReferences)
-            || (call.Function.ChangesThis && call.Receiver is { Type.HasReferences: true }) || (call.Receiver is { } receiver && MayRelease(receiver)) || call.Arguments.Any(MayRelease),
+        BoundCall call => (call.IsConstruction ? !call.Function.IsEmptyConstructor && Writes(call.Function) : Writes(call.Function))
+            || (call.Function.ChangesThis && call.Receiver is { Type.HasReferences: true }) || (call.Receiver is { } receiver && MayRelease(receiver)) || MayReleaseAny(call.Arguments),
         BoundReference reference => (reference.Place is { } place && MayRelease(place)) || (reference.Value is { } value && MayRelease(value)),
-        BoundSequence sequence => sequence.SideEffects.Any(MayRelease) || MayRelease(sequence.Value),
+        BoundSequence sequence => MayReleaseAny(sequence.SideEffects) || MayRelease(sequence.Value),
         _ => true,
     };
 
+    private bool MayReleaseAny(IReadOnlyList<BoundExpression> expressions)
+    {
+        for (int i = 0; i < expressions.Count; i++)
+        {
+            if (MayRelease(expressions[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool StoresAny(IReadOnlyList<BoundExpression> expressions)
+    {
+        for (int i = 0; i < expressions.Count; i++)
+        {
+            if (Stores(expressions[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Whether a call may release what its arguments borrow, from argument <paramref name="from"/> on.</summary>
-    private static bool MayReleaseFrom(BoundCall call, int from)
+    private bool MayReleaseFrom(BoundCall call, int from)
     {
         IReadOnlyList<BoundExpression> arguments = call.Arguments;
         for (int i = from; i < arguments.Count; i++)
@@ -1071,7 +1104,7 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private void EmitObjectArgument(BoundCall call, BoundExpression argument, int index, int window)
     {
-        bool released = call.Function.WritesReferences || MayReleaseFrom(call, index);
+        bool released = Writes(call.Function) || MayReleaseFrom(call, index);
         if (argument is BoundVariableExpression { Variable: LocalSymbol { IsWeak: false, IsAddressTaken: false } local } && AssignsFrom(call, index, local))
         {
             int copy = NewOwned();
@@ -1120,7 +1153,7 @@ internal static class ReferenceWrites
                 };
                 if (expression is not null)
                 {
-                    writes |= Visit(expression, function, callees);
+                    writes |= Visit(expression, function, callees, module);
                 }
             }
 
@@ -1131,7 +1164,7 @@ internal static class ReferenceWrites
                 if (callee.Dispatched is not null)
                 {
                     // Also when called directly: the emitter asks the method called, whichever way.
-                    AddDispatch(callee, dispatch);
+                    AddDispatch(callee, dispatch, module);
                 }
             }
         }
@@ -1143,7 +1176,7 @@ internal static class ReferenceWrites
                 callee.WritesReferences |= IsOfOther(callee) || (callee is { IsVirtual: true, IsSealed: false, Owner: { IsSealed: false, IsPrivate: false } });
             }
 
-            foreach (FunctionSymbol target in dispatch.Keys.SelectMany(m => m.Dispatched!))
+            foreach (FunctionSymbol target in dispatch.Keys.SelectMany(m => m.Dispatched!).Select(module.Own))
             {
                 target.WritesReferences |= IsOfOther(target);
             }
@@ -1159,7 +1192,7 @@ internal static class ReferenceWrites
             changed = false;
             foreach ((FunctionSymbol method, bool known) in dispatch)
             {
-                if (!known && DispatchWrites(method, dispatch))
+                if (!known && DispatchWrites(method, dispatch, module))
                 {
                     dispatch[method] = true;
                     changed = true;
@@ -1193,26 +1226,26 @@ internal static class ReferenceWrites
     }
 
     /// <summary>The method and, through their overrides and implementations, every method a call of it may run.</summary>
-    private static void AddDispatch(FunctionSymbol method, Dictionary<FunctionSymbol, bool> dispatch)
+    private static void AddDispatch(FunctionSymbol method, Dictionary<FunctionSymbol, bool> dispatch, ModuleSymbol module)
     {
         if (!dispatch.TryAdd(method, false))
         {
             return;
         }
 
-        foreach (FunctionSymbol target in method.Dispatched!)
+        foreach (FunctionSymbol target in method.Dispatched!.Select(module.Own))
         {
             if (target.Dispatched is not null)
             {
-                AddDispatch(target, dispatch);
+                AddDispatch(target, dispatch, module);
             }
         }
     }
 
     /// <summary>Whether a call of the method may run one that writes, as far as this round knows.</summary>
-    private static bool DispatchWrites(FunctionSymbol method, Dictionary<FunctionSymbol, bool> dispatch)
+    private static bool DispatchWrites(FunctionSymbol method, Dictionary<FunctionSymbol, bool> dispatch, ModuleSymbol module)
     {
-        foreach (FunctionSymbol target in method.Dispatched!)
+        foreach (FunctionSymbol target in method.Dispatched!.Select(module.Own))
         {
             if (target.WritesReferences || (target.Dispatched is not null && dispatch[target]))
             {
@@ -1224,7 +1257,7 @@ internal static class ReferenceWrites
     }
 
     /// <summary>Whether the expression stores a reference itself; adds the functions it calls.</summary>
-    private static bool Visit(BoundExpression expression, FunctionSymbol function, List<(FunctionSymbol Callee, bool Virtual)> callees)
+    private static bool Visit(BoundExpression expression, FunctionSymbol function, List<(FunctionSymbol Callee, bool Virtual)> callees, ModuleSymbol module)
     {
         switch (expression)
         {
@@ -1233,10 +1266,10 @@ internal static class ReferenceWrites
                 bool writes = assignment.Type.HasReferences && !FunctionEmitter.IsOwnStorage(assignment, function) && !IsOwnField(assignment.Target, function);
                 if (assignment.Variable is null)
                 {
-                    writes |= Visit(assignment.Target, function, callees);
+                    writes |= Visit(assignment.Target, function, callees, module);
                 }
 
-                return Visit(assignment.Value, function, callees) | writes;
+                return Visit(assignment.Value, function, callees, module) | writes;
             }
 
             case BoundCall call:
@@ -1244,42 +1277,42 @@ internal static class ReferenceWrites
                 if (!(call.IsConstruction && call.Function.IsEmptyConstructor))
                 {
                     // A virtual call may run any override, and an interface call any implementation.
-                    callees.Add((call.Function, call is not BoundDirectCall && call.Function.Dispatched is not null));
+                    callees.Add((module.Own(call.Function), call is not BoundDirectCall && call.Function.Dispatched is not null));
                 }
 
-                bool writes = FunctionEmitter.StoresBack(call, function) | (call.Receiver is { } receiver && Visit(receiver, function, callees));
+                bool writes = FunctionEmitter.StoresBack(call, function) | (call.Receiver is { } receiver && Visit(receiver, function, callees, module));
                 foreach (BoundExpression argument in call.Arguments)
                 {
-                    writes |= Visit(argument, function, callees);
+                    writes |= Visit(argument, function, callees, module);
                 }
 
                 return writes;
             }
 
             case BoundUnary unary:
-                return Visit(unary.Operand, function, callees);
+                return Visit(unary.Operand, function, callees, module);
             case BoundTypeTest test:
-                return Visit(test.Operand, function, callees);
+                return Visit(test.Operand, function, callees, module);
             case BoundBinary binary:
-                return Visit(binary.Left, function, callees) | Visit(binary.Right, function, callees);
+                return Visit(binary.Left, function, callees, module) | Visit(binary.Right, function, callees, module);
             case BoundConversion conversion:
-                return Visit(conversion.Operand, function, callees);
+                return Visit(conversion.Operand, function, callees, module);
             case BoundFieldAccess access:
-                return Visit(access.Receiver, function, callees);
+                return Visit(access.Receiver, function, callees, module);
             case BoundElementAccess element:
-                return Visit(element.Array, function, callees) | Visit(element.Index, function, callees);
+                return Visit(element.Array, function, callees, module) | Visit(element.Index, function, callees, module);
             case BoundArrayLength length:
-                return Visit(length.Array, function, callees);
+                return Visit(length.Array, function, callees, module);
             case BoundCheckedIndex check:
-                return Visit(check.Index, function, callees) | Visit(check.Count, function, callees);
+                return Visit(check.Index, function, callees, module) | Visit(check.Count, function, callees, module);
             case BoundNewArray array:
-                return Visit(array.Length, function, callees);
+                return Visit(array.Length, function, callees, module);
             case BoundSequence sequence:
             {
-                bool writes = Visit(sequence.Value, function, callees);
+                bool writes = Visit(sequence.Value, function, callees, module);
                 foreach (BoundExpression effect in sequence.SideEffects)
                 {
-                    writes |= Visit(effect, function, callees);
+                    writes |= Visit(effect, function, callees, module);
                 }
 
                 return writes;
@@ -1290,7 +1323,7 @@ internal static class ReferenceWrites
                 bool writes = false;
                 foreach (BoundExpression part in aggregate.Parts)
                 {
-                    writes |= Visit(part, function, callees);
+                    writes |= Visit(part, function, callees, module);
                 }
 
                 return writes;
@@ -1299,22 +1332,22 @@ internal static class ReferenceWrites
             case BoundStart start:
             {
                 // It only creates the coroutine: the call runs later.
-                bool writes = start.Call.Receiver is { } started && Visit(started, function, callees);
+                bool writes = start.Call.Receiver is { } started && Visit(started, function, callees, module);
                 foreach (BoundExpression argument in start.Call.Arguments)
                 {
-                    writes |= Visit(argument, function, callees);
+                    writes |= Visit(argument, function, callees, module);
                 }
 
                 return writes;
             }
 
             case BoundResume resume:
-                Visit(resume.Generator, function, callees);
+                Visit(resume.Generator, function, callees, module);
                 return true;
             case BoundDeconstruction deconstruction:
-                return Visit(deconstruction.Value, function, callees) | FunctionEmitter.TargetsStore(deconstruction.Target, deconstruction.Value.Type, function);
+                return Visit(deconstruction.Value, function, callees, module) | FunctionEmitter.TargetsStore(deconstruction.Target, deconstruction.Value.Type, function);
             case BoundReference reference:
-                return (reference.Place is { } place && Visit(place, function, callees)) | (reference.Value is { } value && Visit(value, function, callees));
+                return (reference.Place is { } place && Visit(place, function, callees, module)) | (reference.Value is { } value && Visit(value, function, callees, module));
             default:
                 return false;
         }

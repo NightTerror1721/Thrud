@@ -70,7 +70,7 @@ internal sealed partial class ModuleBinder
                 continue;
             }
 
-            parameters.Add(new TypeParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, around.Length + parameters.Count) { Variance = variance });
+            parameters.Add(new TypeParameterSymbol(name, Source, parameter.Name.Span, around.Length + parameters.Count) { Variance = variance });
         }
 
         return [.. parameters];
@@ -282,7 +282,7 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        if (function.Generic is not { } generic)
+        if (function.Generic is null)
         {
             return;
         }
@@ -293,7 +293,8 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        generic.RequestedBy ??= syntax;
+        function = _module.Claim(function);
+        function.Generic!.RequestedBy ??= new Place(syntax, Source);
         if (_requested is { } waiting)
         {
             waiting.Add((function, isDispatched, constructs));
@@ -342,12 +343,16 @@ internal sealed partial class ModuleBinder
         {
             // A copy with the class known, which no caller has to say.
             generic.Code = function;
-            function.ExportName += ".<value>";
+            if (!function.ExportName.EndsWith(".<value>", StringComparison.Ordinal))
+            {
+                function.ExportName += ".<value>";
+            }
+
             _module.AddMember(function);
             return;
         }
 
-        FunctionSymbol code = Construct(generic.Definition, canonical);
+        FunctionSymbol code = _module.Claim(Construct(generic.Definition, canonical));
         code.Generic!.RequestedBy ??= generic.RequestedBy;
         Request(code);
         generic.Code = code.Code;
@@ -359,31 +364,38 @@ internal sealed partial class ModuleBinder
         DiagnosticBag diagnostics = _diagnostics;
         _diagnostics = new DiagnosticBag();
         _instance = function;
+        _names = BinderOf(function.Source);
         (_instances ??= []).Add(function, function);
         BoundBlock body = new Binder(this, function, function.Default?.Owner).BindBody(function.Body);
         _instance = null;
-        ReportInstance(function, _diagnostics, diagnostics);
+        _names = this;
+        DiagnosticBag found = _diagnostics;
         _diagnostics = diagnostics;
+        ReportInstance(function, found);
         return body;
     }
 
-    internal static void ReportInstance(FunctionSymbol instance, DiagnosticBag found, DiagnosticBag diagnostics)
+    internal void ReportInstance(FunctionSymbol instance, DiagnosticBag found)
     {
-        if (found.Items.Count == 0 || (instance.Default is { } method && HasErrors(method, diagnostics)))
+        if (found.Items.Count == 0 || (instance.Default is { } method && HasErrors(method.Declaration!, method.Source!)))
         {
             return;
         }
 
         ReportInstance(
             ((instance.Default is not null || instance.Generic!.OwnStart > 0) && instance.Owner is { } owner ? owner.Name + "." : "") + instance.Name + instance.TypeArgumentList,
-            instance.DefaultFor ?? instance.Generic!.RequestedBy!, instance.Source!, found, diagnostics);
+            (instance.DefaultFor ?? instance.Generic!.RequestedBy)!, found);
     }
+
+    /// <summary>Whether some code of a module has errors, already reported.</summary>
+    private bool HasErrors(SyntaxNode code, SourceText source) =>
+        BinderOf(source)._moduleDiagnostics.Items.Any(d => d.Severity == DiagnosticSeverity.Error && d.Source == source && d.Span.Start >= code.Span.Start && d.Span.End <= code.Span.End);
 
     /// <summary>
     /// Reports, where an instance was asked for, the first error that its types give and those of the definition
     /// do not; its warnings are those of the definition, already given, except that it boxes a value.
     /// </summary>
-    private static bool ReportInstance(string name, SyntaxNode requestedBy, Text.SourceText source, DiagnosticBag found, DiagnosticBag diagnostics)
+    private bool ReportInstance(string name, Place requestedBy, DiagnosticBag found)
     {
         Diagnostic? boxed = null;
         foreach (Diagnostic diagnostic in found.Items)
@@ -394,20 +406,22 @@ internal sealed partial class ModuleBinder
             }
             else if (diagnostic.Severity == DiagnosticSeverity.Error)
             {
-                diagnostics.Add(new Diagnostic(
-                    Codes.InstanceError, source, requestedBy.Span, [name, diagnostic.Message],
+                _moduleDiagnostics.Add(new Diagnostic(
+                    Codes.InstanceError, requestedBy.Source, requestedBy.Syntax.Span, [name, diagnostic.Message],
                     [new RelatedLocation(diagnostic.Source, diagnostic.Span, "needed here")]));
                 return true;
             }
         }
 
-        if (boxed is not null && !diagnostics.Items.Any(d => d.Descriptor == Codes.ValueBoxed && d.Span == boxed.Span))
+        if (boxed is not null && !Has(_moduleDiagnostics) && !Has(BinderOf(boxed.Source)._moduleDiagnostics))
         {
             // Unless the definition boxes a value of a type it names, which it said.
-            diagnostics.Add(boxed);
+            _moduleDiagnostics.Add(boxed);
         }
 
         return false;
+
+        bool Has(DiagnosticBag diagnostics) => diagnostics.Items.Any(d => d.Descriptor == Codes.ValueBoxed && d.Span == boxed.Span && d.Source == boxed.Source);
     }
 
     /// <summary>A lambda becomes a function of the module, unless it is in a definition, which is only checked.</summary>
@@ -438,10 +452,7 @@ internal sealed partial class ModuleBinder
 
     // Definitions.
 
-    /// <summary>
-    /// Checks every definition, finds which need the actual class of their arguments, and then makes the instances
-    /// asked for so far.
-    /// </summary>
+    /// <summary>Checks every definition.</summary>
     private void CheckGenerics()
     {
         foreach (FunctionSymbol definition in _module.Generics)
@@ -451,9 +462,24 @@ internal sealed partial class ModuleBinder
                 CheckDefinition(definition);
             }
         }
+    }
 
-        PropagateNeeds();
-        CheckExpansion();
+    /// <summary>
+    /// Finds which definitions need the actual class of their arguments, those of all the modules that import each other
+    /// together, and then makes the instances asked for so far.
+    /// </summary>
+    private static void CompleteGenerics(ModuleBinder[] binders)
+    {
+        PropagateNeeds([.. binders.SelectMany(b => b.Definitions())]);
+        CheckExpansion(binders);
+        foreach (ModuleBinder binder in binders)
+        {
+            binder.DemandRequested();
+        }
+    }
+
+    private void DemandRequested()
+    {
         List<(FunctionSymbol Function, bool IsDispatched, bool Constructs)> requested = _requested!;
         _requested = null;
         foreach ((FunctionSymbol function, bool isDispatched, bool constructs) in requested)
@@ -517,13 +543,13 @@ internal sealed partial class ModuleBinder
         _checked = around;
         if (lowered is not null)
         {
-            StackOnlyWaits.Check(FlowAnalysis.Analyze(lowered, _diagnostics, _module.Tree.Source), _diagnostics, _module.Tree.Source);
+            StackOnlyWaits.Check(FlowAnalysis.Analyze(lowered, _diagnostics, Source), _diagnostics, Source);
         }
 
         for (int i = lambdas; i < _checkedLambdas.Count; i++)
         {
             (FunctionSymbol lambda, BoundBlock body) = _checkedLambdas[i];
-            FlowAnalysis.Analyze(Lowerer.Lower(lambda, body), _diagnostics, _module.Tree.Source);
+            FlowAnalysis.Analyze(Lowerer.Lower(lambda, body), _diagnostics, Source);
         }
 
         _checkedLambdas.RemoveRange(lambdas, _checkedLambdas.Count - lambdas);
@@ -555,9 +581,8 @@ internal sealed partial class ModuleBinder
     /// To the fixed point: a definition that passes its parameter to one that takes it as a handle needs that handle
     /// too, and one that cannot pass it, or that uses an exact one, is exact.
     /// </summary>
-    private void PropagateNeeds()
+    private static void PropagateNeeds(FunctionSymbol[] definitions)
     {
-        FunctionSymbol[] definitions = [.. Definitions()];
         bool changed = true;
         while (changed)
         {
@@ -631,14 +656,14 @@ internal sealed partial class ModuleBinder
     /// Reports a definition that reaches itself with a type made from its own parameter, such as <c>f&lt;T&gt;</c>
     /// that calls <c>f&lt;(T, T)&gt;</c>: it would need instances without end.
     /// </summary>
-    private void CheckExpansion()
+    private static void CheckExpansion(ModuleBinder[] binders)
     {
         var expansion = new Expansion();
-        foreach (FunctionSymbol function in Definitions())
+        foreach ((ModuleBinder binder, FunctionSymbol function) in binders.SelectMany(b => b.Definitions().Select(d => (b, d))))
         {
             foreach (GenericUse use in function.Generic!.Shared.Uses)
             {
-                expansion.Add(function, use.Function.Generic!.Definition, use.Function.Generic.Arguments, use.Syntax);
+                expansion.Add(function, use.Function.Generic!.Definition, use.Function.Generic.Arguments, use.Syntax, binder);
             }
 
             if (function.IsClassConstructor)
@@ -649,26 +674,32 @@ internal sealed partial class ModuleBinder
                 {
                     if (method.Generic is { } generic)
                     {
-                        expansion.Add(function, generic.Definition, generic.Arguments, type.Declaration);
+                        expansion.Add(function, generic.Definition, generic.Arguments, type.Declaration, binder);
                     }
                 }
             }
         }
 
-        foreach ((Symbol used, SyntaxNode syntax) in expansion.Endless())
+        foreach ((Symbol used, SyntaxNode syntax, ModuleBinder binder) in expansion.Endless())
         {
-            Error(Codes.EndlessGeneric, syntax, used is FunctionSymbol { FunctionKind: FunctionKind.Constructor, Owner: { } owner } ? owner.Name : used.Name);
+            binder.Error(Codes.EndlessGeneric, syntax, used is FunctionSymbol { FunctionKind: FunctionKind.Constructor, Owner: { } owner } ? owner.Name : used.Name);
             ((FunctionSymbol)used).Generic!.Shared.HasErrors = true;
         }
     }
 
     /// <summary>The same for a type whose bases, fields or cases have it with larger arguments: <c>class Node&lt;T&gt; { var next: Node&lt;(T, T)&gt;? }</c>.</summary>
-    private void CheckTypeExpansion()
+    private static void CheckTypeExpansion(ModuleBinder[] binders)
     {
-        _definitionsHaveFields = true;
-        var expansion = new Expansion();
-        foreach (StructSymbol type in _module.Structs)
+        // Before the other checks: what a type contains is only finite without the fields that this leaves without a type.
+        if (!Array.Exists(binders, b => b._hasGenericTypes))
         {
+            return;
+        }
+
+        var expansion = new Expansion();
+        foreach ((ModuleBinder binder, StructSymbol type) in binders.SelectMany(b => b._module.Structs.Select(s => (b, s))))
+        {
+            binder._definitionsHaveFields = true;
             if (!type.IsGenericDefinition)
             {
                 continue;
@@ -676,38 +707,38 @@ internal sealed partial class ModuleBinder
 
             if (type.Parent is { } parent)
             {
-                AddTypes(type, parent.Type, type.Declaration);
+                AddTypes(type, parent.Type, type.Declaration, binder);
             }
 
             foreach (StructSymbol contract in type.Interfaces)
             {
-                AddTypes(type, contract.Type, type.Declaration);
+                AddTypes(type, contract.Type, type.Declaration, binder);
             }
 
             foreach (FieldSymbol field in type.Fields)
             {
-                AddTypes(type, field.Type, Where(field));
+                AddTypes(type, field.Type, Where(field), binder);
             }
 
             foreach (EnumCaseSymbol enumCase in type.Cases)
             {
                 for (int i = 0; i < enumCase.Fields.Count; i++)
                 {
-                    AddTypes(type, enumCase.Fields[i].Type, enumCase.Declaration!.Fields!.Parameters[i]);
+                    AddTypes(type, enumCase.Fields[i].Type, enumCase.Declaration!.Fields!.Parameters[i], binder);
                 }
             }
         }
 
         HashSet<SyntaxNode>? endless = null;
-        foreach ((Symbol used, SyntaxNode syntax) in expansion.Endless())
+        foreach ((Symbol used, SyntaxNode syntax, ModuleBinder binder) in expansion.Endless())
         {
-            Error(Codes.EndlessGeneric, syntax, used.Name);
+            binder.Error(Codes.EndlessGeneric, syntax, used.Name);
             (endless ??= []).Add(syntax);
         }
 
         if (endless is not null)
         {
-            foreach (StructSymbol type in _module.Structs)
+            foreach (StructSymbol type in binders.SelectMany(b => b._module.Structs))
             {
                 foreach (FieldSymbol field in type.Fields)
                 {
@@ -731,14 +762,14 @@ internal sealed partial class ModuleBinder
         }
 
         // Every generic type inside a type, those in its arguments too.
-        void AddTypes(StructSymbol around, TypeSymbol type, SyntaxNode syntax)
+        void AddTypes(StructSymbol around, TypeSymbol type, SyntaxNode syntax, ModuleBinder binder)
         {
             if (type.Declared() is { } generic)
             {
-                expansion.Add(around, generic.Definition, generic.Arguments, syntax);
+                expansion.Add(around, generic.Definition, generic.Arguments, syntax, binder);
                 foreach (TypeSymbol argument in generic.Arguments)
                 {
-                    AddTypes(around, argument, syntax);
+                    AddTypes(around, argument, syntax, binder);
                 }
 
                 return;
@@ -748,7 +779,7 @@ internal sealed partial class ModuleBinder
             {
                 if (part is not null)
                 {
-                    AddTypes(around, part, syntax);
+                    AddTypes(around, part, syntax, binder);
                 }
             }
         }
@@ -757,9 +788,9 @@ internal sealed partial class ModuleBinder
     /// <summary>Which parameters of a generic function or type reach which, alone or inside a larger type.</summary>
     private sealed class Expansion
     {
-        private readonly Dictionary<(Symbol, int), List<((Symbol, int) To, bool Grows, SyntaxNode Syntax)>> _edges = [];
+        private readonly Dictionary<(Symbol, int), List<((Symbol, int) To, bool Grows, SyntaxNode Syntax, ModuleBinder Binder)>> _edges = [];
 
-        public void Add(Symbol around, Symbol used, TypeSymbol[] arguments, SyntaxNode syntax)
+        public void Add(Symbol around, Symbol used, TypeSymbol[] arguments, SyntaxNode syntax, ModuleBinder binder)
         {
             for (int i = 0; i < arguments.Length; i++)
             {
@@ -776,23 +807,23 @@ internal sealed partial class ModuleBinder
                         _edges.Add(from, list = []);
                     }
 
-                    list.Add((to, grows, syntax));
+                    list.Add((to, grows, syntax, binder));
                     return false;
                 });
             }
         }
 
         /// <summary>The uses that make a larger type each time around, once for each place.</summary>
-        public IEnumerable<(Symbol Used, SyntaxNode Syntax)> Endless()
+        public IEnumerable<(Symbol Used, SyntaxNode Syntax, ModuleBinder Binder)> Endless()
         {
             var reported = new HashSet<SyntaxNode>();
             foreach (((Symbol, int) from, var list) in _edges)
             {
-                foreach (((Symbol, int) to, bool grows, SyntaxNode syntax) in list)
+                foreach (((Symbol, int) to, bool grows, SyntaxNode syntax, ModuleBinder binder) in list)
                 {
                     if (grows && Reaches(to, from, []) && reported.Add(syntax))
                     {
-                        yield return (to.Item1, syntax);
+                        yield return (to.Item1, syntax, binder);
                     }
                 }
             }

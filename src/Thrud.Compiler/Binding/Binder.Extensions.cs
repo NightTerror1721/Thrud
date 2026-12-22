@@ -120,7 +120,7 @@ internal sealed partial class Binder
 
         if (fitting is null)
         {
-            return first?.LookupOwn(name);
+            return first is null ? null : Seen(first);
         }
 
         var members = new List<Symbol>();
@@ -128,11 +128,17 @@ internal sealed partial class Binder
         {
             if (!fitting.Exists(other => IsNearer(other, extension)))
             {
-                members.AddRange(extension.LookupOwn(name));
+                members.AddRange(Seen(extension));
             }
         }
 
         return members;
+
+        IReadOnlyList<Symbol> Seen(StructSymbol extension)
+        {
+            _owner.UseExtension(extension);
+            return _owner.MembersSeen(extension, name);
+        }
 
         void Find(object root)
         {
@@ -322,7 +328,8 @@ internal sealed partial class Binder
         {
             if (extension.Generic is not null)
             {
-                (members ??= []).AddRange(extension.LookupOwn(name).OfType<FunctionSymbol>());
+                _owner.UseExtension(extension);
+                (members ??= []).AddRange(_owner.MembersSeen(extension, name).OfType<FunctionSymbol>());
             }
         }
 

@@ -150,20 +150,6 @@ public sealed class ModuleTypeTests
     }
 
     [Theory]
-    [InlineData("fn f<T>(x: T) { }", "import other.{f}")]
-    [InlineData("class Pool<T> { }", "import other.{Pool}")]
-    [InlineData("class Pool<T> { }", "import other\nfn f(p: other.Pool<int>) { }")]
-    [InlineData("class Pool<T> { }\nfn f() -> Pool<int> => Pool<int>()", "import other.{f}")]
-    [InlineData("class Pool<T> { }\nclass S { let p: Pool<int> = Pool<int>() }", "import other.{S}")]
-    [InlineData("class Pool<T> { }\nclass S { let p: Pool<int> = Pool<int>() }\nfn f() -> List<S?> => []", "import other\nfn g() { let x = other.f() }")]
-    [InlineData("class Pool<T> { }\nclass S { let p: Pool<int> = Pool<int>() }", "import other\nfn g(s: other.S) { }")]
-    public void GenericCodeOfOtherModulesIsNotUsedYet(string other, string test)
-    {
-        Assert.Contains("TH2001", Codes(test, ("other", other)));
-        Assert.Contains("TH2001", Codes(test, ("other", "import test as _test\n" + other)));
-    }
-
-    [Theory]
     [InlineData("class Pool<T> { let v: T; constructor(a: T) { v = a } }\nclass S { private let p: Pool<int> = Pool<int>(4); fn n() -> int => p.v }", "other.S().n()", 4)]
     [InlineData("struct Pair<T> { let a: T; let b: T }\nstruct S { private let p: Pair<string> = Pair<string>(\"a\" + \"b\", \"c\"); readonly fn n() -> int => p.a.byteLength }", "{ let s = other.S(); let t = s; let a: any = s; return t.n() + (s == t ? 10 : 0) + (a == other.S() ? 100 : 0) }", 112)]
     public void PrivateMembersCanBeOfAnyType(string other, string body, long expected) => Uses(other, body, expected);
@@ -174,7 +160,6 @@ public sealed class ModuleTypeTests
     [InlineData("", "import other\nfn f(p: nowhere.P) { }", "TH2007")]
     [InlineData("fn P() { }", "import other\nfn f(p: other.P) { }", "TH2007")]
     [InlineData("class A: test.B { }", "import other\nclass B: other.A { }", "TH2085")]
-    [InlineData("interface I { fn n() -> int => 1 }", "import other\nstruct P: other.I { let x: int }\nfn g() -> int => use(P(1))\nfn use<T: other.I>(x: T) -> int => x.n()", "TH2159")]
     [InlineData("abstract class A { abstract fn f() }", "import other\nclass B: other.A { }", "TH2090")]
     [InlineData("class A { private let n: int = 1; protected let m: int = 2 }", "import other\nfn f() -> int => other.A().n", "TH2043")]
     public void Mistakes(string other, string test, string code)
@@ -237,7 +222,8 @@ public sealed class ModuleTypeTests
             [
                 SourceText.From("module a\nclass S { }", "a.thrud"),
                 SourceText.From("module b\nimport a.{S}\nextend S { fn f() -> int => 1 }\nfn g() -> int => S().f()", "b.thrud"),
-                SourceText.From("module c\nimport a.{S}\nimport b as _b\nfn g() -> int => S().f()", "c.thrud"),
+                SourceText.From("module c\nimport a.{S}\nimport d as _d\nfn g() -> int => S().f()", "c.thrud"),
+                SourceText.From("module d\nimport b as _b", "d.thrud"),
             ]).Emit();
         Assert.Equal(["TH2042"], result.Diagnostics.Select(d => d.Code));
     }
