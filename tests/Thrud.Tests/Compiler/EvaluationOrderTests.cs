@@ -233,4 +233,78 @@ public sealed class EvaluationOrderTests
          ck($"{e}{k.xs[3].v}{k.xs.length}", "711080", 14)
          return bad }
         """));
+
+    /// <summary>The object, the indexes and the value of a store in a property run once, in that order, also when the value changes a variable used before it.</summary>
+    [Fact]
+    public void PartsOfAPropertyRunOnce() => Assert.Equal(0, Run("""
+        struct P { var v: int
+         var w: int
+         prop s: int { get => v
+          set { v = value } }
+         prop this[i: int]: int { get => i == 0 ? v : w
+          set { if i == 0 { v = value } else { w = value } } } }
+        class C { public var v: int = 0
+         public var w: int = 0
+         public prop this[i: int]: int { get => i == 0 ? v : w
+          set { if i == 0 { v = value } else { w = value } } } }
+        var g = 0
+        fn f() -> int { g += 1
+         return g - 1 }
+        var a: P[] = []
+        var l: List<P> = []
+        var m: Map<int, P> = [:]
+        var c = C()
+        var bad = 0
+        fn new() { g = 0
+         a = [P(0, 0), P(0, 0)]
+         l = [P(0, 0), P(0, 0)]
+         m = [0: P(0, 0), 1: P(0, 0)]
+         c = C() }
+        fn ck(x: string, y: string) { if x != y { bad += 1
+          print($"{x} / {y}") }
+         new() }
+        public fn run() -> int {
+         new()
+         var i = 0
+         var z = 0
+         a[f()].s += 5
+         ck($"{g} {a[0]}", "1 P(v: 5, w: 0)")
+         a[f()].s++
+         ck($"{g} {a[0]}", "1 P(v: 1, w: 0)")
+         z = a[f()].s++
+         ck($"{g} {a[0]} {z}", "1 P(v: 1, w: 0) 0")
+         z = a[f()].s = 7
+         ck($"{g} {a[0]} {z}", "1 P(v: 7, w: 0) 7")
+         z = l[f()][f()]--
+         ck($"{g} {l[0]} {z}", "2 P(v: 0, w: -1) 0")
+         z = --m[f()].s
+         ck($"{g} {m[0]} {z}", "1 P(v: -1, w: 0) -1")
+         c[f()]++
+         ck($"{g} {c.v}", "1 1")
+         z = ++a[f()][i++]
+         ck($"{g} {a[0]} {i} {z}", "1 P(v: 1, w: 0) 1 1")
+         i = 0
+         a[0][i] = i++ + 5
+         ck($"{a[0]}", "P(v: 5, w: 0)")
+         i = 0
+         a[0][i] += i++ + 5
+         ck($"{a[0]}", "P(v: 5, w: 0)")
+         i = 0
+         c[i] += i++ + 5
+         ck($"{c.v} {c.w}", "5 0")
+         i = 0
+         z = c[i] = i++ + 5
+         ck($"{c.v} {c.w} {z}", "5 0 5")
+         var d = C()
+         let e = d
+         let four = () => { d = C()
+          return 4 }
+         z = d[0] = four()
+         ck($"{e.v} {d.v}", "4 0")
+         a = []
+         l = []
+         m = [:]
+         c = C()
+         return bad }
+        """));
 }

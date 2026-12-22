@@ -27,7 +27,7 @@ public sealed partial class Lowerer
         }
 
         var effects = new List<BoundExpression>();
-        BoundPropertyAccess prepared = Prepare(place, effects, holds);
+        BoundPropertyAccess prepared = Prepare(place, effects, holds, valueFirst: holds || used);
         Settle(effects, assignment.Value);
         BoundExpression value = LowerExpression(assignment.Value, true);
         value = holds ? Keep(value, effects) : value;
@@ -38,7 +38,7 @@ public sealed partial class Lowerer
     {
         var effects = new List<BoundExpression>();
         bool holds = HoldsReceiver(place, compound.Operation);
-        BoundPropertyAccess prepared = Prepare(place, effects, holds);
+        BoundPropertyAccess prepared = Prepare(place, effects, holds, valueFirst: holds || used);
         Settle(effects, compound.Operation);
         Compound? saved = _compound;
         _compound = new Compound(place, prepared);
@@ -52,7 +52,9 @@ public sealed partial class Lowerer
     {
         SyntaxNode syntax = increment.Syntax;
         var effects = new List<BoundExpression>();
-        BoundPropertyAccess prepared = Prepare(place, effects);
+
+        // The place is used twice: what gives it runs once.
+        BoundPropertyAccess prepared = Prepare(place, effects, holds: HoldsReceiver(place, place.Receiver!));
         BinaryOperator op = increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract;
         BoundExpression read = Get(prepared);
         if (!used || increment.IsPrefix)
@@ -87,12 +89,13 @@ public sealed partial class Lowerer
     /// its setter changes.
     /// </summary>
     /// <param name="holds">Whether code that may write runs before the setter: see <see cref="HoldPlace"/>.</param>
-    private BoundPropertyAccess Prepare(BoundPropertyAccess place, List<BoundExpression>? effects, bool holds = false)
+    /// <param name="valueFirst">Whether the value is computed before the call of the setter: a variable that it may assign is read now.</param>
+    private BoundPropertyAccess Prepare(BoundPropertyAccess place, List<BoundExpression>? effects, bool holds = false, bool valueFirst = false)
     {
         BoundExpression? receiver = place.Receiver;
         if (receiver is not null)
         {
-            receiver = receiver.Type.IsClass ? Keep(LowerExpression(receiver, true), effects) : LowerPlace(receiver);
+            receiver = receiver.Type.IsClass ? Part(receiver) : LowerPlace(receiver);
             receiver = holds ? HoldPlace(receiver, effects!) : receiver;
         }
 
@@ -104,10 +107,16 @@ public sealed partial class Lowerer
                 Settle(effects, place.Arguments[i]);
             }
 
-            arguments[i] = Keep(LowerExpression(place.Arguments[i], true), effects);
+            arguments[i] = Part(place.Arguments[i]);
         }
 
         return new BoundPropertyAccess(place.Syntax, receiver, place.Property, arguments, place.Direct);
+
+        BoundExpression Part(BoundExpression part)
+        {
+            BoundExpression value = LowerExpression(part, true);
+            return valueFirst ? Steady(value, effects!, mayWrite: true) : Keep(value, effects);
+        }
     }
 
     /// <summary>Whether the setter is of a struct in an array, a list or a map, and its value or its indexes may write.</summary>

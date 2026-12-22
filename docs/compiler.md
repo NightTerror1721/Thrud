@@ -1257,6 +1257,8 @@ The review of this pull request found more errors of the same family, in methods
 - With an index that a call gives, `items[f()].move(3, 4)` lost the change in an array: the index was in a register that the method's own call writes. It is now copied out first.
 - When an argument made the list or the map grow, `list[0].move(list.addMore(), 4)` stored the change in the old array. The item is now found before the arguments, so that a wrong index throws first, and again after them. If they removed it, the call throws `IndexOutOfRangeException` or `KeyNotFoundException` before the method runs. Compound assignments already worked so.
 - With a struct that holds references, such as a string, the call on an item of an array made a module that the loader rejects. The references that the method returns now go to owned registers before the item is reached again.
+- `items[f()].size++`, with `size` a property of a struct, called `f` twice. The parts of the place now run once.
+- `z = grid[i] = i++`, with an indexer, read `i` after the value had changed it. It is now read in its turn.
 
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs:
 
