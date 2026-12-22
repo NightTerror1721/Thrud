@@ -310,9 +310,17 @@ public sealed class TypeSymbol
     /// <summary>The type of a value read from a place of this type: a view of a struct without references is the struct.</summary>
     internal TypeSymbol Settled => IsView && !MayHaveReferences ? Writable : this;
 
-    /// <summary>Whether a value can refer to something that others hold: also when an argument of its type may.</summary>
+    /// <summary>A <c>readonly struct</c>, <c>readonly class</c> or <c>readonly enum</c>: its values are only read, so a view of one is itself.</summary>
+    private bool IsReadonlyType => (Struct ?? Class) is { IsReadonly: true };
+
+    /// <summary>
+    /// Whether a value can refer to something that others hold and that could change through it: also when an argument
+    /// of its type may.
+    /// </summary>
     private bool MayHaveReferences => Special switch
     {
+        // What it holds is read-only already.
+        SpecialType.Class or SpecialType.Struct or SpecialType.DataEnum when IsReadonlyType => false,
         // Seen through a view, a span and an array do not let their elements change either.
         SpecialType.Class or SpecialType.Array or SpecialType.Span or SpecialType.TypeParameter => true,
         SpecialType.Struct or SpecialType.DataEnum => HasReferences || IsStackOnly || this.HasParameter(),
@@ -327,7 +335,7 @@ public sealed class TypeSymbol
 
     private TypeSymbol MakeView(ViewKind view)
     {
-        if (view <= View)
+        if (view <= View || IsReadonlyType)
         {
             return this;
         }
@@ -386,7 +394,7 @@ public sealed class TypeSymbol
     /// The type for a local of a value whose type is deduced: it keeps that it was reached from <c>this</c>, except in
     /// a collection, where others could put what was not.
     /// </summary>
-    internal TypeSymbol ForLocal => !HasReached || IsView ? this : Special switch
+    internal TypeSymbol ForLocal => !HasReached || IsView ? Settled : Special switch
     {
         SpecialType.Tuple => new TypeSymbol([.. Elements.Select(e => e.ForLocal)], [.. ElementNames]),
         SpecialType.FixedArray => ElementType!.ForLocal.FixedArrayOf(FixedLength),

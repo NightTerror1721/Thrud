@@ -41,7 +41,8 @@ public static class Conversions
 
     /// <summary>
     /// A class to a parent or to an interface it implements, and an interface to one it extends: the same
-    /// reference, nothing runs. Into a nullable type from either form; out of a nullable only into one.
+    /// reference, nothing runs. Into a nullable type from either form; out of a nullable only into one. Also what
+    /// converts because it can only be read.
     /// </summary>
     public static bool IsUpcast(TypeSymbol from, TypeSymbol to)
     {
@@ -56,10 +57,11 @@ public static class Conversions
         if (target is not null && from.NonNull.Parameter is { } parameter)
         {
             // A T to what its constraints say it is.
-            return (to.IsNullable || !from.IsNullable) && parameter.IsSubtypeOf(target);
+            return ((to.IsNullable || !from.IsNullable) && parameter.IsSubtypeOf(target)) || VariantTypes.SeenConverts(from, to);
         }
 
-        return source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target);
+        return (source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target))
+            || VariantTypes.SeenConverts(from, to);
     }
 
     /// <summary>
@@ -75,7 +77,7 @@ public static class Conversions
 
     /// <summary>Whether every object of the first type is of the second, a class or a type parameter.</summary>
     public static bool IsAlways(TypeSymbol from, TypeSymbol to) =>
-        from.NonNull.Writable == to.NonNull.Writable || (to.NonNull.Class is { } target && (from.NonNull.Class?.IsSubtypeOf(target) ?? from.NonNull.Parameter?.IsSubtypeOf(target) ?? false));
+        from.NonNull.Writable == to.NonNull.Writable || VariantTypes.SeenConverts(from.NonNull, to.NonNull) || (to.NonNull.Class is { } target && (from.NonNull.Class?.IsSubtypeOf(target) ?? from.NonNull.Parameter?.IsSubtypeOf(target) ?? false));
 
     /// <summary>The class of a reference type or of its nullable form; null for other types.</summary>
     public static StructSymbol? ClassOf(TypeSymbol type) => type.Class ?? (type.IsNullable ? type.Underlying!.Class : null);

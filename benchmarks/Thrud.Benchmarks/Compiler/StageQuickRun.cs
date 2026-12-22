@@ -45,6 +45,7 @@ internal static class StageQuickRun
             "generictypes" => CompileSource.GenerateGenericTypes(10_000),
             "contracts" => CompileSource.GenerateContracts(10_000),
             "variance" => CompileSource.GenerateVariance(10_000),
+            "readonlytypes" => CompileSource.GenerateReadonlyTypes(10_000),
             "readonly" => CompileSource.GenerateReadonly(10_000),
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),
@@ -137,7 +138,7 @@ internal static class StageQuickRun
         // module emitter does, then register allocation on copies of the IR made outside the measure.
         Measure(samples, " IR", () =>
         {
-            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.IsInterface), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 };
+            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.Class!.IsInterface), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 };
             foreach (LoweredFunction function in functions)
             {
                 emitter.Emit(function);
@@ -145,7 +146,7 @@ internal static class StageQuickRun
 
             return 0;
         });
-        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.IsInterface), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 }.Emit(f))];
+        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.Class!.IsInterface), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 }.Emit(f))];
         Measure(samples, " Registers", () =>
         {
             foreach (FunctionCode function in code)

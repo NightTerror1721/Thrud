@@ -153,6 +153,11 @@ internal sealed partial class ModuleBinder
             }
 
             bool accessorAbstract = !isStatic && (isAbstract || (structure.IsInterface && body is null));
+            if (isSetter && needsStorage && structure.IsReadonly && !isStatic)
+            {
+                Error(Codes.ModifierNotValid, (SyntaxElement?)accessorSyntax?.Keyword ?? syntax.Name, "set");
+            }
+
             if (body is null && !accessorAbstract && !needsStorage)
             {
                 Error(Codes.FunctionNeedsBody, (SyntaxElement?)accessorSyntax?.Keyword ?? syntax.Name, $"{syntax.Name.ValueText}.{(isSetter ? "set" : "get")}");
@@ -271,6 +276,8 @@ internal sealed partial class ModuleBinder
             property.Type = binder.BindValueType(property.Declaration.Type.Type);
             if (property.Field is { } field)
             {
+                // The storage of a readonly type gives what it holds as read-only, as its fields do.
+                property.Type = structure.IsReadonly ? property.Type.AsWritten : property.Type;
                 field.Type = property.Type;
             }
 

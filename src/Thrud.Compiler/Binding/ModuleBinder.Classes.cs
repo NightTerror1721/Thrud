@@ -71,6 +71,10 @@ internal sealed partial class ModuleBinder
             {
                 wrong = $"'{other.Name}' is sealed";
             }
+            else if (structure.IsReadonly != other.IsReadonly)
+            {
+                wrong = structure.IsReadonly ? "the parent of a readonly class is another readonly class" : $"'{other.Name}' is readonly, and so must be its subclasses";
+            }
             else
             {
                 structure.Parent = other;

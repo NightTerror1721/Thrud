@@ -68,12 +68,64 @@ internal static class VariantTypes
     }
 
     /// <summary>
-    /// Whether a value converts to a stricter view of its type, or to another instance of its <c>readonly struct</c>,
-    /// both nullable or neither: the same registers.
+    /// Whether a value converts to a stricter view of its type, or to another instance of its struct that can only be
+    /// read, both nullable or neither: the same registers.
     /// </summary>
     public static bool ValueConverts(TypeSymbol from, TypeSymbol to) => from.Widens(to) || InstanceConverts(from, to);
 
     private static bool InstanceConverts(TypeSymbol from, TypeSymbol to) =>
-        from.CanLendTo(to) && to.NonNull.Struct is { IsReadonly: true, Generic: not null } target && from.IsNullable == to.IsNullable
-        && from.NonNull.Struct is { } source && source != target && Converts(source, target);
+        from.IsNullable == to.IsNullable
+        && (to.NonNull.Struct is { Generic: not null } target
+            ? from.CanLendTo(to) && (target.IsReadonly || to.View == ViewKind.Readonly) && from.NonNull.Struct is { } source && source != target && Converts(source, target)
+            : to.NonNull.IsSpan && SeenConverts(from, to));
+
+    /// <summary>
+    /// Whether a value converts because it can only be read through the other type: an array, a collection or a span
+    /// to a <c>readonly</c> one of wider elements, and a class to a <c>readonly</c> view of another instance of it or
+    /// of its parent, or to another instance when it is a <c>readonly class</c>. The same reference or registers.
+    /// </summary>
+    public static bool SeenConverts(TypeSymbol from, TypeSymbol to)
+    {
+        if ((to.View != ViewKind.Readonly && to.NonNull.Class is not { IsReadonly: true }) || (from.IsNullable && !to.IsNullable))
+        {
+            return false;
+        }
+
+        (from, to) = (from.NonNull, to.NonNull);
+        if (to.Class is { ListElement: null, MapKey: null } target)
+        {
+            return !target.IsInterface && AncestorSeenAs(from.Class ?? from.Parameter?.Base, target) is not null;
+        }
+
+        // What is read from both is read-only, whatever is inside.
+        from = from.As(ViewKind.Readonly);
+        return to switch
+        {
+            { IsArray: true } => from.IsArray && Binder.KeepsRepresentation(from.ElementType!, to.ElementType!),
+            { IsSpan: true } => from.IsSpan && Binder.KeepsRepresentation(from.ElementType!, to.ElementType!),
+            { IsList: true } => from.IsList && Binder.KeepsRepresentation(from.ListElement!, to.ListElement!),
+            { IsSet: true } => from.IsSet && Binder.KeepsRepresentation(from.MapKey!, to.MapKey!),
+            { IsMap: true } => from.IsMap && from.MapKey!.IsSameAs(to.MapKey!) && Binder.KeepsRepresentation(from.MapValue!, to.MapValue!),
+            _ => false,
+        };
+    }
+
+    /// <summary>The class or its nearest parent that is another instance of the target and converts to it, only to read; null for none.</summary>
+    public static StructSymbol? AncestorSeenAs(StructSymbol? type, StructSymbol target)
+    {
+        if (target.Generic is not { HasVariance: true })
+        {
+            return null;
+        }
+
+        for (; type is not null; type = type.Parent)
+        {
+            if (type != target && Converts(type, target))
+            {
+                return type;
+            }
+        }
+
+        return null;
+    }
 }

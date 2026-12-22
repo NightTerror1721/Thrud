@@ -47,11 +47,13 @@ internal sealed partial class ModuleBinder
             CheckBases(structure, contracts);
         }
 
+        // A read-only view gives what it holds as read-only too. A readonly type has no views: its results are as written.
+        bool isSeen = !structure.IsInterface && !structure.IsReadonly;
         foreach (EnumCaseSymbol enumCase in structure.IsEnum ? structure.Cases : [])
         {
             foreach ((_, TypeSymbol type, _) in enumCase.Fields)
             {
-                CheckRead(structure, type, enumCase.Declaration!.Name);
+                CheckPosition(structure, type, Position.Out, enumCase.Declaration!.Name, readOnly: isSeen);
             }
         }
 
@@ -59,7 +61,7 @@ internal sealed partial class ModuleBinder
         {
             if (field.Declaration is { } declaration)
             {
-                CheckRead(structure, field.Type, declaration);
+                CheckPosition(structure, field.Type, Position.Out, declaration, readOnly: isSeen);
             }
         }
 
@@ -70,7 +72,7 @@ internal sealed partial class ModuleBinder
                 case FunctionSymbol { FunctionKind: FunctionKind.Method, Property: null, Event: null, Declaration: FunctionDeclarationSyntax syntax } function
                     when structure.IsInterface || function.IsReadonly:
                     CheckParameters(structure, function.Parameters, syntax.Parameters.Parameters.Items);
-                    CheckPosition(structure, function.ReturnType, Position.Out, syntax.ReturnType ?? (SyntaxElement)syntax.Name);
+                    CheckPosition(structure, function.ReturnType, Position.Out, syntax.ReturnType ?? (SyntaxElement)syntax.Name, isSeen);
                     foreach (TypeParameterSymbol own in function.Generic!.Shared.Parameters.Skip(function.Generic.OwnStart))
                     {
                         // What a caller gives must meet them.
@@ -88,7 +90,7 @@ internal sealed partial class ModuleBinder
                         CheckParameters(structure, (property.Getter ?? property.Setter)!.Parameters, indexes.Items);
                     }
 
-                    if (property.Getter is not null && !CheckPosition(structure, property.Type, Position.Out, written.Type))
+                    if (property.Getter is not null && !CheckPosition(structure, property.Type, Position.Out, written.Type, isSeen))
                     {
                         break;
                     }
@@ -124,18 +126,6 @@ internal sealed partial class ModuleBinder
         }
     }
 
-    /// <summary>
-    /// A field, or the data of a case: a read-only view gives it, itself read-only. That is so in a
-    /// <c>readonly struct</c> too, whose instances convert already, but not checked yet.
-    /// </summary>
-    private void CheckRead(StructSymbol structure, TypeSymbol type, SyntaxElement at)
-    {
-        if (CheckPosition(structure, type, Position.Out, at, readOnly: true) && structure.IsReadonly && Misused(type, Position.Out, readOnly: false) is not null)
-        {
-            Error(Codes.NotSupportedYet, at, $"{type.Name} in a readonly struct with variance");
-        }
-    }
-
     private bool CheckPosition(StructSymbol structure, TypeSymbol type, Position position, SyntaxElement at, bool readOnly = false)
     {
         if (Misused(type, position, readOnly) is not var (parameter, found))
@@ -159,6 +149,8 @@ internal sealed partial class ModuleBinder
             return null;
         }
 
+        readOnly |= type.IsView;
+
         if (type.Declared() is { } declared)
         {
             StructSymbol structure = (type.Struct ?? type.Class)!;
@@ -171,7 +163,8 @@ internal sealed partial class ModuleBinder
                     Variance.In => Reversed(position),
                     _ => Position.Both,
                 };
-                if (Misused(declared.Arguments[i], inside, readOnly) is { } wrong)
+                // As it is written: its members can give it to a function, which gets it as such.
+                if (Misused(declared.Arguments[i], inside, readOnly: false) is { } wrong)
                 {
                     return wrong;
                 }

@@ -124,7 +124,7 @@ public class VarianceTests
         interface Sink<in T> { fn put(item: T) }
 
         readonly struct Pair<out A, out B> { let a: A; let b: B
-         fn first() -> A => a }
+         fn first() -> readonly A => a }
         fn f(p: Pair<Creature, int>) -> int => p.a.id + p.first().id + p.b
         struct Hold { var p: Pair<Creature, int>? = null }
         interface Show { fn show() -> int }
@@ -238,10 +238,10 @@ public class VarianceTests
     [Fact]
     public void ReadonlyStructsInEveryPlace() => Assert.Equal(1111111811, Run("""
         interface Source<out T> { fn next() -> T }
-        interface Named { fn name() -> int }
-        class A: Named { public let k: int = 1; public fn name() -> int => 8 }
+        interface Named { readonly fn name() -> int }
+        class A: Named { public let k: int = 1; public readonly fn name() -> int => 8 }
         class B: A { }
-        readonly struct Opt<out T> { let v: T?; fn has() -> bool => v != null; fn get() -> T => v!; fn me() -> Opt<T> => this }
+        readonly struct Opt<out T> { let v: T?; fn has() -> bool => v != null; fn get() -> readonly T => v!; fn me() -> Opt<T> => this }
         readonly struct Two<out T> { let a: Opt<T>; let n: i64; let b: Opt<T> }
         struct Free: Source<Opt<A>> { var o: Opt<A>; readonly fn next() -> Opt<B> => Opt(B()) }
         class Keep { public var o: Opt<A> = Opt<A>(null); public var t: Two<A>? = null }
@@ -249,7 +249,7 @@ public class VarianceTests
         fn inn(in o: Opt<A>) -> int => o.has() ? 1 : 0
         fn dflt(o: Opt<Named?>) -> int => o.has() ? o.get()!.name() : 0
         fn gen<T: A>(o: Opt<T>) -> Opt<A> => o
-        fn same<T>(a: Opt<T>, b: Opt<T>) -> T => b.has() ? b.get() : a.get()
+        fn same<T>(a: Opt<T>, b: Opt<T>) -> readonly T => b.has() ? b.get() : a.get()
         var glob: Opt<A> = Opt(B())
         public fn run() -> int {
          let b = Opt(B())
@@ -355,6 +355,7 @@ public class VarianceTests
     [InlineData("struct S<in T> { let n: int = 0; readonly fn f(x: T) { } }")]
     [InlineData("enum E<out T> { One(x: T), None }")]
     [InlineData("readonly struct S<out T> { let a: T; let b: Source<T>?; let c: T[2] }")]
+    [InlineData("readonly struct S<out T> { let l: List<T> }")]
     public void ParametersAreUsedWhereTheyCanBe(string source) => Assert.Empty(CompiledScript.Codes(source + Types));
 
     /// <summary>A position that receives an <c>out T</c>, gives an <c>in T</c>, or does both.</summary>
@@ -378,7 +379,6 @@ public class VarianceTests
     [InlineData("interface V<T> { }\nclass C<out T> { var m: V<T>? = null }", "TH2165")]
     [InlineData("enum E<in T> { One(x: T), None }", "TH2165")]
     [InlineData("class C<out T> { readonly fn f<U: Source<T>>(u: U) { } }", "TH2165")]
-    [InlineData("readonly struct S<out T> { let l: List<T> }", "TH2001")]
     [InlineData("fn f<out T>(x: T) { }", "TH2035")]
     public void ParametersInTheWrongPositionAreReported(string source, string code) => Assert.Equal([code], CompiledScript.Codes(source + Types));
 

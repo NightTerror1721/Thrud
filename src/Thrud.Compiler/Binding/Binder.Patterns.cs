@@ -132,7 +132,7 @@ internal sealed partial class Binder
         }
 
         // A subclass may implement an interface that its parent does not: only a sealed class rules it out.
-        bool possible = source.IsSubtypeOf(target) || target.IsSubtypeOf(source)
+        bool possible = source.IsSubtypeOf(target) || target.IsSubtypeOf(source) || VariantTypes.SeenConverts(from.NonNull, to) || VariantTypes.SeenConverts(to, from.NonNull)
             || (source.IsInterface && !target.IsSealed) || (target.IsInterface && !source.IsSealed);
         if (!possible)
         {

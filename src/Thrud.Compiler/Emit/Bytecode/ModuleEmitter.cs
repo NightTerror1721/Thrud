@@ -165,28 +165,30 @@ internal static class ModuleEmitter
         /// <summary>The classes whose objects keep type arguments, given at the end: one may be the class itself.</summary>
         private readonly List<(StructSymbol Type, int[] Arguments)> _arguments = [];
 
-        /// <summary>The classes with objects that have an interface with <c>in T</c> or <c>out T</c>, or that box a struct with one.</summary>
+        /// <summary>The classes with objects that have <c>in T</c> or <c>out T</c>, by themselves, a parent or an interface, or that box a struct with one.</summary>
         private List<StructSymbol>? _variant;
 
-        /// <summary>For a struct that converts by variance: an interface without methods that the boxes of all that convert to it have.</summary>
-        private Dictionary<StructSymbol, int>? _boxTests;
+        /// <summary>For a struct or a class that converts by variance: an interface without methods that the boxes or the objects of all that convert to it have.</summary>
+        private Dictionary<StructSymbol, int>? _tests;
 
         /// <summary>
-        /// The type to test for whether an object is of a class or has an interface. A box of a struct that converts
-        /// by variance is of the class of the struct it was made with, so its test is for an interface.
+        /// The type to test for whether an object is of a class or has an interface. An object seen through a type that
+        /// converts by variance is of the class it was made with, and so is the box of a struct: the test is for an
+        /// interface.
         /// </summary>
-        public (int Index, bool IsInterface) TestOf(StructSymbol tested)
+        public (int Index, bool IsInterface) TestOf(TypeSymbol type)
         {
-            if (tested.Boxed is not { IsReadonly: true, Generic: { HasVariance: true } } boxed)
+            StructSymbol tested = type.Class!, value = tested.Boxed ?? tested;
+            if (tested.IsInterface || value.Generic is not { HasVariance: true } || !(value.IsReadonly || type.IsView))
             {
                 return (IndexOf(tested.Body), tested.IsInterface);
             }
 
-            _boxTests ??= [];
-            if (!_boxTests.TryGetValue(boxed, out int index))
+            _tests ??= [];
+            if (!_tests.TryGetValue(value, out int index))
             {
-                index = builder.DefineType(new TypeDefinition { Name = $"{boxed.Name}.<is>", Kind = TypeKind.Interface });
-                _boxTests.Add(boxed, index);
+                index = builder.DefineType(new TypeDefinition { Name = $"{value.Name}.<is>", Kind = TypeKind.Interface });
+                _tests.Add(value, index);
             }
 
             return (index, true);
@@ -234,17 +236,31 @@ internal static class ModuleEmitter
                     }
                 }
 
-                if (type.Boxed is { } boxed && _boxTests is not null)
+                if (_tests is not null)
                 {
-                    foreach ((StructSymbol tested, int test) in _boxTests)
+                    StructSymbol value = type.Boxed ?? type;
+                    foreach ((StructSymbol tested, int test) in _tests)
                     {
-                        if (tested == boxed || VariantTypes.Converts(boxed, tested))
+                        if (value.DerivesFrom(tested) || VariantTypes.AncestorSeenAs(value, tested) is not null)
                         {
                             builder.AddImplementation(index, new InterfaceImplementation(test, []));
                         }
                     }
                 }
             }
+        }
+
+        private static bool HasVariance(StructSymbol type)
+        {
+            for (StructSymbol? around = type; around is not null; around = around.Parent)
+            {
+                if (around.Generic is { HasVariance: true })
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>What a class runs for each method of an interface it has: a slot of its vtable, or a function.</summary>
@@ -426,7 +442,7 @@ internal static class ModuleEmitter
                 interfaces.Add(new InterfaceImplementation(IndexOf(contract.Body), MethodsBehind(owner, contract)));
             }
 
-            if (hasObjects && (owner.AllInterfaces.Any(i => i.Generic is { HasVariance: true }) || owner.Boxed is { IsReadonly: true, Generic: { HasVariance: true } }))
+            if (hasObjects && (owner.AllInterfaces.Any(i => i.Generic is { HasVariance: true }) || HasVariance(owner.Boxed ?? owner)))
             {
                 (_variant ??= []).Add(owner);
             }
