@@ -125,6 +125,12 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
     [InlineData("fn f() { let a: int[0] }", "TH2129")]
     [InlineData("fn f(n: int) { let a: int[n] }", "TH4001")]
     [InlineData("fn f() { let a: i64[5000] }", "TH2130")]
+    [InlineData("struct A { var x: B[4000] }\nstruct B { var y: int; var z: int }", "TH2130")]
+    [InlineData("struct A { var x: int[1000000000] }\nfn f(a: A) -> A { var b = a; b.x[1] = 2; return b }", "TH2130")]
+    [InlineData("struct A { var x: int[1000000000] = [1, 2] }\nfn f(i: int) -> int { let a = A(x: [0: 1]); for x in a.x { }; return a.x[i] + a.x.length }", "TH2130")]
+    [InlineData("class A { prop x: int[1000000000] { get; set }; static var y: A2 = A2() }\nclass A2 { }", "TH2130")]
+    [InlineData("enum A { None, One(x: int[1000000000]) }\nfn f(a: A) -> bool => a is .None", "TH2130")]
+    [InlineData("struct Q<T> { var x: T[3000] }\nfn f(a: Q<Vec>) -> int { let b = a; return b.x[1].y }", "TH2159")]
     [InlineData("fn f() -> int { let a: int[2] = [1, 2]; return a[-1] }", "TH2131")]
     [InlineData("fn f() { let a: int[3] = [1, 2] }", "TH2132")]
     [InlineData("fn f() { let a: int[2] = [1, 2, 3] }", "TH2132")]
@@ -141,6 +147,26 @@ public sealed class FixedArrayTests(ITestOutputHelper output)
     [InlineData("fn f(params xs: Span<Nothing>) { }\nfn g() { f(1, 2) }", "TH2020")]
     [InlineData("fn f(params xs: Span<int>) { }\nfn g() { f(1, true) }", "TH2008")]
     public void Errors(string source, string code) => Assert.Contains(code, CompiledScript.Codes(Types + source));
+
+    /// <summary>The size of the element is not known yet where the array is written.</summary>
+    [Fact]
+    public void ElementsDeclaredFurtherOn()
+    {
+        using var script = new CompiledScript("""
+            struct Outer { var parts: Part[2]; var other: Pair<Part>[2] }
+            struct Pair<T> { var items: T[2] }
+            struct Part { var n: int; var x: f64 }
+
+            public fn run() -> int {
+                let part = Part(1, 2.0)
+                let pair = Pair([part, Part(5, 6.0)])
+                var a = Outer(parts: [part, Part(3, 4.0)], other: [pair, pair])
+                a.parts[1].x = 9.0
+                return a.parts[1].n * 100 + int(a.parts[1].x) * 10 + a.other[1].items[1].n
+            }
+            """);
+        Assert.Equal(395, (int)script.Call("run"));
+    }
 
     [Theory]
     [InlineData("struct S { var a: Enemy[2]; fn f(i: int) { a[i] = Enemy() } }", "views of the fixed arrays of this")]

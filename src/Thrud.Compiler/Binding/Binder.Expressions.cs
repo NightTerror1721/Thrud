@@ -1978,6 +1978,7 @@ internal sealed partial class Binder
             NeedsActualContract(function);
             _owner.Use(function, syntax, noHandles: _enclosing is not null, isDispatched: !direct && function.NeedsDispatch, constructs);
         }
+
         return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
     }
 

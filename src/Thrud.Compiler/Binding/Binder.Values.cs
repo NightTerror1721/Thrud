@@ -1032,6 +1032,7 @@ internal sealed partial class Binder
         {
             return null;
         }
+
         return new BoundExpressionStatement(where, call);
     }
 

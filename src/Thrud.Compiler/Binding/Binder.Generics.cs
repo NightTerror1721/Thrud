@@ -762,6 +762,7 @@ internal sealed partial class Binder
 
             return;
         }
+
         if (type.Parameter is { } parameter && GenericAround is { IsGenericDefinition: true } definition)
         {
             GenericDefinition shared = definition.Generic!.Shared;

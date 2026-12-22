@@ -134,16 +134,19 @@ internal sealed partial class ModuleBinder : TypeCompleter
             }
         }
 
+        if (hasGenericTypes)
+        {
+            // First: what a type contains is only finite without the fields that this leaves without a type.
+            binder.CheckTypeExpansion();
+        }
+
         foreach (StructSymbol structure in hasGenericTypes ? [.. module.Structs.OrderBy(s => !s.IsGenericDefinition)] : module.Structs)
         {
             // Definitions first: a type made from one that contains itself would go on without end.
             binder.CheckContainment(structure);
         }
 
-        if (hasGenericTypes)
-        {
-            binder.CheckTypeExpansion();
-        }
+        binder.CheckFixedArrays();
 
         foreach (EventSymbol symbol in binder._events)
         {
@@ -1344,7 +1347,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 continue;
             }
 
-            if (structure.Completer is not null && _containmentChecked && structure.Definition.Fields[field.Ordinal].Type.IsError)
+            if (structure.Completer is not null && structure.Definition.Fields[field.Ordinal].Type.IsError && _definitionsHaveFields)
             {
                 // It has an error in the definition, such as containing itself.
                 continue;
@@ -1388,10 +1391,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// <summary>A struct that contains itself, directly or through other structs and tuples, would have no size.</summary>
     private void CheckContainment(StructSymbol structure)
     {
-        _containmentChecked = true;
         foreach (FieldSymbol field in structure.Fields)
         {
-            if (Contains(field.Type, structure, [], 0))
+            if (Contains(field.Type, structure, []))
             {
                 Error(Codes.StructContainsItself, Where(field), structure.Name, field.Name);
                 field.Type = TypeSymbol.Error;
@@ -1403,16 +1405,15 @@ internal sealed partial class ModuleBinder : TypeCompleter
             for (int i = 0; i < enumCase.Fields.Count; i++)
             {
                 (string name, TypeSymbol type, int part) = enumCase.Fields[i];
-                if (Contains(type, structure, [], 0))
+                if (Contains(type, structure, []))
                 {
-                    Error(Codes.StructContainsItself, enumCase.Declaration!.Fields!.Parameters[i].Name, structure.Name, $"{enumCase.Name}.{name}");
-                    enumCase.Fields[i] = (name, TypeSymbol.Error, part);
-                    structure.EnumParts[part] = (structure.EnumParts[part].Name, TypeSymbol.Error);
+                    Error(Codes.StructContainsItself, WhereData(enumCase, i), structure.Name, $"{enumCase.Name}.{name}");
+                    RemoveData(structure, enumCase, i);
                 }
             }
         }
 
-        static bool Contains(TypeSymbol type, StructSymbol target, HashSet<StructSymbol> seen, int depth)
+        static bool Contains(TypeSymbol type, StructSymbol target, HashSet<StructSymbol> seen)
         {
             while (type.IsValueNullable || type.IsFixedArray)
             {
@@ -1421,7 +1422,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
             if (type.IsTuple)
             {
-                return type.Elements.Any(e => Contains(e, target, seen, depth));
+                return type.Elements.Any(e => Contains(e, target, seen));
             }
 
             if (type.Struct is not { } inner)
@@ -1429,23 +1430,67 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 return false;
             }
 
-            if (inner.Definition == target)
-            {
-                return true;
-            }
-
-            // A generic type inside itself with larger arguments has no end: its own check finds it.
-            int inside = inner.Generic is null ? depth : depth + 1;
-            return inside < MaxNestedInstances && seen.Add(inner)
-                && (inner.Fields.Any(f => Contains(f.Type, target, seen, inside)) || inner.EnumParts.Any(p => Contains(p.Type, target, seen, inside)));
+            return inner.Definition == target || (seen.Add(inner)
+                && (inner.Fields.Any(f => Contains(f.Type, target, seen)) || inner.EnumParts.Any(p => Contains(p.Type, target, seen))));
         }
     }
 
-    /// <summary>How many generic structs inside others the search for a struct that contains itself goes through.</summary>
-    private const int MaxNestedInstances = 12;
+    /// <summary>Whether the fields of the definitions have their types, and those with an error none, which their instances follow.</summary>
+    private bool _definitionsHaveFields;
 
-    /// <summary>Whether the search for structs that contain themselves has begun, which gives such fields no type.</summary>
-    private bool _containmentChecked;
+    private static SyntaxElement WhereData(EnumCaseSymbol enumCase, int index) => enumCase.Declaration!.Fields!.Parameters[index].Name;
+
+    /// <summary>Leaves a value of an enum case without a type, after an error.</summary>
+    private static void RemoveData(StructSymbol enumeration, EnumCaseSymbol enumCase, int index)
+    {
+        (string name, _, int part) = enumCase.Fields[index];
+        enumCase.Fields[index] = (name, TypeSymbol.Error, part);
+        enumeration.EnumParts[part] = (enumeration.EnumParts[part].Name, TypeSymbol.Error);
+    }
+
+    /// <summary>The fixed arrays written before every field has its type, and the instance they are written in; null from then on.</summary>
+    private List<(TypeSymbol Type, SyntaxNode Syntax, StructSymbol? Instance)>? _fixedArrays = [];
+
+    /// <summary>
+    /// Whether a fixed array has a size that is allowed, which is reported when not. While the fields of the
+    /// module get their types that is left for later: the element can be a struct declared further on.
+    /// </summary>
+    internal bool CheckFixedArray(TypeSymbol type, SyntaxNode syntax)
+    {
+        if (_fixedArrays is not null)
+        {
+            _fixedArrays.Add((type, syntax, _apart));
+            return true;
+        }
+
+        long slots = type.FixedSlots;
+        if (slots <= Binder.MaxFixedSlots)
+        {
+            return true;
+        }
+
+        Error(Codes.FixedArrayTooLarge, syntax, type.Name, Binder.MaxFixedSlots, slots);
+        return false;
+    }
+
+    private void CheckFixedArrays()
+    {
+        List<(TypeSymbol Type, SyntaxNode Syntax, StructSymbol? Instance)> written = _fixedArrays!;
+        _fixedArrays = null;
+        foreach ((TypeSymbol type, SyntaxNode syntax, StructSymbol? instance) in written)
+        {
+            if (instance is null)
+            {
+                CheckFixedArray(type, syntax);
+            }
+            else
+            {
+                (DiagnosticBag around, StructSymbol? outer) = StartApart(instance);
+                CheckFixedArray(type, syntax);
+                EndApart(instance, around, outer);
+            }
+        }
+    }
 
     /// <summary>
     /// A struct without a written constructor gets one with its fields that are not private, in order;

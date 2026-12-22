@@ -208,7 +208,7 @@ internal sealed partial class ModuleBinder
     public override void Complete(StructSymbol type, TypeParts part)
     {
         StructSymbol definition = type.Definition;
-        DiagnosticBag around = StartApart();
+        (DiagnosticBag around, StructSymbol? outer) = StartApart(type);
         switch (part)
         {
             case TypeParts.Members when type.IsEnum:
@@ -237,7 +237,7 @@ internal sealed partial class ModuleBinder
                 break;
         }
 
-        EndApart(type, around);
+        EndApart(type, around, outer);
     }
 
     private void CompleteTypes(StructSymbol type)
@@ -294,9 +294,9 @@ internal sealed partial class ModuleBinder
             owner.NeedFields();
         }
 
-        DiagnosticBag around = StartApart();
+        (DiagnosticBag around, StructSymbol? outer) = StartApart(owner);
         CompleteSignature(function);
-        EndApart(owner, around);
+        EndApart(owner, around, outer);
     }
 
     public override void CompleteInitializer(FieldSymbol field)
@@ -310,10 +310,10 @@ internal sealed partial class ModuleBinder
     /// <summary>Runs a step of a definition that an instance needs before its turn, with the diagnostics of the module.</summary>
     private void InModule(Action step)
     {
-        DiagnosticBag diagnostics = _diagnostics;
-        _diagnostics = _moduleDiagnostics;
+        (DiagnosticBag diagnostics, StructSymbol? apart) = (_diagnostics, _apart);
+        (_diagnostics, _apart) = (_moduleDiagnostics, null);
         step();
-        _diagnostics = diagnostics;
+        (_diagnostics, _apart) = (diagnostics, apart);
     }
 
     /// <summary>Binds something that will be bound again: its errors are given then.</summary>
@@ -322,21 +322,24 @@ internal sealed partial class ModuleBinder
         (DiagnosticBag diagnostics, List<(StructSymbol, SyntaxNode)>? written) = (_diagnostics, _unchecked);
         _diagnostics = new DiagnosticBag();
         _unchecked = written is null ? null : [];
+        int arrays = _fixedArrays?.Count ?? 0;
         T result = bind();
+        _fixedArrays?.RemoveRange(arrays, _fixedArrays.Count - arrays);
         (_diagnostics, _unchecked) = (diagnostics, written);
         return result;
     }
 
     /// <summary>From here to <see cref="EndApart"/>, which takes what this returns, the diagnostics are those of an instance.</summary>
-    private DiagnosticBag StartApart()
+    private (DiagnosticBag Around, StructSymbol? Outer) StartApart(StructSymbol type)
     {
-        DiagnosticBag around = _diagnostics;
+        (DiagnosticBag, StructSymbol?) around = (_diagnostics, _apart);
+        _apart = type;
         _diagnostics = _emptyBag ?? new DiagnosticBag();
         _emptyBag = null;
         return around;
     }
 
-    private void EndApart(StructSymbol type, DiagnosticBag around)
+    private void EndApart(StructSymbol type, DiagnosticBag around, StructSymbol? outer)
     {
         if (_diagnostics.Items.Count > 0)
         {
@@ -347,8 +350,11 @@ internal sealed partial class ModuleBinder
             _emptyBag = _diagnostics;
         }
 
-        _diagnostics = around;
+        (_diagnostics, _apart) = (around, outer);
     }
+
+    /// <summary>The instance whose declaration is being bound; null in the module's own.</summary>
+    private StructSymbol? _apart;
 
     /// <summary>A bag without diagnostics, for the next step of an instance: most have none.</summary>
     private DiagnosticBag? _emptyBag;
@@ -363,9 +369,9 @@ internal sealed partial class ModuleBinder
         context.Generic!.RequestedBy ??= type.Generic!.RequestedBy ?? type.Declaration;
         _checked = type.Type.IsOpen() ? NewContext(type.Name, type.Location, type.Generic!.Arguments, new GenericDefinition(type.Generic.Parameters), null) : null;
         _instance = context;
-        DiagnosticBag around = StartApart();
+        (DiagnosticBag around, StructSymbol? outer) = StartApart(type);
         step();
-        EndApart(type, around);
+        EndApart(type, around, outer);
         _checkedLambdas.RemoveRange(lambdas, _checkedLambdas.Count - lambdas);
         (_checked, _instance) = (definition, instance);
     }

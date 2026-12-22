@@ -613,6 +613,7 @@ internal sealed partial class ModuleBinder
     /// <summary>The same for a type whose bases, fields or cases have it with larger arguments: <c>class Node&lt;T&gt; { var next: Node&lt;(T, T)&gt;? }</c>.</summary>
     private void CheckTypeExpansion()
     {
+        _definitionsHaveFields = true;
         var expansion = new Expansion();
         foreach (StructSymbol type in _module.Structs)
         {
@@ -636,15 +637,45 @@ internal sealed partial class ModuleBinder
                 AddTypes(type, field.Type, Where(field));
             }
 
-            foreach ((_, TypeSymbol part) in type.EnumParts)
+            foreach (EnumCaseSymbol enumCase in type.Cases)
             {
-                AddTypes(type, part, type.Declaration);
+                for (int i = 0; i < enumCase.Fields.Count; i++)
+                {
+                    AddTypes(type, enumCase.Fields[i].Type, enumCase.Declaration!.Fields!.Parameters[i]);
+                }
             }
         }
 
+        HashSet<SyntaxNode>? endless = null;
         foreach ((Symbol used, SyntaxNode syntax) in expansion.Endless())
         {
             Error(Codes.EndlessGeneric, syntax, used.Name);
+            (endless ??= []).Add(syntax);
+        }
+
+        if (endless is not null)
+        {
+            foreach (StructSymbol type in _module.Structs)
+            {
+                foreach (FieldSymbol field in type.Fields)
+                {
+                    if (endless.Contains(Where(field)))
+                    {
+                        field.Type = TypeSymbol.Error;
+                    }
+                }
+
+                foreach (EnumCaseSymbol enumCase in type.Cases)
+                {
+                    for (int i = 0; i < enumCase.Fields.Count; i++)
+                    {
+                        if (endless.Contains(enumCase.Declaration!.Fields!.Parameters[i]))
+                        {
+                            RemoveData(type, enumCase, i);
+                        }
+                    }
+                }
+            }
         }
 
         // Every generic type inside a type, those in its arguments too.

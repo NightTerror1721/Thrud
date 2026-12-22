@@ -1028,7 +1028,7 @@ Decided while building it (22 Dec 2026):
 - **Endless types** are found with the graph that already served functions, now with the types as nodes too: a type that needs itself with a larger argument, in a field, in a parent or in a body, is TH2157.
 - **Not built yet** gives TH2001: variance; generic types in host modules; and what the first pull request left out.
 
-Building it found an error of earlier phases: `struct S { var x: S? }` and `struct S { var x: S[2] }` have no size, but only a field of type `S` was reported, and these overflowed the stack of the compiler. They are TH2041 now.
+Building it found an error of earlier phases: `struct S { var x: S? }` and `struct S { var x: S[2] }` have no size, but only a field of type `S` was reported, and these overflowed the stack of the compiler. They are TH2041 now. The size of a fixed array is checked once every field has its type: before, `struct A { var x: B[2] }` with `B` declared further on made the compiler fail. An array that is too large (TH2130) has no parts in the layout of its type, so that an error cannot take the memory of a thousand million elements.
 
 **Measured (22 Dec 2026).** On the 23 files of earlier parts, generic functions included, the output is byte for byte the same as before this pull request. Signatures now share one binder and generic definitions make their tables when first used, which more than pays for the new fields of each symbol: on the file of phase 2, binding allocates 466 bytes per line against 478. On the file of generic functions it allocates 3,302 against 3,206.
 

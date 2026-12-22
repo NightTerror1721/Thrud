@@ -159,6 +159,10 @@ public class GenericTypeTests
     [InlineData("TH2157", "class Grow<T> { fn f() { Grow<(T, T)>().f() } }")]
     [InlineData("TH2157", "class Grow<T> { var next: Grow<(T, T)>? = null }")]
     [InlineData("TH2157", "class Grow<T>: Box<Grow<Box<T>>> { constructor(x: Grow<Box<T>>): super(x) { } }")]
+    [InlineData("TH2157", "struct Grow<T> { var a: Grow<(T, int)>; var b: Grow<(int, T)>; var c: Grow<(T, bool)>; var d: Grow<(bool, T)> }\nfn f(x: Grow<int>) { }")]
+    [InlineData("TH2157", "struct Grow<T> { var x: Grow<(T, T)>[2] }\nfn f(x: Grow<int>) { }")]
+    [InlineData("TH2157", "struct Grow<T> { var x: Other<T> }\nstruct Other<T> { var x: Grow<(T, int)>; var y: int }\nfn f(x: Grow<int>) { }")]
+    [InlineData("TH2157", "enum Grow<T> { None, One(x: Grow<(T, T)>) }\nfn f(x: Grow<int>) { }")]
     public void EndlessTypesAreReported(string code, string source) => Assert.Contains(code, Codes(source));
 
     [Theory]
