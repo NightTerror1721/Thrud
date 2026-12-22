@@ -1932,7 +1932,8 @@ internal sealed partial class Binder
 
         if (structure.Constructors.Count > 0)
         {
-            return BindCall(syntax, name, conversions is { Count: > 0 } ? [.. structure.Constructors, .. conversions] : structure.Constructors, arguments, receiver: null, deducesOwner: deduces);
+            List<FunctionSymbol> constructors = _owner.Module.ConstructorsOf(structure);
+            return BindCall(syntax, name, conversions is { Count: > 0 } ? [.. constructors, .. conversions] : constructors, arguments, receiver: null, deducesOwner: deduces);
         }
 
         if (structure.AutomaticConstructor is not { } automatic)

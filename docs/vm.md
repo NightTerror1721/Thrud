@@ -558,7 +558,7 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Globals | Name, type and offset of each global, and the initial contents of the global area |
 | Debug | Line table (instruction → line) and source file |
 
-Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
+Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)). Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
 
 `ThrudModule.Load` checks every size, offset and index, so a corrupt file gives `InvalidModuleException` and nothing else. Tests load all the truncated versions of a module and 40,000 corrupted ones. The format version stays at 0, with no compatibility between versions, until the language is usable.
 

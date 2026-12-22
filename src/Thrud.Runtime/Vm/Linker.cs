@@ -15,7 +15,46 @@ internal sealed unsafe class Linker(Instance instance)
     /// <summary>The module and the index of each descriptor, made the first time that one is looked for.</summary>
     private Dictionary<nint, (Draft Draft, int Index)>? _definitions;
 
+    /// <summary>The shared types made while linking these modules.</summary>
+    private readonly List<string> _made = [];
+
+    /// <summary>What the shared types that were there before had, for those that get interfaces.</summary>
+    private readonly List<(nint Type, bool IsAbstract, nint Interfaces, Implementation[] Implementations)> _changed = [];
+
+    /// <exception cref="ModuleLoadException">They do not fit; the instance can go on, and load others, as if they had never come.</exception>
     public LinkedModule[] Link(ReadOnlySpan<ThrudModule> modules)
+    {
+        try
+        {
+            return LinkAll(modules);
+        }
+        catch
+        {
+            Undo();
+            throw;
+        }
+    }
+
+    /// <summary>Shared types are found by their name, so none can stay half made, or with methods of a module that was not loaded.</summary>
+    private void Undo()
+    {
+        foreach (string name in _made)
+        {
+            instance.SharedTypes.Remove(name);
+        }
+
+        for (int i = _changed.Count - 1; i >= 0; i--)
+        {
+            (nint address, bool isAbstract, nint interfaces, Implementation[] implementations) = _changed[i];
+            var type = (TypeDescriptor*)address;
+            type->IsAbstract = isAbstract;
+            type->Interfaces = (InterfaceEntry*)interfaces;
+            type->InterfaceCount = implementations.Length;
+            instance.Implementations[address] = implementations;
+        }
+    }
+
+    private LinkedModule[] LinkAll(ReadOnlySpan<ThrudModule> modules)
     {
         // Every symbol of every module first, so that they can refer to each other in any order.
         var order = new List<Draft>();
@@ -176,6 +215,7 @@ internal sealed unsafe class Linker(Instance instance)
             TypeDefinition definition = draft.Module.Types[index];
             *slot = definition.Kind == TypeKind.Array
                 ? instance.ArrayTypeOf(ElementType(draft, definition))
+                : definition.Flags.HasFlag(TypeFlags.Shared) ? SharedType(draft, definition)
                 : BuildType(draft, definition);
         }
 
@@ -209,7 +249,7 @@ internal sealed unsafe class Linker(Instance instance)
         TypeDefinition definition;
         if (_drafts.TryGetValue(import.Module, out Draft? other))
         {
-            int index = other.Linked.FindType(import.Name);
+            int index = other.Linked.FindImportedType(import.Name);
             if (index < 0)
             {
                 throw Missing(draft, import);
@@ -221,7 +261,7 @@ internal sealed unsafe class Linker(Instance instance)
         else
         {
             LinkedModule? linked = instance.FindModule(import.Module);
-            int index = linked?.FindType(import.Name) ?? -1;
+            int index = linked?.FindImportedType(import.Name) ?? -1;
             if (index < 0)
             {
                 throw Missing(draft, import);
@@ -237,6 +277,36 @@ internal sealed unsafe class Linker(Instance instance)
                 $"'{draft.Module.Name}' was compiled with another version of '{import.Module}.{import.Name}'.");
     }
 
+    /// <summary>
+    /// The type with this name that the instance has already, if a module brought it, or a new one. The names say the
+    /// module of every type in them, so two modules only give the same name to what is the same type.
+    /// </summary>
+    private TypeDescriptor* SharedType(Draft draft, TypeDefinition definition)
+    {
+        if (!instance.SharedTypes.TryGetValue(definition.Name, out nint known))
+        {
+            TypeDescriptor* made = BuildType(draft, definition);
+            instance.SharedTypes.Add(definition.Name, (nint)made);
+            _made.Add(definition.Name);
+            return made;
+        }
+
+        var type = (TypeDescriptor*)known;
+        TypeDescriptor* parent = definition.Parent >= 0 ? ResolveType(draft, definition.Parent) : null;
+        List<FieldSlot> fields = FieldsOf(draft, definition, parent);
+        if (type->Kind != definition.Kind || type->Size != definition.Size || type->Alignment != definition.Alignment
+            || type->VTableLength != definition.VTableLength || (type->Depth == 0 ? null : type->Ancestors[type->Depth - 1]) != parent
+            || !MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(fields)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<FieldSlot>(type->Fields, type->FieldCount))))
+        {
+            throw Different(draft, definition);
+        }
+
+        return type;
+    }
+
+    private static ModuleLoadException Different(Draft draft, TypeDefinition definition) =>
+        new($"'{draft.Module.Name}' defines '{definition.Name}' in another way than a module loaded before.");
+
     private TypeDescriptor* BuildType(Draft draft, TypeDefinition definition)
     {
         TypeDescriptor* parent = null;
@@ -250,6 +320,50 @@ internal sealed unsafe class Linker(Instance instance)
             }
         }
 
+        List<FieldSlot> fields = FieldsOf(draft, definition, parent);
+        CheckOverlaps(definition, fields);
+        TypeDescriptor* type = definition.Flags.HasFlag(TypeFlags.Shared)
+            ? instance.AddType(definition.Name.Replace("::", ".", StringComparison.Ordinal), WithoutModules(definition.Name))
+            : instance.AddType($"{draft.Module.Name}.{definition.Name}", definition.Name);
+        type->Kind = definition.Kind;
+        type->IsAbstract = definition.Flags.HasFlag(TypeFlags.Abstract) || definition.Kind == TypeKind.Interface;
+        type->Size = definition.Size;
+        type->Alignment = definition.Alignment;
+        type->VTableLength = definition.VTableLength;
+        instance.SetAncestors(type, parent);
+        instance.SetFields(type, fields);
+        return type;
+    }
+
+    /// <summary><c>List&lt;Sword&gt;</c> for <c>List&lt;shop.items::Sword&gt;</c>.</summary>
+    private static string WithoutModules(string name)
+    {
+        int separator = name.IndexOf("::", StringComparison.Ordinal);
+        if (separator < 0)
+        {
+            return name;
+        }
+
+        var text = new System.Text.StringBuilder(name.Length);
+        int from = 0;
+        for (; separator >= 0; separator = name.IndexOf("::", from, StringComparison.Ordinal))
+        {
+            int start = separator;
+            while (start > from && (char.IsLetterOrDigit(name[start - 1]) || name[start - 1] is '_' or '.'))
+            {
+                start--;
+            }
+
+            text.Append(name, from, start - from);
+            from = separator + 2;
+        }
+
+        return text.Append(name, from, name.Length - from).ToString();
+    }
+
+    /// <summary>The fields of a type, those of its parent first.</summary>
+    private List<FieldSlot> FieldsOf(Draft draft, TypeDefinition definition, TypeDescriptor* parent)
+    {
         var fields = new List<FieldSlot>();
         if (parent != null)
         {
@@ -266,16 +380,7 @@ internal sealed unsafe class Linker(Instance instance)
             AddFields(draft, definition, field, fields);
         }
 
-        CheckOverlaps(definition, fields);
-        TypeDescriptor* type = instance.AddType($"{draft.Module.Name}.{definition.Name}", definition.Name);
-        type->Kind = definition.Kind;
-        type->IsAbstract = definition.Flags.HasFlag(TypeFlags.Abstract) || definition.Kind == TypeKind.Interface;
-        type->Size = definition.Size;
-        type->Alignment = definition.Alignment;
-        type->VTableLength = definition.VTableLength;
-        instance.SetAncestors(type, parent);
-        instance.SetFields(type, fields);
-        return type;
+        return fields;
     }
 
     private void AddFields(Draft draft, TypeDefinition owner, FieldDefinition field, List<FieldSlot> fields)
@@ -466,8 +571,24 @@ internal sealed unsafe class Linker(Instance instance)
     {
         TypeDefinition definition = draft.Module.Types[index];
         TypeDescriptor* type = draft.Context->Types[index];
-        if (definition.Kind is TypeKind.Array or TypeKind.Interface or TypeKind.Struct || type->VTable != null)
+        if (definition.Kind is TypeKind.Array or TypeKind.Interface or TypeKind.Struct)
         {
+            if (definition.Kind == TypeKind.Interface && definition.Flags.HasFlag(TypeFlags.Shared)
+                && !MethodsOf(type).Select(m => (m.Name, m.Signature.Text)).SequenceEqual(definition.Methods.Select(m => (m.Name, m.Signature.Text))))
+            {
+                throw Different(draft, definition);
+            }
+
+            return;
+        }
+
+        if (type->VTable != null)
+        {
+            if (definition.Flags.HasFlag(TypeFlags.Shared))
+            {
+                AddInterfaces(draft, definition, type);
+            }
+
             return;
         }
 
@@ -519,16 +640,53 @@ internal sealed unsafe class Linker(Instance instance)
 
         foreach (InterfaceImplementation own in definition.Interfaces)
         {
-            TypeDescriptor* target = draft.Context->Types[own.InterfaceType];
-            if (target->Kind != TypeKind.Interface)
-            {
-                throw Invalid(definition.Name, "interface");
-            }
-
+            TypeDescriptor* target = InterfaceOf(draft, definition, own);
             implementations.RemoveAll(i => i.Interface == (nint)target);
             implementations.Add(new Implementation((nint)target, own.Methods, draft));
         }
 
+        SetInterfaces(definition, type, implementations);
+    }
+
+    /// <summary>
+    /// A type that several modules define has what any of them gives it: one that only tests for a box makes none of
+    /// its methods, and one that boxes a value does. No class derives from such a type with objects of its own.
+    /// </summary>
+    private void AddInterfaces(Draft draft, TypeDefinition definition, TypeDescriptor* type)
+    {
+        Implementation[] before = instance.Implementations[(nint)type];
+        bool isAbstract = type->IsAbstract && definition.Flags.HasFlag(TypeFlags.Abstract);
+        if (isAbstract != type->IsAbstract || definition.Interfaces.Length > 0)
+        {
+            _changed.Add(((nint)type, type->IsAbstract, (nint)type->Interfaces, before));
+        }
+
+        type->IsAbstract = isAbstract;
+        List<Implementation>? implementations = null;
+        foreach (InterfaceImplementation own in definition.Interfaces)
+        {
+            TypeDescriptor* target = InterfaceOf(draft, definition, own);
+            if (TypeSystem.FindItable(type, target) == null)
+            {
+                implementations ??= [.. before];
+                implementations.Add(new Implementation((nint)target, own.Methods, draft));
+            }
+        }
+
+        if (implementations is not null)
+        {
+            SetInterfaces(definition, type, implementations);
+        }
+    }
+
+    private static TypeDescriptor* InterfaceOf(Draft draft, TypeDefinition definition, InterfaceImplementation implementation)
+    {
+        TypeDescriptor* type = draft.Context->Types[implementation.InterfaceType];
+        return type->Kind == TypeKind.Interface ? type : throw Invalid(definition.Name, "interface");
+    }
+
+    private void SetInterfaces(TypeDefinition definition, TypeDescriptor* type, List<Implementation> implementations)
+    {
         instance.Implementations[(nint)type] = [.. implementations];
         type->InterfaceCount = implementations.Count;
         type->Interfaces = _blocks.Allocate<InterfaceEntry>(implementations.Count);

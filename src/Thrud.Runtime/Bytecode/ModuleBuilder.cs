@@ -65,6 +65,19 @@ public sealed class ModuleBuilder
         _types[type].Add(implementation);
     }
 
+    /// <summary>Lets other modules import a type already defined: of any mod, or only those of its own.</summary>
+    public void Publish(int type, bool isPublic) => _types[type].Publish(isPublic);
+
+    /// <summary>The same for a function that is not public, by its index, with the name that they import it by.</summary>
+    public void PublishFunction(int function, string name)
+    {
+        _functions[function].Flags |= FunctionFlags.Internal;
+        _functions[function].Name = name;
+    }
+
+    /// <summary>The same for a global that is not public, by its place among them.</summary>
+    public void PublishGlobal(int global) => _globals[global] = _globals[global] with { IsInternal = !_globals[global].IsPublic };
+
     public FunctionBuilder DefineFunction(string name, Signature signature, FrameLayout frame, FunctionFlags flags = 0)
     {
         ArgumentNullException.ThrowIfNull(signature);
@@ -108,15 +121,16 @@ public sealed class ModuleBuilder
 
     /// <summary>Adds a global and returns its byte offset.</summary>
     /// <param name="initialValue">Its bytes in memory form, or empty for zero.</param>
-    public int DefineGlobal(string name, FieldKind kind, int typeIndex = -1, bool isPublic = false, ReadOnlySpan<byte> initialValue = default, bool isInternal = false)
+    /// <param name="layout">The size and the alignment of a struct of another module, which the builder does not know.</param>
+    public int DefineGlobal(string name, FieldKind kind, int typeIndex = -1, bool isPublic = false, ReadOnlySpan<byte> initialValue = default, (int Size, int Alignment)? layout = null)
     {
         (int size, int alignment) = kind == FieldKind.Struct
-            ? (_types[typeIndex].Size, _types[typeIndex].Alignment)
+            ? layout ?? (_types[typeIndex].Size, _types[typeIndex].Alignment)
             : (FieldKinds.SizeOf(kind), FieldKinds.SizeOf(kind));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(initialValue.Length, size);
         int offset = AlignUp(_globalSize, alignment);
         _globalSize = offset + size;
-        _globals.Add(new GlobalDefinition(name, kind, typeIndex, offset, isPublic, isInternal && !isPublic));
+        _globals.Add(new GlobalDefinition(name, kind, typeIndex, offset, isPublic));
         _globalValues.Add((offset, initialValue.ToArray()));
         return offset;
     }
@@ -354,40 +368,10 @@ public sealed class ModuleBuilder
             w.Byte((byte)type.ElementKind);
             w.Int32(FinalType(type.ElementType));
             w.Int32Array(Array.ConvertAll(type.TypeArguments, FinalType));
-            w.UInt64(HashLayout(type));
+            w.UInt64(type.ComputeLayoutHash());
         }
 
         return w.ToArray();
-    }
-
-    /// <summary>FNV-1a over everything that the code of other modules depends on.</summary>
-    private static ulong HashLayout(TypeDefinition type)
-    {
-        var w = new ByteWriter();
-        w.Byte((byte)type.Kind);
-        w.Int32(type.Size);
-        w.Int32(type.Alignment);
-        w.Int32(type.VTableLength);
-        foreach (FieldDefinition field in type.Fields)
-        {
-            w.String(field.Name);
-            w.Byte((byte)field.Kind);
-            w.Int32(field.Offset);
-        }
-
-        foreach (InterfaceMethodDefinition method in type.Methods)
-        {
-            w.String(method.Name);
-            w.String(method.Signature.Text);
-        }
-
-        ulong hash = 0xCBF29CE484222325;
-        foreach (byte b in w.ToArray())
-        {
-            hash = (hash ^ b) * 0x100000001B3;
-        }
-
-        return hash == 0 ? 1 : hash;
     }
 
     private byte[] WriteConstants()
@@ -500,13 +484,13 @@ public sealed class FunctionBuilder
 
     public int Index { get; }
 
-    public string Name { get; }
+    public string Name { get; internal set; }
 
     public Signature Signature { get; }
 
     public FrameLayout Frame { get; }
 
-    public FunctionFlags Flags { get; }
+    public FunctionFlags Flags { get; internal set; }
 
     /// <summary>Byte offsets of the strong references in the memory area.</summary>
     public int[] MemoryRefs { get; set; } = [];

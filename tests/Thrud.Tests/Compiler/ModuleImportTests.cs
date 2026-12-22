@@ -280,17 +280,6 @@ public sealed class ModuleImportTests
     [InlineData("TH2007", "import shop.items\nfn f(a: items) { }")]
     public void Mistakes(string code, string source) => Assert.Contains(code, Codes(source, ("shop.items", Items)));
 
-    [Theory]
-    [InlineData("class S { var x: int = 0 }", "import other.{S}")]
-    [InlineData("class S { var x: int = 0 }\nfn f() -> S => S()", "import other.{f}")]
-    [InlineData("fn f(x: int[]) { }", "import other\nfn g() { other.f([1]) }")]
-    [InlineData("fn f(x: any) { }", "import other.{f}")]
-    [InlineData("var f: List<int> = []", "import other.{f}")]
-    [InlineData("fn f<T>(x: T) { }", "import other.{f}")]
-    [InlineData("enum S { A }\nconst f = S.A", "import other.{f}")]
-    public void TypesOfOtherModulesAreNotUsedYet(string other, string source) =>
-        Assert.Contains("TH2001", Codes(source, ("other", other)));
-
     [Fact]
     public void OnlyOneModuleOfACycleSetsValuesWhenLoading() =>
         Assert.Equal(["TH2001"], Codes("import b\nlet x: int = f()\nfn f() -> int => b.y", ("b", "import test\nlet y: int = g()\nfn g() -> int => test.x")));

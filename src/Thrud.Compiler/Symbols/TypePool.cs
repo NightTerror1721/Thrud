@@ -6,6 +6,54 @@ namespace Thrud.Compiler.Symbols;
 /// </summary>
 public sealed class TypePool
 {
+    /// <summary>
+    /// Whether the compilation has more than one script. In one alone, each module file defines every type it uses, and
+    /// what no code of the module does, nobody does.
+    /// </summary>
+    internal bool HasOthers { get; init; }
+
+    /// <summary>Whether a type of some script says itself when two values are equal, or their hash.</summary>
+    internal bool HasEquality { get; init; }
+
+    /// <summary>Whether one does with values of any type.</summary>
+    internal bool HasAnyEquality { get; init; }
+
+    /// <summary>Whether a type of some script has its own <c>toString()</c>.</summary>
+    internal bool HasText { get; init; }
+
+    /// <summary>The classes of <c>std</c> that some module has named.</summary>
+    internal Dictionary<string, StructSymbol> Standard { get; } = new(StringComparer.Ordinal);
+
+    /// <summary><c>Closeable</c> and <c>Comparable&lt;T&gt;</c>, made with the first module that names each.</summary>
+    internal StructSymbol? Closeable { get; set; }
+
+    /// <inheritdoc cref="Closeable"/>
+    internal StructSymbol? Comparable { get; set; }
+
+    /// <summary>Whether some module declares an operator or a conversion: without them, nothing looks for one.</summary>
+    internal bool HasOperators { get; set; }
+
+    /// <summary>The types, without their arguments, that some conversion makes; null for none.</summary>
+    internal HashSet<StructSymbol>? ConversionTargets { get; set; }
+
+    /// <summary>The names of the events that types declare; null for none.</summary>
+    internal HashSet<string>? EventNames { get; set; }
+
+    /// <summary>The interfaces of the compiler for objects whose class the code does not know: see <c>ModuleBinder.Equality</c>.</summary>
+    internal StructSymbol? EqualityContract { get; set; }
+
+    /// <inheritdoc cref="EqualityContract"/>
+    internal StructSymbol? TextContract { get; set; }
+
+    /// <summary>
+    /// With several scripts, the names of the classes from which one with its own equality may derive, which the module of
+    /// the class does not see; null for one alone.
+    /// </summary>
+    internal HashSet<string>? EqualityBelow { get; init; }
+
+    /// <summary>The same for a <c>toString()</c>.</summary>
+    internal HashSet<string>? TextBelow { get; init; }
+
     private readonly List<TypeSymbol> _tuples = [];
 
     /// <summary>The tuple type with these elements and names; the same object each time it is asked for.</summary>

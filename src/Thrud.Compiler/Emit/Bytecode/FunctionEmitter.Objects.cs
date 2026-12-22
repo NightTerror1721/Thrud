@@ -1090,7 +1090,11 @@ internal sealed partial class FunctionEmitter
 /// </summary>
 internal static class ReferenceWrites
 {
-    public static void Compute(IReadOnlyList<Lowering.LoweredFunction> functions)
+    /// <param name="module">
+    /// The module of the functions. Those of others write, whatever they do now: their code can change without this
+    /// module being compiled again. So does a call that a class of another module may answer.
+    /// </param>
+    public static void Compute(IReadOnlyList<Lowering.LoweredFunction> functions, ModuleSymbol module)
     {
         var calls = new Dictionary<FunctionSymbol, List<(FunctionSymbol Callee, bool Virtual)>>();
 
@@ -1131,6 +1135,21 @@ internal static class ReferenceWrites
                 }
             }
         }
+
+        if (module.HasOthers)
+        {
+            foreach ((FunctionSymbol callee, _) in calls.Values.SelectMany(c => c))
+            {
+                callee.WritesReferences |= IsOfOther(callee) || (callee is { IsVirtual: true, IsSealed: false, Owner: { IsSealed: false, IsPrivate: false } });
+            }
+
+            foreach (FunctionSymbol target in dispatch.Keys.SelectMany(m => m.Dispatched!))
+            {
+                target.WritesReferences |= IsOfOther(target);
+            }
+        }
+
+        bool IsOfOther(FunctionSymbol function) => function.Code.Module is { } home && home != module;
 
         // To the fixed point: a function that calls one that writes, writes. Each call and each override is
         // looked at once per round, so a method with many overrides called from many places stays linear.

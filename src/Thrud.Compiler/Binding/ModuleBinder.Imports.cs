@@ -99,6 +99,16 @@ internal sealed partial class ModuleBinder
     /// <summary>What this module cannot use yet of what it imports by name, now that signatures are complete.</summary>
     private void CheckImports()
     {
+        List<(SyntaxToken Name, StructSymbol Type)> named = _namedTypes!;
+        _namedTypes = null;
+        foreach ((SyntaxToken name, StructSymbol type) in named)
+        {
+            if (NotUsableYet(type) is { } what)
+            {
+                Error(Codes.NotSupportedYet, name, what);
+            }
+        }
+
         foreach (Import import in _module.Imports)
         {
             if (import is { From: { } from, Symbols: { } symbols })
@@ -132,18 +142,29 @@ internal sealed partial class ModuleBinder
         }
     }
 
-    /// <summary>Whether a symbol belongs to another script of the compilation.</summary>
-    private bool IsOfOther(Symbol symbol) => symbol switch
-    {
-        FunctionSymbol { FunctionKind: FunctionKind.Extern } => false,
-        ModuleNameSymbol => false,
-        _ => symbol.Source is { } source && source != _module.Tree.Source && _context?.IsHost(source) == false,
-    };
-
     /// <summary>
-    /// What a symbol of another script has that this module cannot use yet, in words; null when it can use it. Types
-    /// that each module defines for itself are not the same one for the VM.
+    /// The types of other modules that this one named before every type had its members: whether it can use them is
+    /// known later. Null from then on.
     /// </summary>
+    private List<(SyntaxToken Name, StructSymbol Type)>? _namedTypes = [];
+
+    /// <summary>Notes a type named after its module, <c>items.Sword</c>.</summary>
+    internal void NoteType(SyntaxToken name, StructSymbol type) => _namedTypes?.Add((name, type));
+
+    /// <summary>Whether a symbol belongs to another script of the compilation.</summary>
+    private bool IsOfOther(Symbol symbol)
+    {
+        switch (symbol)
+        {
+            case FunctionSymbol { FunctionKind: FunctionKind.Extern } or ModuleNameSymbol or StructSymbol { IsOfLibrary: true } or StructSymbol { StandardName: not null }:
+            case FunctionSymbol { Owner: { IsOfLibrary: true } or { StandardName: not null } }:
+                return false;
+            default:
+                return symbol.Source is { } source && source != _module.Tree.Source && _context?.IsHost(source) == false;
+        }
+    }
+
+    /// <summary>What a symbol of another script has that this module cannot use yet, in words; null when it can use it.</summary>
     internal string? NotUsableYet(Symbol symbol)
     {
         if (!IsOfOther(symbol))
@@ -155,59 +176,113 @@ internal sealed partial class ModuleBinder
         {
             case FunctionSymbol { Generic: not null }:
                 return "generic functions of other modules";
+            case StructSymbol { Generic: not null }:
+                return "generic types of other modules";
             case FunctionSymbol function:
-                return function.Parameters.Select(p => p.Type).Append(function.ReturnType).FirstOrDefault(t => !IsShared(t)) is { } type ? Message("functions", type) : null;
+                return Message("functions", function.Parameters.Select(p => p.Type).Append(function.ReturnType));
             case GlobalSymbol global:
-                return IsShared(global.Type) ? null : Message("variables", global.Type);
+                return Message("variables", [global.Type]);
             case ConstantSymbol constant:
-                return IsShared(constant.Type) ? null : Message("constants", constant.Type);
+                return Message("constants", [constant.Type]);
             case EventSymbol raised:
-                return IsShared(raised.Handler) ? null : Message("events", raised.Handler);
+                return Message("events", [raised.Handler]);
+            case StructSymbol structure when _namedTypes is null:
+                return Message("types", [structure.Type]);
             default:
-                return "types of other modules";
+                return null;
         }
 
-        static string Message(string what, TypeSymbol type) => $"{what} of other modules with the type {type.Name}";
+        string? Message(string what, IEnumerable<TypeSymbol> types)
+        {
+            var seen = new HashSet<StructSymbol>();
+            foreach (TypeSymbol type in types)
+            {
+                if (GenericIn(type, seen) is { } generic)
+                {
+                    return $"{what} of other modules that use the generic type {generic.Name}";
+                }
+            }
+
+            // Nothing that they reach has one.
+            (_usable ??= []).UnionWith(seen);
+            return null;
+        }
     }
 
-    /// <summary>Whether a type is the same one in every module: a value without a definition, a string, or a coroutine.</summary>
-    private static bool IsShared(TypeSymbol type)
+    private HashSet<StructSymbol>? _usable;
+
+    /// <summary>
+    /// A generic type of another module that code can reach from a type, by the members that it sees: its code is
+    /// compiled in the module that uses it, which this one cannot do yet with that of others.
+    /// </summary>
+    private StructSymbol? GenericIn(TypeSymbol? type, HashSet<StructSymbol> seen)
     {
-        if (type.IsError || type.IsVoid || type.IsString || type.IsNumeric || type.Special is SpecialType.Bool or SpecialType.Char)
+        if (type is null)
         {
-            return true;
+            return null;
         }
 
-        if (type.IsView)
-        {
-            return IsShared(type.Writable);
-        }
-
+        type = type.WithoutViews;
         if (type.IsNullable)
         {
-            return IsShared(type.NonNull);
+            return GenericIn(type.Underlying, seen);
         }
 
         if (type.IsTuple)
         {
-            return type.Elements.All(IsShared);
+            return First(type.Elements);
         }
 
-        if (type.IsFixedArray || type.IsSpan)
+        if (type.IsArray || type.IsFixedArray || type.IsSpan)
         {
-            return IsShared(type.ElementType!);
+            return GenericIn(type.ElementType, seen);
         }
 
         if (type.Signature is { } signature)
         {
-            return signature.Parameters.All(IsShared) && IsShared(signature.Result);
+            return First([.. signature.Parameters, signature.Result]);
         }
 
-        if (type.IsGenerator)
+        if ((type.Struct ?? type.Class) is not { StandardName: null } structure || !seen.Add(structure) || _usable?.Contains(structure) == true)
         {
-            return IsShared(type.Class!.GeneratorElement!);
+            return null;
         }
 
-        return type.IsCoroutine && IsShared(type.Class!.CoroutineResult!);
+        if (structure.IsOfLanguage)
+        {
+            return First([structure.ListElement, structure.MapKey, structure.MapValue, structure.GeneratorElement, structure.CoroutineResult]);
+        }
+
+        if (structure.Generic is { } generic)
+        {
+            return IsOfOther(structure.Definition) ? structure : First(generic.Arguments);
+        }
+
+        return !IsOfOther(structure) ? null
+            : First([structure.Parent?.Type, .. structure.Interfaces.Select(i => i.Type), .. structure.Cases.SelectMany(c => c.Fields.Select(f => f.Type))])
+                ?? First(structure.Fields.Concat<Symbol>(structure.Members).Concat(structure.Constructors).SelectMany(TypesOf));
+
+        StructSymbol? First(IEnumerable<TypeSymbol?> types)
+        {
+            foreach (TypeSymbol? inside in types)
+            {
+                if (GenericIn(inside, seen) is { } found)
+                {
+                    return found;
+                }
+            }
+
+            return null;
+        }
+
+        static IEnumerable<TypeSymbol?> TypesOf(Symbol member) => member switch
+        {
+            FieldSymbol { IsPrivate: false } field => [field.Type],
+            GlobalSymbol { IsPrivate: false } global => [global.Type],
+            PropertySymbol { IsPrivate: false } property => [property.Type],
+            EventSymbol { IsPrivate: false } raised => [raised.Handler],
+            FunctionSymbol { IsPrivate: false } function => [.. function.Parameters.Select(p => p.Type), function.ReturnType],
+            _ => [],
+        };
     }
 }

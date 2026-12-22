@@ -48,8 +48,8 @@ public sealed class InheritanceTests(ITestOutputHelper output)
 
     [Fact]
     public void InterfaceLoopListing() => output.WriteLine(CompiledScript.Disassemble("""
-        interface Shape { fn area() -> int }
-        abstract class Base : Shape {
+        public interface Shape { fn area() -> int }
+        public abstract class Base : Shape {
             var next: Base? = null
             abstract fn area() -> int
         }
@@ -84,7 +84,7 @@ public sealed class InheritanceTests(ITestOutputHelper output)
     [Fact]
     public void BaseReceiverUsesTheVTable()
     {
-        string listing = CompiledScript.Disassemble(Creatures + "public fn run(c: Creature) -> int => c.speed()");
+        string listing = CompiledScript.Disassemble(Creatures + "fn run(c: Creature) -> int => c.speed()");
         Assert.Contains("CallVirt", listing, StringComparison.Ordinal);
     }
 

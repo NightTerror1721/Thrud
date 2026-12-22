@@ -14,7 +14,7 @@ internal sealed partial class ModuleBinder
     private readonly List<EventSymbol> _events = [];
 
     /// <summary>The names of the events of the module's types: a member with one of them may be an event.</summary>
-    internal HashSet<string>? EventNames { get; private set; }
+    internal HashSet<string>? EventNames => _module.Types.EventNames;
 
     /// <summary><c>event damaged(amount: int)</c> in a struct, a class, an interface, or the module when <paramref name="structure"/> is null.</summary>
     private void DeclareEvent(StructSymbol? structure, EventDeclarationSyntax syntax)
@@ -58,7 +58,7 @@ internal sealed partial class ModuleBinder
         }
         else
         {
-            (EventNames ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+            (_module.Types.EventNames ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
         }
 
         symbol.Subscribe = EventFunction(symbol, removes: false);
@@ -85,6 +85,7 @@ internal sealed partial class ModuleBinder
             symbol.Global = global;
             if (structure is null)
             {
+                global.Module = _module;
                 _module.Globals.Add(global);
             }
             else

@@ -187,7 +187,7 @@ public sealed class MatchTests
     public void EnumMatchCompilesToSwitch()
     {
         string source = Rarity + """
-            public fn score(r: Rarity) -> int => match r {
+            fn score(r: Rarity) -> int => match r {
                 case .Common => 1
                 case .Rare => 2
                 case .Epic => 3

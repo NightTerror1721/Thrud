@@ -57,20 +57,29 @@ internal static class StandardClasses
             return made;
         }
 
-        StructSymbol root = parent is null ? made : module.Standard("Exception")!;
+        // Classes of other modules may derive from it.
+        made.HasEqualityBelow = module.Types.EqualityBelow?.Contains(name) == true;
+        made.HasTextBelow = module.Types.TextBelow?.Contains(name) == true;
+        made.Constructors.Add(MakeConstructor(module, made));
+        return made;
+    }
+
+    public static FunctionSymbol MakeConstructor(ModuleSymbol module, StructSymbol made)
+    {
+        SourceText source = module.Tree.Source;
+        StructSymbol root = made.Parent is null ? made : module.Standard("Exception")!;
         var constructor = new FunctionSymbol("constructor", source, default, null, isPublic: true)
         {
             Owner = made,
             FunctionKind = FunctionKind.Constructor,
-            ExportName = $"<std {name}>.constructor",
+            ExportName = $"<std {made.Name}>.constructor",
             ReturnType = TypeSymbol.Void,
             IsStandardConstructor = true,
         };
         constructor.This = new ParameterSymbol("this", source, default, made.Type, -1);
         var inner = new ParameterSymbol("inner", source, default, root.Type.Nullable, 1) { Default = new ConstantValue(root.Type.Nullable, 0) };
         constructor.Parameters = [new ParameterSymbol("message", source, default, TypeSymbol.String, 0), inner];
-        made.Constructors.Add(constructor);
-        constructor.PendingModule = module;
-        return made;
+        constructor.PendingModule = constructor.HomeModule = module;
+        return constructor;
     }
 }

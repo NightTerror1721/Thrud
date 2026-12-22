@@ -35,14 +35,10 @@ internal sealed partial class Binder
                 return BindRelationalPattern(relational, type);
             case CasePatternSyntax casePattern:
                 return BindCasePattern(casePattern, casePattern.Type, casePattern.Name, casePattern.Fields, type, names);
-            case TypePatternSyntax { Name: null, Type: NamedTypeSyntax { TypeArguments: null, Path.Names: { Count: >= 2 } path } named }
-                when StaticEnumCase(path) is not null:
-            {
+            case TypePatternSyntax { Name: null, Type: NamedTypeSyntax { TypeArguments: null, Path.Names: { Count: >= 2 } path } }
+                when StaticEnumCase(path) is { } named:
                 // x is Rarity.Epic: the parser cannot tell a case from a type in a module.
-                var owner = new NamedTypeSyntax(new PathSyntax(new SeparatedList<SyntaxToken>([path[0]])), null);
-                _ = named;
-                return BindCasePattern(syntax, owner, path[^1], null, type, names);
-            }
+                return BindCasePattern(syntax, null, path[^1], null, type, names, named.Owner);
 
             case TuplePatternSyntax tuple:
                 return BindTuplePattern(tuple, type, names);
@@ -192,11 +188,14 @@ internal sealed partial class Binder
             || part.Struct?.Generic?.Arguments.Any(IsShared) == true;
     }
 
-    /// <summary>The case that <c>Enum.Case</c> names, for a path of exactly two names.</summary>
-    private EnumCaseSymbol? StaticEnumCase(SeparatedList<SyntaxToken> path) =>
-        path.Count == 2 && Lookup(path[0].ValueText) is StructSymbol { IsEnum: true } enumeration && enumeration.Lookup(path[1].ValueText) is [EnumCaseSymbol enumCase]
-            ? enumCase
+    /// <summary>The case that <c>Enum.Case</c> or <c>items.Enum.Case</c> names.</summary>
+    private EnumCaseSymbol? StaticEnumCase(SeparatedList<SyntaxToken> path)
+    {
+        StructSymbol? enumeration = path.Count == 2 ? Lookup(path[0].ValueText) as StructSymbol
+            : ModuleNamed(path, path.Count - 2) is { } module && MembersOf(module, path[^2].ValueText, out _) is [StructSymbol inside] ? inside
             : null;
+        return enumeration is { IsEnum: true } && enumeration.Lookup(path[^1].ValueText) is [EnumCaseSymbol enumCase] ? enumCase : null;
+    }
 
     private BoundPattern BindBindingPattern(SyntaxNode syntax, SyntaxToken name, TypeSymbol type, PatternNames names)
     {
@@ -325,18 +324,24 @@ internal sealed partial class Binder
         return new BoundRelationalPattern(syntax, type, op, value);
     }
 
+    /// <param name="written">The enum written before the case, when it is known without a type.</param>
     private BoundPattern BindCasePattern(
-        SyntaxNode syntax, TypeSyntax? typeSyntax, SyntaxToken name, SeparatedList<SubPatternSyntax>? fields, TypeSymbol type, PatternNames names)
+        SyntaxNode syntax, TypeSyntax? typeSyntax, SyntaxToken name, SeparatedList<SubPatternSyntax>? fields, TypeSymbol type, PatternNames names, StructSymbol? written = null)
     {
         if (type.IsError || name.IsMissing)
         {
             return new BoundDiscardPattern(syntax, type);
         }
 
-        if (typeSyntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [{ } alone] } && Lookup(alone.ValueText) is StructSymbol { IsGenericDefinition: true } definition)
+        if (written is null && typeSyntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [{ } alone] } && Lookup(alone.ValueText) is StructSymbol { IsGenericDefinition: true } definition)
+        {
+            written = definition;
+        }
+
+        if (written is not null)
         {
             // Option.Some(x): the arguments are those of the value.
-            if (type.Struct?.Definition != definition)
+            if (type.Struct?.Definition != written)
             {
                 Error(Codes.PatternType, syntax, type.Name);
                 return new BoundDiscardPattern(syntax, type);
@@ -344,13 +349,13 @@ internal sealed partial class Binder
         }
         else if (typeSyntax is not null)
         {
-            TypeSymbol written = BindType(typeSyntax);
-            if (written.IsError)
+            TypeSymbol asked = BindType(typeSyntax);
+            if (asked.IsError)
             {
                 return new BoundDiscardPattern(syntax, type);
             }
 
-            if (!written.Writable.IsSameAs(type.Writable))
+            if (!asked.Writable.IsSameAs(type.Writable))
             {
                 Error(Codes.PatternType, syntax, type.Name);
                 return new BoundDiscardPattern(syntax, type);

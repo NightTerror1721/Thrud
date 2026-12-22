@@ -924,7 +924,7 @@ Decided while building it (21 Dec 2026):
 
 - **`defer` and `using` are a `try` with a `finally` around the rest of their block**, made by the binder: the statements after them become the body, in a scope of their own, so the cleanup sees only what was declared before it. So they cost what a `finally` costs, and the ones after them are inside, which gives the reverse order. `using x = e` is `let x = e`, then that try, whose finally calls `x.close()`; with a nullable `x` the call is skipped when it is null. `using` with a nullable struct gives TH2001 until structs implement interfaces.
 - **The call of `close()` goes through the type of the value**, not through `Closeable`, so a class whose type is known is called directly and an interface is called through its table.
-- **`Closeable` is declared in each module that names it**, from the declaration of the library, `interface Closeable { fn close() }`, since a script module cannot use the types of another yet. A module whose text does not contain the word pays nothing. An interface of the module's own with that name is not the library's: `using` on it gives TH2151, like a type that does not implement it.
+- **`Closeable` is declared when a module names it**, from the declaration of the library, `interface Closeable { fn close() }`; the modules of a compilation share it ([phase 11](#phase-11-modules)). A module whose text does not contain the word pays nothing. An interface of the module's own with that name is not the library's: `using` on it gives TH2151, like a type that does not implement it.
 - **A try whose body cannot throw has no region and no handler**: its finally is only the copies at each way out. Lowering checks the code of the body once it is lowered: jumps, labels, and reads, writes and arithmetic of numbers, bools and chars in locals cannot throw, and anything else, a call or a field included, may. Integer `/` and `%` may, and so may a conversion to `char`. The limits that stop a script (budget, stack, memory) cannot be caught, so they do not count. What the cleanup itself does does not matter.
 - **Code that cannot be reached is not emitted.** Flow analysis, which finds it already, gives the emitter the function without the statements of unreachable blocks, keeping the marks of regions and the labels where handlers start. This removes the copy of a cleanup after a body that always returns, and the `Panic` at the end of a function that seemed to fall through it. It also changes files of earlier parts: those of `match`, spans, stack structs and exceptions now emit fewer instructions or smaller frames, with the same results.
 - **Errors**: `return`, `break` or `continue` that would leave a deferred block is TH2150, as for `finally`; `using` on a value whose type does not implement `Closeable` is TH2151.
@@ -1478,14 +1478,15 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 
 ### Phase 11: modules
 
-**Decided (22 Dec 2026):** it is built in six pull requests:
+**Decided (22 Dec 2026):** it is built in seven pull requests:
 
 1. Imports of functions, global variables and constants between scripts.
 2. Types of other modules.
-3. The order of the initial values, by what each one reads.
-4. Metadata, and modules compiled apart.
-5. Attributes and reflection.
-6. Host modules with Thrud code.
+3. Generic types and functions of other modules, and extensions: code that is compiled in the module that uses it.
+4. The order of the initial values, by what each one reads.
+5. Metadata, and modules compiled apart.
+6. Attributes and reflection.
+7. Host modules with Thrud code.
 
 **First pull request, done (22 Dec 2026):** the scripts of a compilation see each other.
 
@@ -1496,8 +1497,8 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 - **In the bytecode** a function of another module is an import, made once per module, and its call is an ordinary `Call`: it costs what a call inside the module costs. A global of another module takes one instruction more, `ExtGlobPtr`, which gives its address.
 - **Counting.** A call to another module counts as one that writes references, so nothing borrowed stays borrowed across it: the other module can change without this one being compiled again.
 - **Names of modules** made from the path must be valid names (TH2188), two that differ only in case are an error (TH2187), and an import that nothing uses is a warning (TH9013), except if its name starts with `_`.
-- **Not built yet (TH2001):** types declared in another script, generic functions of other modules, and functions and variables whose type is an array, a collection, `any`, an interface or an exception. At run time each module defines the types it uses, so an object made in one would not pass a type test of another. The second pull request makes them one. Nor can more than one module of a cycle have initial values that are not constants, which is for the third.
-- **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the fourth.
+- **Not built yet (TH2001):** more than one module of a cycle with initial values that are not constants, which is for the fourth pull request. Types of other modules came with the second.
+- **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the fifth.
 
 Compile cost. On a program of many files (`--stages modules`: 78 files that import each other, some in cycles, 10,146 lines and 219 KiB in all; each uses functions, variables and constants of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
 
@@ -1510,6 +1511,30 @@ Compile cost. On a program of many files (`--stages modules`: 78 files that impo
 | Emit | 4.9 ms | 747 bytes |
 
 The 38 generated files of one module of earlier phases give the same module, byte for byte. In the three whose stages were compared (phase 2, events and generic types), no stage allocates more than 0.3% more than before.
+
+**Second pull request, done (22 Dec 2026):** the types of a script are used from others: structs, classes, enums and interfaces, also to inherit and to implement, and with them arrays, collections, tuples, `any`, function types and exceptions between modules.
+
+- **A type that a script declares is defined in its module file only.** The others import it by name with a hash of its layout, which covers all that they compile into their code: fields with their offsets, the virtual methods, the constructors that they call, and for a struct without a written constructor its initial values. If any of it changes, the module that was compiled before does not load.
+- **A type that the compiler makes** (`List<Sword>`, a tuple, a box, a contract) has no module, and each file that uses it defines it. It is marked `Shared`, with a name that says the module of every type in it, `List<shop.items::Sword>`, and the first module that is loaded with it makes the type of the instance; the others take that one, after checking that it is the same. So a type test in one module knows the objects of another. The class of a closure and the shared `var` of a lambda are only of the module they are in.
+- **`std`, `Closeable` and `Comparable<T>`** are one symbol for the whole compilation, made by the first module that names each.
+- **What other modules do is read from the syntax, before binding.** The compiler leaves out what nothing needs: the comparison through `any` when no type has its own `equals`, a virtual call when no class overrides the method. With several scripts that depends on modules that are not bound yet, so one pass over the declarations notes the names of the classes from which one with its own `equals`, `hash()` or `toString()` may derive, and a class that others see is open to them. A script alone skips it and gives the same file as before.
+- **Boxes.** With several scripts, every box has the methods to compare its value and to turn it into text, since another module can be the one that asks.
+- **Counting.** A virtual call whose method another module could override counts as one that writes references, as a call to another module does.
+- **Visibility.** What a declaration mentions must be seen by all who see the declaration (TH2190). An `override`, and a member that implements one of an interface, takes the visibility of the other when it writes none, and cannot write a narrower one, or for an `override` a different one (TH2191).
+- **A load that fails** takes its shared types out of the instance, and gives back to the others the methods that they had. The host can load the modules again once they are right.
+- **Not built yet (TH2001):** generic types and functions of other modules, types that have one in a member that others see, and a default method of an interface of another module called on a struct or an enum. Their code has to be compiled in the module that uses them, which is for the third pull request.
+
+Compile cost. On a program of many files that use each other's types (`--stages moduletypes`: 10,194 lines and 361 KiB in all, some files in cycles; each declares a struct, an enum, an interface and a class that derives from that of another file, and makes, compares, matches and keeps in lists those of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run on a machine in use, so only the memory is exact:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 11.1 ms | 3,407 bytes |
+| Bind, with the order of the modules | 26.1 ms | 2,404 bytes |
+| Lower | 9.9 ms | 1,190 bytes |
+| Flow analysis | 12.9 ms | 436 bytes |
+| Emit | 27.6 ms | 1,269 bytes |
+
+What each line costs in memory does not grow with the program: it is the same, within 2%, for 2,500 and for 40,000 lines. The generated files of one module give the same bytes as before, 38 of 38, and allocate the same. In the program of many files of the first pull request, Bind goes from 770 to 799 bytes per line and the rest stays.
 
 ### Where the rest of the roadmap fits
 

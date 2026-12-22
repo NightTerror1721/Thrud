@@ -250,6 +250,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor ModuleNamesDifferInCase = E(2187, "Modules '{0}' and '{1}' differ only in upper and lower case, which some systems do not tell apart.");
     public static readonly DiagnosticDescriptor InvalidModuleName = E(2188, "'{0}' cannot be the name of a module: each folder and file name must be a valid name. Rename it, or write a 'module' line.");
     public static readonly DiagnosticDescriptor ModuleAsValue = E(2189, "'{0}' is a module, not a value.");
+    public static readonly DiagnosticDescriptor MentionsHidden = E(2190, "'{0}' is {1} and mentions '{2}', which is {3}: whoever sees one must see the other.");
+    public static readonly DiagnosticDescriptor OverrideVisibility = E(2191, "'{0}' must be {1}, as it is in '{2}'; without a word it already is.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -314,7 +316,7 @@ public static class Codes
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
-        PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue,
+        PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue, MentionsHidden, OverrideVisibility,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport,

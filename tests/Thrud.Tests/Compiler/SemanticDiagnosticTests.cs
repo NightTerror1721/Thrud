@@ -207,6 +207,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2182", "fn f() { waitFrame() }")]
     [InlineData("TH2183", "co fn f() { waitFor(3) }")]
     [InlineData("TH2184", "co fn f() { waitFrame(3) }")]
+    [InlineData("TH2190", "class S { }\npublic fn f(s: S) { }")]
+    [InlineData("TH2191", "class A { public virtual fn f() { } }\nclass B: A { protected override fn f() { } }")]
     [InlineData("TH2151", "class A { fn close() { } }\nfn f() { using a = A() }")]
     [InlineData("TH2151", "fn f() { using a = 1 }")]
     [InlineData("TH2151", "interface Closeable { fn close() }\nclass A: Closeable { fn close() { } }\nfn f() { using a = A() }")]

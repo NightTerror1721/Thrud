@@ -264,6 +264,11 @@ internal sealed partial class ModuleBinder
                 Error(Codes.OverrideReturnType, name, method.Name, inherited.ReturnType.Name, inherited.Owner!.Name);
             }
 
+            if (structure.Completer is null)
+            {
+                TakeVisibility(inherited, method);
+            }
+
             method.Slot = inherited.Slot;
             vtable[method.Slot] = method;
             AddDispatched(inherited, method);
@@ -287,10 +292,10 @@ internal sealed partial class ModuleBinder
             foreach (FunctionSymbol required in contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method))
             {
                 FunctionSymbol? found = Implementation(structure, required);
-                if (found is not null && _direct.Remove(found.Generic?.Definition ?? found))
+                if (found is not null && IsDirect(found))
                 {
                     // An automatic accessor that its class reaches as a field: the interface needs it as a function.
-                    _module.AddMember(found.Generic?.Definition ?? found);
+                    found = MakeFunction(found, required);
                 }
 
                 found ??= ImplementWithStorage(structure, required);
@@ -345,6 +350,7 @@ internal sealed partial class ModuleBinder
     /// <summary>A <c>readonly fn</c> of an interface is implemented only by another, and a <c>co fn</c> too.</summary>
     private void CheckReadonly(StructSymbol structure, FunctionSymbol required, FunctionSymbol found)
     {
+        TakeVisibility(structure, required, found);
         if (required.IsReadonly && !found.IsReadonly && required.Property is null)
         {
             Error(Codes.NotReadonly, found.Owner == structure && found.NameToken is { } name ? name : NameOf(structure), found.Name, required.Owner!.Name);
@@ -451,7 +457,12 @@ internal sealed partial class ModuleBinder
     private bool RunsCode(PropertySymbol property) =>
         (property.Getter is { } getter && !IsDirect(getter)) || (property.Setter is { } setter && !IsDirect(setter));
 
-    private bool IsDirect(FunctionSymbol accessor) => _direct.Contains(accessor.Generic?.Definition ?? accessor);
+    private bool IsDirect(FunctionSymbol accessor)
+    {
+        FunctionSymbol definition = accessor.Generic?.Definition ?? accessor;
+        return _direct.Contains(definition)
+            || (definition is { Generic: null, Module: null, IsVirtual: false } && (definition.AccessorField is not null || definition.AccessorGlobal is not null) && IsOfOther(definition));
+    }
 
     private static string Reason(SyntaxNode because) => because switch
     {

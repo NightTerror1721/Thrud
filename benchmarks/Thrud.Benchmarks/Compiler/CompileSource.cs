@@ -59,7 +59,7 @@ internal static class CompileSource
             """);
         for (int f = 0; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn step{f}(ref b: Body, dt: f64, out energy: f64) -> (f64, int) {{\n")
+            text.Append($"fn step{f}(ref b: Body, dt: f64, out energy: f64) -> (f64, int) {{\n")
                 .Append("  var v = b.velocity\n")
                 .Append($"  v.add(Vec(dt * {f % 7}.0, -dt))\n")
                 .Append("  let speed = v.dot(v)\n")
@@ -104,7 +104,7 @@ internal static class CompileSource
             """);
         for (int f = 0; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn apply{f}(e: Effect, hp: int, layers: Layer) -> (int, Rarity) {{\n")
+            text.Append($"fn apply{f}(e: Effect, hp: int, layers: Layer) -> (int, Rarity) {{\n")
                 .Append("  var rarity: Rarity = .Common\n")
                 .Append("  let next = match e {\n")
                 .Append($"    case .Damage(a, .Legendary) if a > {f % 11} => hp - a * 2\n")
@@ -160,7 +160,7 @@ internal static class CompileSource
             """);
         for (int f = 0; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn walk{f}(start: Node?, depth: int) -> int {{\n")
+            text.Append($"fn walk{f}(start: Node?, depth: int) -> int {{\n")
                 .Append("  let first = start else { return -1 }\n")
                 .Append($"  var total = first.value + {f % 7}\n")
                 .Append("  var node = first.next\n")
@@ -222,7 +222,7 @@ internal static class CompileSource
             }
 
             int kind = f / 4 * 4;
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn fight{f}(first: Unit?, other: Scored) -> int {{\n")
+            text.Append($"fn fight{f}(first: Unit?, other: Scored) -> int {{\n")
                 .Append($"  var total = other.score() + {f % 7}\n")
                 .Append("  var unit = first\n")
                 .Append("  while unit != null {\n")
@@ -296,7 +296,7 @@ internal static class CompileSource
             """);
         for (int f = 0; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(bag: Bag, extra: Item) -> int {{\n")
+            text.Append($"fn use{f}(bag: Bag, extra: Item) -> int {{\n")
                 .Append($"  var slot = Slot(Item({f % 7}), {f % 5 + 1})\n")
                 .Append("  let copy = slot\n")
                 .Append("  let old = slot.swap(extra)\n")
@@ -387,7 +387,7 @@ internal static class CompileSource
             """);
         for (int f = 0; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(who: Named, n: int) -> int {{\n")
+            text.Append($"fn use{f}(who: Named, n: int) -> int {{\n")
                 .Append($"  let label = $\"{{title}} {{who.name}} #{{n}}: {f}\"\n")
                 .Append($"  let path = \"maps/\" + who.name + \"/level{f % 9}.map\"\n")
                 .Append("  var score = label.byteLength + path.charCount()\n")
@@ -781,7 +781,7 @@ internal static class CompileSource
                 .Append($"  if n % {f % 5 + 2} == 0 {{ throw Error{f}(n) }}\n")
                 .Append("  return n\n")
                 .Append("}\n\n")
-                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int, l: Log) -> int {{\n")
+                .Append($"fn use{f}(n: int, l: Log) -> int {{\n")
                 .Append("  var total = 0\n")
                 .Append("  for i in 0..n {\n")
                 .Append("    try {\n")
@@ -827,7 +827,7 @@ internal static class CompileSource
                 .Append("  constructor(log: Log) { this.log = log }\n")
                 .Append($"  fn close() {{ log.add({f % 9}) }}\n")
                 .Append("}\n\n")
-                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int, l: Log) -> int {{\n")
+                .Append($"fn use{f}(n: int, l: Log) -> int {{\n")
                 .Append($"  using lease = Lease{f}(l)\n")
                 .Append("  var total = 0\n")
                 .Append("  defer { l.add(total % 10) }\n")
@@ -863,7 +863,7 @@ internal static class CompileSource
             """);
         for (int f = 1; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"co fn count{f}(n: int, l: Log) yields int {{\n")
+            text.Append($"co fn count{f}(n: int, l: Log) yields int {{\n")
                 .Append($"  defer {{ l.add({f % 10}) }}\n")
                 .Append("  for i in 0..n {\n")
                 .Append($"    if i % {f % 4 + 2} == 0 {{ continue }}\n")
@@ -1024,6 +1024,57 @@ internal static class CompileSource
         if (files.Count % 8 == 3)
         {
             files.Add($"module game.part{files.Count}\nfn none() {{ }}\n");
+        }
+
+        return [.. files];
+    }
+
+    /// <summary>
+    /// Modules that use the types of others: each declares a struct, an enum, an interface and a class that derives from
+    /// the one of the module before, and its functions make them, keep them in collections, compare them and match them.
+    /// Every fourth pair is a cycle.
+    /// </summary>
+    public static string[] GenerateModuleTypes(int lines)
+    {
+        var files = new List<string>();
+        for (int m = 0, written = 0; written < lines || files.Count % 8 == 3; m++)
+        {
+            int before = Math.Max(m - 1, 0), other = m / 2;
+            string part = m > 1 ? $"part{before}." : "", spot = m > 1 ? "Spot" : "Point", unit = m > 1 ? "Unit" : "Actor";
+            var text = new StringBuilder($"module game.part{m}\n\n");
+            if (m > 1)
+            {
+                text.Append($"import game.part{before}\nimport game.part{other}.{{Point as Spot, Actor as Unit}}\n");
+            }
+
+            if (m % 8 == 2)
+            {
+                text.Append($"import game.part{m + 1} as next\n");
+            }
+
+            text.Append("\nstruct Point {\n  var x: int\n  var y: int = 1\n\n  readonly fn sum() -> int => x + y\n}\n\n")
+                .Append("enum Order { Stay, Go(to: Point), Say(text: string) }\n\n")
+                .Append("interface Scored { fn score() -> int }\n\n")
+                .Append(m % 6 > 1 ? $"class Actor: {part}Actor, Scored {{\n" : "class Actor: Scored {\n  var at: Point = Point(1)\n")
+                .Append($"  var bonus{m % 6}: int = {m % 9}\n\n")
+                .Append(m % 6 > 1 ? "  override fn score() -> int => super.score() + " : "  virtual fn score() -> int => at.x + ").Append($"bonus{m % 6}\n}}\n\n");
+            for (int f = 0; f < 8; f++)
+            {
+                text.Append($"fn order{f}(n: int) -> {part}Order => n % 2 == 0 ? {part}Order.Stay : {part}Order.Go({part}Point(n))\n\n")
+                    .Append($"fn run{f}(n: int, who: {unit}) -> int {{\n")
+                    .Append($"  let made: {part}Scored = {part}Actor()\n")
+                    .Append($"  let spots: List<{spot}> = [{spot}(n), {spot}({f}, 2)]\n")
+                    .Append($"  var sum = made.score() + who.score()\n")
+                    .Append("  for s in spots { sum += s.sum() }\n")
+                    .Append($"  if spots[0] == {spot}(3) {{ sum += 1 }}\n")
+                    .Append($"  let kept: any = {part}Point(sum)\n")
+                    .Append($"  if kept is {part}Point p {{ sum += p.y }}\n")
+                    .Append($"  return sum + match order{f}(n) {{ case .Stay => 0; case .Go(to) => to.x; case .Say(t) => t.byteLength }}").Append(m % 8 == 2 ? $" + next.Point({f}).sum()\n" : "\n")
+                    .Append("}\n\n");
+            }
+
+            files.Add(text.ToString());
+            written += CountLines(text);
         }
 
         return [.. files];
@@ -1398,7 +1449,7 @@ internal static class CompileSource
                 .Append($"enum {order} {{\n  Wait\n  Go(to: {cell})\n  Say(text: string, times: int)\n}}\n\n")
                 .Append($"class {item} {{\n  let id: int\n\n  constructor(id: int) {{\n    this.id = id\n  }}\n}}\n\n")
                 .Append($"class Named{f}: {item} {{\n  constructor(id: int): super(id) {{ }}\n\n  override fn toString() -> string => $\"#{{id}}\"\n}}\n\n")
-                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int, item: {item}?) -> int {{\n  let cells = [{cell}(n, 1.5), {cell}({f % 7}, 2.5)]\n")
+                .Append($"fn use{f}(n: int, item: {item}?) -> int {{\n  let cells = [{cell}(n, 1.5), {cell}({f % 7}, 2.5)]\n")
                 .Append($"  let best = largest(cells)\n  let go: {order} = .Go(best)\n  var text = $\"{{best}} {{go}} {{item}}\"\n")
                 .Append($"  if cells[0] < cells[1] || n.compareTo({f % 5}) > 0 {{\n    text += Named{f}(n).toString()\n  }}\n\n")
                 .Append("  return text.byteLength + largest([n, 2, 3])\n}\n\n");
@@ -1534,7 +1585,7 @@ internal static class CompileSource
             """);
         for (int f = 0; CountLines(text) < lines; f++)
         {
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(hero: Hero, n: int) -> int {{\n")
+            text.Append($"fn use{f}(hero: Hero, n: int) -> int {{\n")
                 .Append($"  let a = find(n + {f % 7})\n")
                 .Append("  var total = a ?? 0\n")
                 .Append("  if a != null { total += a }\n")
@@ -1596,7 +1647,7 @@ internal static class CompileSource
             }
 
             int kind = f / 4 * 4;
-            text.Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(part: Part, named: Named) -> int {{\n")
+            text.Append($"fn use{f}(part: Part, named: Named) -> int {{\n")
                 .Append($"  var total = named.id + {f % 7}\n")
                 .Append("  part.hp -= total\n")
                 .Append("  part.hp++\n")

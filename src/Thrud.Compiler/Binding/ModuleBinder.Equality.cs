@@ -50,14 +50,17 @@ internal sealed partial class ModuleBinder
     /// <summary>The generic classes of which the module makes objects, and the boxes it makes.</summary>
     private readonly List<StructSymbol> _live = [];
 
-    /// <summary>Whether a type of the module has its own <c>equals</c> or <c>hash()</c>, so that comparing values can run code of the program.</summary>
-    internal bool HasEquality { get; private set; }
+    /// <summary>Whether a type of the module has its own <c>equals</c> or <c>hash()</c>.</summary>
+    private bool _hasEquality;
 
-    /// <summary>Whether a type of the module has its own <c>equals(other: any)</c>, so that values of different types may be equal.</summary>
-    internal bool HasAnyEquality { get; private set; }
+    /// <summary>Whether a type has its own <c>equals</c> or <c>hash()</c>, so that comparing values can run code of the program.</summary>
+    internal bool HasEquality => _hasEquality || _module.Types.HasEquality;
 
-    /// <summary>Whether a type of the module has its own <c>toString()</c>.</summary>
-    internal bool HasText { get; private set; }
+    /// <summary>Whether a type has its own <c>equals(other: any)</c>, so that values of different types may be equal.</summary>
+    internal bool HasAnyEquality { get => field || _module.Types.HasAnyEquality; private set; }
+
+    /// <summary>Whether a type has its own <c>toString()</c>.</summary>
+    internal bool HasText { get => field || _module.Types.HasText; private set; }
 
     /// <summary>Whether a generic definition is being checked, whose code no one runs.</summary>
     internal bool IsChecking => _checked is not null;
@@ -126,7 +129,7 @@ internal sealed partial class ModuleBinder
 
         function.IsEquality = true;
         function.IsReadonly = true;
-        HasEquality |= !isText;
+        _hasEquality |= !isText;
         HasAnyEquality |= isEquals && parameters[0].Type.IsAny;
         HasText |= isText;
         if (owner.Completer is null)
@@ -204,7 +207,7 @@ internal sealed partial class ModuleBinder
     /// <summary>A type with its own <c>equals</c> needs its own <c>hash()</c>: maps look for a key by its hash first.</summary>
     private void CheckEquality()
     {
-        if (!HasEquality)
+        if (!_hasEquality)
         {
             return;
         }
@@ -316,11 +319,11 @@ internal sealed partial class ModuleBinder
     }
 
     private HiddenContract EqualityContract() =>
-        MakeContract("<equality>", ("equals", TypeSymbol.Bool, [TypeSymbol.Environment]), ("hash", TypeSymbol.I32, []));
+        new(_module.Types.EqualityContract ??= MakeContract("<equality>", ("equals", TypeSymbol.Bool, [TypeSymbol.Environment]), ("hash", TypeSymbol.I32, [])));
 
-    private HiddenContract TextContract() => MakeContract("<text>", ("toString", TypeSymbol.String, []));
+    private HiddenContract TextContract() => new(_module.Types.TextContract ??= MakeContract("<text>", ("toString", TypeSymbol.String, [])));
 
-    private HiddenContract MakeContract(string contractName, params (string Name, TypeSymbol Result, TypeSymbol[] Parameters)[] methods)
+    private StructSymbol MakeContract(string contractName, params (string Name, TypeSymbol Result, TypeSymbol[] Parameters)[] methods)
     {
         StructSymbol contract = StructSymbol.MakeHidden(contractName, []);
         contract.IsInterface = true;
@@ -329,7 +332,7 @@ internal sealed partial class ModuleBinder
             contract.Members.Add(Method(methods[i].Name, i, methods[i].Result, methods[i].Parameters));
         }
 
-        return new HiddenContract(contract);
+        return contract;
 
         FunctionSymbol Method(string name, int slot, TypeSymbol result, TypeSymbol[] parameters)
         {
@@ -349,6 +352,13 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private bool CompleteContract(int bound)
     {
+        if (_module.HasOthers)
+        {
+            // Another module can compare what this one makes, and give it what it compares.
+            _equalityContract ??= _live.Count > 0 || _hasEquality ? EqualityContract() : null;
+            _textContract ??= _live.Count > 0 || HasText ? TextContract() : null;
+        }
+
         // What the functions of one need can use the other: the loop that binds them comes back here.
         Complete(_equalityContract, type => type.Equality is not null || type.Hashing is not null);
         Complete(_textContract, type => type.Texting is not null);
@@ -376,7 +386,7 @@ internal sealed partial class ModuleBinder
                 Give(_live[i]);
             }
 
-            if (hidden.Implementers.Count > 0)
+            if (hidden.Waiting.Count > 0 && (hidden.Implementers.Count > 0 || _module.HasOthers))
             {
                 for (int i = 0; i < hidden.Waiting.Count; i++)
                 {
