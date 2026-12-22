@@ -52,6 +52,9 @@ internal sealed partial class ModuleBinder
     /// <summary>Whether a type of the module has its own <c>equals</c> or <c>hash()</c>, so that comparing values can run code of the program.</summary>
     internal bool HasEquality { get; private set; }
 
+    /// <summary>Whether a type of the module has its own <c>equals(other: any)</c>, so that values of different types may be equal.</summary>
+    internal bool HasAnyEquality { get; private set; }
+
     /// <summary>Whether a type of the module has its own <c>toString()</c>.</summary>
     internal bool HasText { get; private set; }
 
@@ -61,7 +64,7 @@ internal sealed partial class ModuleBinder
     // Declarations.
 
     /// <summary>
-    /// Makes a method the <c>equals(other: T)</c>, the <c>hash()</c> or the <c>toString()</c> of its type when it is:
+    /// Makes a method the <c>equals(other: T)</c>, the <c>equals(other: any)</c>, the <c>hash()</c> or the <c>toString()</c> of its type when it is:
     /// none changes the value, or the other one, so they work through read-only views.
     /// </summary>
     private void CompleteEquality(FunctionSymbol function, List<ParameterSymbol> parameters)
@@ -92,7 +95,7 @@ internal sealed partial class ModuleBinder
         {
             ParameterSymbol other = parameters[0];
             StructSymbol? taken = other.Type.NonNull.Struct ?? other.Type.NonNull.Class;
-            if (taken is null || !(owner.IsClass ? owner.DerivesFrom(taken) : taken == owner))
+            if (taken is null || !(taken.IsAny || (owner.IsClass ? owner.DerivesFrom(taken) : taken == owner)))
             {
                 return;
             }
@@ -123,6 +126,7 @@ internal sealed partial class ModuleBinder
         function.IsEquality = true;
         function.IsReadonly = true;
         HasEquality |= !isText;
+        HasAnyEquality |= isEquals && parameters[0].Type.IsAny;
         HasText |= isText;
         if (owner.Completer is null)
         {
@@ -165,7 +169,8 @@ internal sealed partial class ModuleBinder
     {
         SyntaxToken name = (SyntaxToken)method.NameToken!;
         bool isEquals = method.Name == "equals";
-        if (isEquals && structure.Parent?.Equality is { } above)
+        bool isTyped = isEquals && !method.TakesAny;
+        if (isTyped && structure.Parent?.Equality is { } above)
         {
             if (method.IsOverride)
             {
@@ -180,7 +185,7 @@ internal sealed partial class ModuleBinder
             return false;
         }
 
-        if (isEquals && method.Parameters[0].Type.Class != structure)
+        if (isTyped && method.Parameters[0].Type.Class != structure)
         {
             Error(Codes.InvalidEquality, name, method.Name, structure.Name, $"take '{structure.Name}', the class that first declares it");
         }
@@ -407,6 +412,7 @@ internal sealed partial class ModuleBinder
     {
         while (type.Boxed is null && type.Parent is { } parent
             && (required.Name == "hash" ? parent.Hashing is not null : required.Name == "toString" ? parent.Texting is not null
+                : type.AnyEquality is not null ? parent.AnyEquality is not null
                 : parent.Equality is { } above && above.Parameters[0].Type.IsSameAs(type.Equality!.Parameters[0].Type)))
         {
             type = parent;

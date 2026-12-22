@@ -159,12 +159,12 @@ internal sealed partial class ModuleBinder
     // Boxes.
 
     /// <summary>
-    /// The class of the boxes of a struct or an enum, of which some code makes one: with a method for each one of its
-    /// interfaces, which calls that of the value it holds.
+    /// The class of the boxes of a type, of which some code makes one: for a struct or an enum, with a method for each
+    /// one of its interfaces, which calls that of the value it holds.
     /// </summary>
-    internal StructSymbol UseBox(StructSymbol structure, SyntaxNode syntax)
+    internal StructSymbol UseBox(TypeSymbol held, SyntaxNode syntax)
     {
-        StructSymbol box = structure.Box;
+        StructSymbol box = _module.BoxFor(held);
         if (box.HasBoxes || _checked is not null)
         {
             return box;
@@ -172,6 +172,11 @@ internal sealed partial class ModuleBinder
 
         box.HasBoxes = true;
         _live.Add(box);
+        if (held.Struct is not { } structure)
+        {
+            return box;
+        }
+
         structure.NeedVirtuals();
         var made = new Dictionary<FunctionSymbol, FunctionSymbol>();
         foreach (StructSymbol contract in structure.AllInterfaces)
@@ -209,7 +214,7 @@ internal sealed partial class ModuleBinder
     /// <summary><c>fn damage(amount: int) { this.value.damage(amount) }</c>, of a box.</summary>
     private FunctionSymbol BoxMethod(StructSymbol box, FunctionSymbol required, FunctionSymbol runs)
     {
-        StructSymbol structure = box.Boxed!;
+        StructSymbol structure = box.Boxed!.Struct!;
         SyntaxNode syntax = structure.Declaration;
         var method = new FunctionSymbol(required.Name, structure.Source!, structure.Location, null, isPublic: false)
         {

@@ -28,7 +28,8 @@ if (args is ["--parse", ..])
 // and conversions, or "--stages operators-off" on the same with functions instead, and
 // "--stages equality" on one of comparisons, hashes and keys of any type, and
 // "--stages text" on one of texts of any type and comparisons with an order, and
-// "--stages extensions" on one of extensions, or "--stages extensions-off" on the same with the members in the types.
+// "--stages extensions" on one of extensions, or "--stages extensions-off" on the same with the members in the types,
+// and "--stages any" on one of values of any type held in any and compared with others.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

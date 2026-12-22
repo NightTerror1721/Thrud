@@ -1209,7 +1209,7 @@ A module that declares no operators does not look for them. The first version al
 - **Maps and sets.** Numbers, `bool`, `char`, enums without data, strings and objects without their own equality keep the native table. For other keys the compiler makes the functions of the table that the code uses (`<find Map<K, V>>` and the like), with the hash and the comparison in place.
 - **A replaced `equals` or `hash()` is `readonly`** (decided 22 Dec 2026), and `other` a `readonly T`: otherwise values seen through `readonly T` could not be compared.
 - **Diagnostics:** TH2169 for an `equals` or a `hash()` that is not declared as it must, TH2170 for an `equals` without `hash()`, and the warning TH9010 for an `equals` of a subclass that `==` between two values of the parent does not use.
-- **Not built yet:** `equals(other: any)`, which comes with the type `any`, so comparing unrelated types is still an error; `contentEquals`; `==` on spans and stack structs; and keys of a struct without fields (TH2001).
+- **Not built yet:** `equals(other: any)`, which came with the type `any` in the seventh pull request; `contentEquals`; `==` on spans and stack structs; and keys of a struct without fields (TH2001).
 
 Finishing the review of the third pull request found two errors in the order of evaluation, now fixed: in `f()[c ? g() : 0] += 1`, and in any other place whose index has a `?:` or a `match`, the index ran before what gives the array; and in `node.x += c ? h() : 1`, when `h` puts another object in `node`, the result went to the new one.
 
@@ -1319,6 +1319,44 @@ Compile cost. On a generated file (`--stages extensions`: 10,035 lines, 163 KiB;
 | Emit | 5.8 to 6.8 ms | 769 bytes | 6.9 to 7.9 ms | 832 bytes |
 
 The first version looked at every extension with the name of the member, and binding allocated 3,969 bytes per line in this file; the index by type came from this measurement. The 31 generated files without extensions give the same module, byte for byte, and binding allocates in them what it did.
+
+**Seventh pull request, done (22 Dec 2026):** the type `any`, and equality between values of different types with `equals(other: any)`.
+
+- **To the compiler, `any` is an interface without members that every type has.** Views, collections of `any`, variance, equality, hashes and text work as they did for interfaces, and the VM and the module format did not change.
+- **References** (classes, collections, strings, arrays, interfaces) become `any` as they are: nothing runs. An unconstrained `T` only converts to `any?`, since its argument may be nullable.
+- **Values** are copied to an object of a class made for the type, with a field, `value`: the one that structs and enums already had for interfaces, and one for each other type that the module stores (`int.<box>`, `(int, string).<box>`). It gives the warning TH9007, except with `as! any`.
+- **`is`, `as`, `as!` and `match`** test the class of the object, which for a value is the one made for its type, and read the value from it. `is any` only asks whether it is not null.
+- **`==` between a value and an `any` makes no object** while no type of the module replaces `equals(other: any)`: it is `x is T t && t == value`. When one does, the value is copied, with the warning, because the object decides.
+- **When only `equals(other: any)` is replaced** (decided 22 Dec 2026), a class uses it also between two values of the class; a struct or an enum keeps comparing its fields, which makes no objects.
+- **Unrelated types:** calling the left side's `equals(other: any)` when it has one, or when a class below may have it; otherwise the result is false, with the warning TH9012. Two integer types without a common one (`i64 == u64`) and two tuples with other elements are still errors.
+- **`a.equals(b)`** chooses as `==` does, also when the type declares only one of the two.
+- **Not built yet (TH2001):** testing or casting an `any` to an array, a list, a map or a set of references (`x is string[]`, `x is List<Orc>`), since code that references share makes them with one class and the object does not know of what it is; those of plain values (`List<int>`) work, and so do generic classes of the program. Also `x is T` when `T` may be a value, constant patterns on an `any`, and numbers stored as an interface such as `Comparable<int>`.
+
+Speed, for each turn of a loop of 100,000, on CoreCLR. An empty loop takes 1.8 ns in the interpreter and 0.2 ns in IL:
+
+| Case | Interpreter | IL |
+|---|---|---|
+| Copy an `int` to a new object, and release it | 11.1 ns | 10.3 ns |
+| Copy a struct of two `int`s, and release it | 12.1 ns | 6.1 ns |
+| `x is int v` | 3.9 ns | 0.8 ns |
+| `x is Orc o` | 4.7 ns | 0.9 ns |
+| `x == i`, with no `equals(other: any)` in the module | 4.0 ns | 0.6 ns |
+| The same, with one in the module | 22.0 ns | 8.8 ns |
+| `x == y`, two `any` with an `int` | 15.8 ns | 4.0 ns |
+| `x == y`, two `any` with a `string` | 21.0 ns | 5.2 ns |
+| `x == y`, with the `equals(other: any)` of a struct | 20.1 ns | 3.7 ns |
+
+Compile cost, on a generated file (`--stages any`: 10,013 lines, 216 KiB; per group a struct with its own `equals(other: any)`, a class with fields of type `any`, a `match` over an `any` and a function that uses them), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.0 to 4.3 ms | 1,623 bytes |
+| Bind | 5.3 to 5.7 ms | 1,317 bytes |
+| Lower | 2.6 to 2.9 ms | 697 bytes |
+| Flow analysis | 3.7 to 3.8 ms | 303 bytes |
+| Emit | 8.6 to 10.8 ms | 830 bytes |
+
+The 35 generated files without `any` give the same module, byte for byte.
 
 ### Where the rest of the roadmap fits
 

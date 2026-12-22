@@ -262,8 +262,9 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9004 | warning | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |
 | TH9005 | warning | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |
 | TH9006 | warning | The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this]. |
-| TH9007 | warning | This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant. |
+| TH9007 | warning | This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant. |
 | TH9008 | warning | An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'. |
 | TH9009 | warning | This implicit conversion creates a {0}, a cost that nothing shows where it is used. |
 | TH9010 | warning | This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it. |
 | TH9011 | warning | '{0}' has its own member '{1}', which is used instead of this one. |
+| TH9012 | warning | A value of type {0} is never equal to one of type {1}{2}. |

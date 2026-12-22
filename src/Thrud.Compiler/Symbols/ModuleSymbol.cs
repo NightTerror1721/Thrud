@@ -139,6 +139,36 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         return box;
     }
 
+    private Dictionary<TypeSymbol, StructSymbol>? _valueBoxes;
+
+    /// <summary>
+    /// The class of the objects that hold a value of this type as <c>any</c> or as an interface. The names of the
+    /// elements of a tuple are not part of its type, so they are not of the object either.
+    /// </summary>
+    internal StructSymbol BoxFor(TypeSymbol type)
+    {
+        if (type.Struct is { } structure)
+        {
+            return structure.Box;
+        }
+
+        type = WithoutNames(type.Named);
+        _valueBoxes ??= [];
+        if (!_valueBoxes.TryGetValue(type, out StructSymbol? box))
+        {
+            box = StructSymbol.MakeBox(type.Name, type, []);
+            _valueBoxes.Add(type, box);
+        }
+
+        return box;
+    }
+
+    private TypeSymbol WithoutNames(TypeSymbol type) =>
+        type.IsTuple ? TupleType([.. type.Elements.Select(WithoutNames)], new string?[type.Elements.Count])
+        : type.IsFixedArray ? WithoutNames(type.ElementType!).FixedArrayOf(type.FixedLength)
+        : type.IsValueNullable ? WithoutNames(type.Underlying!).Nullable
+        : type;
+
     /// <summary>How many lambdas the module has made so far, which names the next one.</summary>
     internal int LambdaCount { get; set; }
 

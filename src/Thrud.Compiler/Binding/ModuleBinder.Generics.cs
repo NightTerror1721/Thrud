@@ -170,6 +170,12 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
+            if (type.IsAny)
+            {
+                Error(Codes.ConstraintInvalid, typeSyntax, type.Name, parameter.Name, "every type meets it");
+                return;
+            }
+
             if (type.Class is not { ListElement: null, MapKey: null } constraint)
             {
                 Error(Codes.ConstraintInvalid, typeSyntax, type.Name, parameter.Name, "it must be a class, an interface, class, struct, enum or constructor()");
@@ -803,7 +809,7 @@ internal sealed partial class ModuleBinder
         }
 
         // Lists, maps and sets have no type of their own at run time.
-        if (parameter.IsClass && !(argument.Class is { ListElement: null, MapKey: null } || given is { IsObject: true }))
+        if (parameter.IsClass && !(argument.Class is { ListElement: null, MapKey: null, IsAny: false } || given is { IsObject: true }))
         {
             return "a class or an interface that a module declares";
         }

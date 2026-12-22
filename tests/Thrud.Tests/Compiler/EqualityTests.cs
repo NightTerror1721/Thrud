@@ -515,7 +515,7 @@ public sealed class EqualityTests
     [InlineData("struct A { var x: int }\nfn f(a: A) -> bool => a === a", "TH2081")]
     [InlineData("struct A { var x: int }\nfn f(a: A) -> bool => a < a", "TH2010")]
     [InlineData("fn f(a: Span<int>) -> bool => a == a", "TH2010")]
-    [InlineData("class A { }\nclass B { }\nfn f(a: A, b: B) -> bool => a == b", "TH2010")]
+    [InlineData("class A { }\nclass B { }\nfn f(a: A, b: B) -> bool => a == b", "TH9012")]
     public void MistakesAreReportedOnce(string source, string code) => Assert.Equal([code], CompiledScript.Codes(source));
 
     [Fact]

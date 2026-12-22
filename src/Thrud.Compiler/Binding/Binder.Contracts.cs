@@ -4,7 +4,7 @@ using Thrud.Compiler.Syntax;
 
 namespace Thrud.Compiler.Binding;
 
-/// <summary>Structs and enums as values of the interfaces they implement: reached through one, boxed and unboxed.</summary>
+/// <summary>Structs and enums as values of the interfaces they implement, and any value as <c>any</c>: reached through one, boxed and unboxed.</summary>
 internal sealed partial class Binder
 {
     /// <summary>The struct that <c>using</c> closes at the end, whose <c>close()</c> can change it.</summary>
@@ -47,12 +47,11 @@ internal sealed partial class Binder
         return false;
     }
 
-    /// <summary>A copy of a struct or an enum in a new object, as an interface it implements; null for a null one.</summary>
+    /// <summary>A copy of a value in a new object, as an interface it implements or as <c>any</c>; null for a null one.</summary>
     private BoundExpression Boxed(BoundExpression value, TypeSymbol type, SyntaxNode syntax)
     {
-        StructSymbol structure = value.Type.NonNull.Struct!;
-        NeedsActual(structure);
-        StructSymbol box = _owner.UseBox(structure, syntax);
+        NeedsTypeOf(value.Type.NonNull);
+        StructSymbol box = _owner.UseBox(value.Type.NonNull, syntax);
         if (value.Type.IsNullable)
         {
             (BoundExpression read, BoundExpression? store) = Once(value);
@@ -85,12 +84,14 @@ internal sealed partial class Binder
     }
 
     /// <summary><c>x as Barrel</c> and <c>x as! Barrel</c>: a copy of what the box holds, when it holds one.</summary>
-    private BoundExpression Unbox(SyntaxNode syntax, BoundExpression value, TypeSymbol box, bool traps)
+    /// <param name="content">The type as written: a box does not know the names of the elements of a tuple.</param>
+    private BoundExpression Unbox(SyntaxNode syntax, BoundExpression value, TypeSymbol box, TypeSymbol content, bool traps)
     {
-        TypeSymbol content = box.Class!.Boxed!.Type.As(box.View);
+        content = content.As(box.View);
         if (traps && !value.Type.IsNullable)
         {
-            return Unboxed(syntax, new BoundConversion(syntax, value, box, isExplicit: true, null, TypeCheck.Trap));
+            BoundExpression held = Unboxed(syntax, new BoundConversion(syntax, value, box, isExplicit: true, null, TypeCheck.Trap));
+            return content.IsTuple || content.IsFixedArray ? new BoundConversion(syntax, held, content, isExplicit: false, null) : held;
         }
 
         (BoundExpression read, BoundExpression? store) = Once(value);

@@ -896,6 +896,13 @@ internal sealed partial class Binder
             return text;
         }
 
+        bool isEquality = op is BinaryOperator.Equal or BinaryOperator.NotEqual && operatorToken.Kind is not (SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals);
+        if (isEquality && (left.Type.IsValueNullable || right.Type.IsValueNullable) && (left.Type.NonNull.IsReference || right.Type.NonNull.IsReference)
+            && BindUnlikeEquality(syntax, op, left, right) is { } held)
+        {
+            return held;
+        }
+
         if (op is BinaryOperator.Equal or BinaryOperator.NotEqual && (left.Type.IsValueNullable || right.Type.IsValueNullable)
             && operatorToken.Kind is not (SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals))
         {
@@ -923,6 +930,11 @@ internal sealed partial class Binder
         {
             if (CommonType(ref left, ref right) is not { } common)
             {
+                if (isEquality && BindUnlikeEquality(syntax, op, left, right) is { } unlike)
+                {
+                    return unlike;
+                }
+
                 ReportOperandTypes(syntax, opText(), left.Type, right.Type);
                 return new BoundErrorExpression(syntax);
             }
@@ -1591,6 +1603,12 @@ internal sealed partial class Binder
             return Boxed(value, value.Type.IsNullable || !traps ? to.Nullable : to, syntax);
         }
 
+        if (to.IsAny && !Conversions.IsObject(value.Type) && Conversions.IsUpcast(value.Type.NonNull, to))
+        {
+            // A string, an array: the same reference.
+            return new BoundConversion(syntax, value, value.Type.IsNullable || !traps ? to.Nullable : to, isExplicit: false, null);
+        }
+
         if (CastTarget(value.Type, to, syntax.Type, what) is not { } target)
         {
             return new BoundErrorExpression(syntax);
@@ -1598,7 +1616,7 @@ internal sealed partial class Binder
 
         if (target.Class is { Boxed: not null })
         {
-            return Unbox(syntax, value, target, traps);
+            return Unbox(syntax, value, target, to, traps);
         }
 
         bool nullable = value.Type.IsNullable || !traps;
@@ -1639,7 +1657,8 @@ internal sealed partial class Binder
             if (name == "equals" && PlainArguments(arguments, 1))
             {
                 // No parent has its own: the same object.
-                BoundExpression other = BindSoughtKey((ExpressionSyntax)arguments[0].Value, parent.Type);
+                BoundExpression other = BindValue((ExpressionSyntax)arguments[0].Value, parent.Type);
+                other = Convert(other, (other.Type.IsAny ? TypeSymbol.Any : parent.Type).As(other.Type.View), arguments[0].Value, isExplicit: false);
                 return other.Type.IsError ? other : Same(syntax, ThisRead(super, self), other);
             }
 

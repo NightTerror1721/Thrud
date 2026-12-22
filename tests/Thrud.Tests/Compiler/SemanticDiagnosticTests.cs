@@ -223,6 +223,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9009", "class A { }\nstruct B { implicit operator A(b: B) => A() }")]
     [InlineData("TH9010", "class A { override fn equals(other: A) -> bool => true\n override fn hash() -> int => 1 }\nclass B: A { fn equals(other: B) -> bool => true }")]
     [InlineData("TH9011", "class C { fn v() { } }\nextend C { fn v() { } }")]
+    [InlineData("TH9012", "fn f(a: string, b: int) -> bool => a == b")]
     [InlineData("TH9006", "class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }")]
     public void MistakeGivesItsCode(string code, string source)
     {

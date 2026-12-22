@@ -1707,7 +1707,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// <summary>Whether a weak variable or field may have this type: a nullable class or interface. Reports it when not.</summary>
     internal bool CanBeWeak(TypeSymbol type, SyntaxElement at, string name)
     {
-        if (type.IsError || (type.IsNullable && Conversions.IsObject(type)))
+        if (type.IsError || (type.IsNullable && Conversions.IsObject(type) && !type.NonNull.IsAny))
         {
             return !type.IsError;
         }
