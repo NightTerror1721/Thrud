@@ -43,11 +43,15 @@ internal sealed partial class Binder
 
         void Add(StructSymbol? type)
         {
-            foreach (Symbol member in type?.Lookup(name) ?? [])
+            // Those of a class do not hide those of its parents, which take other types.
+            for (; type is not null; type = type.Parent)
             {
-                if (((FunctionSymbol)member).Parameters.Count == count && found?.Contains(member) != true)
+                foreach (Symbol member in type.LookupOwn(name))
                 {
-                    (found ??= []).Add(member);
+                    if (((FunctionSymbol)member).Parameters.Count == count && found?.Contains(member) != true)
+                    {
+                        (found ??= []).Add(member);
+                    }
                 }
             }
         }
@@ -303,6 +307,18 @@ internal sealed partial class Binder
         return false;
     }
 
+    /// <summary>The conversions that a type and its parents declare, whatever they take.</summary>
+    private static IEnumerable<Symbol> ConversionsFrom(TypeSymbol type)
+    {
+        for (StructSymbol? around = DefinerOf(type); around is not null; around = around.Parent)
+        {
+            foreach (Symbol member in around.LookupOwn(ModuleBinder.ConversionName))
+            {
+                yield return member;
+            }
+        }
+    }
+
     /// <summary>How a value fits the parameter of a conversion, which takes no other conversion that runs code: 2 for its own type, 0 when it does not.</summary>
     private static int FitOf(BoundExpression value, TypeSymbol parameter) =>
         value.Type.IsError || value.Type.Special == SpecialType.Null ? 0
@@ -325,7 +341,7 @@ internal sealed partial class Binder
 
         FunctionSymbol? best = null;
         int bestFit = 0;
-        foreach (Symbol member in (DefinerOf(value.Type)?.Lookup(ModuleBinder.ConversionName) ?? []).Concat(DefinerOf(to.NonNull)?.LookupOwn(ModuleBinder.ConversionName) ?? []))
+        foreach (Symbol member in ConversionsFrom(value.Type).Concat(DefinerOf(to.NonNull)?.LookupOwn(ModuleBinder.ConversionName) ?? []))
         {
             var function = (FunctionSymbol)member;
             if (function == best || (!isExplicit && !function.IsImplicit) || function.Parameters is not [var parameter])
@@ -399,7 +415,7 @@ internal sealed partial class Binder
             }
         }
 
-        foreach (Symbol member in DefinerOf(value.Type)?.Lookup(ModuleBinder.ConversionName) ?? [])
+        foreach (Symbol member in ConversionsFrom(value.Type))
         {
             var function = (FunctionSymbol)member;
             StructSymbol? made = function.ReturnType.Struct ?? function.ReturnType.Class;

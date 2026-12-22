@@ -1183,7 +1183,11 @@ Emit took 11 ms in another run, with the concurrent collector, in which binding 
 - **Diagnostics:** TH2167 for an operator and TH2168 for a conversion that cannot be declared, with the reason; the warnings TH9008, an implicit conversion that throws, and TH9009, one that creates an object. Both look only at the body of the conversion, not at what it calls.
 - **Not built yet** (TH2001): explicit conversions to a `List`, `Map` or `Set`, `==` and `<` on types, and conversions in extensions, which come with the next pull requests of the phase.
 
-Building it found errors of earlier phases, now fixed: the compiler failed on a `ref` or `in` argument that was a variable captured by a lambda, or an element whose index had a `?:` or a `match`, and on a `ref` argument before another with a `?:`.
+Building it found errors of earlier phases, now fixed: the compiler failed on a `ref` or `in` argument that was a variable captured by a lambda, or an element whose index had a `?:` or a `match`, and on a `ref` argument before another with a `?:`. Three gave wrong results:
+
+- `f().x += 1` and `f().x++` called `f` more than once.
+- In an assignment to a field or an item whose value had a `?:`, a `??` or a `match`, the value ran before the object and the index. Now the order is always the one written.
+- `m[k] = c ? a : b` did not add a key that the map did not have, and `items[f()].x = c ? g() : 0` could write to another item, because the call of `g` overwrote the index.
 
 Compile cost. On a generated file (`--stages operators`: 10,016 lines, 261 KiB; per group, a struct with five operators, one with two conversions, and functions that use them), and on the same program with static functions instead (`--stages operators-off`, 305 KiB), CoreCLR, with `DOTNET_gcConcurrent=0`, one run of each after the last change:
 
@@ -1195,7 +1199,7 @@ Compile cost. On a generated file (`--stages operators`: 10,016 lines, 261 KiB; 
 | Flow analysis | 1.7 ms, 243 | 1.9 ms, 243 |
 | Emit | 5.2 ms, 918 | 5.4 ms, 909 |
 
-A module that declares no operators does not look for them. The first version allocated 37 bytes more per line when binding the file of phase 2, because of lambdas created on every operation; without them it is 467, as before this pull request. The 29 generated files of earlier parts give the same module, byte for byte.
+A module that declares no operators does not look for them. The first version allocated 37 bytes more per line when binding the file of phase 2, because of lambdas created on every operation; without them it is 467, as before this pull request. Of the 29 generated files of earlier parts, 27 give the same module, byte for byte. Those of lists and maps have as many bytes as before, in another order: `table[i] = list.first ?? 0` now checks the index first.
 
 ### Where the rest of the roadmap fits
 

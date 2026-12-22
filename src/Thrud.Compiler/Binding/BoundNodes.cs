@@ -228,7 +228,7 @@ public sealed class BoundAssignment : BoundExpression
     /// <summary>The same assignment of another value.</summary>
     public BoundAssignment WithValue(BoundExpression value) => new(Syntax, Type, _target, value, IsInitialization);
 
-    protected override bool ComputeHasBranches() => Value.HasBranches;
+    protected override bool ComputeHasBranches() => Value.HasBranches || (_target as BoundExpression)?.HasBranches == true;
 }
 
 /// <summary><c>_ = value</c>: the value is computed and dropped.</summary>
@@ -243,13 +243,13 @@ public sealed class BoundDiscard(SyntaxNode syntax, BoundExpression value) : Bou
 public sealed class BoundCompoundAssignment(SyntaxNode syntax, BoundExpression target, BoundExpression operation)
     : BoundExpression(syntax, target.Type)
 {
-    /// <summary>A place whose parts have no side effects, so lowering can read and write it.</summary>
+    /// <summary>The place, whose parts lowering evaluates once.</summary>
     public BoundExpression Target { get; } = target;
 
     /// <summary>The new value, which reads the target once.</summary>
     public BoundExpression Operation { get; } = operation;
 
-    protected override bool ComputeHasBranches() => Operation.HasBranches;
+    protected override bool ComputeHasBranches() => Operation.HasBranches || Target.HasBranches;
 }
 
 /// <summary><c>++x</c>, <c>x++</c>, <c>--x</c>, <c>x--</c>, before lowering.</summary>
@@ -267,6 +267,8 @@ public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bo
 
     /// <summary>On an integer inside <c>checked</c>: it throws at the end of its range.</summary>
     public bool IsChecked { get; } = isChecked;
+
+    protected override bool ComputeHasBranches() => Target.HasBranches;
 }
 
 /// <summary>

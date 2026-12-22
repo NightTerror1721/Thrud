@@ -264,7 +264,8 @@ public sealed partial class Lowerer
     }
 
     /// <summary>A target a branch can write directly: a variable, or a field of one, which nothing in the branches can move.</summary>
-    private static bool IsSimpleTarget(BoundExpression target) => target is BoundVariableExpression or BoundFieldAccess;
+    private static bool IsSimpleTarget(BoundExpression target) =>
+        target is BoundVariableExpression || (target is BoundFieldAccess && !HasElement(target) && !IsOfObjectFromCode(target));
 
     private void LowerIf(BoundIf statement)
     {
@@ -506,6 +507,7 @@ public sealed partial class Lowerer
                 var effects = new List<BoundExpression>();
                 bool mayWrite = MayWrite(assignment.Value);
                 BoundExpression target = mayWrite ? PrepareElement(assignment.Target, effects, mayWrite: true) : LowerPlace(assignment.Target);
+                Settle(effects, assignment.Value);
                 BoundExpression stored = HoistedConstant(target, LowerExpression(assignment.Value, true));
                 if (mayWrite)
                 {
@@ -519,6 +521,15 @@ public sealed partial class Lowerer
 
             case BoundAssignment { Variable: null, Target: var place } assignment when HasCapture(place):
                 return new BoundAssignment(assignment.Syntax, CapturedPlace(place), LowerExpression(assignment.Value, true), assignment.IsInitialization);
+            case BoundAssignment { Variable: null, Target: var field } assignment when IsOfObjectFromCode(field):
+            {
+                // f().x = v: the object, then the value.
+                var effects = new List<BoundExpression>();
+                BoundExpression target = Branches(assignment.Value) ? WithObjectOnce(field, effects)! : LowerReferenced(field);
+                Settle(effects, assignment.Value);
+                return new BoundAssignment(assignment.Syntax, target, HoistedConstant(target, LowerExpression(assignment.Value, true)), assignment.IsInitialization);
+            }
+
             case BoundAssignment assignment:
             {
                 BoundExpression stored = LowerExpression(assignment.Value, true);
@@ -529,7 +540,18 @@ public sealed partial class Lowerer
             case BoundCompoundAssignment { Target: BoundPropertyAccess property } compound:
                 return LowerPropertyCompound(compound, property, used);
             case BoundCompoundAssignment compound:
-                return new BoundAssignment(compound.Syntax, CapturedPlace(compound.Target), LowerExpression(compound.Operation, true));
+            {
+                var effects = new List<BoundExpression>();
+                if (WithObjectOnce(compound.Target, effects) is not { } place)
+                {
+                    return new BoundAssignment(compound.Syntax, CapturedPlace(compound.Target), LowerExpression(compound.Operation, true));
+                }
+
+                Settle(effects, compound.Operation);
+                BoundExpression result = WithPrepared(compound.Target, place, () => LowerExpression(compound.Operation, true));
+                return Sequence(compound.Syntax, effects, new BoundAssignment(compound.Syntax, place, result));
+            }
+
             case BoundIncrement { Target: BoundPropertyAccess property } increment:
                 return LowerPropertyIncrement(increment, property, used);
             case BoundIncrement increment:
@@ -765,22 +787,74 @@ public sealed partial class Lowerer
     private BoundExpression LowerIncrement(BoundIncrement increment, bool used)
     {
         SyntaxNode syntax = increment.Syntax;
-        BoundExpression target = CapturedPlace(increment.Target);
+        var effects = new List<BoundExpression>();
+        BoundExpression target = WithObjectOnce(increment.Target, effects) ?? CapturedPlace(increment.Target);
         BoundExpression updated = Arithmetic(
             syntax, increment.IsIncrement ? BinaryOperator.Add : BinaryOperator.Subtract,
             target, One(syntax, target.Type), increment.IsChecked);
         var store = new BoundAssignment(syntax, target, updated);
         if (increment.IsPrefix || !used)
         {
-            return store;
+            return effects.Count == 0 ? store : new BoundSequence(syntax, effects, store);
         }
 
         // x++ as a value: the old value, kept in a temporary.
         var old = new LocalSymbol("<old>", syntax.FirstToken!.Source, syntax.Span, target.Type, isMutable: false);
         return new BoundSequence(
             syntax,
-            [new BoundAssignment(syntax, old, target, isInitialization: true), store],
+            [.. effects, new BoundAssignment(syntax, old, target, isInitialization: true), store],
             new BoundVariableExpression(syntax, old));
+    }
+
+    /// <summary>
+    /// Before lowering a value that becomes statements, what comes before it becomes statements too, so that it
+    /// still runs first.
+    /// </summary>
+    private void Settle(List<BoundExpression> effects, BoundExpression value)
+    {
+        if (effects.Count > 0 && Branches(value))
+        {
+            foreach (BoundExpression effect in effects)
+            {
+                _output.Add(new BoundExpressionStatement(effect.Syntax, effect));
+            }
+
+            effects.Clear();
+        }
+    }
+
+    /// <summary>Whether a place is a field of an object that code gives, such as a call.</summary>
+    private static bool IsOfObjectFromCode(BoundExpression place) =>
+        place is BoundFieldAccess access && (access.Receiver.Type.IsReference ? access.Receiver.HasSideEffects : IsOfObjectFromCode(access.Receiver));
+
+    /// <summary>
+    /// For a place that is read and then written, a field of an object that code gives, <c>f().x += 1</c>: the same
+    /// field of a temporary that <paramref name="effects"/> assigns, so that the code runs once. Null for any other.
+    /// </summary>
+    private BoundExpression? WithObjectOnce(BoundExpression place, List<BoundExpression> effects)
+    {
+        if (place is not BoundFieldAccess access)
+        {
+            return null;
+        }
+
+        BoundExpression? receiver;
+        if (!access.Receiver.Type.IsReference)
+        {
+            receiver = WithObjectOnce(access.Receiver, effects);
+        }
+        else if (!access.Receiver.HasSideEffects)
+        {
+            receiver = null;
+        }
+        else
+        {
+            var held = new LocalSymbol("<object>", place.Syntax.FirstToken!.Source, access.Receiver.Syntax.Span, access.Receiver.Type, isMutable: false);
+            effects.Add(new BoundAssignment(place.Syntax, held, LowerExpression(access.Receiver, true), isInitialization: true));
+            receiver = new BoundVariableExpression(place.Syntax, held);
+        }
+
+        return receiver is null ? null : new BoundFieldAccess(access.Syntax, receiver, access.Member, access.Field, access.Name);
     }
 
     /// <summary>
@@ -793,7 +867,7 @@ public sealed partial class Lowerer
         var effects = new List<BoundExpression>();
         BoundPropertyAccess? property = increment.Target is BoundPropertyAccess access ? Prepare(access, effects) : null;
         bool hasElement = property is null && HasElement(increment.Target);
-        BoundExpression place = property ?? (hasElement ? PrepareElement(increment.Target, effects, mayWrite: true) : CapturedPlace(increment.Target));
+        BoundExpression place = property ?? (hasElement ? PrepareElement(increment.Target, effects, mayWrite: true) : WithObjectOnce(increment.Target, effects) ?? CapturedPlace(increment.Target));
         ParameterSymbol parameter = step.Parameters[0];
         bool changes = parameter.RefKind == RefKind.Ref;
         LocalSymbol old = Temporary("<old>", increment.Target.Type, property is null ? place : Get(property));

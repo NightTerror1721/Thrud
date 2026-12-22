@@ -18,7 +18,7 @@ public sealed partial class Lowerer
 
     private BoundExpression LowerPropertyAssignment(BoundAssignment assignment, BoundPropertyAccess place, bool used)
     {
-        if (!used)
+        if (!used && !Branches(assignment.Value))
         {
             // The parts in their order, then the value: the order of the arguments of the setter.
             BoundPropertyAccess parts = Prepare(place, effects: null);
@@ -27,13 +27,16 @@ public sealed partial class Lowerer
 
         var effects = new List<BoundExpression>();
         BoundPropertyAccess prepared = Prepare(place, effects);
-        return Store(assignment.Syntax, prepared, LowerExpression(assignment.Value, true), effects);
+        Settle(effects, assignment.Value);
+        BoundExpression value = LowerExpression(assignment.Value, true);
+        return used ? Store(assignment.Syntax, prepared, value, effects) : Sequence(assignment.Syntax, effects, Set(prepared, value));
     }
 
     private BoundExpression LowerPropertyCompound(BoundCompoundAssignment compound, BoundPropertyAccess place, bool used)
     {
         var effects = new List<BoundExpression>();
         BoundPropertyAccess prepared = Prepare(place, effects);
+        Settle(effects, compound.Operation);
         Compound? saved = _compound;
         _compound = new Compound(place, prepared);
         BoundExpression value = LowerExpression(compound.Operation, true);

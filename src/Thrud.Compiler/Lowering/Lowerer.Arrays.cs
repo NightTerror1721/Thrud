@@ -251,6 +251,7 @@ public sealed partial class Lowerer
         var entries = (BoundFieldAccess)element.Array;
         BoundExpression map = Steady(LowerExpression(call.Arguments[0], true), effects, mayWrite);
         BoundExpression key = Steady(LowerExpression(call.Arguments[1], true), effects, mayWrite);
+        Settle(effects, assignment.Value);
         BoundExpression value = LowerExpression(assignment.Value, true);
         if (value is not (BoundLiteral or BoundVariableExpression { Variable: LocalSymbol or ParameterSymbol { IsByReference: false } }))
         {
@@ -302,6 +303,7 @@ public sealed partial class Lowerer
         var effects = new List<BoundExpression>();
         bool mayWrite = MayWrite(compound.Operation);
         BoundExpression place = PrepareElement(compound.Target, effects, mayWrite);
+        Settle(effects, compound.Operation);
         BoundExpression value = WithPrepared(compound.Target, place, () => LowerExpression(compound.Operation, true));
         if (mayWrite)
         {

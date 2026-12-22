@@ -689,6 +689,165 @@ public sealed class OperatorTests
          return 2 }
         """));
 
+    /// <summary>The operators and conversions of a class are more, not instead of those of its parents.</summary>
+    [Fact]
+    public void AClassAddsToThoseOfItsParents() => Assert.Equal(7314, Run("""
+        class A { public let n: int
+         constructor(n: int) { this.n = n }
+         operator +(a: A, b: A) -> int => a.n + b.n
+         operator int(a: A) => a.n * 100
+         implicit operator string(a: A) => "a" }
+        class B: A { constructor(n: int): super(n) { }
+         operator +(a: B, b: int) -> int => a.n + b + 10
+         operator -(a: B, b: A) -> int => 1
+         operator -(a: B, b: B) -> int => 3
+         operator float(b: B) => 7000.0 }
+        public fn run() -> int { let b = B(2)
+         let s: string = b
+         return (b + b) + (b + 1) - (b - b) + int(b) + int(float(b)) + (s == "a" ? 100 : 0) }
+        """));
+
+    /// <summary>What gives the object runs once, whatever changes in it.</summary>
+    [Fact]
+    public void ThePlaceOfAnIncrementIsReadOnce() => Assert.Equal(5261032, Run("""
+        class H { public var x: int = 0 
+         public var v: V = V(0) }
+        struct V { let n: int
+         operator ++(a: V) -> V => V(a.n + 1) 
+         operator +(a: V, b: int) -> V => V(a.n + b)
+         operator postfix --(ref a: V) -> int { a = V(a.n - 3)
+          return 5 } }
+        let h: H = H()
+        var calls = 0
+        fn get() -> H { calls += 1
+         return h }
+        public fn run() -> int { get().x++
+         let a = get().x++
+         let c1 = calls
+         get().v++
+         let b = get().v++
+         get().v += 4
+         let d = get().v--
+         return c1 * 100000 + calls * 10000 + b.n * 1000 + h.v.n * 10 + h.x + d * 1000000 }
+        """));
+
+    /// <summary>Also when the object and the value branch, and in a struct of the object.</summary>
+    [Fact]
+    public void ThePlaceOfACompoundAssignmentIsReadOnce() => Assert.Equal(5534359, Run("""
+        struct P { var a: int
+         var b: int }
+        class H { public var x: int = 1
+         public var p: P = P(1, 2)
+         public var o: int? = null
+         public var next: H? = null }
+        let h: H = H()
+        var calls = 0
+        fn get(k: int) -> H { calls += 1
+         return h }
+        public fn run() -> int { let c = true
+         get(c ? 1 : 2).x += c ? 4 : 5
+         get(1).p.b += 3
+         get(1).p.a++
+         let q = ++get(1).p.a
+         let r = get(1).p.b--
+         return calls * 1000000 + h.x * 100000 + h.p.a * 10000 + h.p.b * 1000 + q * 100 + r * 10 + 9 }
+        """));
+
+    /// <summary>In the order written, once, for every kind of place. Each check that fails is a bit of the result.</summary>
+    [Fact]
+    public void ThePlaceComesBeforeAValueThatBranches() => Assert.Equal(0, Run("""
+        struct P { var a: int }
+        class H { public var x: int = 1
+         public var p: P = P(1)
+         public var a: int[] = [1, 2, 3]
+         public var m: Map<int, int> = [1: 1, 2: 2]
+         public prop q: int { get => x
+          set { x = value } }
+         public prop this[i: int]: int { get => a[i]
+          set { a[i] = value } } }
+        let h: H = H()
+        var log = 0
+        fn get(k: int) -> H { log = log * 10 + k
+         return h }
+        fn at(k: int) -> int { log = log * 10 + k
+         return 1 }
+        fn v(k: int) -> int { log = log * 10 + k
+         return 5 }
+        fn took() -> int { let r = log
+         log = 0
+         return r }
+        fn check(want: int, value: int, expected: int) -> int => took() == want && value == expected ? 0 : 1
+        public fn run() -> int { let c = true
+         var bad = 0
+         get(1).x += c ? v(2) : 0
+         bad += check(12, h.x, 6)
+         get(1).p.a = c ? v(2) : 0
+         bad = bad * 2 + check(12, h.p.a, 5)
+         get(c ? 3 : 4).x = 9
+         bad = bad * 2 + check(3, h.x, 9)
+         get(1).q = c ? v(2) : 0
+         bad = bad * 2 + check(12, h.x, 5)
+         get(1).q += c ? v(2) : 0
+         bad = bad * 2 + check(12, h.x, 10)
+         get(1)[at(3)] += c ? v(2) : 0
+         bad = bad * 2 + check(132, h.a[1], 7)
+         get(1)[at(3)] = c ? v(2) : 0
+         bad = bad * 2 + check(132, h.a[1], 5)
+         get(1).a[at(3)] += c ? v(2) : 0
+         bad = bad * 2 + check(132, h.a[1], 10)
+         get(1).a[at(3)] = c ? v(2) : 0
+         bad = bad * 2 + check(132, h.a[1], 5)
+         let m = h.m
+         m[at(3)] = c ? v(2) : 0
+         bad = bad * 2 + check(32, h.m[1], 5)
+         m[at(3)] += c ? v(2) : 0
+         bad = bad * 2 + check(32, h.m[1], 10)
+         let u = (get(1).q = c ? v(2) : 0)
+         bad = bad * 2 + check(12, u, 5)
+         get(1).x += v(2)
+         bad = bad * 2 + check(12, h.x, 10)
+         get(1).x = v(2)
+         bad = bad * 2 + check(12, h.x, 5)
+         get(1).q = v(2)
+         bad = bad * 2 + check(12, h.x, 5)
+         return bad }
+        """));
+
+    /// <summary>A key that is new, and an index that the calls of the value must not overwrite.</summary>
+    [Fact]
+    public void AValueThatBranchesGoesIntoAMapOrAnItem() => Assert.Equal(1955, Run("""
+        struct P { var a: int }
+        class H { public var x: int = 1
+         public var p: P = P(1)
+         public var a: int[] = [1, 2, 3]
+         public var m: Map<int, int> = [1: 1, 2: 2]
+         public prop q: int { get => x
+          set { x = value } }
+         public prop this[i: int]: int { get => a[i]
+          set { a[i] = value } } }
+        let h: H = H()
+        var log = 0
+        fn get(k: int) -> H { log = log * 10 + k
+         return h }
+        fn at(k: int) -> int { log = log * 10 + k
+         return 1 }
+        fn v(k: int) -> int { log = log * 10 + k
+         return 5 }
+        fn took() -> int { let r = log
+         log = 0
+         return r }
+        fn check(want: int, value: int, expected: int) -> int => took() == want && value == expected ? 0 : 1
+        public fn run() -> int { let c = true
+         var bad = 0
+         let m: Map<int, int> = [:]
+         for i in 0..20 { m[i * 3] = c ? i : 0 }
+         let l: List<P> = [P(0), P(0)]
+         l[at(1)].a = c ? v(1) : 0
+         l[0].a = match c { case true => v(1)
+          case false => 0 }
+         return m[57] * 100 + l[1].a * 10 + l[0].a }
+        """));
+
     private const string Types = """
 
         struct M { let n: i64
