@@ -374,7 +374,7 @@ internal sealed unsafe class Linker(Instance instance)
         foreach (ImportDefinition import in draft.Module.ImportsOf(ImportKind.Function))
         {
             LinkedModule module = FindModule(draft, import);
-            int index = module.FindFunction(import.Name);
+            int index = module.FindImported(import.Name);
             if (index < 0)
             {
                 throw Missing(draft, import);
@@ -409,7 +409,7 @@ internal sealed unsafe class Linker(Instance instance)
         for (int i = 0; i < imports.Length; i++)
         {
             LinkedModule module = FindModule(draft, imports[i]);
-            GlobalDefinition global = module.FindGlobal(imports[i].Name) ?? throw Missing(draft, imports[i]);
+            GlobalDefinition global = module.FindImportedGlobal(imports[i].Name) ?? throw Missing(draft, imports[i]);
             if (global.Kind != imports[i].FieldKind)
             {
                 throw new ModuleLoadException(

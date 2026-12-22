@@ -138,6 +138,9 @@ public enum FunctionFlags : ushort
 
     /// <summary>A <c>co fn</c>: it may contain <see cref="OpCode.Yield"/>.</summary>
     Coroutine = 2,
+
+    /// <summary>For the other modules of its mod: they can import it, and the host does not see it.</summary>
+    Internal = 4,
 }
 
 /// <summary>An exception handler. Instruction positions are relative to the function.</summary>
@@ -196,7 +199,8 @@ public readonly record struct FrameLayout(int Shared, int Strong, int Weak, int 
     public int Size => FirstWindow + Window;
 }
 
-public sealed record GlobalDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset, bool IsPublic);
+/// <param name="IsInternal">Not public, but the other modules of its mod can import it.</param>
+public sealed record GlobalDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset, bool IsPublic, bool IsInternal = false);
 
 public enum ImportKind : byte
 {

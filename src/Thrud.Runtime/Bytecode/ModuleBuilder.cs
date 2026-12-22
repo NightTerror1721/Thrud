@@ -108,7 +108,7 @@ public sealed class ModuleBuilder
 
     /// <summary>Adds a global and returns its byte offset.</summary>
     /// <param name="initialValue">Its bytes in memory form, or empty for zero.</param>
-    public int DefineGlobal(string name, FieldKind kind, int typeIndex = -1, bool isPublic = false, ReadOnlySpan<byte> initialValue = default)
+    public int DefineGlobal(string name, FieldKind kind, int typeIndex = -1, bool isPublic = false, ReadOnlySpan<byte> initialValue = default, bool isInternal = false)
     {
         (int size, int alignment) = kind == FieldKind.Struct
             ? (_types[typeIndex].Size, _types[typeIndex].Alignment)
@@ -116,7 +116,7 @@ public sealed class ModuleBuilder
         ArgumentOutOfRangeException.ThrowIfGreaterThan(initialValue.Length, size);
         int offset = AlignUp(_globalSize, alignment);
         _globalSize = offset + size;
-        _globals.Add(new GlobalDefinition(name, kind, typeIndex, offset, isPublic));
+        _globals.Add(new GlobalDefinition(name, kind, typeIndex, offset, isPublic, isInternal && !isPublic));
         _globalValues.Add((offset, initialValue.ToArray()));
         return offset;
     }
@@ -446,7 +446,7 @@ public sealed class ModuleBuilder
             w.Byte((byte)global.Kind);
             w.Int32(FinalType(global.TypeIndex));
             w.Int32(global.Offset);
-            w.Byte(global.IsPublic ? (byte)1 : (byte)0);
+            w.Byte(global.IsPublic ? (byte)1 : global.IsInternal ? (byte)2 : (byte)0);
         }
 
         var data = new byte[_globalSize];

@@ -40,13 +40,19 @@ internal static class ModuleEmitter
             byte[] initial = global.Initializer?.Constant is { } value ? Bytes(value, global.Type.Size) : [];
             string name = global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
             int typeIndex = global.Type.IsAggregate ? types.IndexOf(global.Type) : -1;
-            global.Offset = builder.DefineGlobal(name, global.IsWeak ? FieldKind.Weak : global.Type.FieldKind, typeIndex, global.IsPublic, initial);
+            global.Offset = builder.DefineGlobal(name, KindOf(global), typeIndex, global.IsPublic, initial, isInternal: global.IsUsedOutside);
         }
 
         // A function can release what a caller borrows only through storage that others reach: objects, arrays
         // and globals, which come in as a parameter or a result if not through a class or a global, or through
         // the environment of a closure.
-        if (module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.HasReferences) || module.Functions.Any(f => f.Closure is not null)
+        foreach (FunctionSymbol function in module.UsesOthers ? module.UsedFunctions : [])
+        {
+            // Its module may be compiled again with other code, and this one not.
+            function.WritesReferences = true;
+        }
+
+        if (module.UsesOthers || module.Functions.Any(f => f.IsUsedOutside) || module.Structs.Any(s => s.IsClass) || module.Globals.Any(g => g.Type.HasReferences) || module.Functions.Any(f => f.Closure is not null)
             || module.Functions.Any(f => f.ReturnType.HasReferences || f.Parameters.Any(p => p.Type.HasReferences) || f.This is { Type.HasReferences: true }))
         {
             ReferenceWrites.Compute(functions);
@@ -66,12 +72,27 @@ internal static class ModuleEmitter
             return index;
         }
 
-        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf, TestOf = types.TestOf, LiteralIndexOf = builder.AddLiteral, HostIndexOf = HostIndexOf };
+        // Resolved once too, by module, name and signature, or kind: the call that results costs what one of the module costs.
+        var imports = new Dictionary<Symbol, int>();
+        int ImportOf(Symbol symbol)
+        {
+            if (!imports.TryGetValue(symbol, out int index))
+            {
+                index = symbol is FunctionSymbol function
+                    ? builder.ImportFunction(function.Module!.Name, function.ExportName, SignatureOf(function, new System.Text.StringBuilder()))
+                    : builder.ImportGlobal(((GlobalSymbol)symbol).Module!.Name, symbol.Name, KindOf((GlobalSymbol)symbol));
+                imports.Add(symbol, index);
+            }
+
+            return index;
+        }
+
+        var emitter = new FunctionEmitter(module.Tree.Source) { Module = module, ImportedIndexOf = ImportOf, ImportedGlobalIndexOf = ImportOf, TypeIndexOf = types.IndexOf, TestOf = types.TestOf, LiteralIndexOf = builder.AddLiteral, HostIndexOf = HostIndexOf };
         foreach (LoweredFunction function in functions)
         {
             FunctionSymbol symbol = function.Function!;
             FunctionCode code = emitter.Emit(function);
-            Assemble(builder, symbol.ExportName, SignatureOf(symbol, signature), (symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None) | (symbol.IsCoroutine ? FunctionFlags.Coroutine : FunctionFlags.None), code);
+            Assemble(builder, symbol.ExportName, SignatureOf(symbol, signature), (symbol.IsPublic ? FunctionFlags.Public : symbol.IsUsedOutside ? FunctionFlags.Internal : FunctionFlags.None) | (symbol.IsCoroutine ? FunctionFlags.Coroutine : FunctionFlags.None), code);
         }
 
         if (initializer is not null)
@@ -84,6 +105,8 @@ internal static class ModuleEmitter
         types.Complete();
         return builder.Build();
     }
+
+    private static FieldKind KindOf(GlobalSymbol global) => global.IsWeak ? FieldKind.Weak : global.Type.FieldKind;
 
     private const string UnreachableText = "The end of the function was reached.";
 

@@ -981,6 +981,55 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Modules that import each other: files of some hundred lines, each with constants, variables and functions, that
+    /// use those of the one before, by its name, and of another, by imported names. Every fourth pair is a cycle.
+    /// </summary>
+    public static string[] GenerateModules(int lines)
+    {
+        var files = new List<string>();
+        for (int m = 0, written = 0; written < lines; m++)
+        {
+            int before = Math.Max(m - 1, 0), other = m / 2;
+            var text = new StringBuilder($"module game.part{m}\n\n");
+            if (m > 1)
+            {
+                text.Append($"import game.part{before}\nimport game.part{other}.{{scale0 as by, total as shared, Step as Pace}}\n");
+            }
+
+            if (m % 8 == 2)
+            {
+                text.Append($"import game.part{m + 1} as next\n");
+            }
+
+            text.Append($"\nconst Step = {m % 9 + 1}\nvar total: int = {m}\nprivate let limit: float = {m}.5\n\n");
+            for (int f = 0; f < 10; f++)
+            {
+                string part = m > 1 ? $"part{before}." : "";
+                text.Append($"fn scale{f}(x: int, by: float = 1.5) -> int => int(float(x) * by) + Step\n\n")
+                    .Append(f % 3 == 0 ? "public " : "").Append($"fn run{f}(n: int) -> int {{\n")
+                    .Append("  var sum = 0\n")
+                    .Append("  for i in 0..n {\n")
+                    .Append($"    sum += {part}scale{(f + 1) % 10}(i) * {part}Step\n")
+                    .Append(m > 1 ? $"    if sum > {f * 10} {{ sum -= by(i, 2.0) + Pace }}\n" : $"    if sum > {f * 10} {{ sum -= i }}\n")
+                    .Append("  }\n")
+                    .Append($"  {part}total += sum\n")
+                    .Append(m > 1 ? "  return sum + shared" : "  return sum + total").Append(m % 8 == 2 ? $" + next.scale{f}(n)\n" : "\n")
+                    .Append("}\n\n");
+            }
+
+            files.Add(text.ToString());
+            written += CountLines(text);
+        }
+
+        if (files.Count % 8 == 3)
+        {
+            files.Add($"module game.part{files.Count}\nfn none() {{ }}\n");
+        }
+
+        return [.. files];
+    }
+
+    /// <summary>
     /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
     /// between sizes, and an expression that is checked alone, inside a try.
     /// </summary>

@@ -639,27 +639,34 @@ internal sealed partial class Binder
     private BoundExpression BindGenericCall(InvocationSyntax syntax, GenericNameExpressionSyntax callee)
     {
         string name = callee.Name.ValueText;
-        switch (Lookup(name))
+        return BindGenericCallOf(syntax, callee, callee.Name, callee.TypeArguments, Lookup(name));
+    }
+
+    /// <summary>The same of what a name stands for, written alone or after its module.</summary>
+    private BoundExpression BindGenericCallOf(InvocationSyntax syntax, ExpressionSyntax callee, SyntaxToken nameToken, TypeArgumentListSyntax typeArguments, object? found)
+    {
+        string name = nameToken.ValueText;
+        switch (found)
         {
             case IReadOnlyList<Symbol> overloads:
-                if (WithTypeArguments(name, overloads, callee.TypeArguments) is { } candidates)
+                if (WithTypeArguments(name, overloads, typeArguments) is { } candidates)
                 {
                     return BindCall(syntax, name, candidates, Inputs(syntax.Arguments.Arguments.Items), ImplicitReceiver(callee, overloads), implicitReceiver: true);
                 }
 
                 break;
             case null:
-                Error(Codes.UndefinedName, callee.Name, name);
+                Error(Codes.UndefinedName, nameToken, name);
                 break;
             case StructSymbol structure:
-                if (InstanceOf(structure, callee.TypeArguments, callee) is { } made)
+                if (InstanceOf(structure, typeArguments, callee) is { } made)
                 {
                     return BindConstruction(syntax, made, Inputs(syntax.Arguments.Arguments.Items));
                 }
 
                 break;
             default:
-                Error(Codes.NotGeneric, callee.TypeArguments, name);
+                Error(Codes.NotGeneric, typeArguments, name);
                 break;
         }
 
@@ -670,6 +677,17 @@ internal sealed partial class Binder
     /// <summary><c>x.f&lt;int&gt;(…)</c> and <c>Type.f&lt;int&gt;(…)</c>.</summary>
     private BoundExpression BindGenericMemberCall(InvocationSyntax syntax, MemberAccessSyntax member, TypeArgumentListSyntax typeArguments)
     {
+        if (ModuleNamed(member.Target) is { } module)
+        {
+            if (FindIn(module, member.Name) is { } named)
+            {
+                return BindGenericCallOf(syntax, member, member.Name, typeArguments, named);
+            }
+
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
         string name = member.Name.ValueText;
         BoundExpression? receiver = null;
         StructSymbol? owner = StaticTarget(member.Target);

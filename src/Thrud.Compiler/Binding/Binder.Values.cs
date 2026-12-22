@@ -126,6 +126,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (ModuleNamed(syntax.Target) is { } module)
+        {
+            return FindIn(module, nameToken) is { } found ? BindFound(syntax, nameToken, found, target) : new BoundErrorExpression(syntax);
+        }
+
         string name = nameToken.Kind == SyntaxKind.IntegerLiteral ? nameToken.Text : nameToken.ValueText;
         if (StaticTarget(syntax.Target) is { } structure)
         {

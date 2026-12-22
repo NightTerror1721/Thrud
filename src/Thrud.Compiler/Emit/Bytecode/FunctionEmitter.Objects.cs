@@ -36,6 +36,34 @@ internal sealed partial class FunctionEmitter
     /// <summary>The type to test for whether an object is of a class or has an interface, and whether it is an interface.</summary>
     public Func<TypeSymbol, (int Index, bool IsInterface)> TestOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
 
+    /// <summary>The index of a function of another module, for Call and LoadFunc.</summary>
+    public Func<FunctionSymbol, int> ImportedIndexOf { get; init; } = _ => throw new InvalidOperationException("No imports of functions.");
+
+    /// <summary>The index of the import of a global of another module.</summary>
+    public Func<GlobalSymbol, int> ImportedGlobalIndexOf { get; init; } = _ => throw new InvalidOperationException("No imports of globals.");
+
+    /// <summary>The module being emitted.</summary>
+    public required ModuleSymbol Module { get; init; }
+
+    /// <summary>The index of a function in the code of this module.</summary>
+    private int IndexOf(FunctionSymbol function) =>
+        function.Code.Module is { } module && module != Module ? ImportedIndexOf(function) : function.Index;
+
+    private bool IsImported(GlobalSymbol global) => global.Module is { } module && module != Module;
+
+    /// <summary>The address of a global into a register.</summary>
+    private void GlobalPointer(int pointer, GlobalSymbol global)
+    {
+        if (IsImported(global))
+        {
+            Instruction(OpCode.ExtGlobPtr, pointer, wide: ImportedGlobalIndexOf(global));
+        }
+        else
+        {
+            Instruction(OpCode.GlobPtr, pointer, wide: global.Offset);
+        }
+    }
+
     /// <summary>The index of an extern function in the imports of the module.</summary>
     public Func<FunctionSymbol, int> HostIndexOf { get; init; } = _ => throw new InvalidOperationException("No imports for extern functions.");
 
@@ -91,7 +119,7 @@ internal sealed partial class FunctionEmitter
             {
                 weak = NewWeak();
                 int pointer = NewVirtual();
-                Instruction(OpCode.GlobPtr, pointer, wide: global.Offset);
+                GlobalPointer(pointer, global);
                 Instruction(OpCode.LdIndWeak, weak, pointer, 0);
                 break;
             }
@@ -122,7 +150,7 @@ internal sealed partial class FunctionEmitter
         if (assignment.Variable is GlobalSymbol global)
         {
             int pointer = NewVirtual();
-            Instruction(OpCode.GlobPtr, pointer, wide: global.Offset);
+            GlobalPointer(pointer, global);
             Instruction(OpCode.StIndWeak, weak, pointer, 0);
             return;
         }
@@ -287,7 +315,7 @@ internal sealed partial class FunctionEmitter
 
         switch (expression)
         {
-            case BoundVariableExpression { Variable: GlobalSymbol global }:
+            case BoundVariableExpression { Variable: GlobalSymbol global } when !IsImported(global):
             {
                 if (borrow)
                 {
@@ -440,7 +468,7 @@ internal sealed partial class FunctionEmitter
 
         switch (expression)
         {
-            case BoundVariableExpression { Variable: GlobalSymbol global }:
+            case BoundVariableExpression { Variable: GlobalSymbol global } when !IsImported(global):
                 Instruction(OpCode.LdGlobRef, owned, wide: global.Offset);
                 return;
             case BoundVariableExpression { Variable: var variable }:
@@ -600,13 +628,13 @@ internal sealed partial class FunctionEmitter
                 value = Local(local);
                 EmitObjectInto(assignment.Value, value);
                 break;
-            case GlobalSymbol global:
+            case GlobalSymbol global when !IsImported(global):
                 value = ObjectValue(assignment.Value, borrow: true);
                 Instruction(OpCode.StGlobRef, value, wide: global.Offset);
                 break;
             case { } variable:
             {
-                // A local whose address is taken, or a parameter by reference: through the pointer.
+                // A local whose address is taken, a parameter by reference or a global of another module: through the pointer.
                 Place place = PlaceOfVariable(variable);
                 value = ObjectValue(assignment.Value, borrow: true);
                 StoreLeaf(place, new Leaf(0, 0, assignment.Type), value);

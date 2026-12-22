@@ -17,6 +17,7 @@ public enum SymbolKind : byte
     Property,
     Event,
     TypeParameter,
+    Module,
 }
 
 /// <summary>How a parameter receives its argument.</summary>
@@ -187,6 +188,12 @@ public sealed class GlobalSymbol(string name, SourceText source, TextSpan locati
 
     /// <summary>The initial value, bound once its type is known; null when there is none.</summary>
     public BoundExpression? Initializer { get; internal set; }
+
+    /// <summary>The module of a written global; null for the storage of a static field, a property or an event.</summary>
+    internal ModuleSymbol? Module { get; set; }
+
+    /// <summary>Whether another module of the compilation reads or writes it.</summary>
+    internal bool IsUsedOutside { get; set; }
 
     /// <summary>Its byte offset in the module's global area, given by the emitter.</summary>
     public int Offset { get; internal set; } = -1;
@@ -406,7 +413,8 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     /// <summary>
     /// Whether it may store a reference to a field or a global, itself or through what it calls, which can
-    /// release an object; set by the emitter, for the modules that have references.
+    /// release an object; set by the emitter, for the modules that have references. While a module is emitted, those
+    /// of other modules do: their code can change without this module being compiled again.
     /// </summary>
     /// <remarks>
     /// Which methods a virtual call of a generic type may run is not known in the code that references share: it may.
@@ -467,14 +475,19 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// </summary>
     internal TypeParameterSymbol[] Handles => Code.Generic?.Handles ?? [];
 
+    /// <summary>The module whose file has it, or that declares it for an <c>extern fn</c>; null until it joins one.</summary>
+    internal ModuleSymbol? Module { get; set; }
+
+    /// <summary>Whether another module of the compilation names it.</summary>
+    internal bool IsUsedOutside { get; set; }
+
     /// <summary>The host module of an <c>extern fn</c>, which the host registers it under.</summary>
-    public string? HostModule { get; internal set; }
+    public string? HostModule => FunctionKind == FunctionKind.Extern ? Module?.Name : null;
 
     /// <summary>
-    /// Its type as a value, once a module names it as one, with that module: function types are interned per
-    /// module, and an <c>extern fn</c> can be named by several.
+    /// Its type as a value, once something names it as one.
     /// </summary>
-    internal (ModuleSymbol Module, TypeSymbol Type)? ValueType { get; set; }
+    internal TypeSymbol? ValueType { get; set; }
 
     /// <summary>For a lambda or a bound method that captures: what it captures and where its environment keeps it; null for others.</summary>
     internal Closure? Closure { get; set; }

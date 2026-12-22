@@ -194,9 +194,9 @@ public static class Codes
     public static readonly DiagnosticDescriptor ExternOutsideHost = E(2134, "'extern' is only valid in a host module, one that the host registers.");
     public static readonly DiagnosticDescriptor ExternWithBody = E(2135, "'{0}' is extern: the host implements it, so it has no body.");
     public static readonly DiagnosticDescriptor UnknownModule = E(2136, "There is no module '{0}' to import.");
-    public static readonly DiagnosticDescriptor NotImportable = E(2137, "Module '{0}' has no public '{1}'.");
+    public static readonly DiagnosticDescriptor NotImportable = E(2137, "Module '{0}' has no '{1}' that another module can use.");
     public static readonly DiagnosticDescriptor ImportedTwice = E(2138, "'{0}' is imported twice.");
-    public static readonly DiagnosticDescriptor DuplicateModule = E(2139, "Two host modules are named '{0}'.");
+    public static readonly DiagnosticDescriptor DuplicateModule = E(2139, "Two modules are named '{0}'.");
 
     public static readonly DiagnosticDescriptor OverloadNeedsType = E(2140, "'{0}' has several overloads and {1}: the function type expected where it is used chooses one.");
     public static readonly DiagnosticDescriptor LambdaParameterCount = E(2141, "The lambda takes {0} parameters, but {1} takes {2}.");
@@ -245,6 +245,11 @@ public static class Codes
     public static readonly DiagnosticDescriptor WaitOutsideCoroutine = E(2182, "'{0}' waits, and only a co fn can: write 'co fn', and run it with 'start'.");
     public static readonly DiagnosticDescriptor CannotWaitFor = E(2183, "A value of type {0} is nothing to wait for: 'waitFor' takes an event or a coroutine, and 'waitAll' and 'waitAny', coroutines.");
     public static readonly DiagnosticDescriptor WaitArguments = E(2184, "'{0}' takes {1}.");
+    public static readonly DiagnosticDescriptor PrivateToModule = E(2185, "'{1}' is private in module '{0}'.");
+    public static readonly DiagnosticDescriptor ImportsItself = E(2186, "A module cannot import itself. 'module.' gives the names that a local hides.");
+    public static readonly DiagnosticDescriptor ModuleNamesDifferInCase = E(2187, "Modules '{0}' and '{1}' differ only in upper and lower case, which some systems do not tell apart.");
+    public static readonly DiagnosticDescriptor InvalidModuleName = E(2188, "'{0}' cannot be the name of a module: each folder and file name must be a valid name. Rename it, or write a 'module' line.");
+    public static readonly DiagnosticDescriptor ModuleAsValue = E(2189, "'{0}' is a module, not a value.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -271,6 +276,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor ExtensionHidden = W(9011, "'{0}' has its own member '{1}', which is used instead of this one.");
     public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant.");
     public static readonly DiagnosticDescriptor NeverEqual = W(9012, "A value of type {0} is never equal to one of type {1}{2}.");
+    public static readonly DiagnosticDescriptor UnusedImport = W(9013, "'{0}' is imported but not used.");
     public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
@@ -308,8 +314,9 @@ public static class Codes
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
+        PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport,
     ];
 }

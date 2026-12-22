@@ -156,6 +156,11 @@ internal sealed partial class Binder
             case MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name.IsMissing: false } member:
             {
                 string name = member.Name.ValueText;
+                if (ModuleNamed(member.Target) is { } module)
+                {
+                    return FindIn(module, member.Name) is EventSymbol of ? (of, null) : null;
+                }
+
                 if (StaticTarget(member.Target) is { } structure)
                 {
                     return LacksArguments(member.Target, structure) ? null : structure.Lookup(name) is [EventSymbol { IsStatic: true } found, ..] ? (found, null) : null;
