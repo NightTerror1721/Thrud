@@ -77,7 +77,7 @@ internal sealed partial class Binder
 
         // A value is tested by its box, and the name holds what is in it.
         BoundBindingPattern? binding = null;
-        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class is { Boxed: not null } ? tested.As(target.View) : target, names) is BoundBindingPattern named)
+        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class is { Boxed: not null } || tested.IsNullable ? tested.As(target.View) : target, names) is BoundBindingPattern named)
         {
             binding = named;
         }
@@ -92,6 +92,24 @@ internal sealed partial class Binder
     /// </summary>
     private TypeSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
     {
+        bool isAny = from.NonNull.IsAny;
+        if (isAny && to.Parameter is { IsObject: false })
+        {
+            // What it is, each instance knows: an array or a collection has no class of its own in code that references share.
+            if (GenericAround is { IsGenericDefinition: true } definition)
+            {
+                definition.Generic!.Shared.IsExact = true;
+            }
+
+            return to.As(from.View);
+        }
+
+        if (isAny && IsInstance)
+        {
+            // A T that is nullable: what an any holds is never null.
+            to = to.NonNull;
+        }
+
         if (from.NonNull.Parameter is { IsObject: false } || to.NonNull.Parameter is { IsObject: false })
         {
             Error(Codes.NotSupportedYet, at, "tests and casts of a type parameter that may be a value: give it a class constraint");
@@ -104,7 +122,6 @@ internal sealed partial class Binder
             return null;
         }
 
-        bool isAny = from.NonNull.IsAny;
         if (to.Struct is { Interfaces.Count: > 0 } || (isAny && to.IsHeldInBox))
         {
             NeedsTypeOf(to);

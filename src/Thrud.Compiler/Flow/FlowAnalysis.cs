@@ -123,7 +123,9 @@ public sealed class FlowAnalysis
 
     /// <summary>
     /// The function without the statements of the blocks that cannot be reached. The marks of regions stay, since
-    /// they open and close in pairs, and so do the labels where handlers start, which the regions name.
+    /// they open and close in pairs, and so do the labels where handlers start, which the regions name. What keeps
+    /// the array of a span also stays: a block that ends with a return has it after it, and the array needs its
+    /// register up to that place.
     /// </summary>
     private static LoweredFunction WithoutUnreachable(LoweredFunction function, ControlFlowGraph graph)
     {
@@ -147,7 +149,7 @@ public sealed class FlowAnalysis
 
             for (int i = block.Start; i < block.End; i++)
             {
-                if (statements[i] is BoundRegionStart or BoundRegionEnd
+                if (statements[i] is BoundRegionStart or BoundRegionEnd or BoundKeepAlive
                     || (statements[i] is BoundLabelStatement { Label: var label } && (handlers ??= HandlerLabels(statements)).Contains(label)))
                 {
                     kept?.Add(statements[i]);

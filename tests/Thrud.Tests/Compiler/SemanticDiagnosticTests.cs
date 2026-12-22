@@ -181,7 +181,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2156", "fn f(x: int) { }\nfn g() { f<int>(1) }")]
     [InlineData("TH2157", "fn f<T>(x: T) { f((x, x)) }")]
     [InlineData("TH2158", "class A { virtual fn f<T>(x: T) { } }")]
-    [InlineData("TH2159", "struct Z { }\nfn f<T>(a: T) { let s: Set<T> = Set(); _ = s.add(a) }\nfn g() { f(Z()) }")]
+    [InlineData("TH2159", "fn f<T>(x: any) -> bool => x is T\nfn g() -> bool => f<List<string>>(\"a\")")]
     [InlineData("TH2160", "fn f<T>(x: T) where U: class { }")]
     [InlineData("TH2161", "fn f<T: int>(x: T) { }")]
     [InlineData("TH2162", "fn f<T>() -> T => T()")]

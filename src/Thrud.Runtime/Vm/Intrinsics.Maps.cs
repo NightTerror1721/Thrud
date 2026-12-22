@@ -112,10 +112,16 @@ public static unsafe partial class Intrinsics
     /// <summary>For the descriptor of an array: what keys it has, if its elements are the entries of a map.</summary>
     internal static MapShape ShapeOfEntries(TypeDescriptor* entry)
     {
-        if (entry->Kind != TypeKind.Struct || entry->FieldCount < 3 || !IsField(entry, 0, 0, FieldKind.I32)
-            || !IsField(entry, 1, 4, FieldKind.I32) || entry->Fields[2].Offset != 8)
+        if (entry->Kind != TypeKind.Struct || entry->FieldCount < 2 || !IsField(entry, 0, 0, FieldKind.I32)
+            || !IsField(entry, 1, 4, FieldKind.I32) || (entry->FieldCount > 2 && entry->Fields[2].Offset != 8))
         {
             return MapShape.None;
+        }
+
+        if (entry->FieldCount == 2)
+        {
+            // A set of a type without fields: there is no key to read.
+            return MapShape.KeyOther;
         }
 
         FieldKind key = entry->Fields[2].Kind;

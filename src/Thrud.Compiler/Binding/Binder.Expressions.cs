@@ -1492,6 +1492,11 @@ internal sealed partial class Binder
                     return automatic;
                 }
 
+                if (name == "contentEquals" && IsCollection(receiver.Type))
+                {
+                    return BindContentEquals(syntax, receiver, arguments);
+                }
+
                 if (receiver.Type.IsList)
                 {
                     return BindListCall(syntax, receiver, member, arguments);
@@ -1616,10 +1621,12 @@ internal sealed partial class Binder
 
         if (target.Class is { Boxed: not null })
         {
-            return Unbox(syntax, value, target, to, traps);
+            BoundExpression held = Unbox(syntax, value, target, to.NonNull, traps);
+            return traps && to.IsNullable ? Convert(held, to.As(held.Type.View), syntax, isExplicit: false) : held;
         }
 
-        bool nullable = value.Type.IsNullable || !traps;
+        // The T of an instance may be nullable, and then so is the result.
+        bool nullable = value.Type.IsNullable || !traps || to.IsNullable;
         TypeSymbol result = nullable ? target.Nullable : target;
         if (Conversions.IsAlways(value.Type, target))
         {
