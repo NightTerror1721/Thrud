@@ -19,7 +19,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Imports
 
-**State on 20 December 2026:** the compiler imports names of host modules, `import game.api.{spawn, Vec3 as V}`; imports between scripts, of whole modules and `public import` come with phase 11 ([compiler.md](compiler.md#prototype-host)).
+**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants and events. Types declared in another script, and signatures that need one, come next ([compiler.md](compiler.md#phase-11-modules)).
 
 - `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
 - A module can only import modules the host allows for that instance: a mod cannot reach the host's internal modules or another mod's private code.
@@ -35,7 +35,7 @@ Modules that import each other, directly or through others, form a **cycle group
 
 ## What a module publishes
 
-**State on 16 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section. Constants, generic definitions and attributes are not written yet; they need the compiler.
+**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Constants, generic definitions and attributes are not written yet; they need the compiler.
 
 The module file (see vm.md, *Module format*) publishes, for every public symbol:
 

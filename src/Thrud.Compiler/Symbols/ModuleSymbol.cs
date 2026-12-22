@@ -3,7 +3,7 @@ using Thrud.Compiler.Syntax;
 namespace Thrud.Compiler.Symbols;
 
 /// <summary>A module: one file, with the symbols it declares.</summary>
-public sealed class ModuleSymbol(string name, SyntaxTree tree)
+public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types = null)
 {
     private readonly Dictionary<string, List<Symbol>> _members = new(StringComparer.Ordinal);
 
@@ -25,78 +25,18 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
 
     public List<StructSymbol> Structs { get; } = [];
 
-    private readonly List<TypeSymbol> _tuples = [];
+    /// <summary>The tuple, function and event types of the compilation, shared by its modules.</summary>
+    public TypePool Types { get; } = types ?? new TypePool();
 
-    /// <summary>The tuple type with these elements and names; the same object each time it is asked for.</summary>
-    public TypeSymbol TupleType(TypeSymbol[] elements, string?[] names)
-    {
-        foreach (TypeSymbol tuple in _tuples)
-        {
-            if (tuple.Elements.Count == elements.Length && Same(tuple, elements, names))
-            {
-                return tuple;
-            }
-        }
+    /// <inheritdoc cref="TypePool.TupleType"/>
+    public TypeSymbol TupleType(TypeSymbol[] elements, string?[] names) => Types.TupleType(elements, names);
 
-        var type = new TypeSymbol(elements, names);
-        _tuples.Add(type);
-        return type;
+    /// <inheritdoc cref="TypePool.FunctionType"/>
+    public TypeSymbol FunctionType(TypeSymbol[] parameters, RefKind[] kinds, TypeSymbol result, FunctionSort sort = FunctionSort.Function) =>
+        Types.FunctionType(parameters, kinds, result, sort);
 
-        static bool Same(TypeSymbol tuple, TypeSymbol[] elements, string?[] names)
-        {
-            for (int i = 0; i < elements.Length; i++)
-            {
-                if (!ReferenceEquals(tuple.Elements[i], elements[i]) || tuple.ElementNames[i] != names[i])
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-    }
-
-    private readonly List<TypeSymbol> _functionTypes = [];
-
-    /// <summary>A function type, made once in the module for each signature.</summary>
-    public TypeSymbol FunctionType(TypeSymbol[] parameters, RefKind[] kinds, TypeSymbol result, FunctionSort sort = FunctionSort.Function)
-    {
-        var signature = new FunctionSignature(parameters, kinds, result, sort);
-        foreach (TypeSymbol type in _functionTypes)
-        {
-            if (type.Signature!.IsSameAs(signature))
-            {
-                return type;
-            }
-        }
-
-        var made = new TypeSymbol(signature);
-        _functionTypes.Add(made);
-        return made;
-    }
-
-    private List<TypeSymbol>? _eventTypes;
-
-    /// <summary>Whether something has an event type, so that <c>+=</c> can be a subscription through a value.</summary>
-    internal bool HasEventTypes => _eventTypes is not null;
-
-    /// <summary>The type of the events with these subscribers and names; the same object each time it is asked for.</summary>
-    public TypeSymbol EventType(TypeSymbol handler, IReadOnlyList<string?> names)
-    {
-        _eventTypes ??= [];
-        foreach (TypeSymbol type in _eventTypes)
-        {
-            if (ReferenceEquals(type.Signature!.Handler, handler) && type.Signature.Names!.SequenceEqual(names))
-            {
-                return type;
-            }
-        }
-
-        FunctionSignature signature = handler.Signature!;
-        var made = new TypeSymbol(new FunctionSignature(signature.Parameters, signature.Kinds, TypeSymbol.Void, FunctionSort.Event) { Handler = handler, Names = names });
-        _eventTypes.Add(made);
-        return made;
-    }
+    /// <inheritdoc cref="TypePool.EventType"/>
+    public TypeSymbol EventType(TypeSymbol handler, IReadOnlyList<string?> names) => Types.EventType(handler, names);
 
     private List<StructSymbol>? _closures;
 
@@ -195,9 +135,6 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// <summary>How many lambdas the module has made so far, which names the next one.</summary>
     internal int LambdaCount { get; set; }
 
-    /// <summary>The tuple types made so far, for the types of the module file.</summary>
-    public IReadOnlyList<TypeSymbol> Tuples => _tuples;
-
     /// <summary>A method, a constructor or a static function of a struct: a function of the module that is found through its struct.</summary>
     internal void AddMember(FunctionSymbol function)
     {
@@ -208,10 +145,95 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         }
 
         function.Index = Functions.Count;
+        function.Module = this;
         Functions.Add(function);
     }
 
-    private Dictionary<string, List<Symbol>>? _imports;
+    private Dictionary<string, Import>? _imports;
+
+    /// <summary>The imports that name something, by the name they give it.</summary>
+    internal IReadOnlyCollection<Import> Imports => _imports is null ? [] : _imports.Values;
+
+    /// <summary>Whether an import gives a name to a whole module.</summary>
+    internal bool HasModuleNames { get; private set; }
+
+    /// <summary>The functions of other modules that this one names, whose code it does not know.</summary>
+    internal HashSet<FunctionSymbol> UsedFunctions => field ??= [];
+
+    /// <summary>Whether it names functions of other modules.</summary>
+    internal bool UsesOthers { get; private set; }
+
+    /// <summary>Notes a symbol of another module that this one uses: that module publishes it.</summary>
+    internal void UseFrom(Symbol symbol)
+    {
+        switch (symbol)
+        {
+            case FunctionSymbol { FunctionKind: not FunctionKind.Extern } function:
+                function.IsUsedOutside = true;
+                UsesOthers = true;
+                UsedFunctions.Add(function);
+                break;
+            case GlobalSymbol global:
+                global.IsUsedOutside = true;
+                break;
+            case ModuleNameSymbol:
+                HasModuleNames = true;
+                break;
+            case EventSymbol symbolOfEvent:
+                UseFrom(symbolOfEvent.Subscribe);
+                UseFrom(symbolOfEvent.Unsubscribe);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// What the module offers to those that import it with this name: its own symbols that are not private, else
+    /// what it imports with <c>public import</c>.
+    /// </summary>
+    /// <param name="isHidden">Whether it has the name but keeps it for itself.</param>
+    internal IReadOnlyList<Symbol> Offered(string name, out bool isHidden)
+    {
+        isHidden = false;
+        if (_members.TryGetValue(name, out List<Symbol>? own))
+        {
+            IReadOnlyList<Symbol> offered = own.TrueForAll(IsOffered) ? own : own.FindAll(IsOffered);
+            isHidden = offered.Count == 0;
+            return offered;
+        }
+
+        if (_imports?.TryGetValue(name, out Import? import) == true)
+        {
+            isHidden = !import.IsPublic;
+            return import.IsPublic ? import.Resolve() : [];
+        }
+
+        return [];
+    }
+
+    private bool IsOffered(Symbol symbol)
+    {
+        if (IsHost)
+        {
+            // Its extern functions, and its public types and constants.
+            return symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } or StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));
+        }
+
+        return !Has(symbol, SyntaxKind.PrivateKeyword);
+
+        static bool Has(Symbol symbol, SyntaxKind modifier)
+        {
+            DeclarationSyntax? declaration = symbol switch
+            {
+                FunctionSymbol function => function.Declaration,
+                GlobalSymbol global => global.Declaration,
+                ConstantSymbol constant => constant.Declaration,
+                StructSymbol structure => structure.Declaration,
+                EventSymbol raised => raised.Declaration,
+                _ => null,
+            };
+            return declaration?.Modifiers.Items.Any(m => m.Kind == modifier) == true;
+        }
+    }
 
     /// <summary>A module that the host registers: it can declare <c>extern</c> functions, and emits no file.</summary>
     public bool IsHost { get; init; }
@@ -220,11 +242,21 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// The symbols with this name: several functions, or one global or constant; its own, else imported ones,
     /// else a class of <c>std</c>.
     /// </summary>
-    public IReadOnlyList<Symbol> Lookup(string name) =>
-        _members.TryGetValue(name, out List<Symbol>? found) ? found
-        : _imports?.TryGetValue(name, out List<Symbol>? imported) == true ? imported
-        : StandardClasses.IsStandard(name) ? [Standard(name)!]
-        : [];
+    public IReadOnlyList<Symbol> Lookup(string name)
+    {
+        if (_members.TryGetValue(name, out List<Symbol>? found))
+        {
+            return found;
+        }
+
+        if (_imports?.TryGetValue(name, out Import? import) == true)
+        {
+            import.IsUsed = true;
+            return import.Symbols ?? [];
+        }
+
+        return StandardClasses.IsStandard(name) ? [Standard(name)!] : [];
+    }
 
     private Dictionary<string, StructSymbol>? _standard;
 
@@ -258,14 +290,15 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// <summary><c>Exception</c>, the class of everything that can be thrown.</summary>
     internal StructSymbol ExceptionClass => Standard("Exception")!;
 
-    /// <summary>The symbols imported with this name, if any.</summary>
-    public IReadOnlyList<Symbol>? Imported(string name) => _imports?.GetValueOrDefault(name);
+    /// <summary>The import that gives this name, if any.</summary>
+    internal Import? Imported(string name) => _imports?.GetValueOrDefault(name);
 
-    /// <summary>Makes the symbols of another module visible with a name of this one; false if the name is imported already.</summary>
-    internal bool AddImport(string name, IReadOnlyList<Symbol> symbols)
+    /// <summary>Makes something of another module visible with a name of this one; false if the name is imported already.</summary>
+    internal bool AddImport(Import import)
     {
-        _imports ??= new Dictionary<string, List<Symbol>>(StringComparer.Ordinal);
-        return _imports.TryAdd(name, [.. symbols]);
+        _imports ??= new Dictionary<string, Import>(StringComparer.Ordinal);
+        HasModuleNames |= import.From is null;
+        return _imports.TryAdd(import.Alias.ValueText, import);
     }
 
     internal void Add(Symbol symbol)
@@ -283,6 +316,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
                 AddMember(function);
                 break;
             case GlobalSymbol global:
+                global.Module = this;
                 Globals.Add(global);
                 break;
             case ConstantSymbol constant:

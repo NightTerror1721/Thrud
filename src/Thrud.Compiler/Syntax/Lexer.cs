@@ -367,6 +367,23 @@ internal sealed class Lexer
         return false;
     }
 
+    /// <summary>Whether a text is a name that can be written without backticks.</summary>
+    internal static bool IsName(string text)
+    {
+        bool isFirst = true;
+        foreach (Rune r in text.EnumerateRunes())
+        {
+            if (isFirst ? !IsIdentifierStart(r) : !IsIdentifierPart(r))
+            {
+                return false;
+            }
+
+            isFirst = false;
+        }
+
+        return !isFirst && text != "_" && SyntaxFacts.KeywordKind(text) == SyntaxKind.Identifier;
+    }
+
     /// <summary>Reads the end of a name; returns its end.</summary>
     private int ScanIdentifier(int position)
     {

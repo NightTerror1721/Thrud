@@ -54,62 +54,42 @@ public sealed class Compilation
     public CompileResult Emit()
     {
         var diagnostics = new List<Diagnostic>();
-        ModuleContext? context = null;
-        if (_hosts.Length > 0)
+        var context = new ModuleContext();
+        foreach (SyntaxTree tree in _hosts)
         {
-            var hosts = new Dictionary<string, ModuleSymbol>(StringComparer.Ordinal);
-            foreach (SyntaxTree tree in _hosts)
-            {
-                var bag = new DiagnosticBag();
-                foreach (Diagnostic diagnostic in tree.Diagnostics)
-                {
-                    bag.Add(diagnostic);
-                }
-
-                ModuleSymbol host = ModuleBinder.Bind(tree, DefaultName(tree.Source.Path), bag, isHost: true).Module;
-                if (!hosts.TryAdd(host.Name, host))
-                {
-                    bag.Add(Codes.DuplicateModule, tree.Source, default, host.Name);
-                }
-
-                diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
-            }
-
-            context = new ModuleContext(hosts, _trees.Select(t => ModuleBinder.ModuleName(t, DefaultName(t.Source.Path))).ToHashSet(StringComparer.Ordinal));
+            DiagnosticBag bag = BagOf(tree);
+            ModuleBinder.Bind(tree, ModuleBinder.ModuleName(tree, DefaultName(tree.Source.Path)), bag, context, isHost: true);
+            diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
         }
 
-        var modules = new List<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)>();
-        foreach (SyntaxTree tree in _trees)
+        // The modules in the order of their imports, which is also that of the result: each one finds complete those
+        // it imports, or is bound together with those that import it back.
+        DiagnosticBag[] bags = [.. _trees.Select(BagOf)];
+        string[] names = NameModules(bags);
+        var modules = new List<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)>(_trees.Length);
+        foreach (int[] group in ModuleGraph.Order(_trees, names))
         {
-            var bag = new DiagnosticBag();
-            foreach (Diagnostic diagnostic in tree.Diagnostics)
+            BoundModule[] bound = ModuleBinder.Bind([.. group.Select(i => (_trees[i], names[i], bags[i]))], context);
+            bool hasInitializer = false;
+            for (int i = 0; i < group.Length; i++)
             {
-                bag.Add(diagnostic);
-            }
-
-            BoundModule module = ModuleBinder.Bind(tree, DefaultName(tree.Source.Path), bag, context);
-            var functions = new List<LoweredFunction>();
-            foreach (FunctionSymbol function in module.Module.Functions)
-            {
-                if (module.Bodies.TryGetValue(function, out BoundBlock? body))
+                DiagnosticBag bag = bags[group[i]];
+                List<LoweredFunction> functions = Lower(bound[i], bag);
+                LoweredFunction? initializer = Lowerer.LowerInitializer(bound[i].Module);
+                if (initializer is not null && hasInitializer)
                 {
-                    if (module.Instances?.TryGetValue(function, out FunctionSymbol? instance) == true)
-                    {
-                        // What it warns of, its definition did.
-                        var found = new DiagnosticBag();
-                        functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), found, tree.Source));
-                        ModuleBinder.ReportInstance(instance, found, bag);
-                        continue;
-                    }
-
-                    functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), bag, tree.Source));
-                    StackOnlyWaits.Check(functions[^1], bag, tree.Source);
+                    bag.Add(Codes.NotSupportedYet, _trees[group[i]].Source, initializer.Statements[0].Syntax.Span,
+                        "initial values that are not constants in more than one of the modules that import each other");
                 }
-            }
 
-            LoweredFunction? initializer = Lowerer.LowerInitializer(module.Module);
+                hasInitializer |= initializer is not null;
+                modules.Add((bound[i], functions, initializer));
+            }
+        }
+
+        foreach (DiagnosticBag bag in bags)
+        {
             diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
-            modules.Add((module, functions, initializer));
         }
 
         if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
@@ -117,13 +97,72 @@ public sealed class Compilation
             return new CompileResult(diagnostics, []);
         }
 
-        var output = new List<CompiledModule>();
+        var output = new List<CompiledModule>(modules.Count);
         foreach ((BoundModule module, List<LoweredFunction> functions, LoweredFunction? initializer) in modules)
         {
             output.Add(new CompiledModule(module.Module.Name, ModuleEmitter.Emit(module, functions, initializer)));
         }
 
         return new CompileResult(diagnostics, output);
+    }
+
+    private static DiagnosticBag BagOf(SyntaxTree tree)
+    {
+        var bag = new DiagnosticBag();
+        foreach (Diagnostic diagnostic in tree.Diagnostics)
+        {
+            bag.Add(diagnostic);
+        }
+
+        return bag;
+    }
+
+    /// <summary>The names of the scripts, which must be valid, and different in more than their case.</summary>
+    private string[] NameModules(DiagnosticBag[] bags)
+    {
+        var names = new string[_trees.Length];
+        var known = new Dictionary<string, string>(names.Length, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < names.Length; i++)
+        {
+            string fromPath = DefaultName(_trees[i].Source.Path);
+            names[i] = ModuleBinder.ModuleName(_trees[i], fromPath);
+            if (ReferenceEquals(names[i], fromPath) && !fromPath.Split('.').All(Lexer.IsName))
+            {
+                bags[i].Add(Codes.InvalidModuleName, _trees[i].Source, default, fromPath);
+            }
+
+            if (!known.TryAdd(names[i], names[i]) && known[names[i]] is var other && other != names[i])
+            {
+                bags[i].Add(Codes.ModuleNamesDifferInCase, _trees[i].Source, default, other, names[i]);
+            }
+        }
+
+        return names;
+    }
+
+    private static List<LoweredFunction> Lower(BoundModule module, DiagnosticBag bag)
+    {
+        SourceText source = module.Module.Tree.Source;
+        var functions = new List<LoweredFunction>();
+        foreach (FunctionSymbol function in module.Module.Functions)
+        {
+            if (module.Bodies.TryGetValue(function, out BoundBlock? body))
+            {
+                if (module.Instances?.TryGetValue(function, out FunctionSymbol? instance) == true)
+                {
+                    // What it warns of, its definition did.
+                    var found = new DiagnosticBag();
+                    functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), found, source));
+                    ModuleBinder.ReportInstance(instance, found, bag);
+                    continue;
+                }
+
+                functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), bag, source));
+                StackOnlyWaits.Check(functions[^1], bag, source);
+            }
+        }
+
+        return functions;
     }
 
     /// <summary>

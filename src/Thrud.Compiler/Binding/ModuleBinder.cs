@@ -44,9 +44,6 @@ internal static class ModifiersExtensions
     public static bool Has(this Modifiers modifiers, Modifiers flag) => (modifiers & flag) == flag;
 }
 
-/// <summary>What a module sees of the rest of its compilation: the host modules it can import, and the names of the scripts.</summary>
-internal sealed record ModuleContext(IReadOnlyDictionary<string, ModuleSymbol> Hosts, IReadOnlySet<string> Scripts);
-
 /// <summary>
 /// Binds one module: collects its declarations, completes their signatures and types, then binds every body.
 /// Constants are computed the first time something needs them, so their order does not matter.
@@ -74,189 +71,272 @@ internal sealed partial class ModuleBinder : TypeCompleter
     }
 
     /// <param name="isHost">A module of the host: it declares <c>extern</c> functions and the types they use, and emits no file.</param>
-    public static BoundModule Bind(SyntaxTree tree, string defaultName, DiagnosticBag diagnostics, ModuleContext? context = null, bool isHost = false)
+    public static BoundModule Bind(SyntaxTree tree, string name, DiagnosticBag diagnostics, ModuleContext context, bool isHost = false) =>
+        Bind([(tree, name, diagnostics)], context, isHost)[0];
+
+    /// <summary>
+    /// Binds the modules that import each other, or one alone. Each stage ends in all of them before the next begins,
+    /// so that what one needs of another is as far as what it needs of itself.
+    /// </summary>
+    public static BoundModule[] Bind(IReadOnlyList<(SyntaxTree Tree, string Name, DiagnosticBag Diagnostics)> group, ModuleContext context, bool isHost = false)
     {
-        var module = new ModuleSymbol(ModuleName(tree, defaultName), tree) { IsHost = isHost };
-        var binder = new ModuleBinder(module, diagnostics, context);
-        binder.CollectDeclarations();
-        bool hasGenericTypes = false;
-        foreach (StructSymbol structure in module.Structs)
+        var binders = new ModuleBinder[group.Count];
+        context.Group = group.Count > 1 ? new Dictionary<SourceText, ModuleBinder>(group.Count) : null;
+        for (int i = 0; i < binders.Length; i++)
+        {
+            (SyntaxTree tree, string name, DiagnosticBag diagnostics) = group[i];
+            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types) { IsHost = isHost }, diagnostics, context);
+            context.Group?.Add(tree.Source, binders[i]);
+            if (!context.TryAdd(binders[i]._module))
+            {
+                diagnostics.Add(Codes.DuplicateModule, tree.Source, default, name);
+            }
+        }
+
+        foreach (Action<ModuleBinder> stage in s_stages)
+        {
+            foreach (ModuleBinder binder in binders)
+            {
+                stage(binder);
+            }
+        }
+
+        context.Group = null;
+        return [.. binders.Select(b => new BoundModule(b._module, b._bodies, b._instances))];
+    }
+
+    private static readonly Action<ModuleBinder>[] s_stages =
+    [
+        b => b.CollectDeclarations(),
+        b => b.ResolveImports(),
+        b => b.CompleteBases(),
+        b => b.CheckBases(),
+        b => b.CompleteTypes(),
+        b => b.CheckTypes(),
+        b => b.CompleteSignatures(),
+        b => b.CompleteMembers(),
+        b => b.CompleteValues(),
+        b => b.BindInitializers(),
+        b => b.BindBodies(),
+    ];
+
+    private readonly Dictionary<FunctionSymbol, BoundBlock> _bodies = [];
+
+    private bool _hasGenericTypes;
+
+    private bool _hasBases;
+
+    /// <summary>The types, parents before their children once their bases are known: for vtables, layouts and constructors.</summary>
+    private IReadOnlyList<StructSymbol> _ordered = [];
+
+    private void CompleteBases()
+    {
+        foreach (StructSymbol structure in _module.Structs)
         {
             if (structure.IsGenericDefinition)
             {
-                hasGenericTypes = true;
-                binder.CompleteConstraints(structure);
+                _hasGenericTypes = true;
+                CompleteConstraints(structure);
             }
         }
 
-        bool hasBases = false;
-        foreach (StructSymbol structure in module.Structs)
+        foreach (StructSymbol structure in _module.Structs)
         {
-            binder.ResolveBases(structure);
-            hasBases |= structure.IsClass && (structure.Parent is not null || structure.Interfaces.Count > 0);
+            ResolveBases(structure);
+            _hasBases |= structure.IsClass && (structure.Parent is not null || structure.Interfaces.Count > 0);
         }
+    }
 
+    private void CheckBases()
+    {
         // Parents before their children, for vtables, layouts and constructors.
-        IReadOnlyList<StructSymbol> ordered = module.Structs;
-        if (hasBases)
+        _ordered = _module.Structs;
+        if (_hasBases)
         {
-            foreach (StructSymbol structure in module.Structs)
+            foreach (StructSymbol structure in _module.Structs)
             {
-                binder.CheckInheritanceCycle(structure);
+                CheckInheritanceCycle(structure);
             }
 
-            ordered = [.. module.Structs.OrderBy(Depth)];
+            _ordered = [.. _module.Structs.OrderBy(Depth)];
         }
 
-        foreach (StructSymbol structure in module.Structs)
+        foreach (StructSymbol structure in _module.Structs)
         {
             if (structure.IsEnum)
             {
-                binder.NumberCases(structure);
+                NumberCases(structure);
             }
         }
+    }
 
-        foreach (StructSymbol structure in module.Structs)
+    /// <summary>The types of the fields, the cases and the properties, and what extensions add.</summary>
+    private void CompleteTypes()
+    {
+        foreach (StructSymbol structure in _module.Structs)
         {
             if (structure.IsEnum)
             {
-                binder.CompleteCaseData(structure);
+                CompleteCaseData(structure);
             }
             else
             {
-                binder.CompleteFieldTypes(structure);
+                CompleteFieldTypes(structure);
             }
         }
 
-        foreach (StructSymbol structure in module.Structs)
+        foreach (StructSymbol structure in _module.Structs)
         {
-            binder.CompletePropertyTypes(structure);
+            CompletePropertyTypes(structure);
         }
 
-        binder.CompleteExtensions();
-        if (hasGenericTypes)
+        CompleteExtensions();
+    }
+
+    private void CheckTypes()
+    {
+        if (_hasGenericTypes)
         {
             // First: what a type contains is only finite without the fields that this leaves without a type.
-            binder.CheckTypeExpansion();
+            CheckTypeExpansion();
         }
 
-        foreach (StructSymbol structure in hasGenericTypes ? [.. module.Structs.OrderBy(s => !s.IsGenericDefinition)] : module.Structs)
+        foreach (StructSymbol structure in _hasGenericTypes ? [.. _module.Structs.OrderBy(s => !s.IsGenericDefinition)] : _module.Structs)
         {
             // Definitions first: a type made from one that contains itself would go on without end.
-            binder.CheckContainment(structure);
+            CheckContainment(structure);
         }
 
-        binder.CheckFixedArrays();
+        CheckFixedArrays();
+    }
 
-        foreach (EventSymbol symbol in binder._events)
+    private void CompleteSignatures()
+    {
+        foreach (EventSymbol symbol in _events)
         {
-            binder.CompleteEvent(symbol);
+            CompleteEvent(symbol);
         }
 
-        foreach (FunctionSymbol function in module.Functions)
+        foreach (FunctionSymbol function in _module.Functions)
         {
-            binder.CompleteSignature(function);
+            CompleteSignature(function);
             if (function.FunctionKind == FunctionKind.Extern)
             {
-                binder.CheckExternSignature(function);
+                CheckExternSignature(function);
             }
         }
 
-        foreach (FunctionSymbol function in module.Generics)
+        foreach (FunctionSymbol function in _module.Generics)
         {
-            binder.CompleteSignature(function);
+            CompleteSignature(function);
         }
 
-        foreach (FunctionSymbol function in binder._abstract)
+        foreach (FunctionSymbol function in _abstract)
         {
-            binder.CompleteSignature(function);
+            CompleteSignature(function);
         }
 
-        foreach (FunctionSymbol function in binder._direct)
+        foreach (FunctionSymbol function in _direct)
         {
-            binder.CompleteSignature(function);
+            CompleteSignature(function);
+        }
+    }
+
+    /// <summary>What follows from the signatures: automatic constructors, vtables, and the checks between members.</summary>
+    private void CompleteMembers()
+    {
+        foreach (StructSymbol structure in _module.Structs)
+        {
+            MakeAutomaticConstructor(structure);
         }
 
-        foreach (StructSymbol structure in module.Structs)
+        foreach (StructSymbol structure in _ordered)
         {
-            binder.MakeAutomaticConstructor(structure);
+            BuildVirtuals(structure);
         }
 
-        foreach (StructSymbol structure in ordered)
+        if (_hasGenericTypes)
         {
-            binder.BuildVirtuals(structure);
-        }
-
-        if (hasGenericTypes)
-        {
-            foreach (StructSymbol structure in module.Structs)
+            foreach (StructSymbol structure in _module.Structs)
             {
-                binder.CheckVariance(structure);
+                CheckVariance(structure);
             }
         }
 
-        binder.CheckOverloads(module.Functions.Concat(module.Generics).Where(f => f.Owner is null));
-        foreach (StructSymbol structure in module.Structs)
+        CheckOverloads(_module.Functions.Concat(_module.Generics).Where(f => f.Owner is null));
+        foreach (StructSymbol structure in _module.Structs)
         {
-            binder.CheckOverloads(structure.Members.OfType<FunctionSymbol>());
-            binder.CheckOverloads(structure.Constructors);
+            CheckOverloads(structure.Members.OfType<FunctionSymbol>());
+            CheckOverloads(structure.Constructors);
         }
 
-        binder.CheckExtensions();
-        binder.CheckOperators();
-        binder.CheckEquality();
+        CheckExtensions();
+        CheckOperators();
+        CheckEquality();
+    }
 
-        foreach (GlobalSymbol global in module.Globals)
+    /// <summary>The types of the globals, and the constants.</summary>
+    private void CompleteValues()
+    {
+        foreach (GlobalSymbol global in _module.Globals)
         {
-            binder.CompleteGlobalType(global);
+            CompleteGlobalType(global);
         }
 
-        if (hasGenericTypes)
+        if (_hasGenericTypes)
         {
-            foreach (StructSymbol structure in module.Structs)
+            foreach (StructSymbol structure in _module.Structs)
             {
                 foreach (GlobalSymbol global in structure.Generic?.Globals ?? [])
                 {
-                    binder.CompleteGlobalType(global);
+                    CompleteGlobalType(global);
                 }
             }
         }
 
-        foreach (ConstantSymbol constant in module.Constants)
+        foreach (ConstantSymbol constant in _module.Constants)
         {
-            binder.Constant(constant);
+            Constant(constant);
+        }
+    }
+
+    private void BindInitializers()
+    {
+        CheckImports();
+
+        foreach (GlobalSymbol global in _module.Globals)
+        {
+            BindGlobalInitializer(global);
         }
 
-        foreach (GlobalSymbol global in module.Globals)
+        foreach (StructSymbol structure in _module.Structs)
         {
-            binder.BindGlobalInitializer(global);
+            BindFieldInitializers(structure);
         }
 
-        foreach (StructSymbol structure in module.Structs)
-        {
-            binder.BindFieldInitializers(structure);
-        }
-
-        foreach (StructSymbol structure in ordered)
+        foreach (StructSymbol structure in _ordered)
         {
             FindEmptyConstructor(structure);
         }
 
-        if (hasGenericTypes)
+        if (_hasGenericTypes)
         {
-            foreach (StructSymbol structure in module.Structs)
+            foreach (StructSymbol structure in _module.Structs)
             {
-                binder.CheckStaticFields(structure);
+                CheckStaticFields(structure);
             }
         }
 
-        binder.CheckWrittenConstraints();
+        CheckWrittenConstraints();
+    }
 
+    private void BindBodies()
+    {
         // The constructors of a class, parents first: a child places super(…) by whether its parent's are open.
         var bound = new Dictionary<FunctionSymbol, BoundBlock>();
-        if (hasBases)
+        if (_hasBases)
         {
-            foreach (StructSymbol structure in ordered)
+            foreach (StructSymbol structure in _ordered)
             {
                 if (!structure.IsClass || structure.IsInterface)
                 {
@@ -265,42 +345,40 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
                 foreach (FunctionSymbol constructor in structure.Constructors)
                 {
-                    bound.Add(constructor, constructor.Generic is null ? new Binder(binder, constructor).BindBody(constructor.Body) : binder.CheckDefinition(constructor));
+                    bound.Add(constructor, constructor.Generic is null ? new Binder(this, constructor).BindBody(constructor.Body) : CheckDefinition(constructor));
                 }
 
-                binder.ComputeOpen(structure, bound);
+                ComputeOpen(structure, bound);
             }
         }
 
-        var bodies = new Dictionary<FunctionSymbol, BoundBlock>();
-
-        binder.CheckGenerics();
-        binder.BindStaticFields();
+        CheckGenerics();
+        BindStaticFields();
 
         // By index: binding a body adds the lambdas in it, whose bodies are bound with it.
-        for (int i = 0; i < module.Functions.Count || binder.CompleteContract(i); i++)
+        for (int i = 0; i < _module.Functions.Count || CompleteContract(i); i++)
         {
-            binder.BindStaticFields();
-            FunctionSymbol function = module.Functions[i];
-            if (bound.TryGetValue(function, out BoundBlock? done) || binder.LambdaBodies.TryGetValue(function, out done))
+            BindStaticFields();
+            FunctionSymbol function = _module.Functions[i];
+            if (bound.TryGetValue(function, out BoundBlock? done) || LambdaBodies.TryGetValue(function, out done))
             {
-                bodies.Add(function, done);
+                _bodies.Add(function, done);
             }
             else if (function.Generic is not null || function.Default is not null)
             {
-                bodies.Add(function, binder.BindInstance(function));
+                _bodies.Add(function, BindInstance(function));
             }
             else if (function.Body is { } || function.FunctionKind == FunctionKind.Constructor || function.AccessorField is not null || function.AccessorGlobal is not null || function.Event is not null)
             {
-                bodies.Add(function, new Binder(binder, function).BindBody(function.Body));
+                _bodies.Add(function, new Binder(this, function).BindBody(function.Body));
             }
 
-            binder.BindStaticFields();
+            BindStaticFields();
         }
 
-        binder.OrderStatics();
-        binder.ReportTypeErrors();
-        return new BoundModule(module, bodies, binder._instances);
+        OrderStatics();
+        ReportTypeErrors();
+        WarnOfUnusedImports();
     }
 
     public ModuleSymbol Module => _module;
@@ -373,7 +451,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// </summary>
     internal FunctionSymbol ValueFunctionOf(EventSymbol symbol, SyntaxNode syntax)
     {
-        if (symbol.ValueFunction is { } known)
+        bool isOfOther = IsOfOther(symbol);
+        if ((isOfOther ? _eventValues?.GetValueOrDefault(symbol) : symbol.ValueFunction) is { } known)
         {
             return known;
         }
@@ -400,7 +479,14 @@ internal sealed partial class ModuleBinder : TypeCompleter
         if (_checked is null)
         {
             _module.AddMember(function);
-            symbol.ValueFunction = function;
+            if (isOfOther)
+            {
+                (_eventValues ??= []).Add(symbol, function);
+            }
+            else
+            {
+                symbol.ValueFunction = function;
+            }
         }
 
         AddLambda(function, new BoundBlock(syntax, [new BoundIf(syntax, new BoundVariableExpression(syntax, leaves), Change(symbol.Unsubscribe), Change(symbol.Subscribe))]));
@@ -412,6 +498,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
             return new(syntax, BoundCall.Create(syntax, change, [new BoundVariableExpression(syntax, handler)], [], receiver));
         }
     }
+
+    /// <summary>For events of other modules, the function of this one that a value of each calls.</summary>
+    private Dictionary<EventSymbol, FunctionSymbol>? _eventValues;
 
     private Dictionary<FunctionSymbol, FunctionSymbol>? _starters;
 
@@ -692,11 +781,11 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
     private bool CheckUnique(Symbol symbol, SyntaxToken name)
     {
-        if (_module.Imported(symbol.Name) is [var imported, ..])
+        if (_module.Imported(symbol.Name) is { } imported)
         {
             _diagnostics.Add(new Diagnostic(
                 Codes.DuplicateDeclaration, _module.Tree.Source, name.Span, [symbol.Name],
-                [new RelatedLocation(imported.Source ?? _module.Tree.Source, imported.Location, "imported from here")]));
+                [new RelatedLocation(_module.Tree.Source, imported.Alias.Span, "imported here")]));
             return false;
         }
 
@@ -754,7 +843,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
             }
 
             function.FunctionKind = FunctionKind.Extern;
-            function.HostModule = _module.Name;
 
             // The host may call back into the script, which may release what the caller borrows.
             function.WritesReferences = true;
@@ -788,76 +876,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
             Error(Codes.NotSupportedYet, syntax.Name, function.ReturnType.IsStackOnly ? "spans returned by extern functions" : "references in extern functions");
         }
     }
-
-    /// <summary>
-    /// <c>import game.api.{spawn, Vec3 as V}</c>: names of a host module made visible in this one. Imports of
-    /// other scripts, and of a whole module for qualified names, come with modules.
-    /// </summary>
-    private void BindImport(ImportDeclarationSyntax syntax)
-    {
-        string path = string.Join('.', syntax.Path.Names.Items.Select(n => n.ValueText));
-        if (_module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, syntax, "imports in host modules");
-            return;
-        }
-
-        if (syntax.PublicKeyword is { } publicKeyword)
-        {
-            Error(Codes.NotSupportedYet, publicKeyword, "public imports");
-        }
-
-        if (_context?.Hosts.GetValueOrDefault(path) is not { } host)
-        {
-            if (_context?.Scripts.Contains(path) == true)
-            {
-                Error(Codes.NotSupportedYet, syntax.Path, "imports of script modules");
-            }
-            else
-            {
-                Error(Codes.UnknownModule, syntax.Path, path);
-            }
-
-            return;
-        }
-
-        if (syntax.Names is not { } names)
-        {
-            Error(Codes.NotSupportedYet, syntax.Path, "imports without a list of names");
-            return;
-        }
-
-        foreach (ImportNameSyntax item in names.Names.Items)
-        {
-            if (item.Name.IsMissing)
-            {
-                continue;
-            }
-
-            string name = item.Name.ValueText;
-            List<Symbol> found = [.. host.Lookup(name).Where(IsExported)];
-            if (found.Count == 0)
-            {
-                Error(Codes.NotImportable, item.Name, path, name);
-                continue;
-            }
-
-            SyntaxToken alias = item.Alias is { IsMissing: false } given ? given : item.Name;
-            if (!_module.AddImport(alias.ValueText, found))
-            {
-                Error(Codes.ImportedTwice, alias, alias.ValueText);
-            }
-        }
-    }
-
-    /// <summary>What a host module offers: its extern functions, and its public types and constants.</summary>
-    private static bool IsExported(Symbol symbol) => symbol switch
-    {
-        FunctionSymbol { FunctionKind: FunctionKind.Extern } => true,
-        StructSymbol structure => structure.IsPublic,
-        ConstantSymbol constant => constant.Declaration.Modifiers.Items.Any(m => m.Kind == SyntaxKind.PublicKeyword),
-        _ => false,
-    };
 
     private FunctionSymbol? NewFunction(StructSymbol? owner, FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody, bool isCoroutine)
     {
@@ -2300,6 +2318,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// <summary>Computes a constant the first time it is needed; null if it has an error or a cycle.</summary>
     public ConstantValue? Constant(ConstantSymbol constant, SyntaxElement? use = null)
     {
+        if (constant.State == ConstantState.NotStarted && constant.Source != _module.Tree.Source && _context?.Group?.GetValueOrDefault(constant.Source!) is { } other)
+        {
+            // Its module computes it.
+            return other.Constant(constant);
+        }
+
         switch (constant.State)
         {
             case ConstantState.Done:

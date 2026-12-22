@@ -559,6 +559,13 @@ internal sealed partial class Binder
             return BindMemberAccess(ThisMember(syntax), target);
         }
 
+        return BindFound(syntax, name, found, target);
+    }
+
+    /// <summary>The value of what a name stands for, written alone or after its module.</summary>
+    private BoundExpression BindFound(ExpressionSyntax syntax, SyntaxToken name, object? found, TypeSymbol? target)
+    {
+        // The fields and properties of a type are only named alone.
         switch (found)
         {
             case GlobalSymbol { IsPrivate: true, Owner: { } owner } hidden when !IsAround(owner):
@@ -576,9 +583,9 @@ internal sealed partial class Binder
                 var literal = new BoundLiteral(syntax, known, constant.Adaptable);
                 return target is not null && Adapt(literal, target) is { } adapted ? adapted : literal;
             case FieldSymbol field:
-                return BindImplicitThisField(syntax, field);
+                return BindImplicitThisField((NameExpressionSyntax)syntax, field);
             case PropertySymbol property:
-                return BindImplicitProperty(syntax, property);
+                return BindImplicitProperty((NameExpressionSyntax)syntax, property);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
             case IReadOnlyList<Symbol> overloads:
@@ -588,6 +595,9 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             case EventSymbol symbol:
                 return BindEventValue(syntax, symbol, symbol.IsStatic ? null : ImplicitEventReceiver(syntax, symbol));
+            case ModuleNameSymbol module:
+                Error(Codes.ModuleAsValue, syntax, module.Name);
+                return new BoundErrorExpression(syntax);
             default:
                 if (TypeSymbol.FromName(name.ValueText) is not null)
                 {
@@ -1075,14 +1085,17 @@ internal sealed partial class Binder
             target = ThisMember(alone);
         }
 
-        if (target is NameExpressionSyntax { Name: var name })
+        ModuleSymbol? module = target is MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name.IsMissing: false } inModule ? ModuleNamed(inModule.Target) : null;
+        if (target is NameExpressionSyntax || module is not null)
         {
+            SyntaxToken name = target is NameExpressionSyntax written ? written.Name : ((MemberAccessSyntax)target).Name;
             if (name.IsMissing)
             {
                 return null;
             }
 
-            switch (Lookup(name.ValueText))
+            object? found = module is null ? Lookup(name.ValueText) : FindIn(module, name);
+            switch (found)
             {
                 case VariableSymbol { Type.NonNull.IsEvent: true } or FieldSymbol { Type.NonNull.IsEvent: true } or PropertySymbol { Type.NonNull.IsEvent: true } when subscribes:
                     return BindValue(target, null);
@@ -1123,7 +1136,11 @@ internal sealed partial class Binder
                     Error(Codes.AssignToConstant, target, constant.Name);
                     return null;
                 case null:
-                    Error(Codes.UndefinedName, target, name.ValueText);
+                    if (module is null)
+                    {
+                        Error(Codes.UndefinedName, target, name.ValueText);
+                    }
+
                     return null;
                 default:
                     Error(Codes.NotAssignable, target);
@@ -1243,7 +1260,7 @@ internal sealed partial class Binder
         }
 
         BoundExpression? place = BindAssignablePlace(syntax.Target, isIncrement: false,
-            subscribes: syntax.Operator.Kind is SyntaxKind.PlusEquals or SyntaxKind.MinusEquals && _owner.Module.HasEventTypes);
+            subscribes: syntax.Operator.Kind is SyntaxKind.PlusEquals or SyntaxKind.MinusEquals && _owner.Module.Types.HasEventTypes);
         if (syntax.Operator.Kind == SyntaxKind.Equals)
         {
             BoundExpression value = place is null ? BindValue(syntax.Value, null) : BindConverted(syntax.Value, place.Type);
@@ -1380,6 +1397,24 @@ internal sealed partial class Binder
             : null;
     }
 
+    /// <summary>A call of what a name stands for, written alone or after its module.</summary>
+    private BoundExpression BindCallOf(InvocationSyntax syntax, ExpressionSyntax callee, string name, object found)
+    {
+        IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
+        return found switch
+        {
+            StructSymbol structure => BindConstruction(syntax, structure, Inputs(arguments), deduces: structure.IsGenericDefinition),
+            TypeParameterSymbol parameter => BindCreation(syntax, parameter),
+            EventSymbol raised => BindRaise(syntax, raised, raised.IsStatic ? null : ImplicitEventReceiver(callee, raised)),
+
+            // A method of the struct around is called on this; a static one, as it is.
+            IReadOnlyList<Symbol> overloads => BindCall(syntax, name, overloads, Inputs(arguments), ImplicitReceiver(callee, overloads), implicitReceiver: true),
+
+            // A variable, a field or a property: its value is called.
+            _ => BindValueCall(syntax, BindValue(callee, null)),
+        };
+    }
+
     private BoundExpression BindInvocation(InvocationSyntax syntax, TypeSymbol? target)
     {
         ExpressionSyntax callee = Unparenthesize(syntax.Target);
@@ -1430,23 +1465,20 @@ internal sealed partial class Binder
                     return new BoundErrorExpression(syntax);
                 }
 
-                switch (found)
+                if (found is null)
                 {
-                    case StructSymbol structure:
-                        return BindConstruction(syntax, structure, Inputs(arguments), deduces: structure.IsGenericDefinition);
-                    case TypeParameterSymbol parameter:
-                        return BindCreation(syntax, parameter);
-                    case EventSymbol raised:
-                        return BindRaise(syntax, raised, raised.IsStatic ? null : ImplicitEventReceiver(callee, raised));
-                    case IReadOnlyList<Symbol> overloads:
-                        // A method of the struct around is called on this; a static one, as it is.
-                        return BindCall(syntax, name.ValueText, overloads, Inputs(arguments), ImplicitReceiver(callee, overloads), implicitReceiver: true);
-                    case null:
-                        Error(Codes.UndefinedName, callee, name.ValueText);
-                        break;
-                    default:
-                        // A variable, a field or a property: its value is called.
-                        return BindValueCall(syntax, BindValue(callee, null));
+                    Error(Codes.UndefinedName, callee, name.ValueText);
+                    break;
+                }
+
+                return BindCallOf(syntax, callee, name.ValueText, found);
+            }
+
+            case MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name.IsMissing: false } inModule when ModuleNamed(inModule.Target) is { } module:
+            {
+                if (FindIn(module, inModule.Name) is { } found)
+                {
+                    return BindCallOf(syntax, callee, inModule.Name.ValueText, found);
                 }
 
                 break;
@@ -1755,6 +1787,7 @@ internal sealed partial class Binder
     {
         NameExpressionSyntax { Name: { IsMissing: false } name } when Lookup(name.ValueText) is StructSymbol structure => structure,
         GenericNameExpressionSyntax { Name: { IsMissing: false } name } generic when Lookup(name.ValueText) is StructSymbol structure => StaticInstance(structure, generic),
+        MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name.IsMissing: false } member when ModuleNamed(member.Target) is { } module => FindIn(module, member.Name) as StructSymbol,
         _ => null,
     };
 

@@ -258,11 +258,4 @@ public sealed unsafe class HostModuleTests
         CompileResult result = Compilation.Create([SourceText.From("module test", "test.thrud")], [SourceText.From(Api, "a.d.thrud"), SourceText.From(Api, "b.d.thrud")]).Emit();
         Assert.Contains("TH2139", result.Diagnostics.Select(d => d.Code));
     }
-
-    [Fact]
-    public void ScriptModulesAreNotImportedYet()
-    {
-        CompileResult result = Compilation.Create([SourceText.From("module a\nimport b.{f}", "a.thrud"), SourceText.From("module b\npublic fn f() { }", "b.thrud")], [SourceText.From(Api, "api.d.thrud")]).Emit();
-        Assert.Contains(result.Diagnostics, d => d.Code == "TH2001" && d.ToString().Contains("imports of script modules", StringComparison.Ordinal));
-    }
 }

@@ -464,7 +464,15 @@ internal sealed partial class FunctionEmitter
                 int register = _parameters[parameter];
                 return parameter.IsByReference ? new Place(PlaceKind.Memory, register, 0) : new Place(PlaceKind.Registers, register, 0);
             default:
-                return new Place(PlaceKind.Global, -1, ((GlobalSymbol)variable).Offset);
+                var global = (GlobalSymbol)variable;
+                if (IsImported(global))
+                {
+                    int pointer = NewVirtual();
+                    GlobalPointer(pointer, global);
+                    return new Place(PlaceKind.Memory, pointer, 0);
+                }
+
+                return new Place(PlaceKind.Global, -1, global.Offset);
         }
     }
 
@@ -968,7 +976,7 @@ internal sealed partial class FunctionEmitter
                 }
                 else
                 {
-                    Instruction(OpCode.LoadFunc, target, wide: pointer.Function.Index);
+                    Instruction(OpCode.LoadFunc, target, wide: IndexOf(pointer.Function));
                 }
 
                 return target;
@@ -2206,7 +2214,7 @@ internal sealed partial class FunctionEmitter
             }
             else
             {
-                Instruction(OpCode.LoadFunc, Registers.Window(start), wide: function.Index);
+                Instruction(OpCode.LoadFunc, Registers.Window(start), wide: IndexOf(function));
                 Instruction(OpCode.LoadK32, Registers.Window(start + 1), wide: 0);
             }
 
@@ -2358,7 +2366,7 @@ internal sealed partial class FunctionEmitter
                 && (type.IsSealed ? type.VTable[function.Slot] : function) is { HasCode: true } only)
             {
                 // Only this class, or none that overrides it: the method its objects run.
-                Instruction(OpCode.Call, window, wide: only.Index);
+                Instruction(OpCode.Call, window, wide: IndexOf(only));
                 return;
             }
 
@@ -2369,7 +2377,7 @@ internal sealed partial class FunctionEmitter
             }
         }
 
-        Instruction(OpCode.Call, window, wide: function.Index);
+        Instruction(OpCode.Call, window, wide: IndexOf(function));
     }
 
     /// <summary>

@@ -15,10 +15,11 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "generators" for the one of co fn and yield; "waits" for the one of start and the functions that wait; "coroutinevalues" for the one of co lambdas and of co fn and events as values; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "generators" for the one of co fn and yield; "waits" for the one of start and the functions that wait; "coroutinevalues" for the one of co lambdas and of co fn and events as values; "modules" for the many files that import each other; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
-        string text = kind switch
+        string[] files = kind == "modules" ? CompileSource.GenerateModules(10_000) : [];
+        string text = files.Length > 0 ? string.Concat(files) : kind switch
         {
             "values" => CompileSource.GenerateValues(10_000),
             "match" => CompileSource.GenerateMatch(10_000),
@@ -60,22 +61,21 @@ internal static class StageQuickRun
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),
         };
-        var source = SourceText.From(text, "generated.thrud");
+        SourceText[] sources = files.Length > 0 ? [.. files.Select((f, i) => SourceText.From(f, $"part{i}.thrud"))] : [SourceText.From(text, "generated.thrud")];
 
         // The host module is the host's, bound once: what is measured is the script that imports it.
         var api = SourceText.From(CompileSource.HostApi, "game/api.d.thrud");
-        s_context = kind == "host"
-            ? new ModuleContext(new Dictionary<string, Thrud.Compiler.Symbols.ModuleSymbol> { ["game.api"] = ModuleBinder.Bind(SyntaxTree.Parse(api), "game.api", new DiagnosticBag(), isHost: true).Module }, new HashSet<string>())
-            : null;
-        int lines = source.LineStarts.Length;
+        s_host = kind == "host" ? ModuleBinder.Bind(SyntaxTree.Parse(api), "game.api", new DiagnosticBag(), new ModuleContext(), isHost: true).Module : null;
+        int lines = sources.Sum(s => s.LineStarts.Length);
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");
         Console.WriteLine($"{"Stage",-10}{"ms",9}{"lines/s",14}{"bytes/line",12}{"total MB",10}");
 
         if (Environment.GetEnvironmentVariable("THRUD_HASH") is not null)
         {
-            byte[] file = (s_context is null ? Thrud.Compiler.Compilation.Create(source) : Thrud.Compiler.Compilation.Create([source], [api])).Emit().Modules[0].File;
+            Thrud.Compiler.CompileResult result = Thrud.Compiler.Compilation.Create(sources, s_host is null ? [] : [api]).Emit();
+            byte[] file = [.. result.Modules.SelectMany(m => m.File)];
             Console.WriteLine($"Module {file.Length} bytes, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))}");
-            if (s_context is not null)
+            if (s_host is not null)
             {
                 // Its imports need the functions of a host.
                 return;
@@ -83,7 +83,7 @@ internal static class StageQuickRun
 
             // Loading verifies every function, as a game would.
             using Thrud.Runtime.Instance instance = new Thrud.Runtime.ThrudRuntime().CreateInstance();
-            Console.WriteLine($"Loaded: {instance.Load(Thrud.Runtime.Bytecode.ThrudModule.Load(file))}");
+            Console.WriteLine($"Loaded: {instance.Load([.. result.Modules.Select(m => Thrud.Runtime.Bytecode.ThrudModule.Load(m.File))])}");
             return;
         }
 
@@ -93,7 +93,7 @@ internal static class StageQuickRun
         int runs = 0;
         while (total.ElapsedMilliseconds < 5000 || runs < 10)
         {
-            Once(source, samples);
+            Once(sources, samples);
             runs++;
         }
 
@@ -123,40 +123,64 @@ internal static class StageQuickRun
 
     private static readonly Dictionary<string, int> s_gen2 = [];
 
-    private static ModuleContext? s_context;
+    private static Thrud.Compiler.Symbols.ModuleSymbol? s_host;
 
-    private static void Once(SourceText source, Dictionary<string, List<(double, long)>> samples)
+    private static void Once(SourceText[] sources, Dictionary<string, List<(double, long)>> samples)
     {
-        SyntaxTree tree = Measure(samples, "Parse", () => SyntaxTree.Parse(source));
+        SyntaxTree[] trees = Measure(samples, "Parse", () => Array.ConvertAll(sources, SyntaxTree.Parse));
         var bag = new DiagnosticBag();
-        BoundModule module = Measure(samples, "Bind", () => ModuleBinder.Bind(tree, "generated", bag, s_context));
-        List<LoweredFunction> functions = Measure(samples, "Lower", () =>
-            module.Module.Functions.Select(f => Lowerer.Lower(f, module.Bodies[f])).ToList());
+        BoundModule[] modules = Measure(samples, "Bind", () =>
+        {
+            var context = new ModuleContext();
+            if (s_host is not null)
+            {
+                context.TryAdd(s_host);
+            }
+
+            string[] names = [.. trees.Select(t => ModuleBinder.ModuleName(t, "generated"))];
+            return ModuleGraph.Order(trees, names).SelectMany(group => ModuleBinder.Bind([.. group.Select(i => (trees[i], names[i], bag))], context)).ToArray();
+        });
+        List<LoweredFunction>[] lowered = Measure(samples, "Lower", () =>
+            Array.ConvertAll(modules, module => module.Module.Functions.Select(f => Lowerer.Lower(f, module.Bodies[f])).ToList()));
         Measure(samples, "Flow", () =>
         {
-            for (int i = 0; i < functions.Count; i++)
+            for (int m = 0; m < modules.Length; m++)
             {
-                functions[i] = FlowAnalysis.Analyze(functions[i], bag, source);
+                for (int i = 0; i < lowered[m].Count; i++)
+                {
+                    lowered[m][i] = FlowAnalysis.Analyze(lowered[m][i], bag, modules[m].Module.Tree.Source);
+                }
             }
 
             return 0;
         });
-        LoweredFunction? initializer = Lowerer.LowerInitializer(module.Module);
-        Measure(samples, "Emit", () => ModuleEmitter.Emit(module, functions, initializer));
+        LoweredFunction?[] initializers = Array.ConvertAll(modules, m => Lowerer.LowerInitializer(m.Module));
+        Measure(samples, "Emit", () =>
+        {
+            for (int m = 0; m < modules.Length; m++)
+            {
+                ModuleEmitter.Emit(modules[m], lowered[m], initializers[m]);
+            }
 
-        // The parts of the emitter, apart: instruction choice into IR with one emitter for the file, as the
+            return 0;
+        });
+
+        // The parts of the emitter, apart: instruction choice into IR with one emitter for each file, as the
         // module emitter does, then register allocation on copies of the IR made outside the measure.
         Measure(samples, " IR", () =>
         {
-            var emitter = new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.Class?.IsInterface == true), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 };
-            foreach (LoweredFunction function in functions)
+            for (int m = 0; m < modules.Length; m++)
             {
-                emitter.Emit(function);
+                FunctionEmitter emitter = Emitter(modules[m]);
+                foreach (LoweredFunction function in lowered[m])
+                {
+                    emitter.Emit(function);
+                }
             }
 
             return 0;
         });
-        FunctionCode[] code = [.. functions.Select(f => new FunctionEmitter(source) { TypeIndexOf = _ => 0, TestOf = type => (0, type.Class?.IsInterface == true), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0 }.Emit(f))];
+        FunctionCode[] code = [.. modules.SelectMany((module, m) => lowered[m].Select(f => Emitter(module).Emit(f)))];
         Measure(samples, " Registers", () =>
         {
             foreach (FunctionCode function in code)
@@ -166,6 +190,12 @@ internal static class StageQuickRun
 
             return 0;
         });
+
+        static FunctionEmitter Emitter(BoundModule module) => new(module.Module.Tree.Source)
+        {
+            Module = module.Module, TypeIndexOf = _ => 0, TestOf = type => (0, type.Class?.IsInterface == true), LiteralIndexOf = _ => 0, HostIndexOf = _ => 0,
+            ImportedIndexOf = _ => 0, ImportedGlobalIndexOf = _ => 0,
+        };
 
         if (bag.Items.Any(d => d.Severity == DiagnosticSeverity.Error))
         {

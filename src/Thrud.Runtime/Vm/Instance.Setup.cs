@@ -259,7 +259,23 @@ internal sealed unsafe class LinkedModule(ThrudModule module, ModuleContext* con
 
     public ModuleContext* Context { get; } = context;
 
+    private Dictionary<string, int>? _internalFunctions;
+    private Dictionary<string, int>? _internalGlobals;
+
+    /// <summary>A public function.</summary>
     public int FindFunction(string name) => _functions.GetValueOrDefault(name, -1);
+
+    /// <summary>A function that another module can import: a public one, or one for the modules of its mod.</summary>
+    public int FindImported(string name)
+    {
+        int index = FindFunction(name);
+        return index >= 0 ? index
+            : (_internalFunctions ??= Index(Module.Functions, f => f.Name, f => f.Flags.HasFlag(FunctionFlags.Internal))).GetValueOrDefault(name, -1);
+    }
+
+    /// <summary>The same for a global.</summary>
+    public GlobalDefinition? FindImportedGlobal(string name) =>
+        FindGlobal(name) ?? ((_internalGlobals ??= Index(Module.Globals, g => g.Name, g => g.IsInternal)).TryGetValue(name, out int index) ? Module.Globals[index] : null);
 
     public int FindType(string name) => _types.GetValueOrDefault(name, -1);
 

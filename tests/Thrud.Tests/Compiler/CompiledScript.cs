@@ -14,17 +14,22 @@ internal sealed class CompiledScript : IDisposable
 
     /// <param name="hashesAddresses">See <see cref="Twin"/>.</param>
     public CompiledScript(string source, InstanceOptions? options = null, bool hashesAddresses = false)
+        : this(Compile(source), options, hashesAddresses)
     {
-        CompileResult result = Compile(source);
+    }
+
+    /// <summary>All the modules of a compilation; those called are of <c>test</c>.</summary>
+    public CompiledScript(CompileResult result, InstanceOptions? options = null, bool hashesAddresses = false)
+    {
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         var runtime = new ThrudRuntime();
         options = (options ?? new InstanceOptions()) with { Translator = Backends.First };
-        ThrudModule module = ThrudModule.Load(result.Modules[0].File);
+        ThrudModule[] modules = [.. result.Modules.Select(m => ThrudModule.Load(m.File))];
         Instance = runtime.CreateInstance(options);
-        Status status = Instance.Load(module);
+        Status status = Instance.Load(modules);
         Assert.True(status == Status.Ok, $"{status}: {Instance.LastTrap}");
         Failures = Twin.FailuresOf(Instance);
-        _twin = Twin.Create(Instance, options, runtime, module, Failures, hashesAddresses);
+        _twin = Twin.Create(Instance, options, runtime, modules.Single(m => m.Name == "test"), Failures, hashesAddresses, modules);
     }
 
     public Instance Instance { get; }

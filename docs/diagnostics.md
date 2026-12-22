@@ -196,9 +196,9 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2134 | error | 'extern' is only valid in a host module, one that the host registers. |
 | TH2135 | error | '{0}' is extern: the host implements it, so it has no body. |
 | TH2136 | error | There is no module '{0}' to import. |
-| TH2137 | error | Module '{0}' has no public '{1}'. |
+| TH2137 | error | Module '{0}' has no '{1}' that another module can use. |
 | TH2138 | error | '{0}' is imported twice. |
-| TH2139 | error | Two host modules are named '{0}'. |
+| TH2139 | error | Two modules are named '{0}'. |
 | TH2140 | error | '{0}' has several overloads and {1}: the function type expected where it is used chooses one. |
 | TH2141 | error | The lambda takes {0} parameters, but {1} takes {2}. |
 | TH2142 | error | The type of '{0}' is not known: write it, as in '({0}: int) => …', or use the lambda where a function type is expected. |
@@ -244,6 +244,11 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2182 | error | '{0}' waits, and only a co fn can: write 'co fn', and run it with 'start'. |
 | TH2183 | error | A value of type {0} is nothing to wait for: 'waitFor' takes an event or a coroutine, and 'waitAll' and 'waitAny', coroutines. |
 | TH2184 | error | '{0}' takes {1}. |
+| TH2185 | error | '{1}' is private in module '{0}'. |
+| TH2186 | error | A module cannot import itself. 'module.' gives the names that a local hides. |
+| TH2187 | error | Modules '{0}' and '{1}' differ only in upper and lower case, which some systems do not tell apart. |
+| TH2188 | error | '{0}' cannot be the name of a module: each folder and file name must be a valid name. Rename it, or write a 'module' line. |
+| TH2189 | error | '{0}' is a module, not a value. |
 
 ## Flow
 
@@ -280,3 +285,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9010 | warning | This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it. |
 | TH9011 | warning | '{0}' has its own member '{1}', which is used instead of this one. |
 | TH9012 | warning | A value of type {0} is never equal to one of type {1}{2}. |
+| TH9013 | warning | '{0}' is imported but not used. |

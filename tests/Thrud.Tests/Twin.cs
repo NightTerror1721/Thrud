@@ -42,7 +42,7 @@ internal sealed unsafe class Twin : IDisposable
     }
 
     /// <returns>Null if the test needs something that only one instance can have.</returns>
-    public static Twin? Create(Instance first, InstanceOptions options, ThrudRuntime runtime, ThrudModule module, List<string> failures, bool hashesAddresses = false)
+    public static Twin? Create(Instance first, InstanceOptions options, ThrudRuntime runtime, ThrudModule module, List<string> failures, bool hashesAddresses = false, ThrudModule[]? all = null)
     {
         if (options.UserData is not null || options.IsDebuggable)
         {
@@ -50,7 +50,7 @@ internal sealed unsafe class Twin : IDisposable
         }
 
         Instance second = runtime.CreateInstance(options with { Translator = Backends.Second });
-        Assert.Equal(Status.Ok, second.Load(module));
+        Assert.Equal(Status.Ok, second.Load(all ?? [module]));
         Assert.Equal(first.RemainingBudget, second.RemainingBudget);
         Assert.Equal(first.LiveBlocks, second.LiveBlocks);
         return new Twin(first, second, module, hashesAddresses, failures);

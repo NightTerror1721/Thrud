@@ -13,10 +13,9 @@ internal sealed partial class Binder
     /// <summary>The type of a function as a value: its parameters, how each is passed, and its result.</summary>
     private TypeSymbol FunctionTypeOf(FunctionSymbol function)
     {
-        ModuleSymbol module = _owner.Module;
-        if (function.ValueType is { } known && known.Module == module)
+        if (function.ValueType is { } known)
         {
-            return known.Type;
+            return known;
         }
 
         IReadOnlyList<ParameterSymbol> parameters = function.Parameters;
@@ -28,8 +27,8 @@ internal sealed partial class Binder
             kinds[i] = parameters[i].RefKind;
         }
 
-        TypeSymbol type = module.FunctionType(types, kinds, function.ReturnType, function.IsCoroutine ? FunctionSort.Coroutine : FunctionSort.Function);
-        function.ValueType = (module, type);
+        TypeSymbol type = _owner.Module.FunctionType(types, kinds, function.ReturnType, function.IsCoroutine ? FunctionSort.Coroutine : FunctionSort.Function);
+        function.ValueType = type;
         return type;
     }
 

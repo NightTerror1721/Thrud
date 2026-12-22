@@ -67,7 +67,7 @@ var compilation = Compilation.Create(
 CompileResult result = compilation.Emit();     // diagnostics, and one module file per module
 ```
 
-**Built so far (18 Dec 2026):** `Compilation.Create(params SourceText[])` and `Emit()`, which gives a `CompileResult` with the diagnostics of every file, sorted by position, and one `CompiledModule` (name and module file bytes) per file when there are no errors. References and options arrive with phase 11. A file without a `module` line is named after its relative path, so `ai/boss.thrud` is `ai.boss`. With an absolute path, only the file name is used.
+**Built so far (18 Dec 2026):** `Compilation.Create(params SourceText[])` and `Emit()`, which gives a `CompileResult` with the diagnostics of every file, sorted by position, and one `CompiledModule` (name and module file bytes) per file when there are no errors. The modules come in the order in which they must be loaded, each after those it imports ([phase 11](#phase-11-modules)). References and options arrive with modules compiled apart. A file without a `module` line is named after its relative path, so `ai/boss.thrud` is `ai.boss`. With an absolute path, only the file name is used.
 
 A compilation holds every module of one cycle group, or more ([modules.md](modules.md#cycles)). It is immutable: changing a file makes a new compilation that reuses the syntax trees of the files that did not change, which is what an editor service needs.
 
@@ -251,7 +251,7 @@ The front end is far from being the cost of a compilation. Allocation comes most
 Decided while building it (18 Dec 2026):
 
 - **What is not built yet** gives TH2001 with the name of the construct, so every program parses and the message says what is missing. That covers imports, types other than the primitives, strings, `char` with `++` and `--`, functions as values, `let` in conditions, `??=` and nested functions.
-- **Globals.** A global whose value is a constant gets it as the initial bytes of the module, so it costs nothing at load. The others are set by a module initializer, `<init>`, in the order of the file. Ordering them by their dependencies comes with phase 11, together with the order between modules.
+- **Globals.** A global whose value is a constant gets it as the initial bytes of the module, so it costs nothing at load. The others are set by a module initializer, `<init>`, in the order of the file. Modules are initialized in the order of their imports; ordering the globals by their dependencies comes later in [phase 11](#phase-11-modules).
 - **Constants** are computed when first used, so their order does not matter, and a cycle is TH4002. A division by zero or an overflow in a constant expression is an error (TH4003, TH4004), because running it would always throw.
 - **Overloads.** An exact type beats a conversion, and a conversion to a narrower type beats one to a wider type. A public function with overloads is exported as `name(int,float)`, so each one keeps its own name for the host; one without overloads keeps its name.
 - **Loops** are rotated: the test is at the bottom, so each iteration runs one compare-and-jump. `while` jumps to the test first; a `for` over a range tests once before the loop. Its end is evaluated once: a constant stays in the instruction when it fits the 16 bits of `JmpLtSK32` and its relatives, and anything else goes into a hidden local.
@@ -762,7 +762,7 @@ Decided while building it (20 Dec 2026):
 - **What a host module can hold** for now: `extern fn`, structs and enums of values, and constants. Thrud code in it (functions with bodies, methods, constructors and properties), globals and classes give TH2001: running a host module's own code needs linking between modules, which is phase 11. `extern` outside a host module is an error (TH2134), and so is an `extern fn` with a body (TH2135).
 - **An `extern fn` is public**, as language.md says for the `extern` declarations of host modules. Its call writes the arguments in the window as any call does and is `CallHost` with the index of an import of the module file, made once per function with the module, the name and the signature in registers; the VM resolves it to the function the host registered when the module loads, and a missing one fails the load. The host can call back into the script, so for counting an `extern fn` counts as a function that writes references: nothing that the caller borrows stays borrowed across it.
 - **Values only for now.** Strings, arrays, lists and objects as parameters or results of an `extern fn` give TH2001, since the host would have to follow the counting conventions of the VM; they come with `extern class`. So do spans returned by the host, which need the scope of host memory, and overloads of an `extern fn`, which the host registers by module and name.
-- **Imports.** `import game.api.{count, Vec2 as V}` makes those names of a host module visible in the script, with an alias if given; a name the module does not have, or does not make public, is an error (TH2137), and so is a name imported twice (TH2138). A module that is not a host module gives TH2136, or TH2001 if it is another script of the compilation: imports between scripts, imports of a whole module for qualified names (`api.count`) and `public import` come with phase 11. A declaration of the script with the name of an import is TH2004. A struct of a host module is the same type in every script that imports it, and each script's module file describes its layout, as for its own types.
+- **Imports.** `import game.api.{count, Vec2 as V}` makes those names of a host module visible in the script, with an alias if given; a name the module does not have, or does not make public, is an error (TH2137), and so is a name imported twice (TH2138). A module that does not exist gives TH2136. Imports between scripts, imports of a whole module for qualified names (`api.count`) and `public import` came with [phase 11](#phase-11-modules). A declaration of the script with the name of an import is TH2004. A struct of a host module is the same type in every script that imports it, and each script's module file describes its layout, as for its own types.
 - **Batched entry needs nothing new.** A script function with a `Span<T>` parameter takes the host's memory: the host passes a pointer and a length, and the script reads and writes the elements in place. The host keeps the memory where it is during the call.
 
 Compile cost. On every file of earlier parts the output is byte for byte the same as before this pull request.
@@ -924,7 +924,7 @@ Decided while building it (21 Dec 2026):
 
 - **`defer` and `using` are a `try` with a `finally` around the rest of their block**, made by the binder: the statements after them become the body, in a scope of their own, so the cleanup sees only what was declared before it. So they cost what a `finally` costs, and the ones after them are inside, which gives the reverse order. `using x = e` is `let x = e`, then that try, whose finally calls `x.close()`; with a nullable `x` the call is skipped when it is null. `using` with a nullable struct gives TH2001 until structs implement interfaces.
 - **The call of `close()` goes through the type of the value**, not through `Closeable`, so a class whose type is known is called directly and an interface is called through its table.
-- **`Closeable` is declared in each module that names it**, from the declaration of the library, `interface Closeable { fn close() }`, since a script module cannot import another yet. A module whose text does not contain the word pays nothing. An interface of the module's own with that name is not the library's: `using` on it gives TH2151, like a type that does not implement it.
+- **`Closeable` is declared in each module that names it**, from the declaration of the library, `interface Closeable { fn close() }`, since a script module cannot use the types of another yet. A module whose text does not contain the word pays nothing. An interface of the module's own with that name is not the library's: `using` on it gives TH2151, like a type that does not implement it.
 - **A try whose body cannot throw has no region and no handler**: its finally is only the copies at each way out. Lowering checks the code of the body once it is lowered: jumps, labels, and reads, writes and arithmetic of numbers, bools and chars in locals cannot throw, and anything else, a call or a field included, may. Integer `/` and `%` may, and so may a conversion to `char`. The limits that stop a script (budget, stack, memory) cannot be caught, so they do not count. What the cleanup itself does does not matter.
 - **Code that cannot be reached is not emitted.** Flow analysis, which finds it already, gives the emitter the function without the statements of unreachable blocks, keeping the marks of regions and the labels where handlers start. This removes the copy of a cleanup after a body that always returns, and the `Panic` at the end of a function that seemed to fall through it. It also changes files of earlier parts: those of `match`, spans, stack structs and exceptions now emit fewer instructions or smaller frames, with the same results.
 - **Errors**: `return`, `break` or `continue` that would leave a deferred block is TH2150, as for `finally`; `using` on a value whose type does not implement `Closeable` is TH2151.
@@ -1297,7 +1297,7 @@ On the file of phase 2 every stage allocates what it did. On those of lists and 
 - **Finding a member:** extensions are indexed by the name of the member and the definition of the extended type. A member that the type does not have is looked for in its own extensions, those of its parents and those of its interfaces, so the cost does not grow with the extensions of other types. A module without extensions pays one comparison with null.
 - **Members of the language that are not built yet**, such as `List.sum`, count as members of the type (decided 22 Dec 2026): an extension with that name gets the warning today, and does not change meaning when the member arrives.
 - **Diagnostics:** TH2171, a type that cannot be extended; TH2172, a member that an extension cannot have; and the warning TH9011, a member that the type already has.
-- **Not built yet:** extensions of a type of another Thrud module, which need modules that import each other (phase 11), and `co fn`, which came with coroutines (phase 10).
+- **Not built yet:** extensions of a type of another Thrud module, which come with the types of other modules ([phase 11](#phase-11-modules)), and `co fn`, which came with coroutines (phase 10).
 
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs. The same member in the type and in an extension:
 
@@ -1475,6 +1475,41 @@ Compile cost. On a generated file (`--stages coroutinevalues`: 10,015 lines, 238
 | Emit | 16.2 ms | 1,415 bytes |
 
 The 35 generated files of earlier phases, and those of generators and waits, give the same module, byte for byte. In the three whose stages were compared (waits, events and lambdas), binding allocates at most 0.5% more and lowering at most 0.8%. The program `waits` takes what it took.
+
+### Phase 11: modules
+
+**Decided (22 Dec 2026):** it is built in six pull requests:
+
+1. Imports of functions, global variables and constants between scripts.
+2. Types of other modules.
+3. The order of the initial values, by what each one reads.
+4. Metadata, and modules compiled apart.
+5. Attributes and reflection.
+6. Host modules with Thrud code.
+
+**First pull request, done (22 Dec 2026):** the scripts of a compilation see each other.
+
+- **Groups.** The modules that import each other are the strongly connected components of the graph of imports, which is known from the syntax. Groups are compiled after those they import, and among those that could be next goes the first by name; the result has the modules in that order, so loading them in it initializes each one after those it needs. A compilation of one file skips all of it.
+- **A group is bound in stages.** Declarations, imports, bases, types of fields, signatures, constants, initial values and bodies: each stage ends in every module of the group before the next begins. So what a module needs of another is as far as what it needs of itself, and no stage has a special case for cycles. A module alone goes through the same stages. A constant that depends on one of another module of the group asks the binder of that module; a cycle between them is TH4002, as inside a module.
+- **Names.** `import a.b` and `import a.b as c` declare the name of a module, which is not a value (TH2189). `c.f` is bound as `f` is, with what the other module offers instead of what the scope has, so calls, assignments, `ref`, events and function values need no code of their own. `module.f` looks in the own module, for what a local hides; `module` is an ordinary name anywhere else.
+- **What a module offers** is what it declares, unless it is `private` (TH2185), and what it takes with `public import`, through any number of modules.
+- **In the bytecode** a function of another module is an import, made once per module, and its call is an ordinary `Call`: it costs what a call inside the module costs. A global of another module takes one instruction more, `ExtGlobPtr`, which gives its address.
+- **Counting.** A call to another module counts as one that writes references, so nothing borrowed stays borrowed across it: the other module can change without this one being compiled again.
+- **Names of modules** made from the path must be valid names (TH2188), two that differ only in case are an error (TH2187), and an import that nothing uses is a warning (TH9013), except if its name starts with `_`.
+- **Not built yet (TH2001):** types declared in another script, generic functions of other modules, and functions and variables whose type is an array, a collection, `any`, an interface or an exception. At run time each module defines the types it uses, so an object made in one would not pass a type test of another. The second pull request makes them one. Nor can more than one module of a cycle have initial values that are not constants, which is for the third.
+- **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the fourth.
+
+Compile cost. On a program of many files (`--stages modules`: 78 files that import each other, some in cycles, 10,146 lines and 219 KiB in all; each uses functions, variables and constants of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.8 ms | 2,180 bytes |
+| Bind, with the order of the modules | 4.2 ms | 767 bytes |
+| Lower | 1.1 ms | 410 bytes |
+| Flow analysis | 1.8 ms | 169 bytes |
+| Emit | 4.9 ms | 747 bytes |
+
+The 38 generated files of one module of earlier phases give the same module, byte for byte. In the three whose stages were compared (phase 2, events and generic types), no stage allocates more than 0.3% more than before.
 
 ### Where the rest of the roadmap fits
 

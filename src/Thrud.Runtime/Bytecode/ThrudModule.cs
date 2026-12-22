@@ -312,7 +312,12 @@ public sealed unsafe class ThrudModule : IDisposable
         var globals = new GlobalDefinition[r.Count(14)];
         for (int i = 0; i < globals.Length; i++)
         {
-            globals[i] = new GlobalDefinition(r.String(), r.Enum(FieldKind.Struct), r.Int32(), r.Int32(), r.Byte() != 0);
+            string name = r.String();
+            FieldKind kind = r.Enum(FieldKind.Struct);
+            int typeIndex = r.Int32(), offset = r.Int32();
+            byte visibility = r.Byte();
+            Check(visibility <= 2, name, "visibility");
+            globals[i] = new GlobalDefinition(name, kind, typeIndex, offset, visibility == 1, visibility == 2);
         }
 
         Globals = globals;
