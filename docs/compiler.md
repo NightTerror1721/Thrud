@@ -222,7 +222,7 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 6 | **Functions as values** | Function types, lambdas, closures, bound methods, `fn this` callers, events with `+=` and `-=` | Plain functions as values allocate nothing |
 | 7 | **Errors and cleanup** | `throw`, `try`/`catch`/`finally`, `defer`, `using` and `Closeable`, standard exceptions, `checked` with its new opcodes ([opcodes.md](opcodes.md#checked-arithmetic-and-conversions)) | Exceptions of the runtime, of the host and of scripts are caught the same way |
 | 8 | **Generics** | Generic types and functions, constraints, specialization for value types, shared code with type handles for references, variance; structs that implement interfaces, with boxing and `readonly fn` in interfaces (moved from phase 4) | `List<int>` and `List<Vector3>` are specialized; `List<Enemy>` and `List<Item>` share code |
-| 9 | **Type operators** | Operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
+| 9 | **Read-only types and type operators** | First `readonly T`, `readonly class` and `readonly enum`, with variance through them; then operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
 | 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
 | 11 | **Modules** | Several modules and files, imports, visibility, cycle groups, initialization order, metadata section, attributes, reflection, exported constants and generic definitions | Modules compiled apart link and run; changing a public layout forces recompiling dependents |
 | 12 | **Compile time** | `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
@@ -1093,7 +1093,7 @@ Decided while building it (22 Dec 2026):
 - **A variant parameter in a position that does not suit it** is TH2165, at the type where it is written. In a class or a struct only the read-only members count, as in the language.
 - **Two instances of an interface of which one converts to the other** are TH2166, also when one comes from the parent.
 - **An interface of itself.** `class C: Sink<Sink<C>>` can make a conversion ask the same question without end. The compiler looks 16 types deep and then answers no.
-- **Not built yet:** classes, structs that are not `readonly` and enums can declare `in T` and `out T`, and their positions are checked, but they convert only through `readonly`, and neither `readonly T` nor `readonly class` and `readonly enum` exist in the compiler. No phase of the table names them. A field such as `List<T>` in a `readonly struct` with `out T` gives TH2001 for the same reason: it is only safe once what the field refers to is read-only.
+- **Not built yet:** classes, structs that are not `readonly` and enums can declare `in T` and `out T`, and their positions are checked, but they convert only through `readonly`, and neither `readonly T` nor `readonly class` and `readonly enum` exist in the compiler. They are the first part of phase 9. A field such as `List<T>` in a `readonly struct` with `out T` gives TH2001 for the same reason: it is only safe once what the field refers to is read-only.
 
 **Measured (22 Dec 2026).** On the 23 files of earlier parts and on those of the second and third pull requests, the output is byte for byte the same as before, and binding the file of phase 2 allocates the same 467 bytes per line. In a loop of 100,000 turns, on CoreCLR, in microseconds, the same in two runs unless both are given:
 
@@ -1116,6 +1116,12 @@ Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; p
 | Lower | 0.7 ms | 175 bytes |
 | Flow analysis | 1.1 ms | 143 bytes |
 | Emit | 9 to 20 ms | 1,123 to 1,132 bytes |
+
+### Phase 9: read-only types and type operators
+
+**Decided (22 Dec 2026, Marc):** the phase starts with `readonly T`, `readonly class` and `readonly enum`, which the design had and no phase named. They come before the operators because classes, enums and ordinary structs convert by variance only through them, and because what `this` refers to in a `readonly fn` is not read-only until they exist.
+
+**Open:** `const T`, `freeze` and the `const` types ([language.md](language.md#immutable-const)) have no phase either. Phase 12 is proposed, with the constants of reference types.
 
 ### Where the rest of the roadmap fits
 
