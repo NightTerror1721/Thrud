@@ -15,10 +15,10 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "generators" for the one of co fn and yield; "waits" for the one of start and the functions that wait; "coroutinevalues" for the one of co lambdas and of co fn and events as values; "modules" for the many files that import each other; "modulegenerics" for those that use the generic code and the extensions of others; "initial" for those with values given when loading; "moduletypes" for those that use the types of others; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "generators" for the one of co fn and yield; "waits" for the one of start and the functions that wait; "coroutinevalues" for the one of co lambdas and of co fn and events as values; "modules" for the many files that import each other; "modulegenerics" for those that use the generic code and the extensions of others; "modulevariance" for those that convert by variance objects of others; "initial" for those with values given when loading; "moduletypes" for those that use the types of others; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
-        string[] files = kind switch { "modules" => CompileSource.GenerateModules(10_000), "moduletypes" => CompileSource.GenerateModuleTypes(10_000), "modulegenerics" => CompileSource.GenerateModuleGenerics(10_000), "initial" => CompileSource.GenerateInitialValues(10_000), _ => [] };
+        string[] files = kind switch { "modules" => CompileSource.GenerateModules(10_000), "moduletypes" => CompileSource.GenerateModuleTypes(10_000), "modulegenerics" => CompileSource.GenerateModuleGenerics(10_000), "modulevariance" => CompileSource.GenerateModuleVariance(10_000), "initial" => CompileSource.GenerateInitialValues(10_000), _ => [] };
         string text = files.Length > 0 ? string.Concat(files) : kind switch
         {
             "values" => CompileSource.GenerateValues(10_000),
@@ -73,6 +73,12 @@ internal static class StageQuickRun
         if (Environment.GetEnvironmentVariable("THRUD_HASH") is not null)
         {
             Thrud.Compiler.CompileResult result = Thrud.Compiler.Compilation.Create(sources, s_host is null ? [] : [api]).Emit();
+            if (!result.Success)
+            {
+                Console.WriteLine(string.Join("\n", result.Diagnostics.Take(5)));
+                return;
+            }
+
             byte[] file = [.. result.Modules.SelectMany(m => m.File)];
             Console.WriteLine($"Module {file.Length} bytes, SHA-256 {Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))}");
             if (s_host is not null)
@@ -81,9 +87,18 @@ internal static class StageQuickRun
                 return;
             }
 
-            // Loading verifies every function, as a game would.
-            using Thrud.Runtime.Instance instance = new Thrud.Runtime.ThrudRuntime().CreateInstance();
-            Console.WriteLine($"Loaded: {instance.Load([.. result.Modules.Select(m => Thrud.Runtime.Bytecode.ThrudModule.Load(m.File))])}");
+            // Loading verifies every function, as a host would. The best of some, since the first one also compiles the loader.
+            double best = double.MaxValue;
+            Thrud.Runtime.Status status = default;
+            for (int i = 0; i < 40; i++)
+            {
+                using Thrud.Runtime.Instance instance = new Thrud.Runtime.ThrudRuntime().CreateInstance();
+                var clock = Stopwatch.StartNew();
+                status = instance.Load([.. result.Modules.Select(m => Thrud.Runtime.Bytecode.ThrudModule.Load(m.File))]);
+                best = Math.Min(best, clock.Elapsed.TotalMilliseconds);
+            }
+
+            Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Loaded: {status}, in {best:F2} ms at best"));
             return;
         }
 
@@ -187,7 +202,7 @@ internal static class StageQuickRun
             return made;
         });
         (BoundModule, List<LoweredFunction>, LoweredFunction?)[] written = [.. modules.Select((module, m) => (module, lowered[m], initializers[m]))];
-        Measure(samples, "Emit", () => ModuleEmitter.Emit(written, [], null));
+        Measure(samples, "Emit", () => ModuleEmitter.Emit(written, [], null, null));
 
         // The parts of the emitter, apart: instruction choice into IR with one emitter for each file, as the
         // module emitter does, then register allocation on copies of the IR made outside the measure.

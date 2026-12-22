@@ -25,8 +25,8 @@ public sealed unsafe partial class Instance
     /// <summary>The types that the modules share, by their names.</summary>
     internal Dictionary<string, nint> SharedTypes { get; } = [];
 
-    /// <summary>For the name of a shared type, the shared interfaces to which it converts by variance.</summary>
-    internal Dictionary<string, List<nint>> Conversions { get; } = [];
+    /// <summary>The shared types that convert by variance.</summary>
+    internal VariantTypes VariantTypes { get; } = new();
 
     /// <summary>The storage of the globals that several modules define, by name: that of the first one, with its kind and its type.</summary>
     internal Dictionary<string, (nint Address, FieldKind Kind, nint Type)> SharedGlobals { get; } = [];
@@ -274,7 +274,7 @@ internal sealed unsafe class LinkedModule(ThrudModule module, ModuleContext* con
     /// <summary>A public function.</summary>
     public int FindFunction(string name) => _functions.GetValueOrDefault(name, -1);
 
-    /// <summary>A function that another module can import: a public one, or one for the modules of its mod.</summary>
+    /// <summary>A function that another module can import: a public one, or one for the modules of its package.</summary>
     public int FindImported(string name)
     {
         int index = FindFunction(name);

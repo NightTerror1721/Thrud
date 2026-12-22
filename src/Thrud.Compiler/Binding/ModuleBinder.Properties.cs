@@ -333,8 +333,9 @@ internal sealed partial class ModuleBinder
                     return MakeFunction(accessor, required);
                 }
 
-                if (member is FieldSymbol { IsPrivate: false } field && (required.IsSetter ? field.IsMutable && field.Type.IsSameAs(wanted.Type) : Binder.KeepsRepresentation(field.Type, wanted.Type)))
+                if (member is FieldSymbol { IsPrivate: false } field && !IsHiddenFrom(structure, field) && (required.IsSetter ? field.IsMutable && field.Type.IsSameAs(wanted.Type) : Binder.KeepsRepresentation(field.Type, wanted.Type)))
                 {
+                    NotePublic(field, type == structure && VisibilityOf(wanted.Owner) == Visibility.Public);
                     return FieldAccessor(field, required);
                 }
             }

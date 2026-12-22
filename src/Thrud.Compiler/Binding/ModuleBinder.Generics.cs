@@ -884,7 +884,7 @@ internal sealed partial class ModuleBinder
     }
 
     /// <summary>Whether <c>S()</c> is valid anywhere: a public constructor that takes nothing, or the automatic one when every field has a value.</summary>
-    private static bool HasPlainConstructor(TypeSymbol type)
+    private bool HasPlainConstructor(TypeSymbol type)
     {
         if ((type.Struct ?? type.Class) is not { IsEnum: false, IsAbstract: false, IsInterface: false, IsOfLanguage: false } structure)
         {
@@ -892,7 +892,7 @@ internal sealed partial class ModuleBinder
         }
 
         return structure.Constructors.Count > 0
-            ? structure.Constructors.Exists(c => !c.IsPrivate && !c.IsProtected && c.Parameters.All(p => p.HasDefault || p.IsParams))
+            ? structure.Constructors.Exists(c => !c.IsPrivate && !c.IsProtected && !IsOfOtherPackage(c) && c.Parameters.All(p => p.HasDefault || p.IsParams))
             : structure.AutomaticConstructor is { } automatic && automatic.Parameters.All(p => p.HasDefault);
     }
 }

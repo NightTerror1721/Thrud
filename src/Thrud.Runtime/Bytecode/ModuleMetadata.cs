@@ -17,6 +17,9 @@ public sealed class ModuleMetadata
 
     public string ModuleName { get; init; } = "";
 
+    /// <summary>The package that the module is of, whose other modules are the only ones that see what is <c>internal</c>; empty for none, as when all is compiled for one program.</summary>
+    public string Package { get; init; } = "";
+
     /// <summary>The path of the source, for the errors in the generic code that others compile.</summary>
     public string SourcePath { get; init; } = "";
 
@@ -66,7 +69,7 @@ public sealed class ModuleMetadata
             others[i] = r.String();
         }
 
-        return new ModuleMetadata { ModuleName = name, Declarations = declarations, SourcePath = path, Outline = outline, OpenConstructors = open, RunOthers = others };
+        return new ModuleMetadata { ModuleName = name, Package = r.String(), Declarations = declarations, SourcePath = path, Outline = outline, OpenConstructors = open, RunOthers = others };
     }
 
     internal static (string Name, ulong Hash)[] ReadDeclarations(ref ByteReader r)
@@ -106,6 +109,7 @@ public sealed class ModuleMetadata
             w.String(function);
         }
 
+        w.String(Package);
         return w.ToArray();
     }
 }

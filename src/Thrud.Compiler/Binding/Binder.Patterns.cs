@@ -516,9 +516,8 @@ internal sealed partial class Binder
             {
                 if (type.Struct!.Lookup(name) is [FieldSymbol fieldSymbol])
                 {
-                    if (fieldSymbol.IsPrivate && !IsAround(type.Struct))
+                    if (!CanSee(fieldSymbol, type.Struct, fieldSymbol.IsPrivate, isProtected: false, nameToken))
                     {
-                        Error(Codes.PrivateMember, nameToken, name, type.Struct.Name);
                         continue;
                     }
 

@@ -1,6 +1,6 @@
 # Thrud
 
-A statically and strongly typed scripting language for games, written in C# 14 and .NET 10.
+A statically and strongly typed, general-purpose scripting language that any .NET program can embed, written in C# 14 and .NET 10.
 
 The design is in [docs](docs/README.md).
 

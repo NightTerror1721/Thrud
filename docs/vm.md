@@ -45,8 +45,8 @@ So the base instruction set has no vector or matrix instructions. `Vector3` and 
  └───────────────────────────────────────────────────────────────┘
 ```
 
-- A **module** is the output of compiling one script or mod. Its code is shared by every instance that loads it, and stays in memory until the module is disposed and the last of those instances is closed.
-- An **instance** is a sandbox: its own memory, limits and globals. A mod is usually one instance; a game may put all its own scripts in one instance.
+- A **module** is the output of compiling one script. Its code is shared by every instance that loads it, and stays in memory until the module is disposed and the last of those instances is closed.
+- An **instance** is a sandbox: its own memory, limits and globals. An untrusted package is usually one instance; a program may put all its own scripts in one.
 - The **interpreter** is stateless. Everything it needs is in unmanaged memory owned by the instance, so a trap or a budget stop leaves a state that can be inspected, unwound, or (later) resumed.
 
 ## Type model: value types and reference types
@@ -205,7 +205,7 @@ The real risk in .NET is not the cache but the JIT: above roughly 60,000 bytes o
 
 ### Superinstructions
 
-New fused instructions are added only when a benchmark shows they pay off, and only if IL translation stays one instruction at a time. Candidates to measure, chosen from what mod scripts do most: `AddK32` + `JmpLtS32` (loop increment and test), `LdFld` + fused compare and jump (checking an object's field), `CallHost` followed by `RefMove` (an API call returning an object), and only if real scripts show heavy vector math, vector operations such as `a + b * s`.
+New fused instructions are added only when a benchmark shows they pay off, and only if IL translation stays one instruction at a time. Candidates to measure, chosen from what scripts that extend a program do most: `AddK32` + `JmpLtS32` (loop increment and test), `LdFld` + fused compare and jump (checking an object's field), `CallHost` followed by `RefMove` (an API call returning an object), and only if real scripts show heavy vector math, vector operations such as `a + b * s`.
 
 ## Frames and stacks
 
@@ -299,7 +299,7 @@ An entry costs about 10 ns, so what it asks of .NET shows. **Implemented 22 Dece
 
 **Null.** Reference types in the language are non-nullable by default; nullable references (`T?`) and weak upgrades are checked explicitly with `IsNull` or a fused `JmpIfNull`. Field and element instructions do **not** check for null. This relies on the compiler, and on the verifier if bytecode ever comes from outside (see open question 4).
 
-**Memory views.** A view is a 2-register struct `{pointer, length}` over memory that belongs to an array or to the host. It uses the same element instructions as arrays, with a bounds check. It is the general mechanism for batches: a game that wants a script to process many objects at once can hand it a view over its own buffer, with no copy. It is not the common case for mod scripts.
+**Memory views.** A view is a 2-register struct `{pointer, length}` over memory that belongs to an array or to the host. It uses the same element instructions as arrays, with a bounds check. It is the general mechanism for batches: a host that wants a script to process many objects at once can hand it a view over its own buffer, with no copy. It is not the common case.
 
 ## Classes, inheritance and interfaces
 
@@ -484,8 +484,8 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 The VM side of the host boundary (architecture.md, "Host boundary"):
 
 - Imports are resolved **once per instance at load time**, by name and signature, into the import table. A missing import fails the load, not the call.
-- `CallHost` is one indirect call; the adapter reads registers directly, so there is no marshalling. For mod scripts this is the hottest path of all, so its cost is measured from the first benchmark.
-- **Events:** most mod code runs because the host calls a handler (`on_damaged`, `on_enter`…). Entering the VM must be cheap: no allocation, a call record and a jump.
+- `CallHost` is one indirect call; the adapter reads registers directly, so there is no marshalling. For scripts that extend a program this is the hottest path of all, so its cost is measured from the first benchmark.
+- **Events:** most of that code runs because the host calls a handler (`on_damaged`, `on_enter`…). Entering the VM must be cheap: no allocation, a call record and a jump.
 - **Batched entry:** where a host does want per-object updates, it can call one script function per frame with a view over its data, instead of one call per object.
 - Host objects are 8-byte handles (index + generation). Using a stale handle is detected by the host and becomes a trap, never a read of freed memory.
 
@@ -514,7 +514,7 @@ The standard classes are types of the `std` module that every module imports by 
 
 `finally` is compiled as a copy of its block on each normal exit, plus a catch-any handler that runs it and ends with `Rethrow`. `catch (E e) when (cond)` is a handler that tests the condition and rethrows if false.
 
-**Not catchable: limits and panics.** `BudgetExhausted`, `StackOverflow`, `OutOfMemory` and `Panic` stop the whole call chain straight back to the host, without running handlers or `finally` blocks. A script must not be able to catch the limit that stops it, or a mod could keep running forever; and running code after the memory limit would need memory. `Panic` is for failed assertions and unreachable code. The host can still choose to resume the instance afterwards or discard it.
+**Not catchable: limits and panics.** `BudgetExhausted`, `StackOverflow`, `OutOfMemory` and `Panic` stop the whole call chain straight back to the host, without running handlers or `finally` blocks. A script must not be able to catch the limit that stops it, or untrusted code could keep running forever; and running code after the memory limit would need memory. `Panic` is for failed assertions and unreachable code. The host can still choose to resume the instance afterwards or discard it.
 
 **Cost of a throw:** an allocation (the exception object; the VM keeps one preallocated per instance for the rare case where creating it fails) plus a table search per frame left. That is fine for errors, and the documentation will advise against exceptions for ordinary control flow.
 
@@ -559,7 +559,7 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Debug | Line table (instruction → line) and source file |
 | Metadata | Only if the header has its flag: what other modules need to be compiled against the file (see [modules.md](modules.md#compiling-against-a-file)) |
 
-Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)); the same for a global with that flag, which is imported from a module without name. An interface with the flag `Converted` is followed by the names of the types that convert to it by variance. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
+Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)); the same for a global with that flag, which is imported from a module without name. A shared type with the flag `Shaped` is followed by the indexes of its *shapes*, and a module with any has them at the end of its types: for each type that [variance](modules.md#linking) needs to compare, its name, the generic type that it is of, its arguments with their rule (`in`, `out` or the same) and the types above it. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
 
 An import of kind `Declarations` names nothing for the code: it lists, for a module, hashes of the names of declarations and the hash that each must still have. The runtime reads the hashes in the metadata and skips the rest.
 
@@ -567,7 +567,7 @@ An import of kind `Declarations` names nothing for the code: it lists, for a mod
 
 ## Verification
 
-Mods are distributed as source and compiled at load time (architecture.md), so the verifier is mainly a safety net against our own compiler's mistakes. It runs on every load unless `InstanceOptions.Verify` is false.
+Untrusted packages are distributed as source and compiled at load time (architecture.md), so the verifier is mainly a safety net against our own compiler's mistakes. It runs on every load unless `InstanceOptions.Verify` is false.
 
 **First pass, each instruction on its own:** the opcode exists; registers are inside the frame and not in the memory area; only reference instructions write owned registers; jumps and handlers land on the start of an instruction of the same function; the code cannot run past its end; `Switch` only jumps forward; indexes, constants, shifts and offsets are in range; types are of the right kind (`New` with a class that is not abstract…); globals are accessed with their type; `co fn` functions are only called from others.
 
@@ -686,7 +686,7 @@ This is not the inlining of the compiler's optimizer (phase 14), which will help
 
 ### When it compiles
 
-**Implemented 22 December 2026.** Everything starts on the interpreter, and what runs often is compiled in another thread while the script goes on. Most functions of a mod run rarely, and the JIT takes far longer than the rest of the compiler and the loader together: about a third of a millisecond for each function. Compiling a function on its first call would stop the game for that long in the middle of a frame.
+**Implemented 22 December 2026.** Everything starts on the interpreter, and what runs often is compiled in another thread while the script goes on. Most functions run rarely, and the JIT takes far longer than the rest of the compiler and the loader together: about a third of a millisecond for each function. Compiling a function on its first call would stop the program for that long, in a game in the middle of a frame.
 
 - **What counts.** A function is compiled after 30 calls (`IlTranslator.CallsBeforeCompiling`). Each 1,024 units of budget that a call spends, with what it calls, count as one call more, so a function that the game calls once per frame and does a lot does not wait for 30 frames.
 - **It costs nothing afterwards.** While calls to a function are being counted, its `Reach` is more than any stack has, so the interpreter calls it as if it were compiled, through `Entry`, which counts and runs it on another level of the interpreter. When there are enough calls, `Reach` is again the size of the frame, until the compiled code is ready. The loop of the interpreter does not know about counters, and its code is the same as without them.

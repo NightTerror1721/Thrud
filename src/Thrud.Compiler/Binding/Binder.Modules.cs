@@ -99,14 +99,17 @@ internal sealed partial class Binder
         return TypeSymbol.Error;
     }
 
-    private IReadOnlyList<Symbol> MembersOf(ModuleSymbol module, string name, out bool isHidden)
+    /// <param name="missing">What to say when there is none.</param>
+    private IReadOnlyList<Symbol> MembersOf(ModuleSymbol module, string name, out DiagnosticDescriptor missing)
     {
+        missing = Codes.NotImportable;
         if (module != _owner.Names)
         {
-            return module.Offered(name, out isHidden);
+            IReadOnlyList<Symbol> offered = module.Offered(name, out bool isHidden), seen = _owner.SeenFromPackage(offered);
+            missing = isHidden ? Codes.PrivateToModule : seen.Count < offered.Count ? Codes.InternalToPackage : missing;
+            return seen;
         }
 
-        isHidden = false;
         return module.Lookup(name);
     }
 
@@ -122,10 +125,10 @@ internal sealed partial class Binder
     /// </summary>
     private object? FindIn(ModuleSymbol module, SyntaxToken name)
     {
-        IReadOnlyList<Symbol> found = MembersOf(module, name.ValueText, out bool isHidden);
+        IReadOnlyList<Symbol> found = MembersOf(module, name.ValueText, out DiagnosticDescriptor missing);
         if (found.Count == 0)
         {
-            Report(isHidden ? Codes.PrivateToModule : Codes.NotImportable, module.Name, name.ValueText);
+            Report(missing, module.Name, name.ValueText);
             return null;
         }
 

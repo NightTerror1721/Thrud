@@ -7,7 +7,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 ## Goals
 
 1. Save and restore the state of scripts: objects, globals and, if possible, suspended coroutines.
-2. Survive changes between versions of a game or mod: added, removed and renamed fields.
+2. Survive changes between versions of a program or package: added, removed and renamed fields.
 3. Never trust the input: a save file can be edited by the player.
 4. No reflection over .NET objects and no allocation in the frame: saving is an explicit, occasional operation.
 

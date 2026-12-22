@@ -4,6 +4,8 @@ Draft, last updated 16 December 2026. Everything is a proposal unless marked **d
 
 ## Overview
 
+**Decided 23 December 2026:** Thrud is a general-purpose language. Games, and the mods that players write for them, are a demanding use, which is why latency and isolation weigh so much in this design, but nothing in the language or the runtime is only for them. Modules are grouped in **packages** (an application, a library, a plugin, a mod), and `internal` means visible in the whole package.
+
 ```text
 .thrud source
    │  lexing, parsing, names, types
@@ -33,7 +35,7 @@ typed bytecode ─────► VM (every platform)
 
 Everything targets `net10.0` only.
 
-Any .NET 10 program can host Thrud. The IL backend is enabled only when `RuntimeFeature.IsDynamicCodeCompiled` is true. Elsewhere, mods run on the VM, so the VM has to be fast on its own.
+Any .NET 10 program can host Thrud. The IL backend is enabled only when `RuntimeFeature.IsDynamicCodeCompiled` is true. Elsewhere, scripts run on the VM, so the VM has to be fast on its own.
 
 ## Host requirements
 
@@ -54,7 +56,7 @@ The bindings generator will target `netstandard2.0`, as Roslyn source generators
 
 - Every Thrud value is an unmanaged type whose layout is known at compile time. There is no tagged dynamic value and no boxing.
 - Each function has a frame of 8-byte registers on an unmanaged stack. Structs are flattened into one register per field; in memory they are packed ([vm.md](vm.md)).
-- **Decided 16 December 2026:** the VM is designed for user and mod scripts (event handlers, game rules, API calls), not around math types. `Vector3` and similar are ordinary library structs with no instructions of their own. In memory they have a fixed packed layout, so arrays of them can be passed by pointer to a host with the same layout; the host checks this at startup with `sizeof` and field offsets.
+- **Decided 16 December 2026:** the VM is designed for the scripts that extend a program (event handlers, rules, API calls), not around math types. `Vector3` and similar are ordinary library structs with no instructions of their own. In memory they have a fixed packed layout, so arrays of them can be passed by pointer to a host with the same layout; the host checks this at startup with `sizeof` and field offsets.
 - Host objects are not pointers in scripts. They are 8-byte identifiers, made of an index and a generation, that the host resolves. A destroyed object is detected instead of reading freed memory.
 - Temporary per-frame memory comes from `NativeArena`, which is emptied all at once.
 
@@ -79,7 +81,7 @@ Counts are not atomic, because each instance belongs to a single thread. The ins
 
 **Cycles.** They are broken with weak references (`weak`), which become null as soon as the object is destroyed. An unbroken cycle uses memory until the instance is closed. In development, closing an instance will list the objects that were still alive.
 
-**Freeing.** It uses a pending list instead of recursive calls, so a very long linked list in a mod cannot exhaust the stack. The work can be spread over frames. If memory runs out, pending work is finished before reporting an error. There will be no user-written destructors, so spreading the work does not change a script's result.
+**Freeing.** It uses a pending list instead of recursive calls, so a very long linked list in a script cannot exhaust the stack. The work can be spread over frames. If memory runs out, pending work is finished before reporting an error. There will be no user-written destructors, so spreading the work does not change a script's result.
 
 **Errors.** Registers holding references occupy a fixed area of the frame, zeroed on entry. If a script fails, that area is walked to release what it held. The IL backend keeps its references there too.
 
@@ -137,7 +139,7 @@ Each test program will run on all three backends and the results will be compare
 
 A VM that does not check types can be corrupted by tampered bytecode. Hence these rules:
 
-- Mods are distributed **as source code** and compiled when loaded. If external bytecode is ever accepted, it first goes through a verifier that checks types, registers, jumps and imports.
+- Untrusted packages, such as mods and plugins, are distributed **as source code** and compiled when loaded. If external bytecode is ever accepted, it first goes through a verifier that checks types, registers, jumps and imports.
 - A script sees only the imports the host grants it. It has no access to .NET, files or the network.
 - **Instructions:** a counter decremented per block, on backward jumps and on calls. The VM and IL count the same way.
 - **Memory:** each instance has its own heap with a maximum size. Closing the instance frees all of it.
@@ -177,5 +179,5 @@ struct Mover {
 5. Add IL and the tests that compare backends. **First part done 21 December 2026** (translation of every function that cannot suspend, and every test on both backends): design in [vm.md](vm.md#translation-to-il), results in [benchmarks.md](benchmarks.md#comparison). **22 December 2026:** short functions and virtual calls to them run in the place of the call, and only the functions that run often are compiled, in the background ([vm.md](vm.md#when-it-compiles)). Looking for a key in a map is 2 to 3 times faster ([vm.md](vm.md#maps-and-sets)), and with IL an event of the game is 1.3 times faster and creating and freeing objects 1.2.
 6. Bindings generator.
 7. Arrays, strings and classes, with reference counting.
-8. C# generation, mod loading and tools.
+8. C# generation, package loading and tools.
 9. Later, and separately: integration extensions for particular engines, built only on the public API.

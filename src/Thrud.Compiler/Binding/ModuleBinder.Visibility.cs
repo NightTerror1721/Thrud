@@ -222,6 +222,70 @@ internal sealed partial class ModuleBinder
         _ => "public",
     };
 
+    // Packages.
+
+    /// <summary>
+    /// Whether a symbol is of another package than the names of the code being bound, and not public. The code of a generic
+    /// is bound with the names of its own module, so it still sees what is internal there.
+    /// </summary>
+    internal bool IsOfOtherPackage(Symbol symbol) => _context.Packages is { } packages && IsHidden(symbol, _names.Source, packages);
+
+    /// <summary>The same for the class being completed, whatever code is being bound.</summary>
+    private bool IsHiddenFrom(StructSymbol structure, Symbol symbol) => _context.Packages is { } packages && structure.Source is { } source && IsHidden(symbol, source, packages);
+
+    private bool IsHidden(Symbol symbol, SourceText from, Dictionary<SourceText, string> packages) =>
+        symbol.Source is { } source && source != from && packages.TryGetValue(source, out string? package) && packages.TryGetValue(from, out string? asks) && package != asks && IsInternal(symbol);
+
+    /// <summary>Those that another package sees: all of them when all are of one package. Without any, the caller finds none.</summary>
+    internal IReadOnlyList<Symbol> SeenFromPackage(IReadOnlyList<Symbol> symbols) =>
+        _context.Packages is null || !symbols.Any(IsOfOtherPackage) ? symbols : [.. symbols.Where(s => !IsOfOtherPackage(s))];
+
+    /// <summary>Whether only its package sees a declaration that is not private: a protected one is for the subclasses of any.</summary>
+    private bool IsInternal(Symbol symbol)
+    {
+        if (_context.PublicByContract.Contains(symbol))
+        {
+            return false;
+        }
+
+        switch (symbol)
+        {
+            case StructSymbol type:
+                return VisibilityOf(type) != Visibility.Public;
+            case FunctionSymbol { Property: { } property }:
+                return IsInternal(property);
+            case FunctionSymbol { Event: { } raised }:
+                return IsInternal(raised);
+            case FunctionSymbol { Generic.Definition: { } definition } when definition != symbol:
+                return IsInternal(definition);
+            // These are as visible as their type: equals and its kind, operators, and constructors that nobody wrote.
+            case FunctionSymbol { IsEquality: true } or FunctionSymbol { Declaration: null or OperatorDeclarationSyntax }:
+                return false;
+            case FunctionSymbol function:
+                return WordOf(function) is not (Modifiers.Public or Modifiers.Protected);
+        }
+
+        (StructSymbol? owner, SyntaxNode? declaration) = symbol switch
+        {
+            FieldSymbol field => (field.Owner, field.Declaration),
+            PropertySymbol property => (property.Owner, property.Declaration),
+            EventSymbol raised => (raised.Owner, raised.Declaration),
+            GlobalSymbol global => (global.Owner, global.Declaration),
+            ConstantSymbol constant => (null, constant.Declaration),
+            _ => ((StructSymbol?)null, (SyntaxNode?)null),
+        };
+        return owner is not { IsInterface: true } && declaration is not null && Written(declaration) is not (Modifiers.Public or Modifiers.Protected);
+    }
+
+    /// <summary>Notes that a member without a word is public, since what it implements or overrides is.</summary>
+    private void NotePublic(Symbol member, bool isPublic)
+    {
+        if (isPublic && _context.Packages is not null)
+        {
+            _context.PublicByContract.Add(member is FunctionSymbol { Property: { } property } ? property : member is FunctionSymbol { Event: { } raised } ? raised : member);
+        }
+    }
+
     // Members that take the place of others.
 
     /// <summary>The word that the visibility of a method comes from: its own, or that of what it overrides.</summary>
@@ -257,6 +321,7 @@ internal sealed partial class ModuleBinder
         if (Written(method.Declaration) is var word && word == Modifiers.None)
         {
             SetVisibility(method, above == Modifiers.Public, above == Modifiers.Protected);
+            NotePublic(method, above == Modifiers.Public || _context.PublicByContract.Contains(inherited.Property ?? (Symbol)inherited));
         }
         else if (word != above)
         {

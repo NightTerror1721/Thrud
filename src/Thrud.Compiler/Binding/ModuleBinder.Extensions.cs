@@ -87,9 +87,9 @@ internal sealed partial class ModuleBinder
     internal IReadOnlyList<Symbol> MembersSeen(StructSymbol extension, string name)
     {
         IReadOnlyList<Symbol> members = extension.LookupOwn(name);
-        return extension.Source == Source || !members.Any(IsPrivate) ? members : [.. members.Where(m => !IsPrivate(m))];
+        return extension.Source == Source || !members.Any(IsHidden) ? members : [.. members.Where(m => !IsHidden(m))];
 
-        static bool IsPrivate(Symbol member) => member is FunctionSymbol { IsPrivate: true } or PropertySymbol { IsPrivate: true };
+        bool IsHidden(Symbol member) => member is FunctionSymbol { IsPrivate: true } or PropertySymbol { IsPrivate: true } || IsOfOtherPackage(member);
     }
 
     /// <summary>
