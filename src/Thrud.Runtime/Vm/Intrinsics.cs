@@ -395,17 +395,51 @@ public static unsafe partial class Intrinsics
         return Return(w, Strings.Create(s, buffer[..rune.EncodeToUtf8(buffer)]));
     }
 
-    private static Status StringFromI32(ExecState* s, ulong* w) => Format(s, w, (int)w[0]);
+    private static Status StringFromI32(ExecState* s, ulong* w) => FormatInteger(s, w, (int)w[0]);
 
-    private static Status StringFromU32(ExecState* s, ulong* w) => Format(s, w, (uint)w[0]);
+    private static Status StringFromU32(ExecState* s, ulong* w) => FormatDigits(s, w, (uint)w[0], isNegative: false);
 
-    private static Status StringFromI64(ExecState* s, ulong* w) => Format(s, w, (long)w[0]);
+    private static Status StringFromI64(ExecState* s, ulong* w) => FormatInteger(s, w, (long)w[0]);
 
-    private static Status StringFromU64(ExecState* s, ulong* w) => Format(s, w, w[0]);
+    private static Status StringFromU64(ExecState* s, ulong* w) => FormatDigits(s, w, w[0], isNegative: false);
 
     private static Status StringFromF32(ExecState* s, ulong* w) => Format(s, w, F32(w[0]));
 
     private static Status StringFromF64(ExecState* s, ulong* w) => Format(s, w, F64(w[0]));
+
+    private static Status FormatInteger(ExecState* s, ulong* w, long value) =>
+        FormatDigits(s, w, value < 0 ? 0 - (ulong)value : (ulong)value, value < 0);
+
+    /// <summary>Writes the digits in the string itself, which is what makes it faster than a general format.</summary>
+    private static Status FormatDigits(ExecState* s, ulong* w, ulong value, bool isNegative)
+    {
+        const int MaxDigits = 20;
+        int length = 1;
+        for (ulong limit = 10; length < MaxDigits && value >= limit; limit *= 10)
+        {
+            length++;
+        }
+
+        length += isNegative ? 1 : 0;
+        ObjectHeader* result = Strings.CreateUninitialized(s, length, isAscii: true);
+        if (result != null)
+        {
+            byte* start = (byte*)(result + 1);
+            byte* p = start + length;
+            do
+            {
+                (value, ulong digit) = Math.DivRem(value, 10);
+                *--p = (byte)('0' + digit);
+            }
+            while (value != 0);
+            if (isNegative)
+            {
+                *start = (byte)'-';
+            }
+        }
+
+        return Return(w, result);
+    }
 
     private static Status Format<T>(ExecState* s, ulong* w, T value) where T : unmanaged, IUtf8SpanFormattable
     {

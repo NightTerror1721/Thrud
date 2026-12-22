@@ -122,7 +122,7 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - **Against the interpreter**, IL is 3.7 times faster on average, and 10 to 15 in loops over numbers and memory (`nbody`, `spans`, `states`).
 - **Against C#**, it takes twice as long on average, where the interpreter took 7.6 times. It ties in `loop` and `checked`, and is within 1.6 times in half of the programs.
 - **Against LuaJIT**, it is 1.4 times faster on average and wins or ties in 22 of the 26 programs. LuaJIT keeps `maps`, `dictionary`, `fib` and `states`.
-- **Where it gains little**, the time is in the runtime and not in the script: `maps` and `strings` (native functions), `events` (entering a script from the host, 25 ns each time) and `host`. Those are the next places to look at, and an improvement there helps the interpreter too.
+- **Where it gains little**, the time is in the runtime and not in the script: `maps` and `strings` (native functions, faster since then, as explained below), `events` (entering a script from the host, 25 ns each time) and `host`. Those are the next places to look at, and an improvement there helps the interpreter too.
 - **Calls** cost about 6 ns less than in the interpreter, but arguments still travel in memory. In later runs `fib` is at 1.24 times C#, so passing them in CPU registers has little left to gain there. Virtual calls were 6.3 times slower than C# in `virtual1` until their code went in the place of the call too, as explained below.
 - `exceptions` is 5 times faster than C#, because a Thrud exception does not use those of .NET.
 
@@ -152,6 +152,20 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - These methods have one line, which is the best case: the longer the method, the less the call matters. The programs also have only three classes. A call that can run more than three functions is not faster than before.
 - The other programs do not change: `states` was 1.5 times faster in these runs, but it had also given both times before this change. `stackstructs`, which seemed slower in them, gave the same in four more pairs.
 - Loading the module of 556 functions takes the same time and less than 1 % more managed memory.
+
+**Maps and strings** ([vm.md](vm.md#maps-and-sets)), **Measured (2026-12-22)**: the version before and after, in µs, alternating them with the process fixed to one core. "C#" is the table above, so the last column is approximate.
+
+| Program | VM before | VM after | | IL before | IL after | | IL ÷ C# after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| maps | 6,806 | 4,396 | 1.5× | 5,273 | 1,602 | 3.3× | 3.7 |
+| dictionary | 2,832 | 1,978 | 1.4× | 1,582 | 719 | 2.2× | 1.5 |
+| strings | 636 | 530 | 1.2× | 509 | 411 | 1.2× | 3.5 |
+
+- Three more rounds, with the machine busier and every time 1.6 times longer, gave the same ratios: 3.0, 2.4 and 1.2 in IL, and 1.7, 1.5 and 1.2 in the interpreter.
+- **Maps** checked the class and the entries field by field in each call, and kept what they read in memory instead of in CPU registers. A lookup went from about 17 to about 5 ns, the rest of the loop included.
+- **Strings** wrote integers with the general format of .NET, and freed each string through the list that is for objects with others inside.
+- With IL, `maps` is now faster than Lua 5.4, and LuaJIT is still 7 times faster in it and 2 in `dictionary`.
+- The other 23 programs do not change: in two rounds they stay within 7 %, except `lists` (1.16 times faster in the interpreter) and the programs of virtual calls, which move up to 16 % in both directions.
 
 **Loading** the generated module of 10,014 lines (556 functions, 16,457 instructions), **Measured (2026-12-21)** in three alternate runs of the version before and after making the loader cheaper:
 
