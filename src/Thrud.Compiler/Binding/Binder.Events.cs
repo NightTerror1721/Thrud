@@ -162,7 +162,7 @@ internal sealed partial class Binder
                     return null;
                 }
 
-                BoundExpression receiver = BindValue(member.Target, null);
+                BoundExpression receiver = Constrained(BindValue(member.Target, null), name);
                 return (receiver.Type.Struct ?? receiver.Type.Class)?.Lookup(name) is [EventSymbol found2, ..] ? (found2, receiver) : null;
             }
 

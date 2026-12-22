@@ -43,6 +43,7 @@ internal sealed partial class Binder
         _function = lambda;
         _struct = enclosing._struct;
         _enclosing = enclosing;
+        GenericAround = enclosing.GenericAround;
         _checked = enclosing._checked;
     }
 
@@ -274,7 +275,7 @@ internal sealed partial class Binder
     /// The parameters' types come from those written or from the function type expected; the result is that of
     /// the type expected, or deduced from the body.
     /// </summary>
-    private BoundExpression BindLambda(LambdaExpressionSyntax syntax, TypeSymbol? target, TypeSymbol[]? givenParameters = null)
+    private BoundExpression BindLambda(LambdaExpressionSyntax syntax, TypeSymbol? target, TypeSymbol?[]? givenParameters = null)
     {
         if (syntax.CoKeyword is { } co)
         {
@@ -329,10 +330,10 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        module.AddMember(lambda);
+        _owner.AddLambdaFunction(lambda);
         var binder = new Binder(_owner, lambda, this);
         BoundBlock body = binder.BindLambdaBody(syntax, expected?.Result);
-        _owner.LambdaBodies.Add(lambda, body);
+        _owner.AddLambda(lambda, body);
 
         TypeSymbol valueType = module.FunctionType([.. symbols.Select(p => p.Type)], [.. symbols.Select(p => p.RefKind)], lambda.ReturnType);
         BoundExpression value = MakeClosure(syntax, lambda, valueType, binder._sources);

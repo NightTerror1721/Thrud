@@ -59,17 +59,42 @@ internal sealed partial class Binder
     }
 
     /// <summary>A function that needs no environment as a value: its descriptor, and null.</summary>
-    private BoundAggregate PlainFunctionValue(SyntaxNode syntax, FunctionSymbol function) =>
-        new(syntax, FunctionTypeOf(function), [new BoundFunctionPointer(syntax, function), new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Environment, 0))], []);
+    private BoundAggregate PlainFunctionValue(SyntaxNode syntax, FunctionSymbol function)
+    {
+        if (function.Generic is { } generic)
+        {
+            // Whoever calls the value knows nothing of its type arguments: no handles.
+            function = _owner.Construct(generic.Definition, generic.Arguments, isValue: true);
+            _owner.Use(function, syntax, noHandles: true);
+        }
+
+        return new(syntax, FunctionTypeOf(function), [new BoundFunctionPointer(syntax, function), new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Environment, 0))], []);
+    }
 
     /// <summary>The function a name stands for as a value: the only one, or among overloads the one the expected type fits; null after an error.</summary>
     private FunctionSymbol? ChooseFunction(SyntaxNode syntax, string name, IReadOnlyList<Symbol> overloads, TypeSymbol? target)
     {
-        var chosen = overloads.Count == 1 ? (FunctionSymbol)overloads[0] : null;
+        FunctionSymbol? chosen = Recorded(syntax, name) ?? (overloads.Count == 1 ? (FunctionSymbol)overloads[0] : null);
+        TypeSymbol? expected = target is { IsFunctionValue: true } ? target.NonNull : null;
+        if (chosen is { IsGenericDefinition: true })
+        {
+            chosen = DeducedFrom(chosen, expected, syntax);
+            if (chosen is null)
+            {
+                return null;
+            }
+        }
+
         if (chosen is null)
         {
-            TypeSymbol? expected = target is { IsFunctionValue: true } ? target.NonNull : null;
-            List<FunctionSymbol> fitting = expected is null ? [] : [.. overloads.OfType<FunctionSymbol>().Where(f => ConvertsAsFunction(FunctionTypeOf(f), expected))];
+            IEnumerable<FunctionSymbol> candidates = overloads.OfType<FunctionSymbol>()
+                .Select(f => f.IsGenericDefinition ? DeducedFrom(f, expected, reportAt: null) : f).OfType<FunctionSymbol>();
+            List<FunctionSymbol> fitting = expected is null ? [] : [.. candidates.Where(f => ConvertsAsFunction(FunctionTypeOf(f), expected))];
+            if (fitting.Count > 1 && fitting.Count(f => f.Generic is null) == 1)
+            {
+                fitting = [fitting.Find(f => f.Generic is null)!];
+            }
+
             if (fitting.Count != 1)
             {
                 Error(Codes.OverloadNeedsType, syntax, name, expected is null ? "no function type is expected" : fitting.Count == 0 ? $"none fits {expected.Name}" : $"several fit {expected.Name}");
@@ -85,6 +110,7 @@ internal sealed partial class Binder
             return null;
         }
 
+        Record(syntax, name, chosen);
         return chosen;
     }
 

@@ -19,6 +19,9 @@ internal static class IntrinsicFunctions
 
     public static FunctionSymbol StringEquals { get; } = Make("string.equals", TypeSymbol.Bool, TypeSymbol.String, TypeSymbol.String);
 
+    /// <summary><c>==</c> of two references whose class shared code does not know: strings by their text, others by identity.</summary>
+    public static FunctionSymbol ObjectEquals { get; } = Make("object.equals", TypeSymbol.Bool, TypeSymbol.Environment, TypeSymbol.Environment);
+
     public static FunctionSymbol Compare { get; } = Make("string.compare", TypeSymbol.I32, TypeSymbol.String, TypeSymbol.String);
 
     public static FunctionSymbol Hash { get; } = Make("string.hash", TypeSymbol.I32, TypeSymbol.String);

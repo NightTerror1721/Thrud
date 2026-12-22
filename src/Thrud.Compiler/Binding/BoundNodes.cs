@@ -587,11 +587,12 @@ public enum TypeCheck : byte
 }
 
 /// <summary>Whether a reference is to an object of a class, or of one that derives from it or implements it; false for null.</summary>
-public sealed class BoundTypeTest(SyntaxNode syntax, BoundExpression operand, StructSymbol tested) : BoundExpression(syntax, TypeSymbol.Bool)
+public sealed class BoundTypeTest(SyntaxNode syntax, BoundExpression operand, TypeSymbol tested) : BoundExpression(syntax, TypeSymbol.Bool)
 {
     public BoundExpression Operand { get; } = operand;
 
-    public StructSymbol Tested { get; } = tested;
+    /// <summary>A class, an interface or a type parameter.</summary>
+    public TypeSymbol Tested { get; } = tested;
 
     public override bool HasSideEffects => Operand.HasSideEffects;
 
@@ -759,9 +760,10 @@ public sealed class BoundBindingPattern(SyntaxNode syntax, LocalSymbol local) : 
 }
 
 /// <summary><c>is Enemy</c> or <c>is Enemy e</c>: a reference to an object of that class, which the name gets as one.</summary>
-public sealed class BoundTypePattern(SyntaxNode syntax, TypeSymbol type, StructSymbol tested, BoundBindingPattern? binding) : BoundPattern(syntax, type)
+public sealed class BoundTypePattern(SyntaxNode syntax, TypeSymbol type, TypeSymbol tested, BoundBindingPattern? binding) : BoundPattern(syntax, type)
 {
-    public StructSymbol Tested { get; } = tested;
+    /// <summary>A class, an interface or a type parameter.</summary>
+    public TypeSymbol Tested { get; } = tested;
 
     public BoundBindingPattern? Binding { get; } = binding;
 

@@ -420,6 +420,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 | `map.remove_at` | `(ref, i32) -> ()` | Removes the live entry at an index that `map.find` gave |
 | `map.clear` | `(ref) -> ()` | Releases every entry and keeps the arrays |
 | `map.reserve` | `(ref, i32) -> ()` | Room for at least that many entries |
+| `object.equals` | `(ref, ref) -> (bool)` | Whether two objects are equal when shared generic code does not know their type: two strings by their bytes, others by identity; null equals only null |
 
 - **Keys.** Only the bytes of the key's kind count. `0.0` and `-0.0` are one key, and every NaN is one key. A reference whose object is a string compares by its bytes, with the hash of `string.hash`; any other reference by identity. Other keys are mixed into a hash with a shift, a multiply and a shift.
 - **The intrinsics check the object they receive:** a class with those five fields, an array of structs whose first fields are `next`, `hash` and a key of a kind a key can be, buckets of the standard `i32[]` of a power-of-two length, and counts within the array. Another shape fails with `InvalidCast`, and a count or a chain that points outside the array with `IndexOutOfRange`; a chain is followed at most `used` steps. So bytecode from outside that writes the fields can make a map wrong, but never read or write past its arrays.
@@ -447,6 +448,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - **Value-type arguments are specialized:** `List<i32>` and `List<Vector3>` each get their own code, with no boxing.
 - **Reference-type arguments share one copy of the code:** `List<Enemy>` and `List<Item>` run the same functions, because every reference is a pointer.
 - Shared code that needs the actual type (`new T()`, `x is T`, `T[]`) receives it as a **type handle**: shared generic functions take their type arguments as hidden leading parameters, loaded with `LoadType`; methods of generic classes read them from the object with `LdTypeArg`. `NewDyn`, `NewArrayDyn`, `IsTypeDyn` and `CheckTypeDyn` take the type from a register.
+- **Implemented 22 December 2026 for functions:** a handle is passed only for the parameters that the code tests; `T()` makes a copy for each class instead of using `NewDyn`, and arrays of references need no element type yet, so `NewArrayDyn` is not used. See [compiler.md](compiler.md#phase-8-generics).
 - Interface constraints on value types are still monomorphized, so calls are static and nothing is boxed.
 - Instantiations are created by the compiler of the module that uses them, from the generic definition published in the defining module's metadata (see [modules.md](modules.md)).
 

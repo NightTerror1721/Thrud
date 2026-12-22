@@ -76,7 +76,7 @@ internal sealed partial class Binder
         }
 
         BoundBindingPattern? binding = null;
-        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Type, names) is BoundBindingPattern named)
+        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target, names) is BoundBindingPattern named)
         {
             binding = named;
         }
@@ -88,19 +88,31 @@ internal sealed partial class Binder
     /// The class a test or a cast of a reference names, after reporting a value that is not a reference, a type
     /// that is not a class or an interface, and a test that can never succeed.
     /// </summary>
-    private StructSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
+    private TypeSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
     {
-        StructSymbol? source = Conversions.ClassOf(from);
-        if (source is null)
+        if (from.NonNull.Parameter is { IsObject: false } || to.NonNull.Parameter is { IsObject: false })
+        {
+            Error(Codes.NotSupportedYet, at, "tests and casts of a type parameter that may be a value: give it a class constraint");
+            return null;
+        }
+
+        if (!Conversions.IsObject(from))
         {
             Error(Codes.CastNeedsReference, at, what, from.Name);
             return null;
         }
 
-        if (to.Class is not { } target)
+        if (to.IsNullable || !Conversions.IsObject(to))
         {
             Error(Codes.CastNeedsReference, at, what, to.Name);
             return null;
+        }
+
+        NeedsTypeOf(to);
+        if (Conversions.ClassOf(from) is not { } source || to.Class is not { } target || IsInstance)
+        {
+            // A type parameter can be any class, also one with which the test of an instance never succeeds.
+            return to;
         }
 
         // A subclass may implement an interface that its parent does not: only a sealed class rules it out.
@@ -112,7 +124,7 @@ internal sealed partial class Binder
             return null;
         }
 
-        return target;
+        return to;
     }
 
     /// <summary>The case that <c>Enum.Case</c> names, for a path of exactly two names.</summary>

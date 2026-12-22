@@ -281,7 +281,7 @@ public sealed partial class Lowerer
                 BoundExpression value = new BoundVariableExpression(clause.Syntax, caught!);
                 if (clause.Type != (shared ?? root))
                 {
-                    _output.Add(new BoundConditionalGoto(clause.Syntax, new BoundTypeTest(clause.Syntax, value, clause.Type), next, jumpIfTrue: false));
+                    _output.Add(new BoundConditionalGoto(clause.Syntax, new BoundTypeTest(clause.Syntax, value, clause.Type.Type), next, jumpIfTrue: false));
                     value = new BoundConversion(clause.Syntax, value, clause.Type.Type, isExplicit: false, null);
                 }
 

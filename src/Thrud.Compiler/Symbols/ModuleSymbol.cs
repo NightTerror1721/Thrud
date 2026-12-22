@@ -13,6 +13,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
 
     public List<FunctionSymbol> Functions { get; } = [];
 
+    /// <summary>The generic functions as declared, which are no functions of the module file: their instances are.</summary>
+    public List<FunctionSymbol> Generics { get; } = [];
+
     public List<GlobalSymbol> Globals { get; } = [];
 
     /// <summary>The static constructors of its types, in order: the initializer calls them after giving the globals their values.</summary>
@@ -145,6 +148,12 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// <summary>A method, a constructor or a static function of a struct: a function of the module that is found through its struct.</summary>
     internal void AddMember(FunctionSymbol function)
     {
+        if (function.IsGenericDefinition)
+        {
+            Generics.Add(function);
+            return;
+        }
+
         function.Index = Functions.Count;
         Functions.Add(function);
     }
@@ -215,8 +224,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
         switch (symbol)
         {
             case FunctionSymbol function:
-                function.Index = Functions.Count;
-                Functions.Add(function);
+                AddMember(function);
                 break;
             case GlobalSymbol global:
                 Globals.Add(global);

@@ -178,15 +178,40 @@ internal sealed partial class FunctionEmitter
         _code.Count > 0 && _code[^1] is var last
             && ((last.Kind == IrKind.Jump && last.Op == OpCode.Jmp) || last.Kind == IrKind.Switch || (last.Kind == IrKind.Instruction && Registers.EndsBlock(last.Op)));
 
-    /// <summary>IsIface for an interface, IsType for a class.</summary>
-    private static OpCode TypeTestOp(BoundExpression cast) => Conversions.ClassOf(cast.Type)!.IsInterface ? OpCode.IsIface : OpCode.IsType;
+    /// <summary>
+    /// Whether an object is of a type: IsIface for an interface, IsType for a class, and IsTypeDyn for a type
+    /// parameter, whose type the function received as a handle.
+    /// </summary>
+    private void TestType(int target, int value, TypeSymbol type)
+    {
+        if (type.NonNull.Parameter is { } parameter)
+        {
+            Instruction(OpCode.IsTypeDyn, target, value, _handles[parameter]);
+            return;
+        }
+
+        StructSymbol tested = Conversions.ClassOf(type)!;
+        Instruction(tested.IsInterface ? OpCode.IsIface : OpCode.IsType, target, value, TypeIndexOf(tested.Body));
+    }
+
+    /// <summary>Throws unless the object is of the type.</summary>
+    private void CheckType(int value, TypeSymbol type)
+    {
+        if (type.NonNull.Parameter is { } parameter)
+        {
+            Instruction(OpCode.CheckTypeDyn, value, _handles[parameter]);
+            return;
+        }
+
+        Instruction(OpCode.CheckType, value, wide: TypeIndexOf(Conversions.ClassOf(type)!.Body));
+    }
 
     /// <summary><c>x is Enemy</c>: whether the object is of the class, or implements the interface; false for null.</summary>
     private int EmitTypeTest(BoundTypeTest test, int? destination)
     {
         int value = ObjectValue(test.Operand, borrow: true);
         int target = destination ?? NewVirtual();
-        Instruction(test.Tested.IsInterface ? OpCode.IsIface : OpCode.IsType, target, Kept(value), TypeIndexOf(test.Tested.Body));
+        TestType(target, Kept(value), test.Tested);
         return target;
     }
 
@@ -199,10 +224,9 @@ internal sealed partial class FunctionEmitter
         int value = ObjectValue(cast.Operand, borrow);
         int skip = NewLabel();
         int test = NewVirtual();
-        int type = TypeIndexOf(Conversions.ClassOf(cast.Type)!.Body);
         if (IsOwned(value) && !IsVariable(cast.Operand))
         {
-            Instruction(TypeTestOp(cast), test, value, type);
+            TestType(test, value, cast.Type);
             Jump(OpCode.JmpIf, skip, test);
             Instruction(OpCode.RefRelease, value);
             Mark(skip);
@@ -211,7 +235,7 @@ internal sealed partial class FunctionEmitter
 
         int result = into ?? NewVirtual();
         Instruction(OpCode.Mov, result, Kept(value));
-        Instruction(TypeTestOp(cast), test, value, type);
+        TestType(test, value, cast.Type);
         Jump(OpCode.JmpIf, skip, test);
         Instruction(OpCode.LoadK32, result, wide: 0);
         Mark(skip);
@@ -337,7 +361,7 @@ internal sealed partial class FunctionEmitter
                 int value = ObjectValue(conversion.Operand, borrow, into);
                 if (conversion.Check == TypeCheck.Trap)
                 {
-                    Instruction(OpCode.CheckType, value, wide: TypeIndexOf(Conversions.ClassOf(conversion.Type)!.Body));
+                    CheckType(value, conversion.Type);
                 }
                 else if (conversion.IsExplicit && conversion.Operand.Type.IsNullable && !conversion.Type.IsNullable)
                 {
@@ -472,7 +496,7 @@ internal sealed partial class FunctionEmitter
                 EmitObjectInto(cast.Operand, owned);
                 int skip = NewLabel();
                 int test = NewVirtual();
-                Instruction(TypeTestOp(cast), test, owned, TypeIndexOf(Conversions.ClassOf(cast.Type)!.Body));
+                TestType(test, owned, cast.Type);
                 Jump(OpCode.JmpIf, skip, test);
                 Instruction(OpCode.RefRelease, owned);
                 Mark(skip);
@@ -481,7 +505,7 @@ internal sealed partial class FunctionEmitter
 
             case BoundConversion { Check: TypeCheck.Trap } trap:
                 EmitObjectInto(trap.Operand, owned);
-                Instruction(OpCode.CheckType, owned, wide: TypeIndexOf(Conversions.ClassOf(trap.Type)!.Body));
+                CheckType(owned, trap.Type);
                 return;
             case BoundConversion { IsExplicit: true } check when check.Operand.Type.IsNullable && !check.Type.IsNullable:
             {

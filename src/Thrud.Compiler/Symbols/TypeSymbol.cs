@@ -81,6 +81,12 @@ public enum SpecialType : byte
     /// cannot name it.
     /// </summary>
     Environment,
+
+    /// <summary>
+    /// A type parameter, <see cref="TypeSymbol.Parameter"/>: inside a generic definition, any type its constraints
+    /// allow; in the code that reference arguments share, a reference.
+    /// </summary>
+    TypeParameter,
 }
 
 /// <summary>What a function type takes and gives: its parameters, each with how it is passed, and its result.</summary>
@@ -183,6 +189,13 @@ public sealed class TypeSymbol
         FixedLength = length;
     }
 
+    internal TypeSymbol(TypeParameterSymbol parameter, bool isShared)
+    {
+        Special = SpecialType.TypeParameter;
+        Parameter = parameter;
+        IsShared = isShared;
+    }
+
     internal TypeSymbol(FunctionSignature signature)
     {
         Special = SpecialType.Function;
@@ -239,6 +252,12 @@ public sealed class TypeSymbol
 
     /// <summary>The environment of a function value.</summary>
     public static TypeSymbol Environment => s_special[(int)SpecialType.Environment];
+
+    /// <summary>The type parameter that this type is; null for other types.</summary>
+    public TypeParameterSymbol? Parameter { get; }
+
+    /// <summary>A type parameter in the code that all reference arguments share.</summary>
+    public bool IsShared { get; }
 
     /// <summary>What a function type takes and gives; null for other types.</summary>
     public FunctionSignature? Signature { get; }
@@ -443,7 +462,13 @@ public sealed class TypeSymbol
     public bool IsClass => Special == SpecialType.Class;
 
     /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
-    public bool IsReference => Special is SpecialType.Class or SpecialType.Array or SpecialType.String or SpecialType.Null or SpecialType.Environment || (Special == SpecialType.Nullable && Underlying!.IsReference);
+    public bool IsReference => Special switch
+    {
+        SpecialType.Class or SpecialType.Array or SpecialType.String or SpecialType.Null or SpecialType.Environment => true,
+        SpecialType.Nullable => Underlying!.IsReference,
+        SpecialType.TypeParameter => IsShared || Parameter!.IsObject,
+        _ => false,
+    };
 
     /// <summary>The types of the elements of a tuple; empty for other types.</summary>
     public IReadOnlyList<TypeSymbol> Elements { get; } = [];
@@ -484,6 +509,7 @@ public sealed class TypeSymbol
         SpecialType.F32 => "float",
         SpecialType.Struct or SpecialType.Enum or SpecialType.DataEnum => Struct!.Name,
         SpecialType.Class => Class!.Name,
+        SpecialType.TypeParameter => Parameter!.Name,
         SpecialType.Nullable when Underlying!.IsFunction => "(" + Underlying.Name + ")?",
         SpecialType.Nullable => Underlying!.Name + "?",
         SpecialType.Array => ElementType!.Name + "[]",
@@ -679,7 +705,7 @@ public sealed class TypeSymbol
         SpecialType.I8 or SpecialType.U8 => 8,
         SpecialType.I16 or SpecialType.U16 => 16,
         SpecialType.I64 or SpecialType.U64 or SpecialType.F64 or SpecialType.Null or SpecialType.String or SpecialType.Class or SpecialType.Array or SpecialType.Nullable or SpecialType.Pointer
-            or SpecialType.FunctionPointer or SpecialType.Environment => 64,
+            or SpecialType.FunctionPointer or SpecialType.Environment or SpecialType.TypeParameter => 64,
         _ => 32,
     };
 

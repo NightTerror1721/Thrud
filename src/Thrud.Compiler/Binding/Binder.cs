@@ -27,6 +27,7 @@ internal sealed partial class Binder
         _owner = owner;
         _function = function;
         _struct = structure ?? function?.Owner;
+        GenericAround = function?.Generic is null ? null : function;
     }
 
     /// <summary><c>this</c> where there is one: the receiver of a method, or the value a constructor builds.</summary>
@@ -120,6 +121,8 @@ internal sealed partial class Binder
             {
                 case StructSymbol structure:
                     return structure.Type;
+                case TypeParameterSymbol parameter:
+                    return TypeOf(parameter);
                 case null:
                     Error(Codes.NotSupportedYet, name, $"the type '{name.ValueText}'");
                     break;
@@ -146,7 +149,12 @@ internal sealed partial class Binder
 
             if (underlying.IsNullable)
             {
-                Error(Codes.NullableOfNullable, syntax, underlying.Name);
+                // T? where T is int? is int?.
+                if (!IsInstance)
+                {
+                    Error(Codes.NullableOfNullable, syntax, underlying.Name);
+                }
+
                 return underlying;
             }
 
@@ -312,6 +320,11 @@ internal sealed partial class Binder
         {
             // The storage of the property, in its accessors.
             return storage;
+        }
+
+        if (TypeParameter(name) is { } typeParameter)
+        {
+            return typeParameter;
         }
 
         if (_struct?.Lookup(name) is { Count: > 0 } own)
@@ -580,6 +593,12 @@ internal sealed partial class Binder
             // A weak local becomes null when its object goes: weak let w = node is a Node?.
             type = type.Nullable;
             initializer = new BoundConversion(initializer!.Syntax, initializer, type, isExplicit: false, null);
+        }
+
+        if (declared is null && initializer is not null && type.Special != SpecialType.Null)
+        {
+            initializer = WithRecordedType(syntax, initializer);
+            type = initializer.Type;
         }
 
         if (type.Special == SpecialType.Null)

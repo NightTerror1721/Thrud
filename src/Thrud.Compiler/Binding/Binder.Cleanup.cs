@@ -117,7 +117,7 @@ internal sealed partial class Binder
         TypeSymbol type = local.Type;
         TypeSymbol plain = type.IsNullable ? type.NonNull : type;
         StructSymbol? closeable = _owner.Module.Closeable;
-        StructSymbol? owner = plain.Struct ?? plain.Class;
+        StructSymbol? owner = plain.Parameter is { } parameter ? parameter.OwnerOf("close") : plain.Struct ?? plain.Class;
         if (owner is null || closeable is null || !owner.IsSubtypeOf(closeable))
         {
             Error(Codes.NotCloseable, syntax.Value.Value, type.Name);
@@ -137,7 +137,7 @@ internal sealed partial class Binder
             read = new BoundConversion(syntax, read, plain, isExplicit: false, null);
         }
 
-        BoundExpression call = BindCall(syntax, "close", methods, Inputs([]), read);
+        BoundExpression call = BindCall(syntax, "close", methods, Inputs([]), Constrained(read, "close"));
         BoundStatement statement = new BoundExpressionStatement(syntax, call);
         if (!type.IsNullable)
         {

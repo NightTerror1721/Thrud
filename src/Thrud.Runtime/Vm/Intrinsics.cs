@@ -82,6 +82,7 @@ public static unsafe partial class Intrinsics
         new("map.remove_at", "(ref, i32) -> ()", &MapRemoveAt),
         new("map.clear", "(ref) -> ()", &MapClear),
         new("map.reserve", "(ref, i32) -> ()", &MapReserve),
+        new("object.equals", "(ref, ref) -> (bool)", &ObjectEquals),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -301,6 +302,13 @@ public static unsafe partial class Intrinsics
         Charge(s, left.Length);
         return Return(w, left.SequenceEqual(Strings.Bytes(w[1])));
     }
+
+    /// <summary>For generic code that does not know what it compares: strings by their text, other objects by identity.</summary>
+    private static Status ObjectEquals(ExecState* s, ulong* w) =>
+        w[0] != 0 && w[1] != 0 && IsString(w[0]) && IsString(w[1]) ? StringEquals(s, w) : Return(w, w[0] == w[1]);
+
+    private static bool IsString(ulong reference) =>
+        (StandardType)((ObjectHeader*)reference)->Type is StandardType.String or StandardType.AsciiString;
 
     private static Status StringCompare(ExecState* s, ulong* w)
     {

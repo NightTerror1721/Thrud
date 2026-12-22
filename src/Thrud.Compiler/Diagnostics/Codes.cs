@@ -210,6 +210,17 @@ public static class Codes
     public static readonly DiagnosticDescriptor RethrowOutsideCatch = E(2149, "'throw' without a value rethrows the exception being caught, so it can only be inside a catch.");
     public static readonly DiagnosticDescriptor LeaveCleanup = E(2150, "A {0} block cannot be left with '{1}': it runs while leaving, and must end where it ends.");
     public static readonly DiagnosticDescriptor NotCloseable = E(2151, "'using' needs a value whose type implements Closeable, and {0} does not.");
+    public static readonly DiagnosticDescriptor ConstraintNotMet = E(2152, "{0} cannot be the {1} of '{2}', which needs {3}.");
+    public static readonly DiagnosticDescriptor CannotDeduce = E(2153, "The type of {0} cannot be deduced from the arguments of '{1}': write the type arguments, as in '{1}<…>(…)'.");
+    public static readonly DiagnosticDescriptor DeducedTypes = E(2154, "The arguments of '{1}' give {0} two types, {2} and {3}: convert one, or write the type arguments.");
+    public static readonly DiagnosticDescriptor TypeArgumentCount = E(2155, "'{0}' takes {1} type arguments, not {2}.");
+    public static readonly DiagnosticDescriptor NotGeneric = E(2156, "'{0}' is not generic, so it takes no type arguments.");
+    public static readonly DiagnosticDescriptor EndlessGeneric = E(2157, "This call makes '{0}' call itself with ever larger types, without end.");
+    public static readonly DiagnosticDescriptor GenericVirtual = E(2158, "'{0}' cannot be generic: a method that is virtual, or of an interface, would need versions that no one has compiled.");
+    public static readonly DiagnosticDescriptor InstanceError = E(2159, "'{0}' cannot be used with these types. {1}");
+    public static readonly DiagnosticDescriptor UnknownTypeParameter = E(2160, "'{0}' is not a type parameter of '{1}'.");
+    public static readonly DiagnosticDescriptor ConstraintInvalid = E(2161, "{0} cannot be a constraint of '{1}': {2}.");
+    public static readonly DiagnosticDescriptor NoConstructorConstraint = E(2162, "'{0}()' needs the constraint '{0}: constructor()'.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -265,6 +276,7 @@ public static class Codes
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
+        ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle,
