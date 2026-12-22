@@ -225,7 +225,7 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 9 | **Read-only types and type operators** | First `readonly T`, `readonly class` and `readonly enum`, with variance through them; then operators of a type, conversions, `++` and `--` of a type, extensions, `equals`, `hash()`, `toString()` | `==` on a struct without `equals` compiles to field comparisons, and on primitives to one instruction |
 | 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
 | 11 | **Modules** | Several modules and files, imports, visibility, cycle groups, initialization order, metadata section, attributes, reflection, exported constants and generic definitions | Modules compiled apart link and run; changing a public layout forces recompiling dependents |
-| 12 | **Compile time** | `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
+| 12 | **Compile time and immutable values** | `const T`, `freeze` and the `const` types, with the constants of reference types; `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
 | 13 | **Host** | `extern` declarations, `.d.thrud` files, host modules, `on` and `extern event`, `extern co fn`, `[Cost]`, permissions | A host module declared in `.d.thrud` and implemented in C# is called from a script |
 | 14 | **Optimizer** | Inlining, removing bounds checks that are proven, propagating constants and copies, removing dead code, more counting removal | Each optimization has a benchmark that justifies it |
 | 15 | **C# backend** | C# generation from lowered trees | Every end-to-end case gives the same result on the VM, IL and C# |
@@ -1121,7 +1121,9 @@ Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; p
 
 **Decided (22 Dec 2026, Marc):** the phase starts with `readonly T`, `readonly class` and `readonly enum`, which the design had and no phase named. They come before the operators because classes, enums and ordinary structs convert by variance only through them, and because what `this` refers to in a `readonly fn` is not read-only until they exist.
 
-**Open:** `const T`, `freeze` and the `const` types ([language.md](language.md#immutable-const)) have no phase either. Phase 12 is proposed, with the constants of reference types.
+`const T`, `freeze` and the `const` types ([language.md](language.md#immutable-const)), which had no phase either, go to phase 12.
+
+**Decided (22 Dec 2026, Marc):** the result of a `readonly fn` or a getter is as writable as the value it is called on ([language.md](language.md#read-only-readonly)). The alternative, writing `-> readonly T`, would give a read-only result also to who can change the object, and each container would need two methods.
 
 ### Where the rest of the roadmap fits
 
