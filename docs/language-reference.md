@@ -257,7 +257,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a property of the host, two crossings.
 - A method that is not `readonly` can replace the whole value: `this = …`.
 - **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
-- `equals(other: T)`, `equals(other: any)` (both used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. Replacing an `equals` requires replacing `hash()`; both are `readonly` without saying so, and `other` is read-only.
+- `equals(other: T)`, `equals(other: any)` (both used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. Replacing an `equals` requires replacing `hash()`; these and a replaced `toString()` are `readonly` without saying so, and `other` is read-only.
 
 ## Classes
 
@@ -273,7 +273,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
 - `this` cannot be assigned in a class. `super` is not a value.
-- By default `equals`, and so `==`, is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. The parameter of the typed `equals` has the type of the class that first declares it; `equals(other: any)` is also virtual. A replaced `equals` or `hash()` is `readonly`, as in structs. `equals` never receives null: `==` handles it before.
+- By default `equals`, and so `==`, is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. The parameter of the typed `equals` has the type of the class that first declares it; `equals(other: any)` is also virtual. A replaced `equals`, `hash()` or `toString()` is `readonly`, as in structs. `equals` never receives null: `==` handles it before.
 
 ## Properties and indexers
 
@@ -300,7 +300,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 | Interface of the language | Members |
 |---|---|
 | `Closeable` | `close()`, called by `using` |
-| `Comparable<in T>` | `compareTo(other: T) -> int`: negative, 0 or positive |
+| `Comparable<in T>` | `compareTo(other: T) -> int`: negative, 0 or positive. Gives the type `<`, `<=`, `>` and `>=`. `readonly` without saying so. Numbers, `char` and `string` meet it as a constraint; in theirs `NaN` equals itself and comes first |
 | `Iterable<out T>` | `iterator()` |
 | `Iterator<out T>` | `moveNext()`, `current` |
 | `ReadOnlyList<out T>` | `length`, `[i]`, `first`, `last`, iteration and the common operations that change nothing. Implemented by arrays and lists |
@@ -312,7 +312,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Without data: `name`, `toString()`, `int(r)`, `Rarity.from(n)`, `Rarity.parse(s)`, `Rarity.tryParse(s)`, `Rarity.all`.
 - With data: by position or name, with default values allowed. Data cannot be changed in place. They have `name`, but no numbers or conversion to an integer.
 - After the cases: methods (those that are not `readonly` can replace `this`), computed properties, operators, static members and constants. They can implement interfaces, named after the base type. No fields or constructors.
-- `[Flags]`: without numbers, cases are 1, 2, 4… `|`, `&`, `~` and `has` work; `.None` (0) always exists; `toString()` gives `"Up | Jump"`. Without `[Flags]`, `|` does not compile.
+- `[Flags]`: without numbers, cases are 1, 2, 4… `|`, `&`, `~` and `has` work; `.None` (0) always exists; `toString()` gives `"Up | Jump"`, or the case with exactly that value. Without `[Flags]`, `|` does not compile.
 - They can be generic. A case cannot contain the enum directly.
 
 ## Operators of a type and extensions

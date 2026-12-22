@@ -323,7 +323,7 @@ Decided while building it (18 Dec 2026):
 - **The names of a pattern** are new `let` locals, seen in the guard and the body of their case, or in the branch of the `if` or the body of the `while` whose condition gives them. A name for a part of a value that cannot change during the case is not a copy: its reads read the part. Names given by `|` are copies, since each side gives them from different parts.
 - **`is` in a condition** splits `&&`, `||` and `!` into jumps when a pattern gives names, so the names have a value exactly where the condition is true. As a value, it is the comparisons and nothing else when it gives no names.
 - **A match that every value matches** still ends in a `Panic` when it has a guard on its last case or a `Switch` whose table can go outside the cases, so that the verifier never sees a path that falls through. Exhaustiveness proves it is never reached.
-- **Not built yet** gives TH2001 with the name of the construct, or a missing member: generic enums, enums that implement interfaces, `r.name`, `toString()`, `Rarity.all`, `from`, `parse` and `tryParse`, a number converted to an enum, `const match`, `has` with an argument that is not a constant or a variable, type patterns `is Enemy` (phase 4), string patterns (phase 5) and `null` patterns. An enum with large cases stays in registers: keeping them in memory comes with a measurement that needs it.
+- **Not built yet** gives TH2001 with the name of the construct, or a missing member: generic enums, enums that implement interfaces, `r.name`, `Rarity.all`, `from`, `parse` and `tryParse`, a number converted to an enum, `const match`, `has` with an argument that is not a constant or a variable, type patterns `is Enemy` (phase 4), string patterns (phase 5) and `null` patterns. An enum with large cases stays in registers: keeping them in memory comes with a measurement that needs it.
 
 **Measured (18 Dec 2026)**, CoreCLR 10, median. `states` is a state machine of five states, a match on an enum in a loop of a million iterations. Its hand-written version uses `Switch` as a simple compiler would:
 
@@ -561,7 +561,7 @@ Decided while building it (20 Dec 2026):
 - **`print(x)`** calls `std.print`, which gives the line to the output that the host sets; without one it goes nowhere. A value that is not a string is written as interpolation writes it.
 - **`assert(c)`, `assert(c, "message")`, `panic("message")` and `unreachable()`** are statements: a jump over a `Panic` with a literal message, which ends the script with an error it cannot catch. `assert` without a message says the condition as written: `Assertion failed: hp > 0`. They end flow as `return` does, so a function that ends in `panic` needs no `return`.
 - **Fixed on the way.** In a statement that ends in a jump, such as `return f(g(), h())`, the objects that `g()` and `h()` return lost their registers after their last read, so the second one could release the first before the call. Their registers now stay live to the end of the statement, as in any other statement.
-- **Not built yet** gives TH2001: formats in interpolation, interpolating values that need `toString()` or are nullable, `assert` and `panic` with messages that are not literals, those three inside an expression (they need the type `never`), byte strings, `chars()` outside a `for`, `const` strings, string patterns in `match`, the members of `char`, and the members of `string` that need the library (`split`, `replace`, `trim`, `toUpper`…).
+- **Not built yet** gives TH2001: formats in interpolation, interpolating a span or a stack struct, `assert` and `panic` with messages that are not literals, those three inside an expression (they need the type `never`), byte strings, `chars()` outside a `for`, `const` strings, string patterns in `match`, the members of `char`, and the members of `string` that need the library (`split`, `replace`, `trim`, `toUpper`…).
 
 **Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, two runs:
 
@@ -996,7 +996,7 @@ Decided while building it (22 Dec 2026):
 - **`==` on a `T`** means that of the actual type. In shared code it is the intrinsic `object.equals`: strings by their text, other objects by identity, or with their own `equals` since phase 9. With a class constraint it is identity, with no call, while no class that can be the argument has its own.
 - **Deduction** goes over the arguments from left to right, and an argument that converts to the type already found, or the reverse, does not conflict. A number literal takes the type of the other arguments when it can: `1` with a `float` is a `float`, and an `int` with `2.5` gives `float`. A lambda whose parameter types are not known yet waits for the other arguments, and its result can give the types still missing. A literal such as `[1, 2]` for a `Span<T>` stays in the frame, as when the type is written. With overloads, a function that is not generic wins over a generic one that fits the same.
 - **Errors:** an argument that does not meet a constraint is TH2152; a type that cannot be deduced, TH2153, or that gets two types, TH2154; the wrong number of type arguments, TH2155, or some for a function that is not generic, TH2156; types that grow without end, TH2157; a generic method that is virtual or of an interface, TH2158; a mistake in `where`, TH2160 and TH2161; `T()` without its constraint, TH2162. An error that only some types give, such as a map whose key has no fields, is TH2159 at the call that asks for them.
-- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `toString()` and interpolation of a `T`, which are phase 9; `extern` generic functions; and constant parameters, which are phase 12. A `List`, `Map` or `Set` does not meet `T: class`.
+- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `extern` generic functions; and constant parameters, which are phase 12. A `List`, `Map` or `Set` does not meet `T: class`.
 
 Building it found an error of earlier phases: in `f(4) + g("abc").byteLength`, the call on the right overwrote the result of the one on the left, and the sum was wrong. It happened when the right side was a call inside `length`, `byteLength` or an index. An expression that the emitter does not know is now taken as one that may call.
 
@@ -1240,6 +1240,44 @@ Compile cost. On a generated file (`--stages equality`: 10,048 lines, 180 KiB; p
 | Emit | 64 to 68 ms | 1,279 bytes |
 
 Emit includes a collection of gen2 in half of its runs, for the large arrays of the module. On the files of earlier parts binding allocates 1 byte more per line, 11 on that of contracts and 34 on that of generic types (0.7%), for the new fields of the functions and types; the times do not change beyond the noise. The 31 generated files compared give the same module, byte for byte.
+
+**Fifth pull request, done (22 Dec 2026):** `toString()` of every type, automatic and replaced, in calls, `print` and interpolation; and `Comparable<T>`, with the operators `<`, `<=`, `>` and `>=` that come from it.
+
+- **Texts** follow the design of hashes. Numbers, `bool` and `char` use their intrinsics and a string is itself. Structs, tuples, fixed arrays and enums get a function made once for each type that the code uses (`<text T>`), which joins the parts. An object of a class uses the `toString()` of its class or of a parent, called directly when nothing overrides it; with none anywhere, the intrinsic `object.to_string` gives the name of its class. When only the object knows, a function (`<text>`) asks it for a hidden interface, and does not exist in a module where no class has its own `toString()`.
+- **Names** are without the module, which the host still sees in the names of types. A generic struct is written without its type arguments, `Pair(a: 1, b: 2)`, because shared code does not know them; an object of a generic class with them, `Pool<int>`, because the object does.
+- **A replaced `toString()` or `compareTo` is `readonly`** (decided 22 Dec 2026), as `equals` is, so that values seen through `readonly T` have a text and an order.
+- **`Comparable<T>`** is declared in a module that names it, as `Closeable` is. `a < b` is bound as `a.compareTo(b) < 0`, a normal call. Numbers, `char` and `string` meet `T: Comparable<T>`, and in the copies of generic code for them `<` is the opcode of the language. A `string` gets its own copy of generic code with that constraint, since code shared with objects would have to call an interface that strings do not have.
+- **Diagnostics:** TH2169 also for a `toString()` that is not declared as it must. A type without an order gives TH2010 with `<` and TH2152 as an argument of `T: Comparable<T>`.
+- **Not built yet:** the text of spans and stack structs (TH2001); storing a number or a string in a variable of type `Comparable<int>` or `Comparable<string>`, which needs a box for them: a generic function that does it with its `T` gives TH2159 for those arguments.
+
+An insertion sort written to test this found an old error, from phase 5: **operands that ran too early**. The index of an item of a list was checked before the whole expression, so `k > 0 && list[k - 1] > 0` threw when `k` was 0, and `f() + list[0]` checked the index before calling `f`. Arguments written by name in another order than the parameters did the same. Now the emitter computes the index of an item and then reads the array of the list, without a temporary, and a call whose arguments need temporaries counts as an expression with statements, which lowering puts in their place. The generated files of lists and maps are 1% and 3% smaller.
+
+Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs:
+
+| Case | Interpreter | IL |
+|---|---|---|
+| `<` on two structs with `compareTo` | 6.0 ns | 0.4 ns |
+| The same, comparing the field by hand | 3.3 ns | 0.2 ns |
+| `<` on two objects | 7.1 ns | 0.4 ns |
+| `a < b` in a function with `T: Comparable<T>`, on `int` | 5.1 ns | 0.4 ns |
+| The same on objects, in shared code | 12.8 ns | 2.5 ns |
+| The same on strings | 13.2 ns | 6.1 ns |
+| `toString()` of a struct of two `int` | 86.3 ns | 64.8 ns |
+| The same text interpolated by hand | 74.5 ns | 60.1 ns |
+| Comparing two items of a list, before the correction | 10.4 ns | 1.1 ns |
+| The same after it | 9.7 ns | 1.2 ns |
+
+Compile cost. On a generated file (`--stages text`: 10,035 lines, 179 KiB; per group a struct with an order, an enum with data and two classes, interpolated and compared), CoreCLR, with `DOTNET_gcConcurrent=0`, two runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 3.7 to 3.9 ms | 1,462 bytes |
+| Bind | 7.0 to 7.2 ms | 1,713 bytes |
+| Lower | 2.3 to 2.4 ms | 632 bytes |
+| Flow analysis | 4.2 to 4.6 ms | 293 bytes |
+| Emit | 17 to 20 ms | 1,146 bytes |
+
+On the file of phase 2 every stage allocates what it did. On those of lists and maps lowering allocates 5% and 10% less, and flow analysis 3% and 2% more. Of the 31 generated files compared, 26 give the same module, byte for byte; the others read items of lists or maps.
 
 ### Where the rest of the roadmap fits
 
