@@ -53,7 +53,8 @@ internal sealed partial class Binder
             return type.IsArray || type.IsFixedArray || type.IsSpan || type.IsList || type.IsMap;
         }
 
-        return type.IsList ? s_listMembers.Contains(name) || s_laterListMembers.Contains(name)
+        return name == "contentEquals" && IsCollection(type) ? true
+            : type.IsList ? s_listMembers.Contains(name) || s_laterListMembers.Contains(name)
             : type.IsMap ? s_mapMembers.Contains(name) || s_laterMapMembers.Contains(name)
             : type.IsSet ? s_setMembers.Contains(name) || s_laterSetMembers.Contains(name)
             : type.IsArray || type.IsFixedArray || type.IsSpan ? s_arrayMembers.Contains(name) || s_laterListMembers.Contains(name) || s_laterSpanMembers.Contains(name)

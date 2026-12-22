@@ -394,6 +394,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 | `list.insert` | `(ref, i32) -> ()` | Opens a zeroed slot at an index from 0 to the count, growing when full; the script then stores the item |
 | `list.remove_at` | `(ref, i32) -> ()` | Releases an item and moves those after it one place down |
 | `list.remove_swap` | `(ref, i32) -> ()` | Releases an item and moves the last one into its place |
+| `array.equals` | `(ref, ref, i32) -> (bool)` | Whether the first elements of two arrays of the same type have the same bytes; the compiler uses it only where equal values do |
 | `list.to_array` | `(ref) -> (ref)` | A new array of the items, of their exact length, with their counts |
 | `std.index_out_of_range` | `() -> ()` | Throws `IndexOutOfRangeException`: the call that a failed check of an index against the count jumps to |
 | `std.collection_modified` | `() -> ()` | Throws `InvalidOperationException`: a `for` saw the count change |

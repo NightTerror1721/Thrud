@@ -1086,7 +1086,7 @@ There is no root class. Every type has these members, built in by the compiler: 
 - **Floating point:** `==` on `float` and `f64` is IEEE's: `NaN == NaN` is false and `0.0 == -0.0` is true. `equals` is reflexive, so maps and sets work: `NaN` equals `NaN`, `0.0` equals `-0.0`, and both give the same `hash()`. Structs compare their fields with `equals`, so `hash()` always agrees.
 - **Numbers of different types:** `1 == 1i64` converts first, by the usual rules, and compares. Through `any`, an `int` and an `i64` are never equal: they are different types. The names of the elements of a tuple are not part of what `any` holds: `(a: 1, b: 2)` is also a `(int, int)`.
 - **Function values** compare by identity: the same function with the same environment.
-- **Collections** keep identity: `==` on two arrays, lists or maps tells whether they are the same object; `a.contentEquals(b)` compares their elements.
+- **Collections** keep identity: `==` on two arrays, lists or maps tells whether they are the same object; `a.contentEquals(b)` compares their elements with `equals`. Arrays, lists, fixed arrays and spans can be compared with each other, in order; two maps or two sets are equal when they have the same keys, added in any order, and maps also the same values.
 - **`extern` classes** get both versions from [`HostObject`](#hostobject-the-root-of-extern-classes): they compare handles, and scripts cannot replace them.
 
 ### How `==` compiles

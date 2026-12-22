@@ -10,6 +10,7 @@ internal enum SynthesizedKind : byte
     Equals,
     Hash,
     Text,
+    Contents,
     KeyHash,
     KeyFind,
     KeyAt,
@@ -241,6 +242,7 @@ internal sealed partial class ModuleBinder
             SynthesizedKind.Equals => NewSynthesized($"<equals {type.Name}>", TypeSymbol.Bool, ("a", type), ("b", type)),
             SynthesizedKind.Hash => NewSynthesized($"<hash {type.Name}>", TypeSymbol.I32, ("a", type)),
             SynthesizedKind.Text => NewSynthesized($"<text {type.Name}>", TypeSymbol.String, ("a", type)),
+            SynthesizedKind.Contents => NewSynthesized($"<contents {type.Name}>", TypeSymbol.Bool, ("a", type), ("b", type)),
             SynthesizedKind.KeyFind => NewSynthesized($"<find {type.Name}>", TypeSymbol.I32, ("map", type), ("key", type.Class!.MapKey!)),
             SynthesizedKind.KeyAt => NewSynthesized($"<at {type.Name}>", TypeSymbol.I32, ("map", type), ("key", type.Class!.MapKey!)),
             SynthesizedKind.KeyInsert => NewSynthesized($"<insert {type.Name}>", TypeSymbol.I32, ("map", type), ("key", type.Class!.MapKey!)),
@@ -270,6 +272,7 @@ internal sealed partial class ModuleBinder
                 SynthesizedKind.Equals => binder.BindEqualsBody(syntax, function),
                 SynthesizedKind.Hash => binder.BindHashBody(syntax, function),
                 SynthesizedKind.Text => binder.BindTextBody(syntax, function),
+                SynthesizedKind.Contents => binder.BindContentsBody(syntax, function),
                 _ => binder.BindKeyBody(syntax, function, kind),
             });
         }

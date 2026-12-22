@@ -12,13 +12,13 @@ namespace Thrud.Compiler.Binding;
 /// </summary>
 internal sealed partial class Binder
 {
-    private static readonly HashSet<string> s_laterMapMembers = ["getOrAdd", "keys", "values", "contentEquals"];
+    private static readonly HashSet<string> s_laterMapMembers = ["getOrAdd", "keys", "values"];
 
     private static readonly HashSet<string> s_laterSetMembers =
     [
         "union", "intersect", "except", "isSubsetOf", "first", "last", "indexOf", "find", "findIndex", "filter", "map",
         "any", "all", "count", "sum", "min", "max", "minBy", "maxBy", "reduce", "sort", "sortBy", "sorted",
-        "reversed", "distinct", "indexed", "join", "equals", "contentEquals",
+        "reversed", "distinct", "indexed", "join", "equals",
     ];
 
     private static BoundFieldAccess MapField(SyntaxNode syntax, BoundExpression map, FieldSymbol field) =>

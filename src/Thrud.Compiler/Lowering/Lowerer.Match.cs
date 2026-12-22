@@ -296,7 +296,14 @@ public sealed partial class Lowerer
                 {
                     // The object is known to be of the class: the name holds the same reference as one, or what the box holds.
                     var known = new BoundConversion(syntax, value, typePattern.Tested, isExplicit: false, null);
-                    Test(name, typePattern.Tested.Class is { Boxed: not null } ? Binder.Unboxed(syntax, known) : known, fail, assume, alias);
+                    BoundExpression found = typePattern.Tested.Class is { Boxed: not null } ? Binder.Unboxed(syntax, known) : known;
+                    if (name.Type.IsValueNullable)
+                    {
+                        // The T of a generic function, which is nullable in this instance.
+                        found = new BoundAggregate(syntax, name.Type, [new BoundLiteral(syntax, ConstantValue.True), found], []);
+                    }
+
+                    Test(name, found, fail, assume, alias);
                 }
 
                 return;

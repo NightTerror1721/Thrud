@@ -624,7 +624,7 @@ Decided while building it (20 Dec 2026):
 - **Members.** `get` is `map.find` and a read of the value, giving `V?`, and `m.get(k) ?? d` is one test. `containsKey` and `contains` compare the index with -1. `add` of a set gives whether the value was new; `add(k, v)` of a map adds only a new key and gives whether it did. `remove` of a set gives whether the value was there; `remove(k)` of a map gives the value, as `V?`: `map.find`, a copy of the value, then `map.remove_at` of that index. `clear` keeps the capacity.
 - **`for` over a map or a set** walks the array of entries from 0 to `used`, read once before the loop, and skips removed entries. When the body may change the map, because it calls code or assigns to a key, each turn compares the version with the one at the start and throws `InvalidOperationException` when they differ. Changing the value of a key that is there does not change the version.
 - **Intrinsics that store no references change no variable.** Lowering treated every call as one that may write, so `m[k] += 1` held the map and the key in temporaries and found the entry twice. A call of an intrinsic that is not marked as writing references, with arguments that do not write, is now treated as a read. No program of earlier parts changes.
-- **Not built yet** gives TH2001: `keys`, `values`, `getOrAdd`, `contentEquals`, the set operations (`union`…), spreads, `for ref`, an assignment to a value of a map that is not in a variable or a field of one, and `ref` to a value.
+- **Not built yet** gives TH2001: `keys`, `values`, `getOrAdd`, the set operations (`union`…), spreads, `for ref`, an assignment to a value of a map that is not in a variable or a field of one, and `ref` to a value.
 
 **Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, three runs:
 
@@ -653,7 +653,7 @@ Decided while building it (20 Dec 2026):
 
 - **A span is two registers,** a borrowed pointer to its first element and its length, as the [VM](vm.md#views) has it. The compiler gives the two registers of every span value adjacent places, as the instructions need, and a pointer is a kind of value of its own that only the compiler uses. A parameter of type `Span<T>` is two parameters, `ptr` and `i32`, and a span result is two results.
 - **Making spans.** An array becomes a span with `ArrayView`, and a list with `ArrayView` of its items and its count as the length. A slice is `ViewSlice` of the span of what is sliced: it checks `0 <= start <= end <= length`, else `IndexOutOfRangeException`, and a missing end is the length. `s[i]` is `ViewPtr`, which checks the index, and a load or a store through the pointer; `for` and `for ref` over a span take each pointer once.
-- **The owner stays alive.** The pointer counts no reference, so the compiler keeps the array alive while the span can be used: an array that a parameter or a `let` holds is already alive, and any other one, the items of a list included, is held in a hidden local to the end of the block that made the span. The value of a field or a global has no block: when it makes spans, it is computed into a hidden local first, and the arrays are held until then. So a list that grows after a span was made of it leaves the span on its old items, with the length it had: the span never sees freed memory, and does not see the change.
+- **The owner stays alive.** The pointer counts no reference, so the compiler keeps the array alive while the span can be used: an array that a parameter or a `let` holds is already alive, and any other one, the items of a list included, is held in a hidden local to the end of the block that made the span, also when the block ends with a `return`, a `break` or a `continue`. The value of a field or a global has no block: when it makes spans, it is computed into a hidden local first, and the arrays are held until then. So a list that grows after a span was made of it leaves the span on its old items, with the length it had: the span never sees freed memory, and does not see the change.
 - **Where a span can go.** A span is a value of the stack: it can be the type of a local, a parameter or a result, and nothing else (TH2125): not a field, a global, an element, a part of a tuple, a nullable value or a `ref`. Each span value has a scope, as in C#: a span parameter can be returned; a span of an array parameter lives as long as the call, and so cannot be returned (TH2127), since the array may die when the call ends; a span of a local array lives as long as its block. A span cannot be assigned to a variable that lives longer than its memory (TH2126). The result of a call has the shortest scope of the spans passed to it.
 - **`for ref x in c`** makes `x` the address of each element, taken once per turn, so assigning `x` and its fields writes the element. Over a list, when the body may change the list, the items of each turn are held to the end of the turn, and the version check of `for` throws `InvalidOperationException` after a change. `for ref` over a range, the characters of a string, a map or a set gives TH2128.
 - **Element types must match.** A `Span<i64>` is not made from an `int[]`, and a `Span<Animal>` not from a `Dog[]`: spans can be written through, so a span of a parent class would let a script store an `Animal` in an array of `Dog`. Read-only spans would allow it and come later.
@@ -1209,7 +1209,7 @@ A module that declares no operators does not look for them. The first version al
 - **Maps and sets.** Numbers, `bool`, `char`, enums without data, strings and objects without their own equality keep the native table. For other keys the compiler makes the functions of the table that the code uses (`<find Map<K, V>>` and the like), with the hash and the comparison in place.
 - **A replaced `equals` or `hash()` is `readonly`** (decided 22 Dec 2026), and `other` a `readonly T`: otherwise values seen through `readonly T` could not be compared.
 - **Diagnostics:** TH2169 for an `equals` or a `hash()` that is not declared as it must, TH2170 for an `equals` without `hash()`, and the warning TH9010 for an `equals` of a subclass that `==` between two values of the parent does not use.
-- **Not built yet:** `equals(other: any)`, which came with the type `any` in the seventh pull request; `contentEquals`; `==` on spans and stack structs; and keys of a struct without fields (TH2001).
+- **Not built yet:** `equals(other: any)`, which came with the type `any` in the seventh pull request; `contentEquals` and keys of a struct without fields, which came with the eighth; and `==` on spans and stack structs (TH2001).
 
 Finishing the review of the third pull request found two errors in the order of evaluation, now fixed: in `f()[c ? g() : 0] += 1`, and in any other place whose index has a `?:` or a `match`, the index ran before what gives the array; and in `node.x += c ? h() : 1`, when `h` puts another object in `node`, the result went to the new one.
 
@@ -1330,7 +1330,7 @@ The first version looked at every extension with the name of the member, and bin
 - **When only `equals(other: any)` is replaced** (decided 22 Dec 2026), a class uses it also between two values of the class; a struct or an enum keeps comparing its fields, which makes no objects.
 - **Unrelated types:** calling the left side's `equals(other: any)` when it has one, or when a class below may have it; otherwise the result is false, with the warning TH9012. Two integer types without a common one (`i64 == u64`) and two tuples with other elements are still errors.
 - **`a.equals(b)`** chooses as `==` does, also when the type declares only one of the two.
-- **Not built yet (TH2001):** testing or casting an `any` to an array, a list, a map or a set of references (`x is string[]`, `x is List<Orc>`), since code that references share makes them with one class and the object does not know of what it is; those of plain values (`List<int>`) work, and so do generic classes of the program. Also `x is T` when `T` may be a value, constant patterns on an `any`, and numbers stored as an interface such as `Comparable<int>`.
+- **Not built yet (TH2001):** testing or casting an `any` to an array, a list, a map or a set of references (`x is string[]`, `x is List<Orc>`), since code that references share makes them with one class and the object does not know of what it is; those of plain values (`List<int>`) work, and so do generic classes of the program. Also `x is T` when `T` may be a value, which came with the eighth pull request, constant patterns on an `any`, and numbers stored as an interface such as `Comparable<int>`.
 
 Speed, for each turn of a loop of 100,000, on CoreCLR. An empty loop takes 1.8 ns in the interpreter and 0.2 ns in IL:
 
@@ -1357,6 +1357,30 @@ Compile cost, on a generated file (`--stages any`: 10,013 lines, 216 KiB; per gr
 | Emit | 8.6 to 10.8 ms | 830 bytes |
 
 The 35 generated files without `any` give the same module, byte for byte.
+
+
+**Eighth pull request, done (22 Dec 2026), the last of the phase:** `contentEquals`, tests of an `any` against a type parameter, and keys without fields.
+
+- **`a.contentEquals(b)`** takes arrays, lists, fixed arrays and spans in any combination, with elements of the same type in the same order; two maps, with the same keys and equal values; or two sets. The order in which keys were added does not matter. Elements are compared as `equals` does: `NaN` equals itself, and a list inside a list is compared by identity.
+- **Integers, `bool`, `char` and enums without data**, in arrays and lists, are compared at once by an intrinsic of the runtime, `array.equals`, since equal values have the same bytes. For the rest the compiler writes one function per element type, which takes two spans, and one per map or set type.
+- **The argument runs first:** if it changes the list on the left, the comparison sees the change.
+- **`x is T`, `x as T`, `x as! T` and `case is T`** work on an `any` when `T` may be a value. A generic function that uses them has one copy per type, since only then it knows the class of what it looks for. When `T` is nullable, null is never of it. A `T` that cannot be tested, such as `List<string>`, gives TH2159 where the function is used. Out of an interface, `T` still needs a class constraint.
+- **`a?.f(…)`** also calls the methods of collections, spans and strings, and those that every type has, such as `list?.add(x)` or `s?.toString()`, which gave TH2042 before.
+- **A struct without fields** can be a key. It has one value, so the map keeps at most one entry.
+- **Error corrected:** the hidden local that keeps the array of a span alive was lost when its block ended with a `return`, because code that is not reached is not emitted since phase 6. The register could be used again while the span was in use, which could read freed memory: `return f(list, [x])`, with a span parameter first, was enough. Flow analysis now keeps those marks.
+- **What stays out of the phase (TH2001):** constraints such as `T: readonly Damageable`, explicit conversions to a `List`, `Map` or `Set`, `==` and text of spans and stack structs, numbers and strings stored as `Comparable<int>` or `Comparable<string>`, and constant patterns on an `any`.
+
+Speed for each element, with collections of 1,000 that are equal:
+
+| Case | Interpreter | IL |
+|---|---|---|
+| `List<int>`, with a loop written by hand | 9.0 ns | 0.5 ns |
+| `List<int>` | 0.2 ns | under 0.1 ns |
+| `List<float>` | 5.2 ns | 0.5 ns |
+| List of a struct of two `int`s | 6.6 ns | 0.8 ns |
+| `Map<int, int>`, keys in opposite order | 26.7 ns | 4.9 ns |
+
+Of the 35 generated files, 33 give the same module, byte for byte; the other two, those of spans and stack structs, change because of the correction, and take the same time to compile.
 
 ### Where the rest of the roadmap fits
 

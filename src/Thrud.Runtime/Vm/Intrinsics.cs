@@ -92,6 +92,7 @@ public static unsafe partial class Intrinsics
         new("map.append", "(ref, i32) -> (i32)", &MapAppend),
         new("std.key_not_found", "() -> ()", &KeyNotFound),
         new("object.to_string", "(ref) -> (ref)", &ObjectToString),
+        new("array.equals", "(ref, ref, i32) -> (bool)", &ArrayEquals),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -551,6 +552,41 @@ public static unsafe partial class Intrinsics
     }
 
     /// <summary>Source, start, target, start, count. Both arrays must have the same type; they can be the same.</summary>
+    /// <summary>Whether the first elements of two arrays have the same bytes: for numbers that are not floating-point, and the like.</summary>
+    private static Status ArrayEquals(ExecState* s, ulong* w)
+    {
+        var left = (ObjectHeader*)w[0];
+        var right = (ObjectHeader*)w[1];
+        int count = (int)w[2];
+        TypeDescriptor* type = s->Types[left->Type];
+        if (type->Kind != TypeKind.Array || left->Type != right->Type)
+        {
+            return Status.InvalidCast;
+        }
+
+        if (count < 0 || count > left->Length || count > right->Length)
+        {
+            return Status.IndexOutOfRange;
+        }
+
+        long bytes = (long)count * type->Size;
+        Charge(s, bytes);
+        byte* a = (byte*)(left + 1), b = (byte*)(right + 1);
+        while (bytes > int.MaxValue)
+        {
+            if (!new ReadOnlySpan<byte>(a, int.MaxValue).SequenceEqual(new ReadOnlySpan<byte>(b, int.MaxValue)))
+            {
+                return Return(w, false);
+            }
+
+            a += int.MaxValue;
+            b += int.MaxValue;
+            bytes -= int.MaxValue;
+        }
+
+        return Return(w, new ReadOnlySpan<byte>(a, (int)bytes).SequenceEqual(new ReadOnlySpan<byte>(b, (int)bytes)));
+    }
+
     private static Status ArrayCopy(ExecState* s, ulong* w)
     {
         var source = (ObjectHeader*)w[0];

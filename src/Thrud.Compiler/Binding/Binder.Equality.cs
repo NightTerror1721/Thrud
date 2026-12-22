@@ -621,6 +621,143 @@ internal sealed partial class Binder
         BoundIf If(BoundExpression condition, BoundExpression result) => new(syntax, condition, new BoundReturn(syntax, result), null);
     }
 
+    // contentEquals.
+
+    private static bool IsCollection(TypeSymbol type) =>
+        type.IsArray || type.IsList || type.IsFixedArray || type.IsSpan || type.IsMap || type.IsSet;
+
+    /// <summary>
+    /// <c>a.contentEquals(b)</c>: whether two arrays, lists, fixed arrays or spans, in any combination, have equal
+    /// elements in the same order, or two maps or sets the same keys with equal values, in any order.
+    /// </summary>
+    private BoundExpression BindContentEquals(InvocationSyntax syntax, BoundExpression left, IReadOnlyList<ArgumentSyntax> arguments)
+    {
+        TypeSymbol type = left.Type;
+        bool isTable = type.IsMap || type.IsSet;
+        TypeSymbol span = isTable ? type : type.IsSpan ? type.Writable : (type.ElementType ?? type.ListElement)!.SpanOf;
+        if (!PlainArguments(arguments, 1))
+        {
+            BindArgumentsForErrors(syntax.Arguments);
+            Error(Codes.ArgumentCount, syntax, "contentEquals", 1, arguments.Count);
+            return new BoundErrorExpression(syntax);
+        }
+
+        var argument = (ExpressionSyntax)arguments[0].Value;
+        BoundExpression right = BindValue(argument, type.IsSpan || type.IsFixedArray ? span : type.Writable);
+        if (right.Type.IsError)
+        {
+            return right;
+        }
+
+        if (_owner.IsChecking)
+        {
+            foreach (TypeSymbol? part in new[] { isTable ? type.MapKey : span.ElementType, type.MapValue })
+            {
+                if (part is not null)
+                {
+                    NoteMethods(syntax, part, SynthesizedKind.Equals);
+                }
+            }
+
+            if (isTable)
+            {
+                NoteMethods(syntax, type.MapKey!, SynthesizedKind.Hash);
+            }
+        }
+
+        if (isTable)
+        {
+            right = Convert(right, type.As(right.Type.View), argument, isExplicit: false);
+            return right.Type.IsError ? right : Compared(type);
+        }
+
+        TypeSymbol element = span.ElementType!;
+        if ((type.IsArray || type.IsList) && (right.Type.IsArray || right.Type.IsList) && (right.Type.ElementType ?? right.Type.ListElement)!.IsSameAs(element)
+            && (element.IsInteger || element == TypeSymbol.Bool || element == TypeSymbol.Char || element.IsSimpleEnum))
+        {
+            // Equal values have the same bytes.
+            var statements = new List<BoundStatement>();
+            left = Held(statements, left, "<a>");
+            right = Held(statements, right, "<b>");
+            (BoundExpression a, BoundExpression countA) = Parts(left, "<a>");
+            (BoundExpression b, BoundExpression countB) = Parts(right, "<b>");
+            return Block(syntax, statements, And(syntax, Same(syntax, countA, countB), CallOf(syntax, IntrinsicFunctions.ArrayEquals, a, b, countA)));
+
+            (BoundExpression Items, BoundExpression Count) Parts(BoundExpression value, string name)
+            {
+                return value.Type.IsList
+                    ? (Held(statements, ItemsOf(syntax, value), name), Held(statements, CountOf(syntax, value), "<count>"))
+                    : (value, Held(statements, new BoundArrayLength(syntax, value), "<count>"));
+            }
+        }
+
+        var before = new List<BoundStatement>();
+        if (left.Type.IsList && right.HasSideEffects)
+        {
+            // The argument may change the list, and with it the array that a span of it points into.
+            left = Held(before, left, "<a>");
+            right = right.Type.IsSpan ? HeldSpan(before, right) : Held(before, right, "<b>");
+        }
+
+        left = AsSpan(left);
+        right = AsSpan(right);
+        return right.Type.IsError ? right : Block(syntax, before, Compared(span));
+
+        // A generic definition is only checked: its instances have the functions.
+        BoundExpression Compared(TypeSymbol compared) => _owner.IsChecking
+            ? CallOf(syntax, IntrinsicFunctions.ObjectEquals, left, right)
+            : CompilerCall(syntax, _owner.SynthesizedFunction(compared, SynthesizedKind.Contents, syntax), left, right);
+
+        // Nothing changes through it.
+        BoundExpression AsSpan(BoundExpression value) => Convert(value, span.As(ViewKind.Readonly), value.Syntax, isExplicit: false);
+    }
+
+    /// <summary>The body of <c>&lt;contents T&gt;(a, b)</c>, of two spans, two maps or two sets.</summary>
+    internal BoundBlock BindContentsBody(SyntaxNode syntax, FunctionSymbol function)
+    {
+        BoundExpression a = new BoundVariableExpression(syntax, function.Parameters[0]), b = new BoundVariableExpression(syntax, function.Parameters[1]);
+        var statements = new List<BoundStatement>();
+        var each = new List<BoundStatement>();
+        var index = new LocalSymbol("<i>", Source, syntax.Span, TypeSymbol.I32, isMutable: false);
+        BoundExpression position = new BoundVariableExpression(syntax, index), end;
+        if (a.Type.IsSpan)
+        {
+            end = SpanLength(syntax, a);
+            statements.Add(Unless(Same(syntax, end, SpanLength(syntax, b))));
+            if (a.Type.ElementType!.Slots == 0)
+            {
+                // A type with a single value: the lengths say it all.
+                statements.Add(new BoundReturn(syntax, True(syntax)));
+                return new BoundBlock(syntax, statements);
+            }
+
+            each.Add(Unless(EqualsOf(syntax, new BoundElementAccess(syntax, a, position), new BoundElementAccess(syntax, b, position))));
+        }
+        else
+        {
+            StructSymbol owner = a.Type.Class!;
+            end = MapField(syntax, a, owner.MapUsed);
+            statements.Add(Unless(Same(syntax, MapField(syntax, a, owner.MapCount), MapField(syntax, b, owner.MapCount))));
+            var found = new List<BoundStatement>();
+            BoundExpression key = Held(found, EntryPart(syntax, a, position, owner.MapEntry.EntryKey), "<key>");
+            BoundExpression other = Held(found, KeyCall(syntax, SynthesizedKind.KeyFind, b, key), "<other>");
+            found.Add(Unless(Found(syntax, other)));
+            if (!owner.IsSet && a.Type.MapValue!.Slots > 0)
+            {
+                found.Add(Unless(EqualsOf(syntax, EntryPart(syntax, a, position, owner.MapEntry.EntryValue), EntryPart(syntax, b, other, owner.MapEntry.EntryValue))));
+            }
+
+            // A removed entry stays in its place.
+            each.Add(new BoundIf(syntax, Found(syntax, EntryPart(syntax, a, position, owner.MapEntry.EntryNext)), new BoundBlock(syntax, found), null));
+        }
+
+        statements.Add(new BoundForRange(syntax, index, IntLiteral(syntax, 0), end, isInclusive: false, new BoundBlock(syntax, each), new LabelSymbol("break", 0), new LabelSymbol("continue", 0)));
+        statements.Add(new BoundReturn(syntax, True(syntax)));
+        return new BoundBlock(syntax, statements);
+
+        BoundIf Unless(BoundExpression condition) => new(syntax, new BoundUnary(syntax, UnaryOperator.LogicalNot, condition, null), new BoundReturn(syntax, False(syntax)), null);
+    }
+
     /// <summary>A span of the elements of a fixed array, in a copy of the parameter in the memory of the frame.</summary>
     private BoundExpression ElementsOf(SyntaxNode syntax, List<BoundStatement> statements, BoundExpression parameter) =>
         Held(statements, FixedView(Held(statements, parameter, "<copy>"), syntax), "<elements>");
@@ -758,12 +895,6 @@ internal sealed partial class Binder
             return ModuleBinder.PlainKeyFunction(kind, key);
         }
 
-        if (key.Slots == 0)
-        {
-            Error(Codes.NotSupportedYet, syntax, $"keys of type {key.Name}, which has no fields");
-            return ModuleBinder.PlainKeyFunction(kind, key);
-        }
-
         return _owner.SynthesizedFunction(map, kind, syntax);
     }
 
@@ -813,20 +944,37 @@ internal sealed partial class Binder
         var place = new LocalSymbol("<i>", Source, syntax.Span, TypeSymbol.I32, isMutable: true);
         BoundExpression index = new BoundVariableExpression(syntax, place);
         statements.Add(new BoundLocalDeclaration(syntax, place, CallOf(syntax, IntrinsicFunctions.MapFirst, map, hash)));
+        if (key.Type.Slots == 0)
+        {
+            // A type with a single value: any entry has it.
+            statements.Add(new BoundIf(syntax, Found(syntax, index), new BoundReturn(syntax, kind == SynthesizedKind.KeyAdd ? IntLiteral(syntax, -1) : index), null));
+            AddMissing(statements);
+            return new BoundBlock(syntax, statements);
+        }
+
         var each = new List<BoundStatement>();
         BoundExpression kept = Held(each, EntryPart(syntax, map, index, owner.MapEntry.EntryKey), "<key>");
         each.Add(new BoundIf(syntax, EqualsOf(syntax, key, kept), new BoundReturn(syntax, kind == SynthesizedKind.KeyAdd ? IntLiteral(syntax, -1) : index), null));
         each.Add(Statement(new BoundAssignment(syntax, place, CallOf(syntax, IntrinsicFunctions.MapNext, map, index))));
         statements.Add(new BoundWhile(syntax, Found(syntax, index), new BoundBlock(syntax, each), new LabelSymbol("break", 0), new LabelSymbol("continue", 0)));
-        if (kind == SynthesizedKind.KeyFind)
-        {
-            statements.Add(new BoundReturn(syntax, IntLiteral(syntax, -1)));
-            return new BoundBlock(syntax, statements);
-        }
-
-        statements.Add(Statement(new BoundAssignment(syntax, place, CallOf(syntax, IntrinsicFunctions.MapAppend, map, hash))));
-        statements.Add(Statement(new BoundAssignment(syntax, EntryPart(syntax, map, index, owner.MapEntry.EntryKey), key)));
-        statements.Add(new BoundReturn(syntax, index));
+        AddMissing(statements);
         return new BoundBlock(syntax, statements);
+
+        void AddMissing(List<BoundStatement> statements)
+        {
+            if (kind == SynthesizedKind.KeyFind)
+            {
+                statements.Add(new BoundReturn(syntax, IntLiteral(syntax, -1)));
+                return;
+            }
+
+            statements.Add(Statement(new BoundAssignment(syntax, place, CallOf(syntax, IntrinsicFunctions.MapAppend, map, hash))));
+            if (key.Type.Slots > 0)
+            {
+                statements.Add(Statement(new BoundAssignment(syntax, EntryPart(syntax, map, index, owner.MapEntry.EntryKey), key)));
+            }
+
+            statements.Add(new BoundReturn(syntax, index));
+        }
     }
 }

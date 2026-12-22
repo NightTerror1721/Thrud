@@ -64,7 +64,7 @@ internal enum MapShape : byte
     KeyF64,
     KeyRef,
 
-    /// <summary>A key that only the script can read, such as one that starts with a function value.</summary>
+    /// <summary>A key that only the script can read, such as one that starts with a function value, or no key at all.</summary>
     KeyOther,
 }
 
