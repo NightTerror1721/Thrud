@@ -19,7 +19,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Imports
 
-**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events, types, generic code and extensions. A cycle with initial values that are not constants in more than one module comes next ([compiler.md](compiler.md#phase-11-modules)).
+**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events, types, generic code and extensions. Initial values are ordered by what each one uses, also among modules that import each other. Metadata and modules compiled apart come next ([compiler.md](compiler.md#phase-11-modules)).
 
 - `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
 - An import also brings the [extensions](language.md#extensions) of its module, whichever names it asks for, and those of what that module takes with `public import`.
@@ -32,7 +32,7 @@ Modules that import each other, directly or through others, form a **cycle group
 
 - **Compiled together.** The compiler sees the source of every module in the group at once, so types can refer to each other freely. Each module still produces its own module file.
 - **Linked together.** The loader first registers every export of every module in the group, then lays out types, then resolves imports and builds vtables. Class inheritance across modules must still be acyclic (`A : B` and `B : A` is an error), and layouts are computed parents first.
-- **Initialized in dependency order.** Groups are initialized after the groups they import. Inside a group, the compiler orders the initializers of globals and the static constructors by what each one reads, following the functions it calls; virtual calls count every override and function values count every function of a matching signature whose address is taken. If initializers depend on each other in a cycle, compilation fails with the chain of dependencies. So reading a global before its initializer runs is impossible, and the VM needs no run-time check on global access.
+- **Initialized in dependency order.** Groups are initialized after the groups they import. Inside a group, the compiler orders the initializers of globals and the static constructors by what each one uses, following the functions it calls, and otherwise keeps the order of the file. The order is made as it will run: a virtual call counts the overrides of the classes that have had an object by then, and a function value the functions of a matching signature that were made values by then. If initializers depend on each other in a cycle, compilation fails with the chain of dependencies (TH4005). So reading a global before its initializer runs is impossible, and the VM needs no run-time check on global access.
 
 ## What a module publishes
 

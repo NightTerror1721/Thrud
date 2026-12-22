@@ -251,7 +251,7 @@ The front end is far from being the cost of a compilation. Allocation comes most
 Decided while building it (18 Dec 2026):
 
 - **What is not built yet** gives TH2001 with the name of the construct, so every program parses and the message says what is missing. That covers imports, types other than the primitives, strings, `char` with `++` and `--`, functions as values, `let` in conditions, `??=` and nested functions.
-- **Globals.** A global whose value is a constant gets it as the initial bytes of the module, so it costs nothing at load. The others are set by a module initializer, `<init>`, in the order of the file. Modules are initialized in the order of their imports; ordering the globals by their dependencies comes later in [phase 11](#phase-11-modules).
+- **Globals.** A global whose value is a constant gets it as the initial bytes of the module, so it costs nothing at load. The others are set by a module initializer, `<init>`, in the order of the file unless one needs another written after it ([phase 11](#phase-11-modules)). Modules are initialized in the order of their imports.
 - **Constants** are computed when first used, so their order does not matter, and a cycle is TH4002. A division by zero or an overflow in a constant expression is an error (TH4003, TH4004), because running it would always throw.
 - **Overloads.** An exact type beats a conversion, and a conversion to a narrower type beats one to a wider type. A public function with overloads is exported as `name(int,float)`, so each one keeps its own name for the host; one without overloads keeps its name.
 - **Loops** are rotated: the test is at the bottom, so each iteration runs one compare-and-jump. `while` jumps to the test first; a `for` over a range tests once before the loop. Its end is evaluated once: a constant stays in the instruction when it fits the 16 bits of `JmpLtSK32` and its relatives, and anything else goes into a hidden local.
@@ -430,7 +430,7 @@ Decided while building it (18 Dec 2026):
 - **Assignments.** A read of a property is bound as the call of its getter. As the target of an assignment, a property is a place that lowering turns into a setter call; a compound assignment or an increment evaluates the receiver and the indexes once, into temporaries when they are not locals or parameters, then calls the getter and the setter. A struct receiver stays the place, which the setter changes. `??=` on a property is not built yet.
 - **Interfaces.** A property of an interface asks for its accessors. A class gives them with a property of the same name, or with a field of the same name and type that is not private, for which the compiler makes the accessor that the interface calls; a `let` field gives only a getter.
 - **Constructors.** A constructor that uses a property whose accessors are functions is open, as one that calls a method of `this`; an automatic property is its field, and assigning it counts as assigning the field.
-- **Static constructors.** `static constructor { … }` is a static function without parameters. The initializer of the module calls them after giving the globals their values, in the order the types are written. A type has at most one (TH2111), with no parameters and no `this(…)` or `super(…)` (TH2112).
+- **Static constructors.** `static constructor { … }` is a static function without parameters. The initializer of the module calls them after giving the globals their values, in the order the types are written, unless something needs one before ([phase 11](#phase-11-modules)). A type has at most one (TH2111), with no parameters and no `this(…)` or `super(…)` (TH2112).
 - **Which functions may write references.** The fixed point that computes `WritesReferences` now keeps one entry per method called through a vtable or an interface, instead of adding every override to the callees of every caller: a virtual method with an override in every class, called from every function, made it quadratic.
 - **Not built yet** gives TH2001: references in structs, tuples and enums; `ref`, `in` and `out` parameters of reference types; nullable value types; `??=` on a property; overloaded indexers; `super.p` for a property; generic classes and interfaces; and `readonly fn` in interfaces. These are the last part of the phase.
 
@@ -1497,7 +1497,7 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 - **In the bytecode** a function of another module is an import, made once per module, and its call is an ordinary `Call`: it costs what a call inside the module costs. A global of another module takes one instruction more, `ExtGlobPtr`, which gives its address.
 - **Counting.** A call to another module counts as one that writes references, so nothing borrowed stays borrowed across it: the other module can change without this one being compiled again.
 - **Names of modules** made from the path must be valid names (TH2188), two that differ only in case are an error (TH2187), and an import that nothing uses is a warning (TH9013), except if its name starts with `_`.
-- **Not built yet (TH2001):** more than one module of a cycle with initial values that are not constants, which is for the fourth pull request. Types of other modules came with the second.
+- **Not built yet:** more than one module of a cycle with initial values that are not constants, which came with the fourth pull request, and types of other modules, with the second.
 - **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the fifth.
 
 Compile cost. On a program of many files (`--stages modules`: 78 files that import each other, some in cycles, 10,146 lines and 219 KiB in all; each uses functions, variables and constants of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
@@ -1548,7 +1548,7 @@ What each line costs in memory does not grow with the program: it is the same, w
 - **Extensions** come with any import of their module, so an import used only for them is used (no TH9013). Two of different modules for the same type and name are ambiguous (TH2022), unless one is nearer; private members of others are not seen.
 - **`other.Pool<int>.made`, `other.Result<int>.Ok(1)` and `other.first<int>`** as a value work as they do without the module.
 - **Traces** name the module of the code: a failure inside `first<int>` of `other` is `other.first<int>`, with the line of that file, whichever file has the copy.
-- **Not built yet:** with modules compiled apart (fifth pull request), a change in the body of a generic does not make the files that copied it old, since only layouts are hashed; and conversions by variance are only known between modules compiled together. In a cycle, a static field of a generic type that is not a constant counts as an initial value of each module that uses it, so it gives the TH2001 of the first pull request until the fourth.
+- **Not built yet:** with modules compiled apart (fifth pull request), a change in the body of a generic does not make the files that copied it old, since only layouts are hashed; and conversions by variance are only known between modules compiled together.
 
 Compile cost. On a program of many files that use each other's generic code (`--stages modulegenerics`: 10,198 lines and 306 KiB in all, some files in cycles; each declares a generic class with a static field, a generic struct and function, an interface with a default method and an extension, and uses those of two others with several types), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
 
@@ -1561,6 +1561,31 @@ Compile cost. On a program of many files that use each other's generic code (`--
 | Emit | 14.6 ms | 1,359 bytes |
 
 The 39 generated files of earlier phases give the same modules, byte for byte. Binding allocates 1.3% more in the one of extensions, 1.2% more in the one of generic types and 8% less in the program of the second pull request; emitting allocates 1% more in that last one.
+
+**Fourth pull request, done (22 Dec 2026):** the order of the initial values, by what each one uses, inside a module and among those that import each other.
+
+- **What is ordered:** the values of globals and static fields that are not constants, and the static constructors. `InitialValues` starts from the order of the file, globals first, and moves forward only what something before needs. A file where nothing needs what comes later gives the same module as before.
+- **What a value needs** is read from the lowered code that it reaches: the globals that it reads or assigns, itself and in the functions it calls, also of other modules. Assigning counts because the initial value, given later, would overwrite it; a value may assign its own global while it is made, as a constructor that notes the last object does.
+- **A static field needs the static constructor of its type too**, for whoever is not of that type: `let a: int = Table.size` sees what the constructor of `Table` left. The values of the type itself go before its constructor.
+- **The order is made as it will run.** When a value is looked at, all that goes before it is known. So a call of a function value counts only the functions, of a signature that fits, of values made by then or by the value itself, and a virtual call only the overrides of classes that have had an object. `let list = [start, stop]` does not need what `start` reads; the first value that calls through a function of that type does. Counting every function and every override of the program would be simpler, and would reject correct programs with cycles that never happen. A generator runs where it is resumed.
+- **A value that needs itself is TH4005**, with the whole chain, `a → load() → b → a`, and the place of each use.
+- **Modules that import each other** are ordered together. The first with something to run has the `<init>` of the group, which calls parts of the others, `<init 1>` and on, published as `Internal`. So the order does not depend on the one in which the host gives the modules.
+- **Static fields of a generic type** of another module get their values together, in an order of their own. When that module is in the same cycle, it gives them, and the others only use them.
+- **What is not followed:** a function of the host can call the function values that it receives, and that counts; if it calls a method of an object, it does not.
+- A crash is gone: a value that used a static field of a generic type of the same module, `let a: int = Conf<int>.m`, stopped the compiler.
+
+Compile cost. Nothing where every value is a constant. Code is gone through when a value first reaches it, and not again once all that it can reach has its value. On a program made only of this (`--stages initial`: 10,920 lines and 248 KiB, 40 files in groups of four that import each other, with 2,800 values and static constructors, most of which need others written later or in another file), CoreCLR, with `DOTNET_gcConcurrent=0`, one run on a machine in use, so only the memory is exact:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 8.1 ms | 2,132 bytes |
+| Bind, with the order of the modules | 9.9 ms | 1,167 bytes |
+| Lower | 2.3 ms | 372 bytes |
+| Flow analysis | 3.3 ms | 233 bytes |
+| Order, with the lowering of the values | 5.1 ms | 630 bytes |
+| Emit | 17.6 ms | 1,160 bytes |
+
+The 41 generated files of earlier phases give the same modules, byte for byte.
 
 ### Where the rest of the roadmap fits
 

@@ -281,10 +281,6 @@ public sealed class ModuleImportTests
     public void Mistakes(string code, string source) => Assert.Contains(code, Codes(source, ("shop.items", Items)));
 
     [Fact]
-    public void OnlyOneModuleOfACycleSetsValuesWhenLoading() =>
-        Assert.Equal(["TH2001"], Codes("import b\nlet x: int = f()\nfn f() -> int => b.y", ("b", "import test\nlet y: int = g()\nfn g() -> int => test.x")));
-
-    [Fact]
     public void NamesOfModules()
     {
         static string[] Of(params (string Path, string Text)[] files) =>

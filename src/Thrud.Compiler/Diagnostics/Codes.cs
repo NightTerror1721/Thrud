@@ -265,6 +265,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor ConstantCycle = E(4002, "The value of '{0}' depends on itself.");
     public static readonly DiagnosticDescriptor ConstantDivisionByZero = E(4003, "This division by zero would throw when it runs.");
     public static readonly DiagnosticDescriptor ConstantOverflow = E(4004, "This operation overflows {0}, and would throw when it runs.");
+    public static readonly DiagnosticDescriptor InitialValueCycle = E(4005, "An initial value depends on itself: {0}.");
 
     // Warnings.
     public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "This /// comment is not followed by a declaration.");
@@ -318,7 +319,7 @@ public static class Codes
         CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
         PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue, MentionsHidden, OverrideVisibility,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
-        NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
+        NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow, InitialValueCycle,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport,
     ];
 }

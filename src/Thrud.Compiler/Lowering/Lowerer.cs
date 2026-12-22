@@ -98,56 +98,25 @@ public sealed partial class Lowerer
         return new LoweredFunction(function, lowerer._output);
     }
 
-    /// <summary>
-    /// The initializer of a module: assigns the globals whose values are not constants, in order, then calls the
-    /// static constructors of its types, in order. Null when it has nothing to do.
-    /// </summary>
-    public static LoweredFunction? LowerInitializer(ModuleSymbol module)
-    {
-        GlobalSymbol[] initialized = [.. module.Globals.Where(g => g.Initializer is { Constant: null })];
-        if (initialized.Length == 0 && module.StaticConstructors.Count == 0 && module.TypeInitializers.Count == 0)
-        {
-            return null;
-        }
+    /// <summary>For the initial values of the globals of a module, one at a time.</summary>
+    internal static Lowerer ForInitialValues() => new(null);
 
-        return LowerInitializer(module, initialized, module.StaticConstructors);
+    /// <summary>The code that gives a global its initial value.</summary>
+    internal List<BoundStatement> InitialValue(GlobalSymbol global, BoundExpression value)
+    {
+        SyntaxNode syntax = global.Syntax;
+        _output.Clear();
+        _output.Add(new BoundStatementStart(syntax));
+        BoundExpression lowered = LowerExpression(value, used: true);
+        _output.Add(new BoundExpressionStatement(syntax, new BoundAssignment(syntax, global, lowered, isInitialization: true)));
+        return [.. _output];
     }
 
-    private static LoweredFunction LowerInitializer(ModuleSymbol module, IEnumerable<GlobalSymbol> globals, IReadOnlyList<FunctionSymbol> statics)
+    /// <summary>The code that runs a static constructor.</summary>
+    internal static List<BoundStatement> StaticConstructor(FunctionSymbol constructor)
     {
-        var lowerer = new Lowerer(null);
-        SyntaxNode? last = null;
-        foreach (FunctionSymbol type in module.TypeInitializers)
-        {
-            // Of generic types of other modules, before anything of this one can use them.
-            last = module.Tree.Root;
-            lowerer._output.Add(new BoundExpressionStatement(last, BoundCall.Create(last, type, [], [], null)));
-        }
-
-        foreach (GlobalSymbol global in globals)
-        {
-            BoundExpression value = global.Initializer!;
-            lowerer._output.Add(new BoundStatementStart(global.Syntax));
-            lowerer._output.Add(new BoundExpressionStatement(global.Syntax, new BoundAssignment(global.Syntax, global, lowerer.LowerExpression(value, used: true), isInitialization: true)));
-            last = global.Syntax;
-        }
-
-        foreach (FunctionSymbol constructor in statics)
-        {
-            SyntaxNode syntax = constructor.Declaration!;
-            lowerer._output.Add(new BoundStatementStart(syntax));
-            lowerer._output.Add(new BoundExpressionStatement(syntax, BoundCall.Create(syntax, constructor, [], [], null)));
-            last = syntax;
-        }
-
-        foreach (GlobalSymbol ready in module.Ready)
-        {
-            var done = new BoundLiteral(last!, new ConstantValue(TypeSymbol.Bool, 1));
-            lowerer._output.Add(new BoundExpressionStatement(last!, new BoundAssignment(last!, ready, done, isInitialization: true)));
-        }
-
-        lowerer._output.Add(new BoundReturn(last!, null));
-        return new LoweredFunction(null, lowerer._output);
+        SyntaxNode syntax = constructor.Declaration!;
+        return [new BoundStatementStart(syntax), new BoundExpressionStatement(syntax, BoundCall.Create(syntax, constructor, [], [], null))];
     }
 
     private LabelSymbol NewLabel(string name) => new(name, _labels++);

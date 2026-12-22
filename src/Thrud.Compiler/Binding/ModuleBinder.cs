@@ -160,6 +160,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         Each(b => b.CheckGenerics()),
         CompleteGenerics,
         Each(b => b.BindBodies()),
+        Each(b => b.OrderStatics()),
     ];
 
     private static Action<ModuleBinder[]> Each(Action<ModuleBinder> stage) => binders =>
@@ -369,9 +370,11 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
     private void BindInitializers()
     {
-        foreach (GlobalSymbol global in _module.Globals)
+        // Those written: a value that uses a generic type adds the static fields of that instance, bound later.
+        int written = _module.Globals.Count;
+        for (int i = 0; i < written; i++)
         {
-            BindGlobalInitializer(global);
+            BindGlobalInitializer(_module.Globals[i]);
         }
 
         foreach (StructSymbol structure in _module.Structs)
@@ -437,7 +440,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
             BindStaticFields();
         }
 
-        OrderStatics();
         ReportTypeErrors();
         WarnOfUnusedImports();
     }

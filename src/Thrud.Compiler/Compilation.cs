@@ -67,29 +67,38 @@ public sealed class Compilation
         DiagnosticBag[] bags = [.. _trees.Select(BagOf)];
         string[] names = NameModules(bags);
         var modules = new List<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)>(_trees.Length);
-        foreach (int[] group in ModuleGraph.Order(_trees, names))
+        List<int[]> groups = ModuleGraph.Order(_trees, names);
+        foreach (int[] group in groups)
         {
             BoundModule[] bound = ModuleBinder.Bind([.. group.Select(i => (_trees[i], names[i], bags[i]))], context);
-            bool hasInitializer = false;
             for (int i = 0; i < group.Length; i++)
             {
                 DiagnosticBag bag = bags[group[i]];
-                List<LoweredFunction> functions = Lower(bound[i], bag);
-                LoweredFunction? initializer = Lowerer.LowerInitializer(bound[i].Module);
-                if (initializer is not null && hasInitializer)
-                {
-                    bag.Add(Codes.NotSupportedYet, _trees[group[i]].Source, initializer.Statements[0].Syntax.Span,
-                        "initial values that are not constants in more than one of the modules that import each other");
-                }
-
-                hasInitializer |= initializer is not null;
-                modules.Add((bound[i], functions, initializer));
+                modules.Add((bound[i], Lower(bound[i], bag), null));
             }
         }
 
         foreach (DiagnosticBag bag in bags)
         {
             diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
+        }
+
+        if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            return new CompileResult(diagnostics, []);
+        }
+
+        // What runs when they are loaded, once the code of all is known.
+        var values = new InitialValues(diagnostics);
+        int first = 0;
+        foreach (int[] group in groups)
+        {
+            LoweredFunction?[] initializers = values.Order([.. modules.Skip(first).Take(group.Length).Select(m => (m.Module.Module, m.Functions))]);
+            foreach (LoweredFunction? initializer in initializers)
+            {
+                modules[first] = modules[first] with { Initializer = initializer };
+                first++;
+            }
         }
 
         if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
