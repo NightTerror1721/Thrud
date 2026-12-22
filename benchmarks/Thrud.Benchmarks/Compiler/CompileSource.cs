@@ -878,6 +878,58 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Generic functions: for each three, one without constraints that is used with numbers, structs and classes, one
+    /// with a constraint, a deduced result and a lambda, and a function that calls them.
+    /// </summary>
+    public static string GenerateGenerics(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec {
+              var x: int
+              var y: int
+            }
+
+            class Item {
+              var power = 1
+            }
+
+            class Sword: Item {
+              var edge = 2
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"fn last{f}<T>(xs: List<T>, other: T, same: bool) -> T {{\n")
+                .Append("  var found = other\n")
+                .Append("  for x in xs {\n")
+                .Append("    if (x == other) == same { found = x }\n")
+                .Append("  }\n")
+                .Append("  return found\n")
+                .Append("}\n\n")
+                .Append($"fn best{f}<T, R>(a: T, b: T, f: fn(T) -> R) -> R where T: Item {{\n")
+                .Append($"  if a.power > b.power + {f % 7} {{ return f(a) }}\n")
+                .Append($"  if b is Sword s {{ return f(b) }}\n")
+                .Append("  return f(a)\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let number = last{f}([n, 2, {f % 9}], 4, false)\n")
+                .Append($"  let item = last{f}([Item(), Item()], Item(), true)\n")
+                .Append($"  let sword = last{f}([Sword()], Sword(), false)\n")
+                .Append($"  let half = last{f}<f64>([0.5, 1.5], 2.5, false)\n")
+                .Append($"  let power = best{f}(item, item, x => x.power + number)\n")
+                .Append($"  let edge = best{f}(sword, Sword(), x => x.edge)\n")
+                .Append("  return power + edge + int(half)\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

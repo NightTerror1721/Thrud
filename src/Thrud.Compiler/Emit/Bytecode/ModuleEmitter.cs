@@ -88,13 +88,18 @@ internal static class ModuleEmitter
     }
 
     /// <summary>
-    /// The registers in and out: one per leaf, a pointer for a parameter by reference, this first in a method,
+    /// The registers in and out: the type handles of shared generic code, one per leaf, a pointer for a parameter by reference, this first in a method,
     /// and this again after the result of a method that changes it.
     /// </summary>
     private static Signature SignatureOf(FunctionSymbol function, System.Text.StringBuilder text, bool withThis = true)
     {
         text.Clear().Append('(');
         bool first = true;
+        for (int i = 0; i < function.Handles.Length; i++)
+        {
+            Add(text, "type", ref first);
+        }
+
         if (withThis && function.This is { } self)
         {
             AddLeaves(text, self.Type, ref first);

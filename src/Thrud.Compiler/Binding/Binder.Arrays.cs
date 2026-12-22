@@ -167,7 +167,7 @@ internal sealed partial class Binder
         SpecialType.Struct => type.Struct!.Fields.TrueForAll(f => !f.IsPrivate && HasZeroValue(f.Type)),
         SpecialType.Tuple => type.Elements.All(HasZeroValue),
         SpecialType.FixedArray => HasZeroValue(type.ElementType!),
-        SpecialType.Class or SpecialType.Array or SpecialType.String => false,
+        SpecialType.Class or SpecialType.Array or SpecialType.String or SpecialType.TypeParameter => false,
         _ => type.HasValue || type.IsError,
     };
 

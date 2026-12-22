@@ -16,6 +16,7 @@ public enum SymbolKind : byte
     EnumCase,
     Property,
     Event,
+    TypeParameter,
 }
 
 /// <summary>How a parameter receives its argument.</summary>
@@ -350,7 +351,22 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// Whether it may store a reference to a field or a global, itself or through what it calls, which can
     /// release an object; set by the emitter, for the modules that have references.
     /// </summary>
-    public bool WritesReferences { get; internal set; }
+    public bool WritesReferences { get => Code == this ? field : Code.WritesReferences; internal set; }
+
+    /// <summary>For a generic function, its definition or one with its type arguments: which it is; null for others.</summary>
+    internal GenericFunction? Generic { get; init; }
+
+    /// <summary>A generic function as declared: it is checked, but only its instances are functions of the module.</summary>
+    public bool IsGenericDefinition => Generic is { } generic && generic.Definition == this;
+
+    /// <summary>The function whose code a call to this one runs: another for an instance that shares code.</summary>
+    public FunctionSymbol Code => Generic?.Code ?? this;
+
+    /// <summary>
+    /// The type parameters whose actual types the code takes as handles, before its other parameters: those of the
+    /// code that references share. Empty for other functions.
+    /// </summary>
+    internal TypeParameterSymbol[] Handles => Code.Generic?.Handles ?? [];
 
     /// <summary>The host module of an <c>extern fn</c>, which the host registers it under.</summary>
     public string? HostModule { get; internal set; }
@@ -450,12 +466,15 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     public string ExportName { get; internal set; } = name;
 
     /// <summary>Its index among the module's functions.</summary>
-    public int Index { get; internal set; }
+    public int Index { get => Code == this ? field : Code.Index; internal set; }
+
+    /// <summary><c>&lt;int, T&gt;</c>, for messages and names; empty for a function that is not generic.</summary>
+    internal string TypeArgumentList => Generic is { } generic ? "<" + string.Join(", ", generic.Arguments.Select(a => a.Name)) + ">" : "";
 
     /// <summary>The parameters as text, for messages: <c>fib(n: int) -&gt; int</c>.</summary>
     public string Display => Property is { } property
         ? $"{Owner!.Name}.{(property.IsIndexer ? "this[…]" : property.Name)} {{ {(IsSetter ? "set" : "get")} }}"
-        : $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}("
+        : $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}{TypeArgumentList}("
         + string.Join(", ", Parameters.Select(p => $"{(p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ")}{p.Name}: {p.Type}")) + ")"
         + (ReturnType.IsVoid || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor or FunctionKind.EnumCase ? "" : $" -> {ReturnType}");
 }

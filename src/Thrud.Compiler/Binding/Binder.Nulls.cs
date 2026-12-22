@@ -182,9 +182,9 @@ internal sealed partial class Binder
             case BoundIsPattern { Pattern: BoundTypePattern typePattern } test when whenTrue:
                 // x is Enemy: x is one, while nothing assigns it. A name for it is the same object.
                 if (Unnarrowed(test.Value) is BoundVariableExpression { Variable: var tested } && CanNarrowType(tested)
-                    && Conversions.ClassOf(tested.Type) is { } declared && typePattern.Tested != declared)
+                    && Conversions.ClassOf(tested.Type) is { } declared && typePattern.Tested != declared.Type)
                 {
-                    (facts ??= new(1)).Add((tested, typePattern.Tested.Type));
+                    (facts ??= new(1)).Add((tested, typePattern.Tested));
                 }
 
                 break;

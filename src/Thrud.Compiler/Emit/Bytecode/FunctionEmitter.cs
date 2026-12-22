@@ -61,6 +61,9 @@ internal sealed partial class FunctionEmitter
     private readonly Dictionary<LocalSymbol, int> _memory = [];
     private readonly Dictionary<ParameterSymbol, int> _parameters = [];
 
+    /// <summary>In shared generic code, the registers of the type handles it received.</summary>
+    private readonly Dictionary<TypeParameterSymbol, int> _handles = [];
+
     /// <summary>Where in the memory area this lives, when a view reaches its elements.</summary>
     private int _thisMemory;
 
@@ -102,6 +105,7 @@ internal sealed partial class FunctionEmitter
         _locals.Clear();
         _memory.Clear();
         _parameters.Clear();
+        _handles.Clear();
         _labels.Clear();
         _regions.Clear();
         _regionIds.Clear();
@@ -122,8 +126,14 @@ internal sealed partial class FunctionEmitter
         _function = function.Function;
         if (_function is { } owner)
         {
-            // Parameters take consecutive registers: this first, then one per leaf, or one pointer by reference.
+            // Parameters take consecutive registers: the type handles of shared generic code, this, and then one per
+            // leaf, or one pointer by reference.
             int register = 0;
+            foreach (TypeParameterSymbol parameter in owner.Handles)
+            {
+                _handles.Add(parameter, register++);
+            }
+
             if (owner.This is { } self)
             {
                 _parameters.Add(self, register);
@@ -1307,9 +1317,13 @@ internal sealed partial class FunctionEmitter
         }
     }
 
+    /// <summary>Whether it may use the window of calls, for what is not known here too: a wrong no loses a value.</summary>
     private static bool ContainsCall(BoundExpression expression) => expression switch
     {
-        BoundCall => true,
+        BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundFunctionPointer or BoundEnvironment or BoundCapture => false,
+        BoundArrayLength length => ContainsCall(length.Array),
+        BoundElementAccess element => ContainsCall(element.Array) || ContainsCall(element.Index),
+        BoundCheckedIndex check => ContainsCall(check.Index) || ContainsCall(check.Count),
         BoundUnary unary => ContainsCall(unary.Operand),
         BoundTypeTest test => ContainsCall(test.Operand),
         BoundBinary binary => ContainsCall(binary.Left) || ContainsCall(binary.Right),
@@ -1319,7 +1333,7 @@ internal sealed partial class FunctionEmitter
         BoundFieldAccess access => ContainsCall(access.Receiver),
         BoundAggregate aggregate => aggregate.Parts.Any(ContainsCall),
         BoundDeconstruction deconstruction => ContainsCall(deconstruction.Value),
-        _ => false,
+        _ => true,
     };
 
     /// <summary>
@@ -1995,6 +2009,29 @@ internal sealed partial class FunctionEmitter
     // Calls.
 
     /// <summary>
+    /// The types that shared generic code tests objects against, in the first registers of the window: a class
+    /// named here, or the handle that this function received itself. Gives how many there are.
+    /// </summary>
+    private int EmitHandles(FunctionSymbol function, int start)
+    {
+        TypeParameterSymbol[] handles = function.Handles;
+        for (int i = 0; i < handles.Length; i++)
+        {
+            TypeSymbol argument = function.Generic!.Arguments[handles[i].Ordinal];
+            if (argument.Parameter is { } parameter)
+            {
+                Instruction(OpCode.Mov, Registers.Window(start + i), _handles[parameter]);
+            }
+            else
+            {
+                Instruction(OpCode.LoadType, Registers.Window(start + i), wide: TypeIndexOf(argument.Class!.Body));
+            }
+        }
+
+        return handles.Length;
+    }
+
+    /// <summary>
     /// Each argument is computed straight into its registers of the window: the receiver first, then one
     /// register per leaf, or a pointer for a parameter by reference. A call inside an argument uses the window
     /// after it, so the arguments before it stay in place. A method that changes its receiver returns it after
@@ -2021,7 +2058,7 @@ internal sealed partial class FunctionEmitter
         }
 
         int start = _windowBase;
-        int k = 0;
+        int k = EmitHandles(function, start);
         Place? storeBack = null;
         int callee = call is BoundValueCall value ? EmitCallee(value) : -1;
         if (callee >= 0)
@@ -2030,7 +2067,7 @@ internal sealed partial class FunctionEmitter
         }
         else if (self >= 0)
         {
-            Instruction(OpCode.Mov, Registers.Window(start), Kept(self));
+            Instruction(OpCode.Mov, Registers.Window(start + k), Kept(self));
             k++;
         }
         else if (call.Receiver is { } receiver)
@@ -2045,20 +2082,20 @@ internal sealed partial class FunctionEmitter
                     // The method counts this when it starts, but the arguments come first.
                     int counted = NewValue(receiver.Type);
                     Load(storeBack.Value, receiver.Type, counted);
-                    Copy(Registers.Window(start), counted, receiver.Type);
+                    Copy(Registers.Window(start + k), counted, receiver.Type);
                 }
                 else
                 {
-                    EmitRead(storeBack.Value, receiver.Type, Registers.Window(start));
+                    EmitRead(storeBack.Value, receiver.Type, Registers.Window(start + k));
                 }
             }
             else if (receiver.Type.IsReference)
             {
-                ObjectValue(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0), Registers.Window(start));
+                ObjectValue(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0), Registers.Window(start + k));
             }
             else
             {
-                EmitValueArgument(call, receiver, 0, Registers.Window(start));
+                EmitValueArgument(call, receiver, 0, Registers.Window(start + k));
             }
 
             k += receiver.Type.Slots;

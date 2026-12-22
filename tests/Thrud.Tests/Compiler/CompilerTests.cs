@@ -187,4 +187,23 @@ public sealed class CompilerTests
         using var script = new CompiledScript("fn down(n: int) -> int => down(n + 1) + 1\npublic fn run() -> int => down(0)");
         Assert.Equal(Status.StackOverflow, script.TryCall("run", out _));
     }
+
+    [Theory]
+    [InlineData("n(4) + s(\"abc\").byteLength", 7)]
+    [InlineData("n(4) + a(3).length", 7)]
+    [InlineData("n(4) + a(3)[n(1)]", 5)]
+    [InlineData("n(4) + (n(1) == 1 ? n(2) : n(3))", 6)]
+    [InlineData("n(4) < s(\"abc\").byteLength ? 1 : 2", 2)]
+    [InlineData("n(4) + (m(5) ?? 1)", 9)]
+    public void AResultOutlivesTheCallAfterIt(string expression, int expected)
+    {
+        using var script = new CompiledScript($"""
+            fn n(x: int) -> int => x
+            fn m(x: int) -> int? => x
+            fn s(x: string) -> string => x
+            fn a(x: int) -> int[] => [1, 1, 1]
+            public fn run() -> int => {expression}
+            """);
+        Assert.Equal(expected, (int)script.Call("run"));
+    }
 }

@@ -47,8 +47,21 @@ public static class Conversions
     {
         StructSymbol? source = from.Class ?? (from.IsNullable ? from.Underlying!.Class : null);
         StructSymbol? target = to.Class ?? (to.IsNullable ? to.Underlying!.Class : null);
+        if (target is not null && from.NonNull.Parameter is { } parameter)
+        {
+            // A T to what its constraints say it is.
+            return (to.IsNullable || !from.IsNullable) && parameter.IsSubtypeOf(target);
+        }
+
         return source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target);
     }
+
+    /// <summary>Whether its values are objects of classes, or null: a class or an interface, or a type parameter that is one.</summary>
+    public static bool IsObject(TypeSymbol type) => type.NonNull is { IsClass: true } or { Parameter.IsObject: true };
+
+    /// <summary>Whether every object of the first type is of the second, a class or a type parameter.</summary>
+    public static bool IsAlways(TypeSymbol from, TypeSymbol to) =>
+        from.NonNull == to.NonNull || (to.NonNull.Class is { } target && (from.NonNull.Class?.IsSubtypeOf(target) ?? from.NonNull.Parameter?.IsSubtypeOf(target) ?? false));
 
     /// <summary>The class of a reference type or of its nullable form; null for other types.</summary>
     public static StructSymbol? ClassOf(TypeSymbol type) => type.Class ?? (type.IsNullable ? type.Underlying!.Class : null);

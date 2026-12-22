@@ -115,6 +115,8 @@ internal sealed partial class Binder
                 return BindExpressionCore(parenthesized.Expression, target);
             case NameExpressionSyntax name:
                 return BindName(name, target);
+            case GenericNameExpressionSyntax generic:
+                return BindGenericName(generic, target);
             case PrefixUnarySyntax { Operator.Kind: SyntaxKind.Minus, Operand: LiteralExpressionSyntax literal } negation:
                 return BindLiteral(negation, literal.Token, target, negative: true);
             case PrefixUnarySyntax { Operator.Kind: SyntaxKind.TryQuestion } tryValue:
@@ -535,7 +537,7 @@ internal sealed partial class Binder
                 return CaseValue(syntax, enumCase);
             case IReadOnlyList<Symbol> overloads:
                 return BindFunctionValue(syntax, name.ValueText, overloads, target);
-            case StructSymbol:
+            case StructSymbol or TypeParameterSymbol:
                 Error(Codes.NotSupportedYet, syntax, "types as values");
                 return new BoundErrorExpression(syntax);
             case EventSymbol:
@@ -852,6 +854,11 @@ internal sealed partial class Binder
 
                 Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
                 return new BoundErrorExpression(syntax);
+            }
+
+            if (common.NonNull.Special == SpecialType.TypeParameter)
+            {
+                return BindParameterEquality(syntax, op, operatorToken, left, right, common);
             }
 
             if (common.IsFunctionValue)
@@ -1172,9 +1179,13 @@ internal sealed partial class Binder
     {
         string name = member.Name.ValueText;
         IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
-        return BindNullConditional(syntax, member.Target, value => MethodsOf(value, member) is { Count: > 0 } methods
-            ? BindCall(syntax, name, methods, Inputs(arguments), value)
-            : new BoundErrorExpression(syntax));
+        return BindNullConditional(syntax, member.Target, value =>
+        {
+            value = Constrained(value, name);
+            return MethodsOf(value, member) is { Count: > 0 } methods
+                ? BindCall(syntax, name, methods, Inputs(arguments), value)
+                : new BoundErrorExpression(syntax);
+        });
     }
 
     private BoundExpression BindInvocation(InvocationSyntax syntax, TypeSymbol? target)
@@ -1221,18 +1232,13 @@ internal sealed partial class Binder
                 {
                     case StructSymbol structure:
                         return BindConstruction(syntax, structure, Inputs(arguments));
+                    case TypeParameterSymbol parameter:
+                        return BindCreation(syntax, parameter);
                     case EventSymbol raised:
                         return BindRaise(syntax, raised, raised.IsStatic ? null : ImplicitEventReceiver(callee, raised));
                     case IReadOnlyList<Symbol> overloads:
-                    {
                         // A method of the struct around is called on this; a static one, as it is.
-                        BoundExpression? receiver = overloads[0] is FunctionSymbol { Owner: not null } && This is { } self
-                            && (_enclosing is null || overloads.Any(o => o is FunctionSymbol { FunctionKind: FunctionKind.Method }))
-                            ? ThisRead(callee, self, implicitUse: true)
-                            : null;
-                        return BindCall(syntax, name.ValueText, overloads, Inputs(arguments), receiver, implicitReceiver: true);
-                    }
-
+                        return BindCall(syntax, name.ValueText, overloads, Inputs(arguments), ImplicitReceiver(callee, overloads), implicitReceiver: true);
                     case null:
                         Error(Codes.UndefinedName, callee, name.ValueText);
                         break;
@@ -1251,6 +1257,10 @@ internal sealed partial class Binder
                 return BindListCreation(syntax, item, target);
             case GenericNameExpressionSyntax { Name.ValueText: "Map" or "Set" } collection when Lookup(collection.Name.ValueText) is null:
                 return BindMapCreation(syntax, collection.Name.ValueText == "Map", collection.TypeArguments.Arguments.Items, target);
+            case GenericNameExpressionSyntax { Name.IsMissing: false } generic:
+                return BindGenericCall(syntax, generic);
+            case MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: { } typeArguments, Name.IsMissing: false } generic:
+                return BindGenericMemberCall(syntax, generic, typeArguments);
             case ImplicitMemberExpressionSyntax implicitMember when !implicitMember.Name.IsMissing:
             {
                 if (ImplicitCase(implicitMember, target) is { } enumCase)
@@ -1303,6 +1313,7 @@ internal sealed partial class Binder
                     break;
                 }
 
+                receiver = Constrained(receiver, name);
                 if (receiver.Type.IsList)
                 {
                     return BindListCall(syntax, receiver, member, arguments);
@@ -1362,7 +1373,7 @@ internal sealed partial class Binder
                     return new BoundUnary(syntax, UnaryOperator.SquareRoot, receiver, folded);
                 }
 
-                if (receiver.Type.IsAggregate)
+                if (receiver.Type.IsAggregate || (receiver.Type.Parameter is not null && name is not ("hash" or "toString" or "equals")))
                 {
                     Error(Codes.NoMember, member.Name, receiver.Type.Name, name);
                 }
@@ -1414,9 +1425,8 @@ internal sealed partial class Binder
         }
 
         bool nullable = value.Type.IsNullable || !traps;
-        TypeSymbol result = nullable ? target.Type.Nullable : target.Type;
-        StructSymbol source = Conversions.ClassOf(value.Type)!;
-        if (source.IsSubtypeOf(target))
+        TypeSymbol result = nullable ? target.Nullable : target;
+        if (Conversions.IsAlways(value.Type, target))
         {
             // Always of the class: as is only the conversion, and as! one too.
             return value.Type == result ? value : new BoundConversion(syntax, value, result, isExplicit: false, null);
@@ -1644,8 +1654,21 @@ internal sealed partial class Binder
     private BoundExpression BindCall(
         SyntaxNode syntax, string name, IReadOnlyList<Symbol> candidates, ArgumentInputs inputs, BoundExpression? receiver, bool implicitReceiver = false)
     {
+        if (Recorded(syntax, name) is { } recorded)
+        {
+            // An instance of a generic function: its definition chose already.
+            candidates = [recorded];
+            if (receiver is { Type.Class.IsInterface: false } && recorded.IsInterfaceMethod)
+            {
+                receiver = new BoundConversion(receiver.Syntax, receiver, recorded.Owner!.Type, isExplicit: false, null);
+            }
+        }
+
         // With a single candidate, the parameters give the arguments their expected types.
         FunctionSymbol? single = candidates.Count == 1 ? (FunctionSymbol)candidates[0] : null;
+        Deduction? deduction = single is { IsGenericDefinition: true } ? new Deduction(single) : null;
+        bool deduces = deduction is not null || (single is null && candidates.Any(c => c is FunctionSymbol { IsGenericDefinition: true }));
+        List<(int Argument, LambdaExpressionSyntax Lambda, TypeSymbol Pattern)>? waiting = null;
         var arguments = new List<Argument>(inputs.Count);
         bool named = false, failed = false;
         for (int n = 0; n < inputs.Count; n++)
@@ -1685,7 +1708,7 @@ internal sealed partial class Binder
             }
 
             TypeSymbol? expected = parameter?.Type;
-            if (single is null && argumentName is null && input.Value is LambdaExpressionSyntax)
+            if (single is null && !deduces && argumentName is null && input.Value is LambdaExpressionSyntax)
             {
                 // A lambda among overloads: the function type they all expect there gives its parameters' types.
                 expected = SameParameterType(candidates, arguments.Count);
@@ -1696,6 +1719,20 @@ internal sealed partial class Binder
             {
                 // One of the values of params: of its elements' type, unless a literal alone may be the span.
                 expected = parameter.Type.ElementType;
+            }
+
+            TypeSymbol? pattern = expected;
+            if (deduction is not null && expected is not null)
+            {
+                // As far as the arguments before it say.
+                expected = Known(deduction, expected);
+                if (expected is null && input.Value is LambdaExpressionSyntax lambda && kind == RefKind.None)
+                {
+                    // Bound after the others, which may say what its parameters are.
+                    (waiting ??= []).Add((arguments.Count, lambda, pattern!));
+                    arguments.Add(new Argument(argumentName, input.Name, new BoundErrorExpression(lambda), kind, null, input.Syntax));
+                    continue;
+                }
             }
 
             switch (input.Value)
@@ -1709,6 +1746,9 @@ internal sealed partial class Binder
                 case ExpressionSyntax value when kind is RefKind.Ref or RefKind.Out:
                     arguments.Add(new Argument(argumentName, input.Name, BindReferencedPlace(value, kind), kind, null, input.Syntax));
                     break;
+                case CollectionExpressionSyntax items when expected is null && pattern is not null:
+                    arguments.Add(new Argument(argumentName, input.Name, BindDeducedItems(items, pattern), kind, null, input.Syntax));
+                    break;
                 case ExpressionSyntax value:
                     arguments.Add(new Argument(argumentName, input.Name, BindValue(value, expected), kind, null, input.Syntax));
                     break;
@@ -1717,11 +1757,42 @@ internal sealed partial class Binder
                     failed = true;
                     break;
             }
+
+            if (deduction is not null && pattern is not null && !failed)
+            {
+                Deduce(deduction, pattern, arguments[^1].Value);
+            }
+        }
+
+        if (waiting is not null)
+        {
+            foreach ((int argument, LambdaExpressionSyntax lambda, TypeSymbol pattern) in waiting)
+            {
+                BoundExpression value = BindDeducedLambda(lambda, pattern, deduction!);
+                arguments[argument] = arguments[argument] with { Value = value };
+                Deduce(deduction!, pattern, value);
+            }
         }
 
         if (failed || arguments.Any(a => a.Value.Type.IsError && !a.TakesAnyType))
         {
             return new BoundErrorExpression(syntax);
+        }
+
+        if (deduction is not null)
+        {
+            // Too many or too few arguments are reported before the types they do not give.
+            if (MapArguments(single!, arguments, report: true, syntax) is null || Complete(deduction, syntax) is not { } complete)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            single = complete;
+            candidates = [complete];
+        }
+        else if (deduces)
+        {
+            candidates = Deduced(candidates, arguments, syntax);
         }
 
         var applicable = new List<(FunctionSymbol Function, int[] Map)>();
@@ -1873,6 +1944,8 @@ internal sealed partial class Binder
         }
 
         _codeCalls++;
+        Record(syntax, name, function);
+        _owner.Use(function, syntax, noHandles: _enclosing is not null);
         return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
     }
 
@@ -2106,7 +2179,12 @@ internal sealed partial class Binder
         string callee = function.FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? function.Owner!.Name : function.Name;
         var map = new int[arguments.Count];
         var given = new bool[function.Parameters.Count];
-        int positional = arguments.TakeWhile(a => a.Name is null).Count();
+        int positional = 0;
+        while (positional < arguments.Count && arguments[positional].Name is null)
+        {
+            positional++;
+        }
+
         ParameterSymbol? spread = function.Parameters.Count > 0 && function.Parameters[^1].IsParams ? function.Parameters[^1] : null;
         // The values from the position of params fill it; a single one that is a span is passed as it is.
         bool expands = spread is not null
@@ -2208,7 +2286,8 @@ internal sealed partial class Binder
         }
 
         // With the same fit, a function that does not spread values into params is better.
-        return better || (!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0) && SameTargets(a, b, arguments.Count));
+        // Then, one that is not generic.
+        return better || (((!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0)) || (a.Function.Generic is null && b.Function.Generic is not null)) && SameTargets(a, b, arguments.Count));
     }
 
     /// <summary>The type an argument converts to: its parameter's, or its elements' for a value of params.</summary>

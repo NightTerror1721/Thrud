@@ -146,7 +146,11 @@ internal sealed partial class Binder
     }
 
     /// <summary><c>[a, b]</c> where nothing is expected: a list of the closest type that all the items share.</summary>
-    private BoundExpression BindInferredList(CollectionExpressionSyntax syntax)
+    private BoundExpression BindInferredList(CollectionExpressionSyntax syntax) =>
+        BindInferredItems(syntax) is { } items ? NewList(syntax, items.Type.ElementType!.ListOf, items, items.Length) : new BoundErrorExpression(syntax);
+
+    /// <summary>The items of <c>[a, b]</c> as an array of the closest type that they all share; null after an error.</summary>
+    private BoundArrayLiteral? BindInferredItems(CollectionExpressionSyntax syntax)
     {
         var values = new List<BoundExpression>();
         bool failed = false;
@@ -167,13 +171,13 @@ internal sealed partial class Binder
 
         if (failed)
         {
-            return new BoundErrorExpression(syntax);
+            return null;
         }
 
         if (values.Count == 0)
         {
             Error(Codes.ListElementType, syntax);
-            return new BoundErrorExpression(syntax);
+            return null;
         }
 
         BoundExpression probe = values[0];
@@ -184,7 +188,7 @@ internal sealed partial class Binder
             if (CommonType(ref probe, ref other) is not { } shared)
             {
                 Error(Codes.ListElementTypes, values[i].Syntax, common.Name, values[i].Type.Name);
-                return new BoundErrorExpression(syntax);
+                return null;
             }
 
             common = shared;
@@ -193,12 +197,12 @@ internal sealed partial class Binder
         if (!common.HasValue || common.Special == SpecialType.Null)
         {
             Error(Codes.ListElementType, syntax);
-            return new BoundErrorExpression(syntax);
+            return null;
         }
 
         if (RejectStackOnly(common, syntax))
         {
-            return new BoundErrorExpression(syntax);
+            return null;
         }
 
         var elements = new List<(int Position, BoundExpression Value)>(values.Count);
@@ -207,7 +211,7 @@ internal sealed partial class Binder
             elements.Add((i, Convert(values[i], common, values[i].Syntax, isExplicit: false)));
         }
 
-        return NewList(syntax, common.ListOf, new BoundArrayLiteral(syntax, common.ArrayOf, values.Count, elements), values.Count);
+        return new BoundArrayLiteral(syntax, common.ArrayOf, values.Count, elements);
     }
 
     // Items.

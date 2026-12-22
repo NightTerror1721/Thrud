@@ -93,6 +93,15 @@ public sealed class Compilation
             {
                 if (module.Bodies.TryGetValue(function, out BoundBlock? body))
                 {
+                    if (module.Instances?.TryGetValue(function, out FunctionSymbol? instance) == true)
+                    {
+                        // What it warns of, its definition did.
+                        var found = new DiagnosticBag();
+                        functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), found, tree.Source));
+                        ModuleBinder.ReportInstance(instance, found, bag);
+                        continue;
+                    }
+
                     functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), bag, tree.Source));
                 }
             }

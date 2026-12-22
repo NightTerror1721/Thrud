@@ -5,11 +5,17 @@ using Thrud.Compiler.Syntax;
 namespace Thrud.Compiler.Binding;
 
 /// <summary>A module after binding: its symbols, the body of each function and the initializers of its globals.</summary>
-public sealed class BoundModule(ModuleSymbol module, IReadOnlyDictionary<FunctionSymbol, BoundBlock> bodies)
+public sealed class BoundModule(ModuleSymbol module, IReadOnlyDictionary<FunctionSymbol, BoundBlock> bodies, IReadOnlyDictionary<FunctionSymbol, FunctionSymbol>? instances = null)
 {
     public ModuleSymbol Module { get; } = module;
 
     public IReadOnlyDictionary<FunctionSymbol, BoundBlock> Bodies { get; } = bodies;
+
+    /// <summary>
+    /// For the instances of generic functions and the lambdas in them: the instance. What is wrong with their code
+    /// was reported with the definition. Null without generics.
+    /// </summary>
+    public IReadOnlyDictionary<FunctionSymbol, FunctionSymbol>? Instances { get; } = instances;
 }
 
 /// <summary>
@@ -40,7 +46,10 @@ internal sealed record ModuleContext(IReadOnlyDictionary<string, ModuleSymbol> H
 internal sealed partial class ModuleBinder
 {
     private readonly ModuleSymbol _module;
-    private readonly DiagnosticBag _diagnostics;
+
+    /// <summary>Where errors go: apart while an instance of a generic function is bound.</summary>
+    private DiagnosticBag _diagnostics;
+
     private readonly ModuleContext? _context;
 
     /// <summary>The methods without a body: abstract ones, and those of interfaces without a default.</summary>
@@ -125,6 +134,11 @@ internal sealed partial class ModuleBinder
             }
         }
 
+        foreach (FunctionSymbol function in module.Generics)
+        {
+            binder.CompleteSignature(function);
+        }
+
         foreach (FunctionSymbol function in binder._abstract)
         {
             binder.CompleteSignature(function);
@@ -145,7 +159,7 @@ internal sealed partial class ModuleBinder
             binder.BuildVirtuals(structure);
         }
 
-        binder.CheckOverloads(module.Functions.Where(f => f.Owner is null));
+        binder.CheckOverloads(module.Functions.Concat(module.Generics).Where(f => f.Owner is null));
         foreach (StructSymbol structure in module.Structs)
         {
             binder.CheckOverloads(structure.Members.OfType<FunctionSymbol>());
@@ -199,6 +213,8 @@ internal sealed partial class ModuleBinder
 
         var bodies = new Dictionary<FunctionSymbol, BoundBlock>();
 
+        binder.CheckGenerics();
+
         // By index: binding a body adds the lambdas in it, whose bodies are bound with it.
         for (int i = 0; i < module.Functions.Count; i++)
         {
@@ -207,13 +223,17 @@ internal sealed partial class ModuleBinder
             {
                 bodies.Add(function, done);
             }
+            else if (function.Generic is not null)
+            {
+                bodies.Add(function, binder.BindInstance(function));
+            }
             else if (function.Body is { } || function.FunctionKind == FunctionKind.Constructor || function.AccessorField is not null || function.AccessorGlobal is not null || function.Event is not null)
             {
                 bodies.Add(function, new Binder(binder, function).BindBody(function.Body));
             }
         }
 
-        return new BoundModule(module, bodies);
+        return new BoundModule(module, bodies, binder._instances);
     }
 
     public ModuleSymbol Module => _module;
@@ -265,9 +285,14 @@ internal sealed partial class ModuleBinder
 
         BoundExpression call = BoundCall.Create(syntax, method, arguments, [], new BoundCapture(syntax, thunk, 0, selfType));
         BoundStatement body = method.ReturnType.IsVoid ? new BoundExpressionStatement(syntax, call) : new BoundReturn(syntax, call);
-        _module.AddMember(thunk);
-        LambdaBodies.Add(thunk, new BoundBlock(syntax, [body]));
-        _thunks.Add(method, thunk);
+        if (_checked is null)
+        {
+            _module.AddMember(thunk);
+            _thunks.Add(method, thunk);
+        }
+
+        Use(method, syntax, noHandles: true);
+        AddLambda(thunk, new BoundBlock(syntax, [body]));
         return thunk;
     }
 
@@ -477,6 +502,12 @@ internal sealed partial class ModuleBinder
 
         if (isExtern)
         {
+            if (function.IsGenericDefinition)
+            {
+                Error(Codes.NotSupportedYet, syntax.Name, "generic extern functions");
+                return;
+            }
+
             if (syntax.Body is { } body)
             {
                 Error(Codes.ExternWithBody, body, function.Name);
@@ -601,20 +632,30 @@ internal sealed partial class ModuleBinder
             return null;
         }
 
-        var function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic);
-        if (syntax.TypeParameters is { } typeParameters)
+        FunctionSymbol function;
+        if (syntax.TypeParameters is { } typeParameters && DeclareTypeParameters(typeParameters) is { Length: > 0 } parameters)
         {
-            Error(Codes.NotSupportedYet, typeParameters, "generic functions");
+            // Never public in the module file: its instances belong to the modules that use them.
+            var shared = new GenericDefinition(parameters);
+            GenericFunction? generic = null;
+            function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic: false)
+            {
+                Generic = generic = new GenericFunction { Definition = null!, Arguments = [.. parameters.Select(p => p.Type)], Shared = shared },
+            };
+            generic.Definition = function;
+        }
+        else
+        {
+            function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic);
+            if (syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
+            {
+                Error(Codes.NotGeneric, syntax.WhereClauses, name);
+            }
         }
 
         if (syntax.Yields is { } yields)
         {
             Error(Codes.NotSupportedYet, yields, "generators");
-        }
-
-        if (syntax.WhereClauses.Count > 0)
-        {
-            Error(Codes.NotSupportedYet, syntax.WhereClauses, "generic constraints");
         }
 
         if (syntax.Body is null && needsBody)
@@ -863,6 +904,12 @@ internal sealed partial class ModuleBinder
         function.IsSealed = modifiers.HasFlag(Modifiers.Sealed);
         function.IsVirtual = !isStatic && (structure.IsInterface || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override)) != 0);
         function.ExportName = $"{structure.Name}.{function.Name}";
+        if (function.IsGenericDefinition && function.IsVirtual)
+        {
+            Error(Codes.GenericVirtual, syntax.Name, function.Name);
+            return;
+        }
+
         if (AddMember(structure, function, syntax.Name))
         {
             // A method without a body is no function of the module: only a slot to fill.
@@ -1395,7 +1442,7 @@ internal sealed partial class ModuleBinder
     /// <summary>Whether a weak variable or field may have this type: a nullable class or interface. Reports it when not.</summary>
     internal bool CanBeWeak(TypeSymbol type, SyntaxElement at, string name)
     {
-        if (type.IsError || (type.IsNullable && Conversions.ClassOf(type) is not null))
+        if (type.IsError || (type.IsNullable && Conversions.IsObject(type)))
         {
             return !type.IsError;
         }
@@ -1486,7 +1533,12 @@ internal sealed partial class ModuleBinder
             PropertyDeclarationSyntax { Parameters: { } p } when function.Property is not null => p.Items,
             _ => [],
         };
-        var binder = new Binder(this, function: null, function.Owner);
+        var binder = new Binder(this, function: null, function.Owner) { GenericAround = function.IsGenericDefinition ? function : null };
+        if (function.IsGenericDefinition)
+        {
+            CompleteConstraints(function, binder);
+        }
+
         var parameters = new List<ParameterSymbol>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (ParameterSyntax parameter in list)
@@ -1617,6 +1669,17 @@ internal sealed partial class ModuleBinder
     {
         static (TypeSymbol, bool) Key(ParameterSymbol p) => (p.Type, p.RefKind is RefKind.Ref or RefKind.Out);
 
+        bool SameParameters(FunctionSymbol a, FunctionSymbol b)
+        {
+            if (a.Generic is { } generic && b.Generic is { } other && generic.Arguments.Length == other.Arguments.Length)
+            {
+                // f<T>(x: T) and f<U>(x: U): the same with the same names.
+                return a.Parameters.Select(p => (p.Type.Substitute(generic.Shared.Parameters, other.Arguments, _module)!, p.RefKind is RefKind.Ref or RefKind.Out)).SequenceEqual(b.Parameters.Select(Key));
+            }
+
+            return a.Generic is null && b.Generic is null && a.Parameters.Select(Key).SequenceEqual(b.Parameters.Select(Key));
+        }
+
         foreach (IGrouping<string, FunctionSymbol> group in functions.GroupBy(f => f.Name))
         {
             List<FunctionSymbol> overloads = [.. group];
@@ -1624,7 +1687,7 @@ internal sealed partial class ModuleBinder
             {
                 for (int j = 0; j < i; j++)
                 {
-                    if (overloads[i].Parameters.Select(Key).SequenceEqual(overloads[j].Parameters.Select(Key)))
+                    if (SameParameters(overloads[i], overloads[j]))
                     {
                         _diagnostics.Add(new Diagnostic(
                             Codes.DuplicateOverload, _module.Tree.Source, overloads[i].Location, [overloads[i].Name],
@@ -1634,7 +1697,8 @@ internal sealed partial class ModuleBinder
                 }
             }
 
-            if (overloads.Count > 1)
+            // A generic function is not in the module file, and its instances have their types in the name.
+            if (overloads.Count > 1 && overloads.Count(f => f.Generic is null) != 1)
             {
                 foreach (FunctionSymbol function in overloads)
                 {

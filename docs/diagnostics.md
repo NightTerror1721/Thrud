@@ -211,6 +211,17 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2149 | error | 'throw' without a value rethrows the exception being caught, so it can only be inside a catch. |
 | TH2150 | error | A {0} block cannot be left with '{1}': it runs while leaving, and must end where it ends. |
 | TH2151 | error | 'using' needs a value whose type implements Closeable, and {0} does not. |
+| TH2152 | error | {0} cannot be the {1} of '{2}', which needs {3}. |
+| TH2153 | error | The type of {0} cannot be deduced from the arguments of '{1}': write the type arguments, as in '{1}<…>(…)'. |
+| TH2154 | error | The arguments of '{1}' give {0} two types, {2} and {3}: convert one, or write the type arguments. |
+| TH2155 | error | '{0}' takes {1} type arguments, not {2}. |
+| TH2156 | error | '{0}' is not generic, so it takes no type arguments. |
+| TH2157 | error | This call makes '{0}' call itself with ever larger types, without end. |
+| TH2158 | error | '{0}' cannot be generic: a method that is virtual, or of an interface, would need versions that no one has compiled. |
+| TH2159 | error | '{0}' cannot be used with these types. {1} |
+| TH2160 | error | '{0}' is not a type parameter of '{1}'. |
+| TH2161 | error | {0} cannot be a constraint of '{1}': {2}. |
+| TH2162 | error | '{0}()' needs the constraint '{0}: constructor()'. |
 
 ## Flow
 

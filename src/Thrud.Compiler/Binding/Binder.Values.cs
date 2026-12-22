@@ -155,6 +155,8 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        receiver = Constrained(receiver, name);
+        type = receiver.Type;
         if (type.IsString)
         {
             return BindStringProperty(syntax, receiver, name, nameToken);
@@ -259,7 +261,15 @@ internal sealed partial class Binder
             return new BoundFieldAccess(syntax, receiver, type.Members[index], null, name);
         }
 
-        Error(Codes.NotSupportedYet, syntax, $"members of {type.Name}");
+        if (type.Parameter is not null)
+        {
+            Error(Codes.NoMember, nameToken, type.Name, name);
+        }
+        else
+        {
+            Error(Codes.NotSupportedYet, syntax, $"members of {type.Name}");
+        }
+
         return new BoundErrorExpression(syntax);
     }
 

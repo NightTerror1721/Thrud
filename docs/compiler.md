@@ -980,6 +980,40 @@ Compile cost. The output of the generated files of earlier parts is byte for byt
 | Flow analysis | 1.6 ms | 191 bytes |
 | Emit | 3.6 to 3.7 ms | 339 bytes |
 
+### Phase 8: generics
+
+**Decided (22 Dec 2026):** the phase is built in four pull requests. The first gives generic functions: free functions, static functions and methods that are not virtual, with constraints, deduction, a copy for each value type and shared code for references. The second gives generic classes, structs, interfaces and enums, whose methods read their type arguments from the object. The third gives structs and enums that implement interfaces, with boxing and `readonly fn` in interfaces. The fourth gives variance.
+
+**First pull request, done (22 Dec 2026):** `fn f<T>(…)` with `T: Interface`, `T: BaseClass`, `T: class`, `T: struct`, `T: enum` and `T: constructor()`, also in `where`; type arguments deduced or written; generic functions as values. The programs run on the VM and as IL with the same results.
+
+Decided while building it (22 Dec 2026):
+
+- **A definition is checked once, and each instance is bound again from the syntax.** The check gives `T` a type of its own that only has what its constraints say, so the errors of a generic function are reported where it is written, even if nothing calls it. An instance binds the same body with the actual types, so the later stages only see types they already knew. A definition writes nothing in the module.
+- **References share one instance.** Every reference argument (class, interface, string, array, list) becomes the shared type of its parameter, a reference of which only the constraints are known. Values, tuples and function values keep their type. The instance for `int` is the same bytecode as the function written for `int`, which a test checks.
+- **Type handles** are the hidden first parameters of shared code, one for each type parameter that the code tests with `is`, `as` or `as!`. The caller passes the class with `LoadType`, or the handle it received. Which parameters need one is found for the whole module, to the fixed point: a function that passes its `T` to one that needs it needs it too.
+- **Some definitions get a copy for each class** instead: those that use `T()`, and those that would need a handle inside a lambda or a function value, which have nowhere to receive it. A function value of a function that needs handles also has its own copy.
+- **The definition chooses the overloads.** What each call in the body chose is kept for the instances, so `g(x)` inside `f<T>` calls the same function whatever `T` is. The type of a local without a written one is kept too.
+- **`==` on a `T`** means that of the actual type. In shared code it is the intrinsic `object.equals`: strings by their text, other objects by identity. With a class constraint it is identity, with no call.
+- **Deduction** goes over the arguments from left to right, and an argument that converts to the type already found, or the reverse, does not conflict. A number literal takes the type of the other arguments when it can: `1` with a `float` is a `float`, and an `int` with `2.5` gives `float`. A lambda whose parameter types are not known yet waits for the other arguments, and its result can give the types still missing. A literal such as `[1, 2]` for a `Span<T>` stays in the frame, as when the type is written. With overloads, a function that is not generic wins over a generic one that fits the same.
+- **Errors:** an argument that does not meet a constraint is TH2152; a type that cannot be deduced, TH2153, or that gets two types, TH2154; the wrong number of type arguments, TH2155, or some for a function that is not generic, TH2156; types that grow without end, TH2157; a generic method that is virtual or of an interface, TH2158; a mistake in `where`, TH2160 and TH2161; `T()` without its constraint, TH2162. An error that only some types give, such as `==` on a struct until phase 9, is TH2159 at the call that asks for them.
+- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `hash()`, `toString()` and interpolation of a `T`, and a `T` as the key of a map, which are phase 9; `extern` generic functions; and constant parameters, which are phase 12. Until the second pull request a `List`, `Map` or `Set` does not meet `T: class`. Until the third, no struct or enum meets an interface constraint.
+
+Building it found an error of earlier phases: in `f(4) + g("abc").byteLength`, the call on the right overwrote the result of the one on the left, and the sum was wrong. It happened when the right side was a call inside `length`, `byteLength` or an index. An expression that the emitter does not know is now taken as one that may call.
+
+**Measured (22 Dec 2026).** On every file of earlier parts the output is byte for byte the same as before this pull request. On the file of phase 2, binding allocates 480 bytes per line against 478, and takes 1.38 to 1.43 ms against 1.40 to 1.46 ms.
+
+Compile cost. On a generated file of generics (`--stages generics`: 10,024 lines, 277 KiB; per group of about 23 lines, a generic function without constraints used with two number types and two classes, one with a constraint, a deduced result and a lambda, and a function that calls them), CoreCLR, with `DOTNET_gcConcurrent=0`, two runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 6.8 ms | 2,578 bytes |
+| Bind | 18 to 19 ms | 3,198 to 3,206 bytes |
+| Lower | 3.9 to 5.3 ms | 967 to 975 bytes |
+| Flow analysis | 5.3 to 6.2 ms | 383 bytes |
+| Emit | 14 to 22 ms | 1,111 bytes |
+
+Binding is the largest stage here because it includes the check of each definition, with its lowering and flow analysis, and binds the body again for each instance. With the default background collector, collections of gen2 land in it, and it took 77 to 87 ms in two runs, made before the last improvements to the binder.
+
 ### Where the rest of the roadmap fits
 
 The phases replace step 3 of the [roadmap](architecture.md#roadmap) and the language parts of steps 7 and 8. The other steps go between them:
