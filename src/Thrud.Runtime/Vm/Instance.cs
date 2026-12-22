@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Thrud.Runtime.Bytecode;
@@ -46,6 +47,9 @@ public sealed unsafe partial class Instance : IDisposable
     private readonly Dictionary<string, LinkedModule> _modules = [];
     private readonly List<(LinkedModule? Module, FunctionDefinition Function)> _functions = [];
     private readonly ConcurrentQueue<ulong> _releases = new();
+
+    /// <summary>Whether <see cref="_releases"/> may have something. Each call looks at it, and the queue costs more.</summary>
+    private volatile bool _hasReleases;
 
     /// <summary>Keeps alive the code that functions point to.</summary>
     private readonly List<object> _compiledCode = [];
@@ -313,7 +317,11 @@ public sealed unsafe partial class Instance : IDisposable
     /// Queues a release from any thread, such as that of the .NET finalizers. It happens the next time that
     /// the host calls the instance.
     /// </summary>
-    public void ReleaseDeferred(ulong reference) => _releases.Enqueue(reference);
+    public void ReleaseDeferred(ulong reference)
+    {
+        _releases.Enqueue(reference);
+        _hasReleases = true;
+    }
 
     /// <summary>Puts a breakpoint at an instruction of a function, or removes it.</summary>
     /// <exception cref="InvalidOperationException">The instance is not debuggable.</exception>
@@ -420,7 +428,7 @@ public sealed unsafe partial class Instance : IDisposable
         if (s->HostDepth == 0)
         {
             s->Budget = Options.InstructionBudget;
-            if (!_releases.IsEmpty)
+            if (_hasReleases)
             {
                 ReleaseQueued(s);
             }
@@ -439,7 +447,7 @@ public sealed unsafe partial class Instance : IDisposable
             bool isOwnChunk = false;
             if (Options.Translator is not null)
             {
-                s->NativeLimit = CompiledCode.CurrentLimit();
+                s->NativeLimit = CompiledCode.KnownLimit();
                 isOwnChunk = CompiledCode.TakeChunk(s->CallTop);
             }
 
@@ -480,46 +488,51 @@ public sealed unsafe partial class Instance : IDisposable
         return status;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Status Push(ExecState* s, RuntimeFunction* f, ulong environment, ReadOnlySpan<ulong> arguments)
+    {
+        CallRecord* record = s->CallTop;
+        RuntimeFunction* caller = record->Function;
+        ulong* window = caller == null ? StackChunk.Registers(s->Context->Chunk) : s->Base + caller->FrameSize;
+        record++;
+        if (s->HostDepth >= MaxHostDepth || window + f->FrameSize > s->StackEnd || record >= s->CallEnd)
+        {
+            return PushSlow(s, f, window, environment, arguments);
+        }
+
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            window[i] = arguments[i];
+        }
+
+        record->ReturnIp = ReturnTag.Host;
+        record->Function = f;
+        record->CallerBase = null;
+        record->Environment = environment;
+        s->CallTop = record;
+        s->Base = window;
+        return Status.Ok;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Status PushSlow(
+        ExecState* s, RuntimeFunction* f, ulong* window, ulong environment, ReadOnlySpan<ulong> arguments)
     {
         if (s->HostDepth >= MaxHostDepth)
         {
             return Status.StackOverflow;
         }
 
-        RuntimeFunction* caller = s->CallTop->Function;
-        ulong* window = caller == null ? StackChunk.Registers(s->Context->Chunk) : s->Base + caller->FrameSize;
-        if (window + f->FrameSize > s->StackEnd || s->CallTop + 1 >= s->CallEnd)
+        fixed (ulong* source = arguments)
         {
-            fixed (ulong* source = arguments)
-            {
-                Status status = Frames.PushSlow(s, f, window, source, ReturnTag.Host, null, environment);
-                if (status != Status.Ok)
-                {
-                    return status;
-                }
-            }
+            return Frames.PushSlow(s, f, window, source, ReturnTag.Host, null, environment);
         }
-        else
-        {
-            for (int i = 0; i < arguments.Length; i++)
-            {
-                window[i] = arguments[i];
-            }
-
-            CallRecord* record = ++s->CallTop;
-            record->ReturnIp = ReturnTag.Host;
-            record->Function = f;
-            record->CallerBase = null;
-            record->Environment = environment;
-            s->Base = window;
-        }
-
-        return Status.Ok;
     }
 
     private void ReleaseQueued(ExecState* s)
     {
+        // Before looking, and with a barrier, so that what another thread adds meanwhile is not forgotten.
+        Interlocked.Exchange(ref _hasReleases, false);
         while (_releases.TryDequeue(out ulong reference))
         {
             Heap.Release(s, reference);

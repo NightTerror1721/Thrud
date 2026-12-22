@@ -108,6 +108,7 @@ public sealed unsafe partial class Instance
         type->RefAtZero = refs.Length > 0 && refs[0] == 0;
         type->WeakAtZero = weak.Length > 0 && weak[0] == 0;
         type->MapShape = Intrinsics.ShapeOfClass(type);
+        type->SizeClass = Heap.SizeClassOf(type);
 
         int[] Offsets(FieldKind kind) => [.. fields.Where(f => f.Kind == kind).Select(f => f.Offset).Order()];
     }

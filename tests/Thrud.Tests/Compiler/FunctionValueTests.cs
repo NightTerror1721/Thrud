@@ -142,14 +142,21 @@ public sealed class FunctionValueTests
             script.Instance.Invoke(handle, [], results);
         }
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
         int blocks = script.Instance.LiveBlocks;
-        for (int i = 0; i < 100; i++)
+        long allocated = long.MaxValue;
+        for (int round = 0; round < 5 && allocated != 0; round++)
         {
-            script.Instance.Invoke(handle, [], results);
+            // The first rounds can still find .NET at work on the methods; if the calls allocate, all the rounds do.
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                script.Instance.Invoke(handle, [], results);
+            }
+
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         }
 
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, allocated);
         Assert.Equal(blocks, script.Instance.LiveBlocks);
     }
 

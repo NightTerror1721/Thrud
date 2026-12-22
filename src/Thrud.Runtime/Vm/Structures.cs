@@ -76,6 +76,12 @@ internal unsafe struct TypeDescriptor
     public bool IsAbstract;
     public MapShape MapShape;
 
+    /// <summary>
+    /// Class of the blocks of its objects in <see cref="HeapState.Free"/>, or 0 if they do not always have the same
+    /// size, or are too large for one.
+    /// </summary>
+    public byte SizeClass;
+
     /// <summary>Position in the hierarchy; also the index of this type in its own <see cref="Ancestors"/>.</summary>
     public int Depth;
 

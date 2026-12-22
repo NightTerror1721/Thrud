@@ -122,7 +122,7 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - **Against the interpreter**, IL is 3.7 times faster on average, and 10 to 15 in loops over numbers and memory (`nbody`, `spans`, `states`).
 - **Against C#**, it takes twice as long on average, where the interpreter took 7.6 times. It ties in `loop` and `checked`, and is within 1.6 times in half of the programs.
 - **Against LuaJIT**, it is 1.4 times faster on average and wins or ties in 22 of the 26 programs. LuaJIT keeps `maps`, `dictionary`, `fib` and `states`.
-- **Where it gains little**, the time is in the runtime and not in the script: `maps` and `strings` (native functions, faster since then, as explained below), `events` (entering a script from the host, 25 ns each time) and `host`. Those are the next places to look at, and an improvement there helps the interpreter too.
+- **Where it gains little**, the time is in the runtime and not in the script: `maps` and `strings` (native functions, faster since then, as explained below), `events` (entering a script from the host, 25 ns each time) and `host` (both faster since then too). Those are the next places to look at, and an improvement there helps the interpreter too.
 - **Calls** cost about 6 ns less than in the interpreter, but arguments still travel in memory. In later runs `fib` is at 1.24 times C#, so passing them in CPU registers has little left to gain there. Virtual calls were 6.3 times slower than C# in `virtual1` until their code went in the place of the call too, as explained below.
 - `exceptions` is 5 times faster than C#, because a Thrud exception does not use those of .NET.
 
@@ -166,6 +166,20 @@ The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.
 - **Strings** wrote integers with the general format of .NET, and freed each string through the list that is for objects with others inside.
 - With IL, `maps` is now faster than Lua 5.4, and LuaJIT is still 7 times faster in it and 2 in `dictionary`.
 - The other 23 programs do not change: in two rounds they stay within 7 %, except `lists` (1.16 times faster in the interpreter) and the programs of virtual calls, which move up to 16 % in both directions.
+
+**Entering scripts, calling the game and creating objects**, **Measured (2026-12-22)**: medians of the version before and after, in µs, alternating them with the process fixed to one core (5 pairs; 12 in `trees`).
+
+| Program | VM before | VM after | | IL before | IL after | |
+|---|---:|---:|---:|---:|---:|---:|
+| events | 245 | 234 | 1.05× | 240 | 181 | 1.33× |
+| host | 678 | 670 | 1.01× | 496 | 344 | 1.44× |
+| trees | 929 | 826 | 1.13× | 443 | 378 | 1.18× |
+
+- **`host`:** calling a game function from IL went through two methods of the runtime, and now through one: from 5.0 to 3.4 ns. The interpreter already went through one.
+- **`events`:** besides that, entering a script costs about 3 ns less. An event with its two calls to the game takes 18 ns.
+- **`trees`:** in shorter sets of runs, with the machine busier, the difference has been up to 1.6 times in IL.
+- Removing the `try` around the entry gave nothing that could be told from the noise with IL, so it stays: it keeps the instance usable if a debugger throws.
+- In one round of all the programs, no other one was slower in a way that lasted: `sieve` and `iface1` seemed to be, and gave the same time as before when repeated.
 
 **Loading** the generated module of 10,014 lines (556 functions, 16,457 instructions), **Measured (2026-12-21)** in three alternate runs of the version before and after making the loader cheaper:
 
