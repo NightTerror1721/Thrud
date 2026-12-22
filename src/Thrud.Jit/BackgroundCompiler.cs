@@ -1,5 +1,5 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using Thrud.Runtime;
 
 namespace Thrud.Jit;
@@ -10,23 +10,14 @@ namespace Thrud.Jit;
 /// </summary>
 internal sealed unsafe class BackgroundCompiler : IThreadPoolWorkItem
 {
-    private readonly Queue<(Instance Instance, nint Function)> _requests = [];
-    private bool _isRunning;
+    private readonly ConcurrentQueue<(Instance Instance, nint Function)> _requests = [];
+    private int _isRunning;
 
+    /// <remarks>Without locks: the thread of the game must not wait for one that runs with less priority.</remarks>
     public void Add(Instance instance, RuntimeFunction* function)
     {
-        lock (_requests)
-        {
-            _requests.Enqueue((instance, (nint)function));
-            if (_isRunning)
-            {
-                return;
-            }
-
-            _isRunning = true;
-        }
-
-        ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+        _requests.Enqueue((instance, (nint)function));
+        Start();
     }
 
     public void Execute()
@@ -37,11 +28,11 @@ internal sealed unsafe class BackgroundCompiler : IThreadPoolWorkItem
         thread.Priority = ThreadPriority.BelowNormal;
         try
         {
-            while (Next(out Instance? instance, out RuntimeFunction* function))
+            while (_requests.TryDequeue(out (Instance Instance, nint Function) request))
             {
                 try
                 {
-                    IlTranslator.CompileNow(instance, function);
+                    IlTranslator.CompileNow(request.Instance, (RuntimeFunction*)request.Function);
                 }
                 catch (Exception e)
                 {
@@ -54,16 +45,21 @@ internal sealed unsafe class BackgroundCompiler : IThreadPoolWorkItem
         {
             thread.Priority = priority;
         }
+
+        Volatile.Write(ref _isRunning, 0);
+        Interlocked.MemoryBarrier();
+        if (!_requests.IsEmpty)
+        {
+            // Added after the last look at the queue, when this thread still seemed to be running.
+            Start();
+        }
     }
 
-    private bool Next([NotNullWhen(true)] out Instance? instance, out RuntimeFunction* function)
+    private void Start()
     {
-        lock (_requests)
+        if (Interlocked.Exchange(ref _isRunning, 1) == 0)
         {
-            _isRunning = _requests.TryDequeue(out (Instance Instance, nint Function) request);
-            instance = request.Instance;
-            function = (RuntimeFunction*)request.Function;
-            return _isRunning;
+            ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
         }
     }
 }

@@ -104,7 +104,8 @@ internal unsafe struct RuntimeFunction
 
     /// <summary>
     /// How to call it from compiled code, with its record already pushed: its own compiled code,
-    /// <see cref="CompiledCode.Interpret"/> or <see cref="CompiledCode.InterpretAndCount"/>. Null in an instance without a <see cref="CodeTranslator"/>.
+    /// <see cref="CompiledCode.Interpret"/> or <see cref="CompiledCode.InterpretAndCount"/>. Null in an
+    /// instance without a <see cref="CodeTranslator"/>.
     /// </summary>
     public delegate*<ExecState*, ulong*, Status> Entry;
 
