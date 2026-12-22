@@ -665,6 +665,12 @@ internal sealed partial class FunctionEmitter
                 // A new local: the object is built in its register, which its own initializer cannot read.
                 EmitConstruction(construction, Local(declaration.Local));
                 break;
+            case BoundLocalDeclaration { Initializer: BoundYielded } yielded:
+                EmitYielded(yielded.Local);
+                break;
+            case BoundYield yield:
+                EmitYield(yield);
+                break;
             case BoundLocalDeclaration declaration:
                 if (declaration.Initializer is { } initializer)
                 {
@@ -987,6 +993,17 @@ internal sealed partial class FunctionEmitter
                 return EmitTypeTest(test, destination);
             case BoundCall call:
                 return EmitCall(call, destination);
+            case BoundResume resume:
+            {
+                int ended = EmitResume(resume);
+                if (destination is { } d)
+                {
+                    Instruction(OpCode.Mov, d, ended);
+                    return d;
+                }
+
+                return ended;
+            }
             case BoundSequence sequence:
                 foreach (BoundExpression effect in sequence.SideEffects)
                 {
@@ -1144,7 +1161,7 @@ internal sealed partial class FunctionEmitter
     }
 
     /// <summary>Whether evaluating the expression may read the variable; true when unsure.</summary>
-    private static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
+    internal static bool Mentions(BoundExpression expression, VariableSymbol? variable) => expression switch
     {
         _ when variable is null => true,
         BoundLiteral or BoundStringLiteral or BoundErrorExpression or BoundFunctionPointer or BoundEnvironment => false,
@@ -1163,6 +1180,12 @@ internal sealed partial class FunctionEmitter
         BoundCall call => (call.Receiver is { } r && Mentions(r, variable)) || call.Arguments.Any(a => Mentions(a, variable)),
         BoundReference reference => (reference.Place is { } p && Mentions(p, variable)) || (reference.Value is { } v && Mentions(v, variable)),
         BoundSequence sequence => sequence.SideEffects.Any(e => Mentions(e, variable)) || Mentions(sequence.Value, variable),
+        BoundNewArray array => Mentions(array.Length, variable),
+        BoundDeconstruction deconstruction => Mentions(deconstruction.Target, variable) || Mentions(deconstruction.Value, variable),
+        BoundTupleTarget targets => targets.Elements.Any(e => e is not null && Mentions(e, variable)),
+        BoundStart start => Mentions(start.Call, variable),
+        BoundResume resume => Mentions(resume.Generator, variable),
+        BoundYielded => false,
         _ => true,
     };
 
@@ -2076,7 +2099,8 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     /// <param name="raw">A reference result stays in the window with its count, which the caller takes at once.</param>
     /// <param name="self">For a construction: the owned register of the new object, which is this.</param>
-    private int EmitCall(BoundCall call, int? destination, bool raw = false, int self = -1)
+    /// <param name="creates">For <c>start</c>: the owned register of the new coroutine, which gets the arguments instead of a call.</param>
+    private int EmitCall(BoundCall call, int? destination, bool raw = false, int self = -1, int creates = -1)
     {
         FunctionSymbol function = call.Function;
         if (function.FunctionKind == FunctionKind.Inline)
@@ -2089,13 +2113,15 @@ internal sealed partial class FunctionEmitter
             // super() of a parent whose fields all start at zero: the object already is.
             return Registers.Window(_windowBase);
         }
-        if (function.ReturnType.IsReference && !raw)
+        if (function.ReturnType.IsReference && !raw && creates < 0)
         {
             return EmitObject(call, destination);
         }
 
         int start = _windowBase;
-        int k = EmitHandles(function, start);
+        int header = creates >= 0 ? CoroutineHeader : 0;
+        _windowBase += header;
+        int k = header + EmitHandles(function, start + header);
         Place? storeBack = null;
         int callee = call is BoundValueCall value ? EmitCallee(value) : -1;
         if (callee >= 0)
@@ -2171,6 +2197,15 @@ internal sealed partial class FunctionEmitter
         }
 
         _windowBase = start;
+        if (creates >= 0)
+        {
+            Instruction(OpCode.LoadFunc, Registers.Window(start), wide: function.Index);
+            Instruction(OpCode.LoadK32, Registers.Window(start + 1), wide: 0);
+            Instruction(OpCode.CoCreate, creates, Registers.Window(start), k - header);
+            _window = Math.Max(_window, start + k);
+            return creates;
+        }
+
         int slots = function.ReturnType.Slots;
         int changed = function.ChangesThis ? function.Owner!.Type.Slots : 0;
         _window = Math.Max(_window, start + Math.Max(Math.Max(k, slots + changed), 1));

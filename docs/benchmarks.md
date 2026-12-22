@@ -38,7 +38,7 @@ From the repository root, Release:
 | `dotnet publish -c Release -r win-x64 benchmarks/Thrud.Benchmarks -p:PublishAot=true`, then the published program with `--compiled` or `--quick` | The same with NativeAOT. It needs the Visual Studio C++ tools, with `vswhere` on the PATH |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --warmup` | How long each program takes from loading it until it has run once, 10 times and 100 times, on the interpreter, with all the IL compiled when loading and with only what runs often. `THRUD_ONLY` works here too |
-| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs\|host\|functions\|lambdas\|events\|exceptions\|cleanup\|checked\|generics\|generictypes\|contracts\|variance]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
+| `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs\|host\|functions\|lambdas\|events\|exceptions\|cleanup\|checked\|generics\|generictypes\|contracts\|variance\|generators]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
 | `dotnet run -c Release --project benchmarks/Thrud.HostPrototype -- [bodies]` | The prototype host: one frame of moving bodies in C#, in a Thrud script crossing the boundary in three ways, in Lua 5.4 in two and in LuaJIT in three (see [Prototype host](#prototype-host)). Published with NativeAOT (`dotnet publish -c Release -r win-x64`), the same |
 
 The programs are in `benchmarks/Thrud.Benchmarks/Vm/Workloads.cs` and `Dispatch.cs`; each has its C#, Lua 5.4, bytecode and Thrud versions side by side.
@@ -293,6 +293,7 @@ The first programs are described in [vm.md](vm.md). These came with the parts of
 | exceptions | 21 Dec 2026 | A call inside a `try` 100,000 times, which throws an exception class of the script once in a hundred, caught by class one frame up. In Lua, `pcall` and `error` with a table; in C#, a class derived from `Exception` and `try`/`catch` |
 | cleanup | 21 Dec 2026 | A function 100,000 times that takes a resource with `using`, changes a field with `defer` and returns. In Lua, two `<close>` variables; in C#, `using` and `try`/`finally` |
 | checked | 21 Dec 2026 | A loop of 1,000,000 turns with a conversion to `u8`, a product, a sum and a sum of 64 bits, all inside `checked`. In Lua, each result compared with its limits; in C#, its own `checked` |
+| generators | 22 Dec 2026 | 1,000 generators of 100 values each, gone through with `for`. In Lua, coroutines with `coroutine.resume`; in C#, an iterator with `yield return`. Its results are in [compiler.md](compiler.md#phase-10-coroutines) until the next full measurement |
 
 LuaJIT has no `<close>`, so its version of `cleanup` calls the cleanup at the end. In `events` and `host` the compiled script takes the creature as an `i64`, since handles of the host come with phase 13; the host functions behind are the same.
 

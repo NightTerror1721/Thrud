@@ -1961,7 +1961,119 @@ internal static class Workloads
                 }
                 """,
         },
+
+        // A thousand generators of a hundred values, gone through with for: what it costs to stop and go on, and to
+        // make a coroutine and end it.
+        new("generators", Generators,
+            """
+            local yield, create, resume = coroutine.yield, coroutine.create, coroutine.resume
+            local function count(n, step)
+              local x = step
+              for i = 0, n - 1 do
+                x = (x * 31 + i) % 65536
+                yield(x)
+              end
+            end
+            function run()
+              local sum = 0
+              for g = 0, 999 do
+                local c = create(count)
+                local _, x = resume(c, 100, g)
+                while x do
+                  sum = (sum + x) % 16777216
+                  _, x = resume(c)
+                end
+              end
+              return sum
+            end
+            """,
+            """
+            co fn count(n: i32, step: i32) -> () {
+              var x, i, k
+              window 1
+              Mov x, step
+              LoadK32 i, 0
+              LoadK32 k, 65535
+            loop:
+              MulK32 x, x, 31
+              Add32 x, x, i
+              And32 x, x, k
+              Mov w0, x
+              Yield w0, 1, 0
+              AddK32 i, i, 1
+              JmpLtS32 i, n, loop
+              Ret0
+            }
+            public fn run() -> (i32) {
+              strong c
+              var sum, g, n, k
+              window 4
+              LoadK32 sum, 0
+              LoadK32 g, 0
+              LoadK32 n, 1000
+              LoadK32 k, 16777215
+            next:
+              LoadFunc w0, count
+              LoadK32 w1, 0
+              LoadK32 w2, 100
+              Mov w3, g
+              CoCreate c, w0, 2
+              Jmp resume
+            value:
+              Add32 sum, sum, w1
+              And32 sum, sum, k
+            resume:
+              CoResume w0, c, 0
+              JmpIfNot w0, value
+              AddK32 g, g, 1
+              JmpLtS32 g, n, next
+              Ret1 sum
+            }
+            """)
+        {
+            Source = """
+                co fn count(n: int, step: int) yields int {
+                  var x = step
+                  for i in 0..n {
+                    x = (x * 31 + i) & 0xFFFF
+                    yield x
+                  }
+                }
+                public fn run() -> int {
+                  var sum = 0
+                  for g in 0..1_000 {
+                    for x in start count(100, g) { sum = (sum + x) & 0xFFFFFF }
+                  }
+                  return sum
+                }
+                """,
+        },
     ];
+
+    /// <summary>The C# version uses an iterator, a state machine that the compiler writes.</summary>
+    private static long Generators()
+    {
+        int sum = 0;
+        for (int g = 0; g < 1_000; g++)
+        {
+            foreach (int x in CountUp(100, g))
+            {
+                sum = (sum + x) & 0xFFFFFF;
+            }
+        }
+
+        return sum;
+    }
+
+    private static IEnumerable<int> CountUp(int n, int step)
+    {
+        int x = step;
+        for (int i = 0; i < n; i++)
+        {
+            x = ((x * 31) + i) & 0xFFFF;
+            yield return x;
+        }
+    }
 
     private sealed class Pool : IDisposable
     {

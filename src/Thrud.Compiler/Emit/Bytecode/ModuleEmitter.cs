@@ -71,7 +71,7 @@ internal static class ModuleEmitter
         {
             FunctionSymbol symbol = function.Function!;
             FunctionCode code = emitter.Emit(function);
-            Assemble(builder, symbol.ExportName, SignatureOf(symbol, signature), symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None, code);
+            Assemble(builder, symbol.ExportName, SignatureOf(symbol, signature), (symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None) | (symbol.IsCoroutine ? FunctionFlags.Coroutine : FunctionFlags.None), code);
         }
 
         if (initializer is not null)
@@ -322,6 +322,14 @@ internal static class ModuleEmitter
                 {
                     // Views are only for the compiler.
                     index = IndexOf(plain);
+                    _indexes.Add(type, index);
+                    return index;
+                }
+
+                if (type.IsGenerator && type != TypeSymbol.I32.GeneratorOf)
+                {
+                    // One class for all: a coroutine says nothing of what it gives.
+                    index = IndexOf(TypeSymbol.I32.GeneratorOf);
                     _indexes.Add(type, index);
                     return index;
                 }

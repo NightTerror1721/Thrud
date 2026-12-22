@@ -218,6 +218,12 @@ public sealed partial class Lowerer
     /// <summary>A number, a bool or a char: no count of references, no object.</summary>
     private static bool IsPlain(TypeSymbol type) => type.IsNumeric || type == TypeSymbol.Bool || type == TypeSymbol.Char;
 
+    /// <summary>
+    /// The type of a handler that catches any exception: none, except in a <c>co fn</c>. There, a handler without a type
+    /// is that of a <c>finally</c>, the only ones that run when the coroutine is cancelled.
+    /// </summary>
+    private StructSymbol? AnyException(StructSymbol root) => _function?.IsCoroutine == true ? root : null;
+
     private void LowerCatches(BoundTry statement)
     {
         SyntaxNode syntax = statement.Syntax;
@@ -235,7 +241,7 @@ public sealed partial class Lowerer
         for (int i = 0; i < filtered; i++)
         {
             labels[i] = NewLabel("catch");
-            handlers.Add(new ExceptionHandler(labels[i], catches[i].Type == root ? null : catches[i].Type, catches[i].Exception));
+            handlers.Add(new ExceptionHandler(labels[i], catches[i].Type == root ? AnyException(root) : catches[i].Type, catches[i].Exception));
         }
 
         LabelSymbol? dispatch = null;
@@ -246,7 +252,7 @@ public sealed partial class Lowerer
             dispatch = NewLabel("dispatch");
             shared = filtered == catches.Count - 1 && catches[filtered].Type != root ? catches[filtered].Type : null;
             caught = Hidden(syntax, "<caught>", (shared ?? root).Type);
-            handlers.Add(new ExceptionHandler(dispatch, shared, caught));
+            handlers.Add(new ExceptionHandler(dispatch, shared ?? AnyException(root), caught));
         }
 
         var region = new HandlerRegion(handlers, _open?.Count ?? 0);
@@ -428,7 +434,7 @@ public sealed partial class Lowerer
         LocalSymbol result = Hidden(syntax, "<try>", attempt.Type);
         LocalSymbol exception = Hidden(syntax, "<caught>", attempt.Root.Type);
         LabelSymbol handler = NewLabel("tryvalue"), end = NewLabel("endtry");
-        var region = new HandlerRegion([new ExceptionHandler(handler, null, exception)], _open?.Count ?? 0);
+        var region = new HandlerRegion([new ExceptionHandler(handler, AnyException(attempt.Root), exception)], _open?.Count ?? 0);
         Open(syntax, region);
         Assign(syntax, result, LowerExpression(attempt.Operand, used: true));
         Close(syntax, region);

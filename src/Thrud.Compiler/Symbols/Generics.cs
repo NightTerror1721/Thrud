@@ -342,7 +342,7 @@ internal static class GenericTypes
             case SpecialType.Array or SpecialType.Span or SpecialType.FixedArray:
                 return Any(type.ElementType!, test);
             case SpecialType.Class:
-                return (type.Class!.ListElement is { } item && Any(item, test)) || (type.Class.MapKey is { } key && Any(key, test)) || (type.Class.MapValue is { } value && Any(value, test));
+                return (type.Class!.ListElement is { } item && Any(item, test)) || (type.Class.MapKey is { } key && Any(key, test)) || (type.Class.MapValue is { } value && Any(value, test)) || (type.Class.GeneratorElement is { } given && Any(given, test));
             case SpecialType.Tuple:
                 foreach (TypeSymbol element in type.Elements)
                 {
@@ -411,6 +411,8 @@ internal static class GenericTypes
                 return Replace(type.ListElement!)?.ListOf;
             case SpecialType.Class when type.IsSet:
                 return Replace(type.MapKey!)?.SetOf;
+            case SpecialType.Class when type.IsGenerator:
+                return Replace(type.GeneratorElement!)?.GeneratorOf;
             case SpecialType.Class:
                 return Replace(type.Class!.MapValue!) is { } value ? Replace(type.MapKey!)?.MapOf(value) : null;
             case SpecialType.Tuple:

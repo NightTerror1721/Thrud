@@ -176,7 +176,7 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
-            if (type.Class is not { ListElement: null, MapKey: null } constraint)
+            if (type.Class is not { IsOfLanguage: false } constraint)
             {
                 Error(Codes.ConstraintInvalid, typeSyntax, type.Name, parameter.Name, "it must be a class, an interface, class, struct, enum or constructor()");
                 return;
@@ -239,6 +239,7 @@ internal sealed partial class ModuleBinder
             IsPrivate = definition.IsPrivate,
             IsProtected = definition.IsProtected,
             IsReadonly = definition.IsReadonly,
+            IsCoroutine = definition.IsCoroutine,
         };
         made.ExportName = $"{from.ExportName}{made.TypeArgumentList}";
         shared.Instances.Add(key, made);
@@ -261,6 +262,11 @@ internal sealed partial class ModuleBinder
 
         made.Parameters = parameters;
         made.ReturnType = Substitute(from.ReturnType);
+        if (from.YieldType is { } yielded)
+        {
+            made.YieldType = Substitute(yielded);
+        }
+
         return made;
 
         TypeSymbol Substitute(TypeSymbol type) => type.Substitute(shared.Parameters, arguments, _module, start)!;
@@ -511,7 +517,7 @@ internal sealed partial class ModuleBinder
         _checked = around;
         if (lowered is not null)
         {
-            FlowAnalysis.Analyze(lowered, _diagnostics, _module.Tree.Source);
+            StackOnlyWaits.Check(FlowAnalysis.Analyze(lowered, _diagnostics, _module.Tree.Source), _diagnostics, _module.Tree.Source);
         }
 
         for (int i = lambdas; i < _checkedLambdas.Count; i++)
@@ -738,7 +744,7 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
-            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, type.Signature?.Result, .. type.Elements, .. type.Signature?.Parameters ?? []])
+            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, type.GeneratorElement, type.Signature?.Result, .. type.Elements, .. type.Signature?.Parameters ?? []])
             {
                 if (part is not null)
                 {
@@ -808,8 +814,8 @@ internal sealed partial class ModuleBinder
             return "a type that can live outside the stack";
         }
 
-        // Lists, maps and sets have no type of their own at run time.
-        if (parameter.IsClass && !(argument.Class is { ListElement: null, MapKey: null, IsAny: false } || given is { IsObject: true }))
+        // Lists, maps, sets and generators have no type of their own at run time.
+        if (parameter.IsClass && !(argument.Class is { IsOfLanguage: false, IsAny: false } || given is { IsObject: true }))
         {
             return "a class or an interface that a module declares";
         }
@@ -849,7 +855,7 @@ internal sealed partial class ModuleBinder
     /// <summary>Whether <c>S()</c> is valid anywhere: a public constructor that takes nothing, or the automatic one when every field has a value.</summary>
     private static bool HasPlainConstructor(TypeSymbol type)
     {
-        if ((type.Struct ?? type.Class) is not { IsEnum: false, IsAbstract: false, IsInterface: false, ListElement: null, MapKey: null } structure)
+        if ((type.Struct ?? type.Class) is not { IsEnum: false, IsAbstract: false, IsInterface: false, IsOfLanguage: false } structure)
         {
             return false;
         }

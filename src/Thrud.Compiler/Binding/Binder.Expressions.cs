@@ -121,6 +121,8 @@ internal sealed partial class Binder
                 return BindLiteral(negation, literal.Token, target, negative: true);
             case PrefixUnarySyntax { Operator.Kind: SyntaxKind.TryQuestion } tryValue:
                 return BindTryValue(tryValue, target);
+            case PrefixUnarySyntax { Operator.Kind: SyntaxKind.Identifier } start:
+                return BindStart(start, target);
             case PrefixUnarySyntax prefix:
                 return BindPrefix(prefix, target);
             case ThrowExpressionSyntax throwExpression:
@@ -1363,6 +1365,7 @@ internal sealed partial class Binder
             : type.IsList ? BindListCall(syntax, receiver, member, arguments)
             : type.IsSpan ? BindSpanCall(syntax, receiver, member, arguments)
             : type.IsMap || type.IsSet ? BindMapCall(syntax, receiver, member, arguments)
+            : type.IsGenerator ? BindGeneratorCall(syntax, receiver, member, arguments)
             : null;
     }
 
@@ -2273,7 +2276,8 @@ internal sealed partial class Binder
 
         order = InOrder(order) ? [] : order;
         MarkReordered(bound, order);
-        return BoundCall.Create(syntax, function, bound, order, receiver);
+        BoundCall call = BoundCall.Create(syntax, function, bound, order, receiver);
+        return function.IsCoroutine ? BindCoroutineCall(syntax, call, direct) : call;
     }
 
     /// <summary>Operands that run in another order than theirs become statements.</summary>

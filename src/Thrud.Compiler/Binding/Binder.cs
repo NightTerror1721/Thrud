@@ -107,6 +107,12 @@ internal sealed partial class Binder
             return item.IsError ? item : item.ListOf;
         }
 
+        if (syntax is NamedTypeSyntax { Path.Names: [{ ValueText: "Generator" }], TypeArguments.Arguments.Items: [TypeSyntax givenSyntax] } && Lookup("Generator") is null)
+        {
+            TypeSymbol given = BindValueType(givenSyntax);
+            return given.IsError ? given : given.GeneratorOf;
+        }
+
         if (syntax is NamedTypeSyntax { TypeArguments: not null } generic && BindMapType(generic) is { } collection)
         {
             return collection;
@@ -541,6 +547,8 @@ internal sealed partial class Binder
                 return BindReturn(returnStatement);
             case LoopJumpStatementSyntax jump:
                 return BindLoopJump(jump);
+            case JumpStatementSyntax { Kind: SyntaxKind.YieldStatement } yieldStatement:
+                return BindYield(yieldStatement);
             case JumpStatementSyntax { Kind: SyntaxKind.ThrowStatement } throwStatement:
                 return BindThrow(throwStatement);
             case TryStatementSyntax tryStatement:
@@ -577,9 +585,11 @@ internal sealed partial class Binder
         _statement = syntax.Expression is ParenthesizedExpressionSyntax ? null : syntax.Expression;
         BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
         _statement = outer;
-        // x?.f(), and calls the binder writes out as code, such as the raise of an event, give nothing to use.
+        // x?.f(), and calls the binder writes out as code, such as the raise of an event, give nothing to use. The
+        // methods of the language, such as next() or the add() of a set, are calls like any other.
         bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } }
-            || (syntax.Expression is InvocationSyntax && expression.Type.IsVoid);
+            || (syntax.Expression is InvocationSyntax && expression.Type.IsVoid)
+            || syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax };
         if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
             && !expression.Type.IsError && !isCall
             || (expression is BoundCall { Function.IsOperator: true } && syntax.Expression is not (AssignmentExpressionSyntax or PostfixUnarySyntax or PrefixUnarySyntax { Operator.Kind: SyntaxKind.PlusPlus or SyntaxKind.MinusMinus })))
@@ -954,7 +964,12 @@ internal sealed partial class Binder
                 return BindForMap(syntax, value);
             }
 
-            if (value.Type is { IsNullable: true, Underlying: { IsArray: true } or { IsList: true } or { IsMap: true } or { IsSet: true } })
+            if (value.Type.IsGenerator)
+            {
+                return BindForGenerator(syntax, value);
+            }
+
+            if (value.Type is { IsNullable: true, Underlying: { IsArray: true } or { IsList: true } or { IsMap: true } or { IsSet: true } or { IsGenerator: true } })
             {
                 Error(Codes.MaybeNull, syntax.Collection, value.Type.Name);
             }

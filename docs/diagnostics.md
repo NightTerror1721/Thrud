@@ -232,6 +232,15 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2170 | error | '{0}' has its own 'equals' and needs its own 'hash() -> int': two equal values must have the same hash, or maps and sets do not find them. |
 | TH2171 | error | '{0}' cannot be extended: {1}. |
 | TH2172 | error | An extension cannot have {0}: it adds methods, computed properties, static functions and explicit conversions. |
+| TH2173 | error | '{0}' is a co fn, which cannot {1}. |
+| TH2174 | error | Only a co fn yields values: write 'co fn {0}'. |
+| TH2175 | error | '{0}' must be a {1}, as it is in '{2}'. |
+| TH2176 | error | '{0}' is a co fn, and only another co fn can call it: write 'start {0}(…)' to run it on its own. |
+| TH2177 | error | '{0}' cannot be called here: {1}. |
+| TH2178 | error | 'yield' belongs in a generator, a co fn that says what it 'yields'. |
+| TH2179 | error | A {0} block cannot wait, so it cannot {1}. |
+| TH2180 | error | 'start' runs a call of a co fn on its own, and this is not one. |
+| TH2181 | error | '{0}' is still used after this point, where the co fn stops and its caller goes on: a {1} cannot stay alive meanwhile. |
 
 ## Flow
 

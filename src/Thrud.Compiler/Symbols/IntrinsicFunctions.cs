@@ -125,6 +125,12 @@ internal static class IntrinsicFunctions
 
     public static FunctionSymbol MapReserve { get; } = Writing(Make("map.reserve", TypeSymbol.Void, s_map, TypeSymbol.I32));
 
+    /// <summary>0 for a coroutine that waits to be resumed, 1 for one that is running, 2 for one that has ended.</summary>
+    public static FunctionSymbol CoroutineState { get; } = Make("coroutine.state", TypeSymbol.I32, TypeSymbol.I32.GeneratorOf);
+
+    /// <summary>Ends a coroutine that is not running, with its pending <c>finally</c> blocks.</summary>
+    public static FunctionSymbol CoroutineCancel { get; } = Writing(Make("coroutine.cancel", TypeSymbol.Void, TypeSymbol.I32.GeneratorOf));
+
     private static readonly FunctionSymbol s_fromBool = Make("string.from_bool", TypeSymbol.String, TypeSymbol.Bool);
     private static readonly FunctionSymbol s_fromChar = Make("string.from_char", TypeSymbol.String, TypeSymbol.Char);
     private static readonly FunctionSymbol s_fromI32 = Make("string.from_i32", TypeSymbol.String, TypeSymbol.I32);

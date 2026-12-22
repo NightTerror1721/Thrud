@@ -64,7 +64,7 @@ public sealed class VerifierTests
     [InlineData("LoadK32 w0, 1\nCall w0, use", "holds Scalar, not Ref")]
     [InlineData("window 1\nMov w0, p\nCall p, use", "after the owned registers")]
     [InlineData("Call w0, wait", "only a co fn")]
-    [InlineData("Yield w0, 0", "outside a co fn")]
+    [InlineData("Yield w0, 0, 0", "outside a co fn")]
     [InlineData("New s, Shape", "type of kind Class")]
     [InlineData("New s, Nodes", "type of kind Array")]
     [InlineData("NewArray s, a, Node", "type of kind Class")]

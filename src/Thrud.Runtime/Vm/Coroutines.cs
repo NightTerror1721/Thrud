@@ -6,6 +6,9 @@ namespace Thrud.Runtime;
 /// <summary>Creation of coroutines and switching between their stacks.</summary>
 internal static unsafe class Coroutines
 {
+    /// <summary>The <see cref="StackContext.HostDepth"/> of one being cancelled: no real one, so it cannot suspend again.</summary>
+    private const int CancelledDepth = -1;
+
     /// <param name="f">Function to run.</param>
     /// <param name="arguments">Its <paramref name="count"/> arguments.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -113,15 +116,20 @@ internal static unsafe class Coroutines
     public static Status Yield(ExecState* s)
     {
         StackContext* context = s->Context;
-        if (context == &s->Main || context->HostDepth != s->HostDepth || !CanSuspend(s))
-        {
-            // Not in a coroutine, or the game's own frames or those of a normal function are in between.
-            return Status.InvalidCoroutine;
-        }
-
         Instruction ins = *s->Ip;
-        if (!TryDeliver(context->Resumer, 0, s->Base + ins.A, ins.B))
+        if (context == &s->Main || context->HostDepth != s->HostDepth || !CanSuspend(s)
+            || !TryDeliver(context->Resumer, 0, s->Base + ins.A, ins.B))
         {
+            // Not in a coroutine, or the game's own frames or those of a normal function are in between. The references
+            // came counted, for a resumer that will not get them.
+            for (int i = 0; i < 16; i++)
+            {
+                if ((ins.C >> i & 1) != 0)
+                {
+                    Heap.Release(s, s->Base[ins.A + i]);
+                }
+            }
+
             return Status.InvalidCoroutine;
         }
 
@@ -158,6 +166,69 @@ internal static unsafe class Coroutines
         Heap.Release(s, (ulong)ObjectOf(context));
         return status;
     }
+
+    /// <summary>
+    /// Ends a suspended coroutine, running its pending <c>finally</c> blocks; one that has ended stays as it is. The
+    /// execution point must be in <paramref name="s"/>, because those blocks run from there as if the host called.
+    /// </summary>
+    /// <returns>
+    /// Ok, or the failure of one of those blocks. <see cref="Status.InvalidCoroutine"/> for one that is running or
+    /// waiting for another.
+    /// </returns>
+    public static Status Cancel(ExecState* s, ObjectHeader* o)
+    {
+        if (o == null)
+        {
+            return Status.NullReference;
+        }
+
+        if (s->Types[o->Type]->Kind != TypeKind.Coroutine)
+        {
+            return Status.InvalidCoroutine;
+        }
+
+        StackContext* context = ContextOf(o);
+        if (context->State != CoroutineState.Suspended)
+        {
+            return context->State == CoroutineState.Finished ? Status.Ok : Status.InvalidCoroutine;
+        }
+
+        s->Budget -= Interpreter.CallCost;
+        if (!context->Started || !HasCleanup(s, context))
+        {
+            // One that never started has nothing to clean, whatever is around its first instruction.
+            Dispose(s, context);
+            return Status.Ok;
+        }
+
+        // The blocks can release what holds it.
+        o->Strong++;
+        Status status = s->Host.Instance.RunCleanup(o);
+        Heap.Release(s, (ulong)o);
+        return status;
+    }
+
+    /// <summary>
+    /// Continues a suspended coroutine as if its <see cref="OpCode.Yield"/> had failed with the coroutine itself as the
+    /// exception: only handlers of any type take it, which are those of <c>finally</c> blocks and throw it again. The
+    /// <see cref="OpCode.CoResume"/> at <c>s-&gt;Ip</c> ends with it, without an error.
+    /// </summary>
+    public static Status Interrupt(ExecState* s, ObjectHeader* o)
+    {
+        StackContext* context = ContextOf(o);
+        o->Strong += 2;
+        context->State = CoroutineState.Active;
+        context->HostDepth = CancelledDepth;
+        context->Resumer = s->Context;
+        SaveCurrent(s);
+        SwitchTo(s, context);
+        Unwinder.SetException(s, o);
+        return Unwinder.Propagate(s, Status.Exception);
+    }
+
+    /// <summary>Whether the exception is what ends the current coroutine because it was cancelled.</summary>
+    public static bool IsCancellation(ExecState* s, ObjectHeader* exception) =>
+        exception != null && s->Context->HostDepth == CancelledDepth && ObjectOf(s->Context) == exception;
 
     /// <summary>Unwinds and frees a coroutine that nobody can resume any more.</summary>
     public static void Dispose(ExecState* s, StackContext* context)
@@ -197,6 +268,30 @@ internal static unsafe class Coroutines
 
         s->Budget -= (s->CallTop - record) >> 3;
         return record->Function->IsCoroutine;
+    }
+
+    /// <summary>Whether a call of a suspended coroutine is inside a handler of any type: that of a <c>finally</c>.</summary>
+    private static bool HasCleanup(ExecState* s, StackContext* context)
+    {
+        Instruction* ip = context->Ip;
+        for (CallRecord* record = context->CallTop; record > context->CallStart; record--)
+        {
+            RuntimeFunction* f = record->Function;
+            int position = (int)(ip - f->Code);
+            for (int i = 0; i < f->HandlerCount; i++)
+            {
+                HandlerEntry* handler = &f->Handlers[i];
+                if (handler->Type == null && position >= handler->Start && position < handler->End)
+                {
+                    return true;
+                }
+            }
+
+            ip = (Instruction*)(record->ReturnIp & ~ReturnTag.Mask) - 1;
+        }
+
+        s->Budget -= (context->CallTop - context->CallStart) >> 3;
+        return false;
     }
 
     private static void End(ExecState* s, StackContext* context)

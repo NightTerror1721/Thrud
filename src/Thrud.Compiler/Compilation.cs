@@ -103,6 +103,7 @@ public sealed class Compilation
                     }
 
                     functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), bag, tree.Source));
+                    StackOnlyWaits.Check(functions[^1], bag, tree.Source);
                 }
             }
 

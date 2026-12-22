@@ -427,7 +427,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 
 ## Coroutines
 
-- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties and struct methods that are not `readonly` cannot be `co`.
+- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties, struct methods that are not `readonly`, and methods of a `stack struct` cannot be `co`.
 - `start f(x)` evaluates the arguments, creates the coroutine and runs it at once until its first wait; then the scheduler owns it.
 
 | Wait | Continues |
@@ -447,7 +447,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - **Cancelling** runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
 - An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the host.
 - If the event of a `co on` is raised again before it ends, there are two at once.
-- **Generators:** `start` does not run them until the first value is requested. `next()` gives `T?`. Leaving a `for` with `break` cancels it. They end with `return` without a value, cannot have `->`, and have the common operations of collections that do not need the length.
+- **Generators:** `start` does not run them until the first value is requested. `next()` gives `T?`, and null always once it has ended. Leaving a `for` with `break`, `return` or an exception cancels it, and so does `cancel()`, which runs its pending `defer` and `finally` blocks; dropping it without cancelling does not. `Generator<out T>` is a type like any other: it can be a field, an argument or an element. Resuming one from inside itself throws `InvalidCoroutineException`. They end with `return` without a value, cannot have `->`, and have the common operations of collections that do not need the length.
 - The instruction limit applies to each stretch.
 
 ## Memory

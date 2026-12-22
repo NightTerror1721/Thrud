@@ -381,6 +381,13 @@ internal sealed partial class FunctionEmitter
                 return Deliver(created, into);
             }
 
+            case BoundStart start:
+            {
+                int created = NewOwned();
+                EmitStart(start, created);
+                return Deliver(created, into);
+            }
+
             case BoundCall call:
             {
                 int result = EmitCall(call, null, raw: true);
@@ -483,6 +490,10 @@ internal sealed partial class FunctionEmitter
 
             case BoundCall call:
                 Instruction(OpCode.RefMove, owned, EmitCall(call, null, raw: true));
+                return;
+            case BoundStart start:
+                // The arguments are read before the register is released.
+                EmitStart(start, owned);
                 return;
             case BoundElementAccess element:
                 // The element is read before the register is released, so a = a[i] is one instruction.
@@ -1061,7 +1072,8 @@ internal static class ReferenceWrites
         {
             FunctionSymbol function = lowered.Function!;
             var callees = new List<(FunctionSymbol Callee, bool Virtual)>();
-            bool writes = false;
+            // While a co fn waits, anything can run.
+            bool writes = function.IsCoroutine;
             foreach (BoundStatement statement in lowered.Statements)
             {
                 BoundExpression? expression = statement switch
@@ -1071,6 +1083,7 @@ internal static class ReferenceWrites
                     BoundReturn r => r.Value,
                     BoundConditionalGoto g => g.Condition,
                     BoundSwitch t => t.Index,
+                    BoundYield y => y.Value,
                     _ => null,
                 };
                 if (expression is not null)
@@ -1236,6 +1249,21 @@ internal static class ReferenceWrites
                 return writes;
             }
 
+            case BoundStart start:
+            {
+                // It only creates the coroutine: the call runs later.
+                bool writes = start.Call.Receiver is { } started && Visit(started, function, callees);
+                foreach (BoundExpression argument in start.Call.Arguments)
+                {
+                    writes |= Visit(argument, function, callees);
+                }
+
+                return writes;
+            }
+
+            case BoundResume resume:
+                Visit(resume.Generator, function, callees);
+                return true;
             case BoundDeconstruction deconstruction:
                 return Visit(deconstruction.Value, function, callees) | FunctionEmitter.TargetsStore(deconstruction.Target, deconstruction.Value.Type, function);
             case BoundReference reference:

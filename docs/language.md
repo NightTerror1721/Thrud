@@ -1463,6 +1463,14 @@ for n in start countdown(3) { print(n) }     // 3, 2, 1
 
 The scheduler does not touch them: they advance when whoever iterates asks for the next one, so they cannot call `wait`. A generator can call another one normally if both yield the same type. `start` creates one object, a `Generator<int>`.
 
+`next()` gives the next value, or null when there are no more. `cancel()` ends a generator before its end and runs its pending `finally` and `defer` blocks; leaving a `for` in any way does it too. One that is just dropped is freed without running them, so a generator that must clean up is used with `for` or cancelled.
+
+```thrud
+let numbers = start countdown(3)
+let first = numbers.next() ?? 0      // 3
+numbers.cancel()
+```
+
 **In the VM:** `CoCreate`, `CoResume` and `Yield`. `wait(2.0)` yields a request to the scheduler. A wait costs about the same as a call.
 
 ## Memory

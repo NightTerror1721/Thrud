@@ -272,7 +272,10 @@ internal unsafe struct StackContext
     public StackContext* Resumer;
     public ulong* Retained;
     public int RetainedCount;
+
+    /// <summary>How many calls of the host there were when it was resumed, or a mark while it is being cancelled.</summary>
     public int HostDepth;
+
     public CoroutineState State;
     public bool Started;
 }
