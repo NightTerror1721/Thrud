@@ -35,7 +35,7 @@ internal sealed class CompiledScript : IDisposable
     public Instance Instance { get; }
 
     public static CompileResult Compile(string source) =>
-        Compilation.Create(SourceText.From("module test\n" + source, "test.thrud")).Emit();
+        Modules.Compile([SourceText.From("module test\n" + source, "test.thrud")]);
 
     /// <summary>The listing of the module a source compiles to.</summary>
     public static string Disassemble(string source)

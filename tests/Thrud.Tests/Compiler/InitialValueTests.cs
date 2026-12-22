@@ -207,5 +207,5 @@ public sealed class InitialValueTests
     }
 
     private static CompileResult Compile(string test, params (string Name, string Text)[] others) =>
-        Compilation.Create([SourceText.From("module test\n" + test, "test.thrud"), .. others.Select(o => SourceText.From($"module {o.Name}\n{o.Text}", o.Name + ".thrud"))]).Emit();
+        Modules.Compile(test, others);
 }

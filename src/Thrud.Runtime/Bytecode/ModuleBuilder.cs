@@ -42,6 +42,9 @@ public sealed class ModuleBuilder
     /// <summary>Whether to write the debug section.</summary>
     public bool IncludeDebugInfo { get; set; } = true;
 
+    /// <summary>What other modules need to be compiled against the file; null for none.</summary>
+    public ModuleMetadata? Metadata { get; set; }
+
     public int DefineType(TypeDefinition type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -92,14 +95,20 @@ public sealed class ModuleBuilder
     public int ImportHostFunction(string module, string name, Signature signature) =>
         Import(new ImportDefinition(ImportKind.HostFunction, module, name, signature, 0, default));
 
-    public int ImportFunction(string module, string name, Signature signature) =>
-        ImportedFunction | Import(new ImportDefinition(ImportKind.Function, module, name, signature, 0, default));
+    /// <param name="hash">That of the function among the <see cref="ModuleMetadata.Declarations"/> of its module, or 0.</param>
+    public int ImportFunction(string module, string name, Signature signature, ulong hash = 0) =>
+        ImportedFunction | Import(new ImportDefinition(ImportKind.Function, module, name, signature, hash, default));
 
     public int ImportType(string module, string name, ulong layoutHash = 0) =>
         ImportedType | Import(new ImportDefinition(ImportKind.Type, module, name, null, layoutHash, default));
 
-    public int ImportGlobal(string module, string name, FieldKind kind) =>
-        Import(new ImportDefinition(ImportKind.Global, module, name, null, 0, kind));
+    public int ImportGlobal(string module, string name, FieldKind kind, ulong hash = 0) =>
+        Import(new ImportDefinition(ImportKind.Global, module, name, null, hash, kind));
+
+    /// <summary>Notes that the code depends on declarations of another module as they are now, though no instruction names them.</summary>
+    /// <param name="declarations">The <see cref="ModuleMetadata.HashOf"/> of the name of each one, and its hash.</param>
+    public void DependOn(string module, IReadOnlyList<(ulong Name, ulong Hash)> declarations) =>
+        _imports.Add(new ImportDefinition(ImportKind.Declarations, module, "", null, 0, default) { Declarations = declarations });
 
     public int AddLiteral(string text)
     {
@@ -195,6 +204,7 @@ public sealed class ModuleBuilder
         [
             WriteTypes(), WriteConstants(), functions.ToArray(), [],
             WriteImports(), WriteGlobals(), IncludeDebugInfo ? WriteDebug() : [],
+            .. Metadata is null ? Array.Empty<byte[]>() : [Metadata.ToArray()],
         ];
         int codeLength = instructions * Unsafe.SizeOf<Instruction>();
         int SectionLength(int index) => index == CodeSection ? codeLength : sections[index].Length;
@@ -210,6 +220,7 @@ public sealed class ModuleBuilder
         Span<byte> span = file;
         BinaryPrimitives.WriteInt32LittleEndian(span, (int)ThrudModule.Magic);
         BinaryPrimitives.WriteUInt16LittleEndian(span[4..], ThrudModule.FormatVersion);
+        BinaryPrimitives.WriteUInt16LittleEndian(span[6..], Metadata is null ? (ushort)0 : ThrudModule.HasMetadata);
         int offset = first;
         int position = 8;
         for (int i = 0; i < sections.Length; i++)
@@ -419,6 +430,18 @@ public sealed class ModuleBuilder
         {
             w.Byte((byte)import.Kind);
             w.String(import.Module);
+            if (import.Kind == ImportKind.Declarations)
+            {
+                w.Int32(import.Declarations.Count);
+                foreach ((ulong name, ulong hash) in import.Declarations)
+                {
+                    w.UInt64(name);
+                    w.UInt64(hash);
+                }
+
+                continue;
+            }
+
             w.String(import.Name);
             if (import.Signature is { } signature)
             {

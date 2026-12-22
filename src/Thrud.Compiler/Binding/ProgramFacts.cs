@@ -10,8 +10,14 @@ namespace Thrud.Compiler.Binding;
 /// </summary>
 internal static class ProgramFacts
 {
-    public static TypePool Of(IReadOnlyList<SyntaxTree> trees)
+    /// <param name="isOpen">See <see cref="TypePool.IsOpen"/>.</param>
+    public static TypePool Of(IReadOnlyList<SyntaxTree> trees, bool isOpen = false)
     {
+        if (isOpen)
+        {
+            return new TypePool { HasOthers = true, IsOpen = true, HasEquality = true, HasAnyEquality = true, HasText = true };
+        }
+
         if (trees.Count < 2)
         {
             // One alone sees all there is.

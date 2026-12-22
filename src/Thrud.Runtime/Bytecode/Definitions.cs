@@ -284,11 +284,19 @@ public enum ImportKind : byte
     Function,
     Type,
     Global,
+
+    /// <summary>Nothing that code names: the declarations of a module that must still be as when this one was compiled.</summary>
+    Declarations,
 }
 
 /// <summary>A symbol of another module.</summary>
 /// <param name="Signature">For functions; null otherwise.</param>
-/// <param name="Hash">For types, the expected <see cref="TypeDefinition.LayoutHash"/>, or 0 to accept any layout.</param>
+/// <param name="Hash">For types, the expected <see cref="TypeDefinition.LayoutHash"/>; for others, the expected hash of the declaration in
+/// the metadata of its module. 0 to accept any.</param>
 /// <param name="FieldKind">For globals.</param>
 public sealed record ImportDefinition(
-    ImportKind Kind, string Module, string Name, Signature? Signature, ulong Hash, FieldKind FieldKind);
+    ImportKind Kind, string Module, string Name, Signature? Signature, ulong Hash, FieldKind FieldKind)
+{
+    /// <summary>For <see cref="ImportKind.Declarations"/>: a hash of the name of each one, and the hash it had.</summary>
+    public IReadOnlyList<(ulong Name, ulong Hash)> Declarations { get; init; } = [];
+}

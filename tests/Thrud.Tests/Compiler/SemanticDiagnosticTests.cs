@@ -253,11 +253,12 @@ public sealed class SemanticDiagnosticTests
             .GetCustomAttributes(typeof(InlineDataAttribute), false)
             .Cast<InlineDataAttribute>()
             .Select(a => (string)a.Data[0]!)];
-        // Those of imports and of the names of modules need more than one module: HostModuleTests and ModuleImportTests have them.
+        // Those of imports and of the names of modules need more than one module: HostModuleTests, ModuleImportTests and ModuleMetadataTests have them.
         HashSet<DiagnosticDescriptor> withOthers =
         [
             Codes.ExternWithBody, Codes.NotImportable, Codes.ImportedTwice, Codes.DuplicateModule, Codes.PrivateToModule, Codes.ImportsItself,
             Codes.ModuleNamesDifferInCase, Codes.InvalidModuleName, Codes.ModuleAsValue, Codes.UnusedImport,
+            Codes.ReferenceOutOfDate, Codes.CycleWithReference,
         ];
         string[] missing = [.. Codes.All
             .Where(d => d.Number >= 2000 && d != Codes.DocCommentWithoutDeclaration && !withOthers.Contains(d))

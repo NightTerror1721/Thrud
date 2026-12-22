@@ -111,14 +111,17 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// Binds the modules that import each other, or one alone. Each stage ends in all of them before the next begins,
     /// so that what one needs of another is as far as what it needs of itself.
     /// </summary>
-    public static BoundModule[] Bind(IReadOnlyList<(SyntaxTree Tree, string Name, DiagnosticBag Diagnostics)> group, ModuleContext context, bool isHost = false)
+    /// <param name="reference">For a module compiled before: its file. Its bodies are not bound, except those of generic code.</param>
+    /// <param name="hasMetadata">Whether the file of each says what others need to be compiled against it.</param>
+    public static BoundModule[] Bind(
+        IReadOnlyList<(SyntaxTree Tree, string Name, DiagnosticBag Diagnostics)> group, ModuleContext context, bool isHost = false, Func<int, ModuleReference?>? reference = null, bool hasMetadata = false)
     {
         var binders = new ModuleBinder[group.Count];
         context.Group = group.Count > 1 ? new Dictionary<SourceText, ModuleBinder>(group.Count) : null;
         for (int i = 0; i < binders.Length; i++)
         {
             (SyntaxTree tree, string name, DiagnosticBag diagnostics) = group[i];
-            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types) { IsHost = isHost }, diagnostics, context);
+            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types) { IsHost = isHost, Reference = reference?.Invoke(i), HasMetadata = hasMetadata }, diagnostics, context);
             context.Group?.Add(tree.Source, binders[i]);
             if (!context.TryAdd(binders[i]._module))
             {
@@ -371,7 +374,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
     private void BindInitializers()
     {
         // Those written: a value that uses a generic type adds the static fields of that instance, bound later.
-        int written = _module.Globals.Count;
+        int written = _module.Reference is null ? _module.Globals.Count : 0;
         for (int i = 0; i < written; i++)
         {
             BindGlobalInitializer(_module.Globals[i]);
@@ -407,6 +410,16 @@ internal sealed partial class ModuleBinder : TypeCompleter
             return;
         }
 
+        if (_module.Reference is { } reference && structure.Generic is null)
+        {
+            foreach (FunctionSymbol constructor in structure.Constructors)
+            {
+                constructor.OpenReason = reference.WhyOpen(Metadata.Declarations.NameOf(constructor));
+            }
+
+            return;
+        }
+
         foreach (FunctionSymbol constructor in structure.Constructors)
         {
             _constructors.Add(constructor, constructor.Generic is null ? new Binder(this, constructor).BindBody(constructor.Body) : CheckDefinition(constructor));
@@ -417,6 +430,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
     private void BindBodies()
     {
+        if (_module.Reference is not null)
+        {
+            ReportTypeErrors();
+            return;
+        }
+
         BindStaticFields();
 
         // By index: binding a body adds the lambdas in it, whose bodies are bound with it.
@@ -1025,8 +1044,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
             IsAbstract = modifiers.Has(Modifiers.Abstract) || isInterface,
             IsSealed = modifiers.Has(Modifiers.Sealed),
             IsPrivate = modifiers.Has(Modifiers.Private),
-            HasEqualityBelow = _module.Types.EqualityBelow?.Contains(name) == true,
-            HasTextBelow = _module.Types.TextBelow?.Contains(name) == true,
+            HasEqualityBelow = isClass && _module.Types.MayHaveEqualityBelow(name, modifiers.Has(Modifiers.Private), modifiers.Has(Modifiers.Sealed)),
+            HasTextBelow = isClass && _module.Types.MayHaveTextBelow(name, modifiers.Has(Modifiers.Private), modifiers.Has(Modifiers.Sealed)),
         };
         if (generic is not null)
         {

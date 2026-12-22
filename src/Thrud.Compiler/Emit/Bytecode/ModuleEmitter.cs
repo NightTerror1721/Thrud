@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Thrud.Compiler.Binding;
 using Thrud.Compiler.Lowering;
+using Thrud.Compiler.Metadata;
 using Thrud.Compiler.Symbols;
 using Thrud.Runtime.Bytecode;
 
@@ -15,7 +16,10 @@ internal static class ModuleEmitter
     /// Writes the modules of a compilation. Their files are finished together, at the end: only then is it known what
     /// each one gives to the others.
     /// </summary>
-    public static byte[][] Emit(IReadOnlyList<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)> modules)
+    /// <param name="references">The modules compiled before that these use.</param>
+    /// <param name="runOthers">To write metadata, the functions that can run code of modules not known; null for files without it.</param>
+    public static byte[][] Emit(
+        IReadOnlyList<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)> modules, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers)
     {
         var session = new Session();
         var outputs = new Output[modules.Count];
@@ -25,6 +29,11 @@ internal static class ModuleEmitter
             outputs[i] = new Output(module, session);
             session.Sources.TryAdd(module.Tree.Source, module.Name);
             session.Outputs.TryAdd(module, outputs[i]);
+        }
+
+        if (runOthers is not null || references.Count > 0)
+        {
+            Describe(outputs, references, runOthers, session);
         }
 
         foreach (Output output in outputs)
@@ -48,6 +57,46 @@ internal static class ModuleEmitter
         }
 
         return Array.ConvertAll(outputs, o => o.Builder.Build());
+    }
+
+    /// <summary>
+    /// Gives each file its metadata, if it has it, and what it depends on of others that have it, those of the same
+    /// compilation among them: each file can be compiled again alone.
+    /// </summary>
+    private static void Describe(Output[] outputs, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, Session session)
+    {
+        var dependencies = new Dependencies();
+        foreach (ModuleSymbol module in references)
+        {
+            session.Sources.TryAdd(module.Tree.Source, module.Name);
+            session.Declarations.Add(module.Name, module.Reference!.Declarations.Value);
+            dependencies.Add(module.Name, module.Reference.Outline);
+        }
+
+        foreach (Output output in outputs)
+        {
+            ModuleSymbol module = output.Module;
+            Outline outline = Outline.Of(module.Tree);
+            dependencies.Add(module.Name, outline);
+            if (runOthers is not null)
+            {
+                ModuleMetadata metadata = Declarations.MetadataOf(module, outline, runOthers.Contains, TypeTable.CompiledInOf);
+                output.Builder.Metadata = metadata;
+                session.Declarations.Add(module.Name, metadata.Declarations.ToDictionary(d => d.Name, d => d.Hash, StringComparer.Ordinal));
+            }
+        }
+
+        foreach (Output output in outputs)
+        {
+            foreach (IGrouping<string, (string Module, string Key)> of in dependencies.Of(output.Module.Name, output.Module.Tree).GroupBy(d => d.Module))
+            {
+                (ulong Name, ulong Hash)[] known = [.. of.Select(d => (ModuleMetadata.HashOf(d.Key), session.HashOf(of.Key, d.Key))).Where(d => d.Item2 != 0)];
+                if (known.Length > 0)
+                {
+                    output.Builder.DependOn(of.Key, known);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -81,6 +130,12 @@ internal static class ModuleEmitter
 
         /// <summary>The hashes of the types that some module imports.</summary>
         public Dictionary<TypeSymbol, ulong> Layouts { get; } = [];
+
+        /// <summary>For the modules with metadata, by name: the hashes of their declarations.</summary>
+        public Dictionary<string, Dictionary<string, ulong>> Declarations { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The hash of a declaration; 0 for one of a module without metadata, or that is not among its declarations.</summary>
+        public ulong HashOf(string module, string declaration) => Declarations.GetValueOrDefault(module)?.GetValueOrDefault(declaration) ?? 0;
     }
 
     /// <summary>A module file while it is written.</summary>
@@ -131,7 +186,10 @@ internal static class ModuleEmitter
                 if (symbol is FunctionSymbol function)
                 {
                     ModuleSymbol home = function.Code.Module!;
-                    index = Builder.ImportFunction(home.Name, _session.Outputs[home].NameFor(function.Code), SignatureOf(function.Code, _text));
+                    string name = home.HasMetadata && Declarations.IsPublished(function.Code) ? Declarations.NameOf(function.Code)
+                        : _session.Outputs.TryGetValue(home, out Output? output) ? output.NameFor(function.Code)
+                        : throw new InvalidOperationException($"'{home.Name}', compiled before, does not publish '{function.Code.ExportName}'.");
+                    index = Builder.ImportFunction(home.Name, name, SignatureOf(function.Code, _text), _session.HashOf(home.Name, "fn " + name));
                 }
                 else
                 {
@@ -149,7 +207,8 @@ internal static class ModuleEmitter
                     }
                     else
                     {
-                        index = Builder.ImportGlobal(global.Module!.Name, ModuleEmitter.NameOf(global), ModuleEmitter.KindOf(global));
+                        string name = ModuleEmitter.NameOf(global);
+                        index = Builder.ImportGlobal(global.Module!.Name, name, ModuleEmitter.KindOf(global), _session.HashOf(global.Module.Name, "let " + name));
                         Use(global.Module, global);
                     }
                 }
@@ -189,7 +248,14 @@ internal static class ModuleEmitter
                 ? $"{name}::{function.ExportName}"
                 : function.ExportName;
 
-        private void Use(ModuleSymbol home, Symbol symbol) => (_session.Outputs[home]._used ??= []).Add(symbol);
+        private void Use(ModuleSymbol home, Symbol symbol)
+        {
+            // One with metadata publishes all.
+            if (!home.HasMetadata)
+            {
+                (_session.Outputs[home]._used ??= []).Add(symbol);
+            }
+        }
 
         /// <summary>
         /// The name by which other modules import a function of this one: its own, unless another that they import has it
@@ -228,6 +294,12 @@ internal static class ModuleEmitter
                 }
             }
 
+            if (Module.HasMetadata)
+            {
+                PublishAll();
+                return;
+            }
+
             foreach (Symbol symbol in _used ?? [])
             {
                 switch (symbol)
@@ -241,29 +313,57 @@ internal static class ModuleEmitter
                 }
             }
         }
+
+        /// <summary>
+        /// The same for modules compiled later, of which nothing is known: with generic code of this one they can use
+        /// what is private too.
+        /// </summary>
+        private void PublishAll()
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (FunctionSymbol function in Module.Functions)
+            {
+                if (Declarations.IsPublished(function) && names.Add(Declarations.NameOf(function)) && !function.IsPublic)
+                {
+                    Builder.PublishFunction(function.Index, Declarations.NameOf(function));
+                }
+            }
+
+            for (int i = 0; i < Module.Globals.Count; i++)
+            {
+                if (!Module.Globals[i].IsPublic && !Module.Globals[i].IsShared)
+                {
+                    Builder.PublishGlobal(i);
+                }
+            }
+
+            foreach (StructSymbol structure in Module.Structs)
+            {
+                if (HasDefinition(structure) && !structure.IsOfLibrary)
+                {
+                    Builder.Publish(Types.IndexOf(structure.IsClass ? structure.Body : structure.Type), structure.IsPublic);
+                }
+            }
+        }
     }
 
     private static string NameOf(GlobalSymbol global) => global.IsShared ? $"{SharedNames.Of(global.Owner!.Type)}.{global.Name}" : global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
+
+    /// <summary>
+    /// Whether the file of its module defines a type: a generic one has its instances where something needs them, and an
+    /// enum without data is an integer.
+    /// </summary>
+    private static bool HasDefinition(StructSymbol structure) => !structure.IsGenericDefinition && (structure.IsClass || structure.Type.IsAggregate);
 
     private static void DefineTypes(Output output)
     {
         TypeTable types = output.Types;
         foreach (StructSymbol structure in output.Module.Structs)
         {
-            if (structure.IsGenericDefinition)
+            if (HasDefinition(structure))
             {
-                // Its instances are defined where something needs them.
-                continue;
-            }
-
-            // An enum without data is an integer: it has no definition. A class is defined by the data of its objects.
-            if (structure.IsClass)
-            {
-                types.IndexOf(structure.Body);
-            }
-            else if (structure.Type.IsAggregate)
-            {
-                types.IndexOf(structure.Type);
+                // A class is defined by the data of its objects.
+                types.IndexOf(structure.IsClass ? structure.Body : structure.Type);
             }
         }
     }
@@ -693,7 +793,7 @@ internal static class ModuleEmitter
         /// What code of other modules has of a type besides its layout: which constructors it does not call and which it
         /// calls after giving the fields their values, and the initial values of a struct without a written constructor.
         /// </summary>
-        private static string? CompiledInOf(StructSymbol structure)
+        public static string? CompiledInOf(StructSymbol structure)
         {
             if (structure is not { Generic: null, Module.HasOthers: true, IsEnum: false })
             {

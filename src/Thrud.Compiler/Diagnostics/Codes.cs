@@ -252,6 +252,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor ModuleAsValue = E(2189, "'{0}' is a module, not a value.");
     public static readonly DiagnosticDescriptor MentionsHidden = E(2190, "'{0}' is {1} and mentions '{2}', which is {3}: whoever sees one must see the other.");
     public static readonly DiagnosticDescriptor OverrideVisibility = E(2191, "'{0}' must be {1}, as it is in '{2}'; without a word it already is.");
+    public static readonly DiagnosticDescriptor ReferenceOutOfDate = E(2192, "The module '{0}' was compiled with other versions of those it imports: {1} Compile it again.");
+    public static readonly DiagnosticDescriptor CycleWithReference = E(2193, "'{0}' and the module '{1}', compiled before, import each other: compile them together.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -317,7 +319,7 @@ public static class Codes
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
-        PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue, MentionsHidden, OverrideVisibility,
+        PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue, MentionsHidden, OverrideVisibility, ReferenceOutOfDate, CycleWithReference,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow, InitialValueCycle,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport,

@@ -11,6 +11,9 @@ public sealed unsafe class ThrudModule : IDisposable
     internal const uint Magic = 0x44524854; // "THRD"
     internal const ushort FormatVersion = 0;
 
+    /// <summary>In the header, after the version: one more section comes after the others, the metadata.</summary>
+    internal const ushort HasMetadata = 1;
+
     internal enum Section
     {
         Types,
@@ -46,6 +49,9 @@ public sealed unsafe class ThrudModule : IDisposable
     public IReadOnlyList<ImportDefinition> Imports { get; private set; } = [];
 
     public IReadOnlyList<GlobalDefinition> Globals { get; private set; } = [];
+
+    /// <summary>What modules compiled against this file can depend on, by the hash of its name; null without metadata.</summary>
+    internal Dictionary<ulong, (string Name, ulong Hash)>? Declarations { get; private set; }
 
     /// <summary>String literals, in UTF-8.</summary>
     public IReadOnlyList<byte[]> Literals { get; private set; } = [];
@@ -101,9 +107,15 @@ public sealed unsafe class ThrudModule : IDisposable
             throw new InvalidModuleException($"The module uses format {version}; this version reads format {FormatVersion}.");
         }
 
-        header.UInt16();
+        ushort flags = header.UInt16();
+        if (flags > HasMetadata)
+        {
+            throw new InvalidModuleException("The module has parts that this version does not know.");
+        }
+
         var module = new ThrudModule();
-        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count];
+        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count + 1];
+        sections = sections[..((int)Section.Count + flags)];
         foreach (ref (int Offset, int Size) section in sections)
         {
             section = (header.Int32(), header.Int32());
@@ -123,6 +135,12 @@ public sealed unsafe class ThrudModule : IDisposable
         module.ReadFunctions(Reader(file, sections[(int)Section.Functions]), signatures);
         module.ReadGlobals(Reader(file, sections[(int)Section.Globals]));
         module.ReadDebug(Reader(file, sections[(int)Section.Debug]));
+        if (flags == HasMetadata)
+        {
+            ByteReader metadata = Reader(file, sections[^1]);
+            module.ReadDeclarations(ref metadata);
+        }
+
         module.CheckIndexes();
         return module;
 
@@ -130,6 +148,37 @@ public sealed unsafe class ThrudModule : IDisposable
             file.Slice(section.Offset, section.Size);
 
         static ByteReader Reader(ReadOnlySpan<byte> file, (int Offset, int Size) section) => new(Slice(file, section));
+    }
+
+    /// <summary>The metadata section of a file; empty for one without it.</summary>
+    internal static ReadOnlySpan<byte> MetadataOf(ReadOnlySpan<byte> file)
+    {
+        var header = new ByteReader(file);
+        if ((uint)header.Int32() != Magic || header.UInt16() != FormatVersion)
+        {
+            throw new InvalidModuleException("This is not a Thrud module, or it is of another version.");
+        }
+
+        if (header.UInt16() != HasMetadata)
+        {
+            return default;
+        }
+
+        header.Bytes((int)Section.Count * 8);
+        int offset = header.Int32(), size = header.Int32();
+        return offset >= 0 && size > 0 && (long)offset + size <= file.Length
+            ? file.Slice(offset, size)
+            : throw new InvalidModuleException("A section lies outside the module.");
+    }
+
+    private void ReadDeclarations(ref ByteReader r)
+    {
+        (string Name, ulong Hash)[] declarations = ModuleMetadata.ReadDeclarations(ref r);
+        Declarations = new Dictionary<ulong, (string, ulong)>(declarations.Length);
+        foreach ((string name, ulong hash) in declarations)
+        {
+            Check(hash != 0 && Declarations.TryAdd(ModuleMetadata.HashOf(name), (name, hash)), name, "declaration");
+        }
     }
 
     /// <summary>Stops using the module here. Instances that loaded it keep it until they are closed.</summary>
@@ -226,8 +275,21 @@ public sealed unsafe class ThrudModule : IDisposable
         var imports = new ImportDefinition[r.Count(8)];
         for (int i = 0; i < imports.Length; i++)
         {
-            ImportKind kind = r.Enum(ImportKind.Global);
-            string module = r.String(), name = r.String();
+            ImportKind kind = r.Enum(ImportKind.Declarations);
+            string module = r.String();
+            if (kind == ImportKind.Declarations)
+            {
+                var declarations = new (ulong, ulong)[r.Count(16)];
+                for (int d = 0; d < declarations.Length; d++)
+                {
+                    declarations[d] = (r.UInt64(), r.UInt64());
+                }
+
+                imports[i] = new ImportDefinition(kind, module, "", null, 0, default) { Declarations = declarations };
+                continue;
+            }
+
+            string name = r.String();
             Signature? signature = kind is ImportKind.Function or ImportKind.HostFunction ? r.Signature(signatures) : null;
             imports[i] = new ImportDefinition(kind, module, name, signature, r.UInt64(), r.Enum(FieldKind.Struct));
         }

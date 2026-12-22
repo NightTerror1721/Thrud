@@ -1995,7 +1995,7 @@ internal sealed partial class Binder
         if (Recorded(syntax, name) is { } recorded)
         {
             // An instance of a generic function: its definition chose already.
-            candidates = [recorded];
+            candidates = recorded.IsStandardConstructor ? _owner.Module.ConstructorsOf(recorded.Owner!) : [recorded];
             deducesOwner = false;
             if (receiver is { Type: { Class.IsInterface: false } or { Struct: not null } } && recorded.IsInterfaceMethod)
             {

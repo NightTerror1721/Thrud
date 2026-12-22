@@ -30,17 +30,21 @@ public sealed class Compilation
 {
     private readonly SyntaxTree[] _trees;
     private readonly SyntaxTree[] _hosts;
+    private readonly ModuleReference[] _references;
+    private readonly CompilationOptions _options;
 
-    private Compilation(SyntaxTree[] trees, SyntaxTree[] hosts)
+    private Compilation(SyntaxTree[] trees, SyntaxTree[] hosts, ModuleReference[] references, CompilationOptions? options)
     {
         _trees = trees;
         _hosts = hosts;
+        _references = references;
+        _options = options ?? new CompilationOptions();
     }
 
     public IReadOnlyList<SyntaxTree> SyntaxTrees => _trees;
 
     public static Compilation Create(IEnumerable<SourceText> sources) =>
-        new([.. sources.Select(SyntaxTree.Parse)], []);
+        new([.. sources.Select(SyntaxTree.Parse)], [], [], null);
 
     public static Compilation Create(params SourceText[] sources) => Create((IEnumerable<SourceText>)sources);
 
@@ -49,12 +53,21 @@ public sealed class Compilation
     /// the types they use, which the host registers when it creates the runtime. Host modules emit no file.
     /// </summary>
     public static Compilation Create(IEnumerable<SourceText> sources, IEnumerable<SourceText> hostModules) =>
-        new([.. sources.Select(SyntaxTree.Parse)], [.. hostModules.Select(SyntaxTree.Parse)]);
+        new([.. sources.Select(SyntaxTree.Parse)], [.. hostModules.Select(SyntaxTree.Parse)], [], null);
+
+    /// <summary>
+    /// Scripts that can also import modules compiled before. A script takes the place of a reference with its name, and
+    /// those that nothing imports cost nothing.
+    /// </summary>
+    public static Compilation Create(
+        IEnumerable<SourceText> sources, IEnumerable<SourceText> hostModules, IEnumerable<ModuleReference> references, CompilationOptions? options = null) =>
+        new([.. sources.Select(SyntaxTree.Parse)], [.. hostModules.Select(SyntaxTree.Parse)], [.. references.DistinctBy(r => r.Name, StringComparer.Ordinal)], options);
 
     public CompileResult Emit()
     {
         var diagnostics = new List<Diagnostic>();
-        var context = new ModuleContext(ProgramFacts.Of(_trees));
+        bool isOpen = _references.Length > 0 || _options.Metadata;
+        var context = new ModuleContext(ProgramFacts.Of(_trees, isOpen));
         foreach (SyntaxTree tree in _hosts)
         {
             DiagnosticBag bag = BagOf(tree);
@@ -67,10 +80,22 @@ public sealed class Compilation
         DiagnosticBag[] bags = [.. _trees.Select(BagOf)];
         string[] names = NameModules(bags);
         var modules = new List<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)>(_trees.Length);
-        List<int[]> groups = ModuleGraph.Order(_trees, names);
-        foreach (int[] group in groups)
+        List<int[]> groups;
+        List<ModuleSymbol> references = [];
+        if (_references.Length == 0)
         {
-            BoundModule[] bound = ModuleBinder.Bind([.. group.Select(i => (_trees[i], names[i], bags[i]))], context);
+            groups = ModuleGraph.Order(_trees, names);
+        }
+        else
+        {
+            groups = [];
+            BindReferences(names, bags, groups, references, context);
+        }
+
+        for (int next = 0; next < groups.Count; next++)
+        {
+            int[] group = groups[next];
+            BoundModule[] bound = ModuleBinder.Bind([.. group.Select(i => (_trees[i], names[i], bags[i]))], context, hasMetadata: _options.Metadata);
             for (int i = 0; i < group.Length; i++)
             {
                 DiagnosticBag bag = bags[group[i]];
@@ -89,7 +114,7 @@ public sealed class Compilation
         }
 
         // What runs when they are loaded, once the code of all is known.
-        var values = new InitialValues(diagnostics);
+        var values = new InitialValues(diagnostics, references.Count > 0);
         int first = 0;
         foreach (int[] group in groups)
         {
@@ -106,8 +131,79 @@ public sealed class Compilation
             return new CompileResult(diagnostics, []);
         }
 
-        byte[][] files = ModuleEmitter.Emit(modules);
+        byte[][] files = ModuleEmitter.Emit(modules, references, _options.Metadata ? values.FindRunOthers() : null);
         return new CompileResult(diagnostics, [.. files.Select((file, i) => new CompiledModule(modules[i].Module.Module.Name, file))]);
+    }
+
+    /// <summary>
+    /// Binds the references that the scripts import, and those that these import, and puts the scripts in order after
+    /// them. What is wrong in one is that it was compiled with others that are not as they were.
+    /// </summary>
+    private void BindReferences(string[] names, DiagnosticBag[] bags, List<int[]> groups, List<ModuleSymbol> bound, ModuleContext context)
+    {
+        // Only those reached, each one read then.
+        var available = _references.ToDictionary(r => r.Name, StringComparer.Ordinal);
+        List<SyntaxTree> trees = [.. _trees];
+        List<string> all = [.. names];
+        List<ModuleReference> used = [];
+        List<SyntaxTree> importers = [];
+        foreach (string name in names)
+        {
+            available.Remove(name);
+        }
+
+        for (int i = 0; i < trees.Count; i++)
+        {
+            foreach (ImportDeclarationSyntax import in trees[i].Root.Items.Items.OfType<ImportDeclarationSyntax>())
+            {
+                if (available.Remove(ModuleBinder.PathOf(import), out ModuleReference? reference))
+                {
+                    used.Add(reference);
+                    trees.Add(reference.Tree);
+                    all.Add(reference.Name);
+                    importers.Add(i < _trees.Length ? trees[i] : importers[i - _trees.Length]);
+                }
+            }
+        }
+
+        var failed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (int[] group in ModuleGraph.Order(trees, all))
+        {
+            int[] before = [.. group.Where(i => i >= _trees.Length)];
+            int[] sources = [.. group.Where(i => i < _trees.Length)];
+            if (before.Length == 0)
+            {
+                groups.Add(sources);
+                continue;
+            }
+
+            if (sources.Length > 0)
+            {
+                // What it imports does not exist here, and would only give more errors.
+                bags[sources[0]].Add(Codes.CycleWithReference, _trees[sources[0]].Source, default, names[sources[0]], all[before[0]]);
+                groups.Clear();
+                return;
+            }
+
+            DiagnosticBag[] found = [.. before.Select(i => BagOf(trees[i]))];
+            BoundModule[] modules = ModuleBinder.Bind([.. before.Select((i, n) => (trees[i], all[i], found[n]))], context, reference: n => used[before[n] - _trees.Length], hasMetadata: true);
+            bound.AddRange(modules.Select(m => m.Module));
+            for (int n = 0; n < before.Length; n++)
+            {
+                if (found[n].Items.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is not { } error)
+                {
+                    continue;
+                }
+
+                // One that imports another with errors has them for that.
+                failed.Add(all[before[n]]);
+                if (!trees[before[n]].Root.Items.Items.OfType<ImportDeclarationSyntax>().Any(s => ModuleBinder.PathOf(s) is var other && other != all[before[n]] && failed.Contains(other)))
+                {
+                    SyntaxTree importer = importers[before[n] - _trees.Length];
+                    bags[Array.IndexOf(_trees, importer)].Add(Codes.ReferenceOutOfDate, importer.Source, default, all[before[n]], error.Message);
+                }
+            }
+        }
     }
 
     private static DiagnosticBag BagOf(SyntaxTree tree)

@@ -189,12 +189,12 @@ public sealed class ModuleTypeTests
     [Fact]
     public void StructsOfTheHostAreSharedToo()
     {
-        CompileResult result = Compilation.Create(
+        CompileResult result = Modules.Compile(
             [
                 SourceText.From("module test\nimport game.api.{Vec2, Team}\nimport other\npublic fn run() -> int { let a = other.make(3); let v = other.vec(4); return (a is Vec2 u ? int(u.x) : 0) * 10 + int(v.y) + (a == other.make(3) ? 100 : 0) + (other.team is Team.Blue ? 1000 : 0) }", "test.thrud"),
                 SourceText.From("module other\nimport game.api.{Vec2, Team}\nvar team: Team = Team.Blue\nfn make(n: int) -> any => vec(n)\nfn vec(n: int) -> Vec2 => Vec2(n, n + 1)", "other.thrud"),
             ],
-            [SourceText.From("module game.api\npublic struct Vec2 { var x: f32; var y: f32 }\npublic enum Team { Red, Blue }", "api.d.thrud")]).Emit();
+            SourceText.From("module game.api\npublic struct Vec2 { var x: f32; var y: f32 }\npublic enum Team { Red, Blue }", "api.d.thrud"));
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         using var script = new CompiledScript(result);
         Assert.Equal(1135u, script.Call("run"));
@@ -218,13 +218,13 @@ public sealed class ModuleTypeTests
     [Fact]
     public void AnExtensionIsOnlyOfTheModulesThatHaveIt()
     {
-        CompileResult result = Compilation.Create(
+        CompileResult result = Modules.Compile(
             [
                 SourceText.From("module a\nclass S { }", "a.thrud"),
                 SourceText.From("module b\nimport a.{S}\nextend S { fn f() -> int => 1 }\nfn g() -> int => S().f()", "b.thrud"),
                 SourceText.From("module c\nimport a.{S}\nimport d as _d\nfn g() -> int => S().f()", "c.thrud"),
                 SourceText.From("module d\nimport b as _b", "d.thrud"),
-            ]).Emit();
+            ]);
         Assert.Equal(["TH2042"], result.Diagnostics.Select(d => d.Code));
     }
 
@@ -232,12 +232,12 @@ public sealed class ModuleTypeTests
     public void ATypeWithAnotherNameIsTheSame()
     {
         // The module of A sees nothing of the class that derives from it by a name that a third one gives.
-        CompileResult result = Compilation.Create(
+        CompileResult result = Modules.Compile(
             [
                 SourceText.From("module a\nclass A { var n: int = 1 }\nfn same(x: A, y: A) -> bool => x == y\nfn text(x: A) -> string => $\"{x}\"", "a.thrud"),
                 SourceText.From("module b\npublic import a.{A as Other}", "b.thrud"),
                 SourceText.From("module test\nimport a\nimport b.{Other}\nclass B: Other { override fn equals(o: B) -> bool => o.n == n; override fn hash() -> int => n; override fn toString() -> string => \"four\" }\npublic fn run() -> int => (a.same(B(), B()) ? 10 : 0) + a.text(B()).byteLength", "test.thrud"),
-            ]).Emit();
+            ]);
         Assert.True(result.Success, string.Join("\n", result.Diagnostics));
         using var script = new CompiledScript(result);
         Assert.Equal(14u, script.Call("run"));
@@ -249,7 +249,7 @@ public sealed class ModuleTypeTests
         // The two modules share types with the one that fails: some only it makes, and some it completes.
         const string First = "module first\npublic fn test(x: any) -> int { if x is List<int> { return 1 }; let p = x as! (int, int); return p.1 }";
         const string Second = "import other\npublic fn run() -> int { let t: any = (4, other.P(5).x); let l: any = [other.P(1)]; let u: any = other.P(2); return first.test(t) * 10 + (l as! List<other.P>)[0].x + (u is other.P ? 100 : 0) + (u == (other.P(2) as! any) ? 1000 : 0) }";
-        CompileResult good = Compilation.Create([SourceText.From(First, "first.thrud"), SourceText.From("module test\nimport first\n" + Second, "test.thrud"), SourceText.From("module other\nstruct P { let x: int }", "other.thrud")]).Emit();
+        CompileResult good = Modules.Compile([SourceText.From(First, "first.thrud"), SourceText.From("module test\nimport first\n" + Second, "test.thrud"), SourceText.From("module other\nstruct P { let x: int }", "other.thrud")]);
         CompileResult changed = Compile("import other\npublic fn run() -> int => other.P(1).x", ("other", "struct P { let x: int; let y: int = 0 }"));
         Assert.True(good.Success && changed.Success, string.Join("\n", good.Diagnostics.Concat(changed.Diagnostics)));
         ThrudModule[] files = [.. good.Modules.Select(m => ThrudModule.Load(m.File))];
@@ -274,5 +274,5 @@ public sealed class ModuleTypeTests
     private static string[] Codes(string test, params (string Name, string Text)[] others) => [.. Compile(test, others).Diagnostics.Select(d => d.Code)];
 
     private static CompileResult Compile(string test, params (string Name, string Text)[] others) =>
-        Compilation.Create([SourceText.From("module test\n" + test, "test.thrud"), .. others.Select(o => SourceText.From($"module {o.Name}\n{o.Text}", o.Name + ".thrud"))]).Emit();
+        Modules.Compile(test, others);
 }

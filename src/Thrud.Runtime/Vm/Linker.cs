@@ -104,6 +104,11 @@ internal sealed unsafe class Linker(Instance instance)
 
         foreach (Draft draft in order)
         {
+            CheckDeclarations(draft);
+        }
+
+        foreach (Draft draft in order)
+        {
             CreateSymbols(draft);
         }
 
@@ -156,6 +161,49 @@ internal sealed unsafe class Linker(Instance instance)
         }
 
         return [.. order.Select(d => d.Linked)];
+    }
+
+    /// <summary>
+    /// Checks that what the module has of others in its code is still as when it was compiled: first of all, so that
+    /// the error is about that and not about what it causes.
+    /// </summary>
+    private void CheckDeclarations(Draft draft)
+    {
+        foreach (ImportDefinition import in draft.Module.Imports)
+        {
+            bool isList = import.Kind == ImportKind.Declarations;
+            if (!isList && (import.Hash == 0 || import.Kind is ImportKind.Type or ImportKind.HostFunction))
+            {
+                continue;
+            }
+
+            // One that is missing is an error if something of it is imported.
+            if ((_drafts.TryGetValue(import.Module, out Draft? other) ? other.Module : instance.FindModule(import.Module)?.Module) is not { } home)
+            {
+                continue;
+            }
+
+            if (!isList)
+            {
+                Check(ModuleMetadata.HashOf((import.Kind == ImportKind.Function ? "fn " : "let ") + import.Name), import.Hash, import.Name);
+                continue;
+            }
+
+            foreach ((ulong name, ulong hash) in import.Declarations)
+            {
+                Check(name, hash, "something that it no longer has");
+            }
+
+            void Check(ulong name, ulong hash, string otherwise)
+            {
+                (string Name, ulong Hash) now = default;
+                if (home.Declarations?.TryGetValue(name, out now) != true || now.Hash != hash)
+                {
+                    throw new ModuleLoadException(
+                        $"'{draft.Module.Name}' was compiled with another version of '{home.Name}', where {(now.Name is { } known ? $"'{known[(known.IndexOf(' ') + 1)..]}'" : otherwise)} was not the same: compile it again.");
+                }
+            }
+        }
     }
 
     private void CreateSymbols(Draft draft)

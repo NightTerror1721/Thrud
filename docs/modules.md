@@ -19,7 +19,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Imports
 
-**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events, types, generic code and extensions. Initial values are ordered by what each one uses, also among modules that import each other. Metadata and modules compiled apart come next ([compiler.md](compiler.md#phase-11-modules)).
+**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events, types, generic code and extensions. Initial values are ordered by what each one uses, also among modules that import each other. Since 23 December, modules can also be compiled against the files of others, without their source ([compiler.md](compiler.md#phase-11-modules)).
 
 - `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
 - An import also brings the [extensions](language.md#extensions) of its module, whichever names it asks for, and those of what that module takes with `public import`.
@@ -36,7 +36,7 @@ Modules that import each other, directly or through others, form a **cycle group
 
 ## What a module publishes
 
-**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Types carry the same two flags. Constants, generic definitions and attributes are not written yet; they need the compiler.
+**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Types carry the same two flags. **Implemented 23 December 2026:** constants and generic definitions are in the [metadata](#compiling-against-a-file), as source text; a module with metadata publishes all its functions, globals and types, those that are not public as `Internal`. Attributes are not written yet.
 
 The module file (see vm.md, *Module format*) publishes, for every public symbol:
 
@@ -46,9 +46,21 @@ The module file (see vm.md, *Module format*) publishes, for every public symbol:
 | Global variable | Name, type, offset in the module's global area |
 | Constant | Name, type, value (constants are copied into the importing module's code, as in C#) |
 | Type | Name, kind (class, struct, enum, interface), fields with offsets, methods, vtable layout, interfaces, attributes |
-| Generic definition | Its typed intermediate representation, so other modules can instantiate it |
+| Generic definition | Its source, in the outline, so other modules can compile the instances they use |
 
 And an **imports** section listing, for every symbol it uses from another module: module name, symbol name, kind and its signature (compared as text) or a hash of its layout.
+
+## Compiling against a file
+
+**Implemented 23 December 2026.** A module can be compiled against the files of those it imports, without their source, when these were compiled with metadata. The section has:
+
+- the **outline**: the declarations of the module as Thrud code, with the bodies that others compile (generic code, default methods of interfaces) and without the rest;
+- a **hash of each declaration**, of all that other modules can have of it in their code;
+- the constructors that call something a derived class can override, and the functions that run what they are given.
+
+A file remembers the hash of each declaration that it uses, and of those that these lead to. If one is not the same when it is loaded, the load fails and says which: `'mymod.ai' was compiled with another version of 'game.units', where 'Unit' was not the same: compile it again.` A change that others cannot see, such as the body of a function, keeps their files.
+
+The modules of a cycle are compiled together. A file compiled against one with metadata needs one with metadata to load too: to ship files without it, compile them all without it.
 
 ## Linking
 
@@ -64,7 +76,7 @@ Linking happens once per instance, when a module is loaded, after the modules it
 
 **A load that fails leaves nothing behind** (**implemented 22 December 2026**): the instance goes on as if the modules had never come, and can load others with the same names.
 
-Field offsets and vtable slots of imported types are compiled into the importing module's code. If the defining module changes its layout, the hash changes and dependent modules are recompiled.
+Field offsets and vtable slots of imported types are compiled into the importing module's code. If the defining module changes its layout, the hash changes and dependent modules are recompiled. Before anything is linked, the hashes of all the declarations that a file uses are compared, if it was compiled with those of others (see [above](#compiling-against-a-file)).
 
 ## Attributes and metadata
 
