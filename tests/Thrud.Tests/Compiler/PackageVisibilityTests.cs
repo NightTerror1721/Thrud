@@ -189,6 +189,63 @@ public sealed class PackageVisibilityTests
         Assert.Equal(2UL, Run("other", Code));
     }
 
+    /// <summary>Nor is it taken as a value: the first one, or the last, may be the one that is hidden.</summary>
+    [Theory]
+    [InlineData("let f: fn(int) -> i64 = Over().first", true)]
+    [InlineData("let f: fn(int) -> i64 = Over().last", true)]
+    [InlineData("let f: fn(bool) -> i64 = Over().first", false)]
+    [InlineData("let f: fn(bool) -> i64 = Over().last", false)]
+    [InlineData("let f: fn(int) -> i64 = Over.start", true)]
+    [InlineData("let f: fn(bool) -> i64 = Over.start", false)]
+    [InlineData("let f = Over().first", true)]
+    [InlineData("let f: fn(int) -> i64 = D().take()", true)]
+    [InlineData("let f: fn(bool) -> i64 = D().take()", false)]
+    [InlineData("let f = D().only()", false)]
+    public void AnInternalOverloadIsNotAValueElsewhere(string code, bool isSeen)
+    {
+        const string Types = """
+            module game
+            public class Over {
+                fn first(x: bool) -> i64 => 1
+                public fn first(x: int) -> i64 => 2
+                public fn last(x: int) -> i64 => 2
+                fn last(x: bool) -> i64 => 1
+                static fn start(x: bool) -> i64 => 1
+                public static fn start(x: int) -> i64 => 2
+                fn alone() -> i64 => 1
+            }
+            """;
+        string result = code.Contains("fn(bool)", StringComparison.Ordinal) ? "bool" : "int";
+        string more = code.Contains("D()", StringComparison.Ordinal) ? $"class D: Over {{ {(code.Contains("only", StringComparison.Ordinal) ? "fn only() -> fn() -> i64 => alone" : $"fn take() -> fn({result}) -> i64 => first")} }}" : "";
+        CompileResult made = Compile("other", $"import game.{{Over}}\n{more}\npublic fn test() {{ {code} }}", Reference("game", Types));
+        Assert.True(made.Success == isSeen, string.Join("\n", made.Diagnostics));
+    }
+
+    /// <summary>The same for indexers, and for the method that <c>&lt;</c> calls.</summary>
+    [Theory]
+    [InlineData("let _x: int = Table()[true]", false)]
+    [InlineData("let _x: int = Table()[1]", true)]
+    [InlineData("let _x: int = Table()[to_i64(1)]", true)]
+    [InlineData("let _x = Hidden().compareTo(Hidden())", false)]
+    [InlineData("let _x = Written() < Written()", true)]
+    [InlineData("let _x = Shown() < Shown()", true)]
+    public void WhatSymbolsCallIsOfTheirPackageToo(string code, bool isSeen)
+    {
+        const string Types = """
+            module game
+            public class Table {
+                prop this[x: bool]: int => 1
+                prop this[x: int]: int => 1
+                public prop this[x: i64]: int => 2
+            }
+            public class Hidden { fn compareTo(other: Hidden) -> int => 1 }
+            public class Written: Comparable<Written> { fn compareTo(other: Written) -> int => 1 }
+            public class Shown: Comparable<Shown> { public fn compareTo(other: Shown) -> int => 1 }
+            """;
+        CompileResult made = Compile("other", $"import game.{{Table, Hidden, Written, Shown}}\nfn to_i64(x: int) -> i64 => x\npublic fn test() {{ {code} }}", Reference("game", Types));
+        Assert.True(made.Success == isSeen, string.Join("\n", made.Diagnostics));
+    }
+
     /// <summary>The code of a generic is compiled where it is used, and still sees all of the package it was written in.</summary>
     [Fact]
     public void GenericCodeSeesItsOwnPackage() =>

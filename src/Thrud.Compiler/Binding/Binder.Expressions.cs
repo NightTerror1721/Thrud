@@ -2001,10 +2001,10 @@ internal sealed partial class Binder
             }
         }
 
-        else if (_owner.SeenFromPackage(candidates) is { Count: > 0 } seen)
+        else
         {
             // What another package keeps for itself does not change which one is called.
-            candidates = seen;
+            candidates = SeenOf(candidates);
         }
 
         // With a single candidate, the parameters give the arguments their expected types.

@@ -73,6 +73,12 @@ internal sealed partial class Binder
     /// <summary>The function a name stands for as a value: the only one, or among overloads the one the expected type fits; null after an error.</summary>
     private FunctionSymbol? ChooseFunction(SyntaxNode syntax, string name, IReadOnlyList<Symbol> overloads, TypeSymbol? target)
     {
+        overloads = SeenOf(overloads);
+        if (overloads[0] is FunctionSymbol { Owner: { } owner } first && !SeesInPackage(first, owner, syntax))
+        {
+            return null;
+        }
+
         FunctionSymbol? chosen = Recorded(syntax, name) ?? (overloads.Count == 1 ? (FunctionSymbol)overloads[0] : null);
         TypeSymbol? expected = target is { IsFunctionValue: true } ? target.NonNull : null;
         if (chosen is { TakesTypeArguments: true })

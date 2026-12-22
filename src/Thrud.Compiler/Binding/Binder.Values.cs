@@ -38,6 +38,9 @@ internal sealed partial class Binder
         return receiver.Type.IsError ? receiver : new BoundFieldAccess(syntax, receiver, field.Member, field, field.Name);
     }
 
+    /// <summary>The overloads that the package of the code being bound sees; if it sees none, all of them, for the error.</summary>
+    private IReadOnlyList<Symbol> SeenOf(IReadOnlyList<Symbol> overloads) => _owner.SeenFromPackage(overloads) is { Count: > 0 } seen ? seen : overloads;
+
     /// <summary>Whether a member is public or of the same package as the code being bound; reports it when not.</summary>
     private bool SeesInPackage(Symbol member, StructSymbol owner, SyntaxElement at)
     {
@@ -261,7 +264,7 @@ internal sealed partial class Binder
 
         if ((type.Struct ?? type.Class) is { } owner)
         {
-            IReadOnlyList<Symbol> found = owner.Lookup(name);
+            IReadOnlyList<Symbol> found = SeenOf(owner.Lookup(name));
             switch (found.Count > 0 ? found[0] : null)
             {
                 case FieldSymbol field:
@@ -411,7 +414,7 @@ internal sealed partial class Binder
     /// <summary><c>Vec2.Zero</c>: a static field of a struct.</summary>
     private BoundExpression BindStaticMember(MemberAccessSyntax syntax, StructSymbol structure, string name)
     {
-        IReadOnlyList<Symbol> found = structure.Lookup(name);
+        IReadOnlyList<Symbol> found = SeenOf(structure.Lookup(name));
         switch (found.Count > 0 ? found[0] : null)
         {
             case GlobalSymbol global:
