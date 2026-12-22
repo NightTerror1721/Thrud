@@ -21,84 +21,155 @@ public sealed unsafe class IlTranslator : CodeTranslator
     /// <summary>Each instruction takes some IL, so there is no need to try with functions longer than this.</summary>
     private const int MaxInstructions = 15_000;
 
+    /// <summary>
+    /// How much code of other functions one can take, in the order to try. With all of it, it may not fit any more.
+    /// </summary>
+    private static readonly int[] s_addedCode = [600, 150, 0];
+
+    private readonly BackgroundCompiler _background = new();
+
     /// <remarks>Without a JIT there is nothing to gain, and the convention of calls assumes addresses of 64 bits.</remarks>
     public override bool IsAvailable => RuntimeFeature.IsDynamicCodeCompiled && Environment.Is64BitProcess;
 
     /// <summary>
-    /// How many threads compile at the same time while a module is loaded, the caller's included. The JIT takes
-    /// most of the time of the load, about a third of a millisecond per function.
+    /// How many threads compile at the same time when everything is compiled while a module is loaded
+    /// (<see cref="CallsBeforeCompiling"/>), the caller's included. The JIT takes most of the
+    /// time of the load, about a third of a millisecond per function.
     /// </summary>
     public int MaxThreads { get; init; } = Environment.ProcessorCount;
 
-    internal override object Translate(Instance instance, LinkedModule[] modules)
+    /// <summary>
+    /// How many calls a function needs before it is compiled, in another thread while the script goes on. A call that
+    /// does a lot of work counts as several. With 0, everything is compiled when its module is loaded.
+    /// </summary>
+    public int CallsBeforeCompiling { get; init; } = 30;
+
+    internal override void Translate(Instance instance, LinkedModule[] modules)
     {
         // Every function has an entry before any code that may call it exists.
-        var functions = new List<(LinkedModule Module, int Index)>();
+        var functions = new List<nint>();
         foreach (LinkedModule module in modules)
         {
             for (int i = 0; i < module.Module.Functions.Count; i++)
             {
-                module.Context->Functions[i]->Entry = &CompiledCode.Interpret;
-                functions.Add((module, i));
+                RuntimeFunction* function = module.Context->Functions[i];
+                function->Entry = &CompiledCode.Interpret;
+                if (function->IsCoroutine)
+                {
+                    continue;
+                }
+
+                if (CallsBeforeCompiling > 0)
+                {
+                    function->CallsLeft = CallsBeforeCompiling;
+                    function->Entry = &CompiledCode.InterpretAndCount;
+                    function->Reach = CompiledCode.Reach;
+                }
+                else
+                {
+                    functions.Add((nint)function);
+                }
             }
         }
 
         var subtypes = new Subtypes(instance);
+        instance.TranslatorState = subtypes;
 
         // Each one only reads what the linker has made, and writes in its own function.
         var methods = new DynamicMethod?[functions.Count];
         Parallel.For(0, methods.Length, new ParallelOptions { MaxDegreeOfParallelism = MaxThreads }, i =>
         {
-            (LinkedModule module, int index) = functions[i];
-            RuntimeFunction* function = module.Context->Functions[index];
-            if (Translate(instance, subtypes, module, module.Module.Functions[index], function) is { } method)
+            var function = (RuntimeFunction*)functions[i];
+            foreach (int maxAddedCode in s_addedCode)
             {
-                methods[i] = method;
-                function->Entry = (delegate*<ExecState*, ulong*, Status>)DescriptorOf(method).GetFunctionPointer();
-                function->Reach = CompiledCode.Reach;
+                if (Translate(instance, subtypes, function, maxAddedCode, out bool canRetry) is { } method)
+                {
+                    Compile(method);
+                    methods[i] = method;
+                    SetCode(function, method);
+                    break;
+                }
+
+                if (!canRetry)
+                {
+                    break;
+                }
             }
         });
-        return methods;
+        instance.KeepAlive(methods);
     }
 
-    private static DynamicMethod? Translate(
-        Instance instance, Subtypes subtypes, LinkedModule module, FunctionDefinition definition, RuntimeFunction* function)
+    internal override void Request(Instance instance, RuntimeFunction* function) => _background.Add(instance, function);
+
+    /// <summary>For the background thread. The instance can be running, loading modules or closed.</summary>
+    internal static void CompileNow(Instance instance, RuntimeFunction* function)
     {
-        ReadOnlySpan<Instruction> code = module.Module.CodeOf(definition);
-        if (function->IsCoroutine || function->FrameSize > MaxRegisters || code.Length > MaxInstructions || !CanTranslate(code))
+        foreach (int maxAddedCode in s_addedCode)
+        {
+            DynamicMethod? method;
+            bool canRetry;
+            lock (instance.CodeLock)
+            {
+                if (instance.IsDisposed)
+                {
+                    return;
+                }
+
+                method = Translate(instance, (Subtypes)instance.TranslatorState!, function, maxAddedCode, out canRetry);
+            }
+
+            if (method is not null)
+            {
+                // This is nearly all the time, and reads nothing from the instance.
+                Compile(method);
+                lock (instance.CodeLock)
+                {
+                    if (!instance.IsDisposed)
+                    {
+                        instance.KeepAlive(method);
+                        SetCode(function, method);
+                    }
+                }
+
+                return;
+            }
+
+            if (!canRetry)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Compiles it now, so that nothing waits for the JIT while the game runs. The delegate alone does not.</summary>
+    private static void Compile(DynamicMethod method)
+    {
+        method.CreateDelegate(typeof(EntryPoint));
+        RuntimeHelpers.PrepareMethod(DescriptorOf(method));
+    }
+
+    /// <summary>The calls that begin from now on use the compiled code. The script can be running in another thread.</summary>
+    private static void SetCode(RuntimeFunction* function, DynamicMethod method)
+    {
+        // In this order: whoever sees the new reach finds the new entry.
+        Volatile.Write(ref *(nint*)&function->Entry, DescriptorOf(method).GetFunctionPointer());
+        Volatile.Write(ref function->Reach, CompiledCode.Reach);
+    }
+
+    /// <param name="canRetry">If it is too long, whether it would be shorter with less code of other functions.</param>
+    /// <returns>Null if it stays on the interpreter.</returns>
+    private static DynamicMethod? Translate(
+        Instance instance, Subtypes subtypes, RuntimeFunction* function, int maxAddedCode, out bool canRetry)
+    {
+        canRetry = false;
+        ReadOnlySpan<Instruction> code = instance.OriginalCode(function->Id);
+        if (function->FrameSize > MaxRegisters || code.Length > MaxInstructions || !CanTranslate(code))
         {
             return null;
         }
 
-        // With the code of other functions inside, it may not fit any more. Then it takes less of it, or none.
-        foreach (int maxAddedCode in (ReadOnlySpan<int>)[600, 150, 0])
-        {
-            DynamicMethod? method = Translate(
-                instance, subtypes, $"{module.Module.Name}.{definition.Name}", function, code, maxAddedCode, out bool hasInlined);
-            if (method is not null)
-            {
-                // Compiles it now, so that nothing waits for the JIT while the game runs. The delegate alone does not.
-                method.CreateDelegate(typeof(EntryPoint));
-                RuntimeHelpers.PrepareMethod(DescriptorOf(method));
-                return method;
-            }
-
-            if (!hasInlined)
-            {
-                break;
-            }
-        }
-
-        return null;
-    }
-
-    /// <returns>Null if it is too long.</returns>
-    private static DynamicMethod? Translate(
-        Instance instance, Subtypes subtypes, string name, RuntimeFunction* function, ReadOnlySpan<Instruction> code,
-        int maxAddedCode, out bool hasInlined)
-    {
         var method = new DynamicMethod(
-            name, typeof(Status), [typeof(ExecState*), typeof(ulong*)],
+            instance.NameOf(function->Id), typeof(Status), [typeof(ExecState*), typeof(ulong*)],
             typeof(CompiledCode).Module, skipVisibility: true)
         {
             InitLocals = false,
@@ -106,7 +177,7 @@ public sealed unsafe class IlTranslator : CodeTranslator
         ILGenerator il = method.GetILGenerator(Math.Min(code.Length * 32, MaxIlBytes));
         var translator = new FunctionTranslator(il, instance, subtypes, function, code, maxAddedCode);
         translator.Translate();
-        hasInlined = translator.HasInlined;
+        canRetry = translator.HasInlined;
         return il.ILOffset > MaxIlBytes ? null : method;
     }
 

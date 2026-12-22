@@ -75,8 +75,8 @@ public sealed record InstanceOptions
     public bool IsDebuggable { get; init; }
 
     /// <summary>
-    /// Compiles the functions of the modules when they are loaded, where the platform can. Null, the default,
-    /// leaves everything to the interpreter. The results are the same. A debuggable instance ignores it.
+    /// Compiles the functions of the modules, where the platform can. Null, the default, leaves everything to the
+    /// interpreter. The results are the same. A debuggable instance ignores it.
     /// </summary>
     public CodeTranslator? Translator { get; init; }
 

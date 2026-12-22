@@ -37,6 +37,7 @@ From the repository root, Release:
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --compiled` | Every program in C#, Lua, LuaJIT, hand-written bytecode, compiled Thrud and its translation to IL; then the speed of the compiler and of loading a module, with and without IL. With the variable `THRUD_ONLY` set to a program's name, only that program |
 | `dotnet publish -c Release -r win-x64 benchmarks/Thrud.Benchmarks -p:PublishAot=true`, then the published program with `--compiled` or `--quick` | The same with NativeAOT. It needs the Visual Studio C++ tools, with `vswhere` on the PATH |
 | `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --filter *VmBenchmark*` | The same programs with BenchmarkDotNet (CoreCLR only), with `InLuaJit` next to `InCSharp`, `InLua` and `InThrud` |
+| `dotnet run -c Release --project benchmarks/Thrud.Benchmarks -- --warmup` | How long each program takes from loading it until it has run once, 10 times and 100 times, on the interpreter, with all the IL compiled when loading and with only what runs often. `THRUD_ONLY` works here too |
 | `--parse`, `--stages [values\|match\|classes\|inheritance\|properties\|valuerefs\|nullables\|arrays\|strings\|lists\|maps\|spans\|fixed\|stackstructs\|host\|functions]` | The compiler's front end and stages: see [compiler.md](compiler.md) |
 | `dotnet run -c Release --project benchmarks/Thrud.HostPrototype -- [bodies]` | The prototype host: one frame of moving bodies in C#, in a Thrud script crossing the boundary in three ways, in Lua 5.4 in two and in LuaJIT in three (see [Prototype host](#prototype-host)). Published with NativeAOT (`dotnet publish -c Release -r win-x64`), the same |
 
@@ -167,7 +168,34 @@ Memory is managed memory; the memory of the interpreter depends on how far the J
 - **Reading the file** shares the signatures that are written the same: from 778 to 179 KiB.
 - **Linking** looked for each type in a list. With many types (the generated program of `defer` and `using`) it went from about 11 to about 2 ms.
 
+**Compiling only what runs often** ([vm.md](vm.md#when-it-compiles)), **Measured (2026-12-22)**. Loading the same module, medians of three runs:
+
+| | Time | Managed memory | |
+|---|---:|---:|---|
+| Interpreter | 4.3 ms | 158 KiB | |
+| IL, all when loaded, 16 threads | 24.8 ms | 5,187 KiB | |
+| IL, all when loaded, 1 thread | 188.9 ms | 5,183 KiB | Nearly the work of the 16 threads together |
+| IL, what runs often (the default) | 4.1 ms | 159 KiB | The rest is paid for each function that turns out to run often |
+
+And with `--warmup`, milliseconds from loading a program until it has run once, 10 times and 100 times. Medians of three runs, each the median of five:
+
+| Program | Interpreter | IL when loaded | IL when it runs often |
+|---|---:|---:|---:|
+| events | 0.52 / 3.7 / 35 | 0.76 / 3.8 / 33 | 0.55 / 3.5 / 33 |
+| nbody | 0.93 / 7.1 / 71 | 1.44 / 1.9 / 6.3 | 0.68 / 1.9 / 6.3 |
+| lists | 4.0 / 33 / 308 | 2.2 / 8.6 / 75 | 3.5 / 12.6 / 77 |
+| fib | 3.3 / 31 / 314 | 2.2 / 14.7 / 142 | 2.1 / 14.5 / 144 |
+| virtual1 | 10.4 / 100 / 1,008 | 3.1 / 9.0 / 64 | 10.2 / 26 / 84 |
+| All 26, added | 137 / 1,319 / 13,233 | 65 / 339 / 3,106 | 124 / 493 / 3,270 |
+
+- **Once compiled, the speed is the same**: from the run 10 to the 100, 24 of the 26 programs take the same in both ways, within 10 %. The other two are `states` (1.4 times slower), which has given two different times since before this change, and `iface1` (faster).
+- **What is lost** is what runs on the interpreter until the code is ready, a few milliseconds for each program. These programs are the worst case, because they are a loop of up to 14 ms in a single call, which stays on the interpreter until it ends. A function that a game calls once per frame is compiled after 30 frames at most, half a second, and before if it works a lot.
+
 **The interpreter** did not get slower by being able to call compiled code: in alternate runs with the previous version, `fib`, `virtual1` and `iface1` gave the same times. `checked` did, by up to 1.5 times in some runs, although the JIT produces the same machine code for its instructions; NativeAOT had shown the same slowdown before. It depends on where the code ends up in memory, not on what it does.
+
+**Where the code of the interpreter ends up**, **Measured (2026-12-22)**. .NET places the method that runs the bytecode, `Interpreter.Run`, at a multiple of 32 bytes, and whether it is also a multiple of 64 depends on what was compiled before it. A test that compiled other methods first, to move it, measured a simple loop at ten addresses: 2.93 ms in all those that are multiples of 64, and 3.63 ms, 24 % more, in all the others. Two versions of the runtime gave the same two times.
+
+So any change in the program can make the interpreter faster or slower without touching it. In `--compiled`, `loop` and `checked` have gone from one version to another 1.4 to 1.5 times slower for no other reason that was found, as the machine code was the same instruction by instruction. To compare two versions of the interpreter, first look at the address. Making it always start at a multiple of 64 is still to be tried. It is not known yet whether this is also the cause on NativeAOT.
 
 ### On NativeAOT
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using KeraLua;
 using Thrud.Compiler;
 using Thrud.Compiler.Assembly;
@@ -167,6 +168,31 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
 
     /// <summary>The same bytecode as <see cref="RunCompiled"/>, translated to IL.</summary>
     public long RunIl() => Run(_translated!, _translatedRun);
+
+    /// <summary>
+    /// Milliseconds from loading the compiled program in a new instance until it has run once, 10 times and 100 times.
+    /// </summary>
+    public double[] WarmUp(CodeTranslator? translator)
+    {
+        var runtime = new ThrudRuntime();
+        Game.Register(runtime);
+        using ThrudModule module = Compile("module bench\n" + Source, $"{name}.thrud");
+        long start = Stopwatch.GetTimestamp();
+        using Instance instance = runtime.CreateInstance(new InstanceOptions { Translator = translator });
+        Check(instance.Load(module), instance);
+        FunctionHandle run = instance.GetFunction("bench", "run");
+        var times = new List<double>();
+        for (int i = 1; i <= 100; i++)
+        {
+            Run(instance, run);
+            if (i is 1 or 10 or 100)
+            {
+                times.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+        }
+
+        return [.. times];
+    }
 
     private static ThrudModule Compile(string source, string path)
     {

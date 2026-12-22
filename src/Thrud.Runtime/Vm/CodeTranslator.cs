@@ -4,7 +4,7 @@ namespace Thrud.Runtime;
 /// Turns the bytecode of an instance into something faster. The implementation is in Thrud.Jit, apart because it
 /// needs a JIT. One object can serve any number of instances.
 /// </summary>
-public abstract class CodeTranslator
+public abstract unsafe class CodeTranslator
 {
     private protected CodeTranslator()
     {
@@ -17,6 +17,10 @@ public abstract class CodeTranslator
     /// Gives an <see cref="RuntimeFunction.Entry"/> to every function of the modules, which are linked and
     /// verified but have not run yet.
     /// </summary>
-    /// <returns>What must stay alive while the instance does.</returns>
-    internal abstract object Translate(Instance instance, LinkedModule[] modules);
+    internal abstract void Translate(Instance instance, LinkedModule[] modules);
+
+    /// <summary>
+    /// Compiles a function that runs often, in another thread. Until it is ready, the function stays on the interpreter.
+    /// </summary>
+    internal abstract void Request(Instance instance, RuntimeFunction* function);
 }

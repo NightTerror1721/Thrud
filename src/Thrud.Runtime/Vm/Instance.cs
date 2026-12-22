@@ -49,6 +49,17 @@ public sealed unsafe partial class Instance : IDisposable
 
     /// <summary>Keeps alive the code that functions point to.</summary>
     private readonly List<object> _compiledCode = [];
+
+    /// <summary>
+    /// For the thread that compiles functions while the script runs: it takes it to read what the modules have, and
+    /// the instance to change that or to free it.
+    /// </summary>
+    internal Lock CodeLock { get; } = new();
+
+    /// <summary>What the translator needs to remember from one function to another.</summary>
+    internal object? TranslatorState { get; set; }
+
+    internal bool IsDisposed => _state is null;
     private ExecState* _state;
     private string _hostErrorType = "";
     private string _hostErrorMessage = "";
@@ -133,10 +144,14 @@ public sealed unsafe partial class Instance : IDisposable
     /// <exception cref="ModuleLoadException">Something the modules import is missing or does not match.</exception>
     public Status Load(params ReadOnlySpan<ThrudModule> modules)
     {
-        LinkedModule[] linked = new Linker(this).Link(modules);
-        if (Options.Translator is { } translator && !Options.IsDebuggable && translator.IsAvailable)
+        LinkedModule[] linked;
+        lock (CodeLock)
         {
-            _compiledCode.Add(translator.Translate(this, linked));
+            linked = new Linker(this).Link(modules);
+            if (Options.Translator is { } translator && !Options.IsDebuggable && translator.IsAvailable)
+            {
+                translator.Translate(this, linked);
+            }
         }
 
         foreach (LinkedModule module in linked)
@@ -337,7 +352,11 @@ public sealed unsafe partial class Instance : IDisposable
             throw new InvalidOperationException("The instance is running.");
         }
 
-        Free();
+        lock (CodeLock)
+        {
+            Free();
+        }
+
         GC.SuppressFinalize(this);
     }
 
@@ -553,6 +572,12 @@ public sealed unsafe partial class Instance : IDisposable
 
         return new BreakpointHit(module?.Module.Name ?? "host", definition.Name, instruction, line);
     }
+
+    /// <summary>Keeps something alive while the instance is.</summary>
+    internal void KeepAlive(object compiledCode) => _compiledCode.Add(compiledCode);
+
+    /// <summary>The full name of a script function.</summary>
+    internal string NameOf(int function) => $"{_functions[function].Module!.Module.Name}.{_functions[function].Function.Name}";
 
     /// <summary>The code of a script function, without breakpoints.</summary>
     internal ReadOnlySpan<Instruction> OriginalCode(int function)
