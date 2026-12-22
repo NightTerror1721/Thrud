@@ -304,6 +304,58 @@ public sealed class AnyTests
         """));
 
     [Fact]
+    public void NamesOfTuplesOrderAndText() => Assert.Equal("false true true #4 List<any> 3 4 2 false true true 4 true true", Run("""
+        var g: bool = (1 as! any) == 7
+        fn before(a: any) -> bool => a == 7
+        struct Id { public var n: int
+         public fn equals(other: any) -> bool => other is int
+         public fn hash() -> int => n
+         public fn toString() -> string => $"#{n}" }
+        fn two(ref n: int) -> any { n += 1
+         return n as! any }
+        public fn run() -> int {
+          print($"{g} {before(Id(1) as! any)} {before(7 as! any)}")
+          let t: any = Id(4) as! any
+          print($"{t} {[t]}")
+          let pair: (a: int, b: int)[2] = [(1, 2), (3, 4)]
+          let x: any = pair as! any
+          let p = x as! ((a: int, b: int)[2])
+          print($"{p[1].a}")
+          if let q = x as ((a: int, b: int)[2]) { print($"{q[1].b}") }
+          let y: any? = (a: 1, b: 2) as! any
+          print($"{(y as! (a: int, b: int)).b}")
+          var c = 0
+          print($"{two(ref c) == two(ref c)} {two(ref c) == 3} {4 == two(ref c)} {c}")
+          let r: any = x
+          print($"{r === x} {r == x}")
+          return 0
+        }
+        """));
+
+    [Fact]
+    public void UnrelatedClassesAndInterfaces() => Assert.Equal("true false true false true true false true false false", Run("""
+        class A { public override fn equals(other: any) -> bool => other is B
+         public override fn hash() -> int => 1 }
+        class B { }
+        interface K { }
+        class C: K { public override fn equals(other: any) -> bool => other is int
+         public override fn hash() -> int => 1 }
+        struct P<T> { public var v: T }
+        fn k(a: K, b: int) -> bool => a == b
+        fn ks(a: K, b: string) -> bool => a == b
+        fn pp<T>(a: P<T>, b: any) -> bool => a == b
+        public fn run() -> int {
+          let a = A(); let b = B()
+          print($"{a == b} {a != b} {k(C(), 1)} {ks(C(), "a")}")
+          print($"{pp(P(1), P(1) as! any)} {pp(P("a"), P("a") as! any)} {pp(P("a"), P(1) as! any)}")
+          let an: A? = null
+          let bn: B? = null
+          print($"{an == bn} {a == bn} {an == b}")
+          return 0
+        }
+        """));
+
+    [Fact]
     public void EqualityOfClassesThatOnlyReplaceTheOneWithAny() => Assert.Equal("true true false true true false true false false true true false true true false false true false false true true true true true false false true true false true false 56 true true false", Run("""
         class Node { public var next: any? = null
          public var name = ""
@@ -373,6 +425,7 @@ public sealed class AnyTests
     [InlineData("class A { }\nfn f(a: A, b: int) -> bool => a == b", "TH9012")]
     [InlineData("fn f(a: string?, b: int?) -> bool => a == b", "TH9012")]
     [InlineData("fn f(a: string, b: int) -> bool => a.equals(b)", "TH9012")]
+    [InlineData("fn g<T>(x: T) -> bool => \"a\" == 1\nfn f() -> bool => g(1) && g(\"a\")", "TH9012")]
     public void MistakesAreReportedOnce(string source, string code) => Assert.Equal([code], CompiledScript.Codes(source));
 
     /// <summary>A copy to a new object is said where it is made, and not with <c>as!</c> nor for what is already a reference.</summary>

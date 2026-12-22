@@ -91,7 +91,7 @@ internal sealed partial class Binder
         if (traps && !value.Type.IsNullable)
         {
             BoundExpression held = Unboxed(syntax, new BoundConversion(syntax, value, box, isExplicit: true, null, TypeCheck.Trap));
-            return content.IsTuple ? new BoundConversion(syntax, held, content, isExplicit: false, null) : held;
+            return content.IsTuple || content.IsFixedArray ? new BoundConversion(syntax, held, content, isExplicit: false, null) : held;
         }
 
         (BoundExpression read, BoundExpression? store) = Once(value);
