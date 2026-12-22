@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Thrud.Compiler.Binding;
 using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Metadata;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
 using Thrud.Compiler.Text;
@@ -18,7 +19,8 @@ namespace Thrud.Compiler.Lowering;
 /// of a function value counts only the functions of values made by then, and a virtual call only the overrides of
 /// classes that have an object. Nothing is looked at in a module where every value is a constant.
 /// </remarks>
-internal sealed class InitialValues(List<Diagnostic> diagnostics)
+/// <param name="hasReferences">Whether the modules use others compiled before, whose code is not known.</param>
+internal sealed class InitialValues(List<Diagnostic> diagnostics, bool hasReferences = false)
 {
     /// <summary>Something that runs once, when its module is loaded.</summary>
     private sealed class Item(ModuleSymbol module, SyntaxNode syntax, int position)
@@ -105,6 +107,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
         /// <summary>Whether it can reach a call that can run one function or another.</summary>
         public bool ReachesOpen { get; set; }
 
+        /// <summary>Whether it has a call that can run code of a module not known.</summary>
+        public bool RunsOthers { get; set; }
+
         /// <summary>All it can ever reach has its values: it is not gone through again.</summary>
         public bool IsDone { get; set; }
 
@@ -122,6 +127,12 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         /// <summary>For a method: those it can run, each with the class that must have an object, or null.</summary>
         public List<(StructSymbol? Owner, Code Code)>? Methods { get; init; }
+
+        /// <summary>A call of a function of a module compiled before that runs what it is given: any value, method or coroutine.</summary>
+        public bool IsOfReference { get; init; }
+
+        /// <summary>For a method: whether one of those it can run is such a function.</summary>
+        public bool RunsReference { get; init; }
 
         /// <summary>For others: the functions of the values made so far, without those that are done.</summary>
         public List<Code> Known { get; } = [];
@@ -141,6 +152,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
     private readonly Dictionary<TypeSymbol, OpenCall> _signatures = [];
     private readonly Dictionary<FunctionSymbol, OpenCall> _methods = [];
     private OpenCall? _resumed;
+
+    /// <summary>The calls of functions of modules compiled before that run what they are given; null without such modules.</summary>
+    private readonly OpenCall? _ofReference = hasReferences ? new OpenCall { IsOfReference = true, Methods = [] } : null;
 
     /// <summary>What was made by the items placed so far, in the order they run.</summary>
     private readonly List<(Code Function, TypeSymbol Type)> _taken = [];
@@ -185,9 +199,15 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
     {
         var initializers = new LoweredFunction?[group.Count];
         List<Item>? items = null;
-        foreach ((ModuleSymbol module, List<LoweredFunction> functions) in group)
+
+        // All first: what is of a module can call what is of any other.
+        foreach ((_, List<LoweredFunction> functions) in group)
         {
             _unread.Add(functions);
+        }
+
+        foreach ((ModuleSymbol module, List<LoweredFunction> functions) in group)
+        {
             foreach (TypeInitializer shared in module.TypeInitializers)
             {
                 OrderShared(shared, functions);
@@ -612,7 +632,10 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
                     }
                 }
 
-                return;
+                if (!call.IsOfReference)
+                {
+                    return;
+                }
             }
 
             Compare(call);
@@ -629,12 +652,15 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
                     Add(started, call.From);
                 }
 
-                return;
+                if (!call.IsOfReference)
+                {
+                    return;
+                }
             }
 
             foreach ((Code function, TypeSymbol type) in _newTaken)
             {
-                if (Fits(type, call.Signature))
+                if (call.Signature is null || Fits(type, call.Signature))
                 {
                     Add(function, call.From);
                 }
@@ -654,10 +680,10 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
     /// <summary>Compares a call of a function value with the values made since it last was.</summary>
     private void Compare(OpenCall call)
     {
-        for (; call.Signature is not null && call.Compared < _taken.Count; call.Compared++)
+        for (; (call.Signature is not null || call.IsOfReference) && call.Compared < _taken.Count; call.Compared++)
         {
             (Code function, TypeSymbol type) = _taken[call.Compared];
-            if (Fits(type, call.Signature))
+            if (call.Signature is null || Fits(type, call.Signature))
             {
                 call.Known.Add(function);
             }
@@ -674,6 +700,12 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
     private bool Changes(Predicate<OpenCall> counts)
     {
+        if (_ofReference is { } outside && counts(outside)
+            && (_newStarted.Any(s => !s.IsDone) || _newTaken.Exists(t => !t.Function.IsDone) || outside.Methods!.Exists(m => m.Owner is { } owner && !m.Code.IsDone && _newMade.Contains(owner))))
+        {
+            return true;
+        }
+
         if (_resumed is { } resumed && counts(resumed) && _newStarted.Any(s => !s.IsDone))
         {
             return true;
@@ -722,6 +754,7 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
             if (!started.IsDone && _started.Add(started))
             {
                 Resumed.Known.Add(started);
+                _ofReference?.Known.Add(started);
             }
         }
     }
@@ -812,7 +845,23 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
             return code;
         }
 
-        foreach (List<LoweredFunction> functions in _unread)
+        if (_unread.Count > 0)
+        {
+            // It can ask for this one.
+            ReadBodies();
+            return CodeOf(function);
+        }
+
+        code = _bodies.TryGetValue(function, out LoweredFunction? body) ? new Code(body.Statements, function, function.Source!) : null;
+        _codes.Add(function, code);
+        return code;
+    }
+
+    private void ReadBodies()
+    {
+        List<LoweredFunction>[] unread = [.. _unread];
+        _unread.Clear();
+        foreach (List<LoweredFunction> functions in unread)
         {
             _bodies.EnsureCapacity(_bodies.Count + functions.Count);
             foreach (LoweredFunction lowered in functions)
@@ -821,10 +870,66 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
             }
         }
 
-        _unread.Clear();
-        code = _bodies.TryGetValue(function, out LoweredFunction? body) ? new Code(body.Statements, function, function.Source!) : null;
-        _codes.Add(function, code);
-        return code;
+        if (_ofReference is not null)
+        {
+            AddMethods(unread);
+        }
+    }
+
+    /// <summary>The methods that code of a module compiled before can call without knowing them.</summary>
+    private void AddMethods(List<LoweredFunction>[] functions)
+    {
+        foreach (LoweredFunction lowered in functions.SelectMany(f => f))
+        {
+            if (lowered.Function is { FunctionKind: FunctionKind.Method, Owner: { } owner } method && (method.IsVirtual || method.IsEquality || owner.Boxed is not null || owner.AllInterfaces.Count > 0))
+            {
+                _ofReference!.Methods!.Add((owner is { IsClass: true, IsInterface: false } ? owner : null, CodeOf(method)!));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The functions of all the modules that can run code of others not known yet: they call a function value, a method
+    /// that a class of another module can override, or something that does. After <see cref="Order"/>.
+    /// </summary>
+    public HashSet<FunctionSymbol> FindRunOthers()
+    {
+        ReadBodies();
+        var callers = new Dictionary<Code, List<Code>>();
+        var pending = new Stack<Code>();
+        var found = new HashSet<FunctionSymbol>();
+        foreach (FunctionSymbol function in _bodies.Keys)
+        {
+            Code code = CodeOf(function)!;
+            Read(code);
+            foreach (Code called in code.Calls ?? [])
+            {
+                if (!callers.TryGetValue(called, out List<Code>? known))
+                {
+                    callers.Add(called, known = []);
+                }
+
+                known.Add(code);
+            }
+
+            if (code.RunsOthers && found.Add(function))
+            {
+                pending.Push(code);
+            }
+        }
+
+        while (pending.TryPop(out Code? code))
+        {
+            foreach (Code caller in callers.GetValueOrDefault(code) ?? [])
+            {
+                if (found.Add(caller.Function!))
+                {
+                    pending.Push(caller);
+                }
+            }
+        }
+
+        return found;
     }
 
     private void Read(Code code)
@@ -1067,10 +1172,21 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
                     return;
             }
 
-            if (function.Dispatched is not null && call is not BoundDirectCall)
+            if (call is not BoundDirectCall)
             {
-                AddOpen(owner.CallOf(function));
-                return;
+                if (function.Dispatched is not null)
+                {
+                    OpenCall open = owner.CallOf(function);
+                    AddOpen(open);
+                    if (open.RunsReference)
+                    {
+                        AddOpen(owner._ofReference!);
+                    }
+
+                    return;
+                }
+
+                code.RunsOthers |= function.NeedsDispatch;
             }
 
             AddCall(function);
@@ -1078,21 +1194,33 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         private void AddCall(FunctionSymbol function)
         {
-            if (owner.CodeOf(function) is { } called && called.Caller != code)
+            if (owner.CodeOf(function) is { } called)
             {
-                called.Caller = code;
-                (code.Calls ??= []).Add(called);
+                if (called.Caller != code)
+                {
+                    called.Caller = code;
+                    (code.Calls ??= []).Add(called);
+                }
+            }
+            else if (RunsOthers(function))
+            {
+                AddOpen(owner._ofReference!);
             }
         }
 
         private void AddOpen(OpenCall call)
         {
+            code.RunsOthers = true;
             if (code.Open?.Contains(call) != true)
             {
                 (code.Open ??= []).Add(call);
             }
         }
     }
+
+    /// <summary>Whether a function is of a module compiled before, and runs what it is given.</summary>
+    private static bool RunsOthers(FunctionSymbol function) =>
+        function.Code.Module?.Reference is { } reference && reference.RunsOthers(Declarations.NameOf(function.Code));
 
     private OpenCall CallOf(TypeSymbol signature)
     {
@@ -1115,8 +1243,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         var methods = new List<(StructSymbol?, Code)>();
         var seen = new HashSet<FunctionSymbol>();
+        bool runsReference = false;
         Add(method);
-        call = new OpenCall { Methods = methods };
+        call = new OpenCall { Methods = methods, RunsReference = runsReference };
         _methods.Add(method, call);
         return call;
 
@@ -1131,6 +1260,10 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
             {
                 // A struct or an enum can be anywhere, and a default method of an interface is of any class.
                 methods.Add((target.Owner is { IsClass: true, IsInterface: false, StandardName: null } owner ? owner : null, code));
+            }
+            else
+            {
+                runsReference |= RunsOthers(target);
             }
 
             foreach (FunctionSymbol other in target.Dispatched ?? [])

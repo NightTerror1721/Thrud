@@ -1498,7 +1498,7 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 - **Counting.** A call to another module counts as one that writes references, so nothing borrowed stays borrowed across it: the other module can change without this one being compiled again.
 - **Names of modules** made from the path must be valid names (TH2188), two that differ only in case are an error (TH2187), and an import that nothing uses is a warning (TH9013), except if its name starts with `_`.
 - **Not built yet:** more than one module of a cycle with initial values that are not constants, which came with the fourth pull request, and types of other modules, with the second.
-- **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the fifth.
+- **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the sixth.
 
 Compile cost. On a program of many files (`--stages modules`: 78 files that import each other, some in cycles, 10,146 lines and 219 KiB in all; each uses functions, variables and constants of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
 
@@ -1548,7 +1548,7 @@ What each line costs in memory does not grow with the program: it is the same, w
 - **Extensions** come with any import of their module, so an import used only for them is used (no TH9013). Two of different modules for the same type and name are ambiguous (TH2022), unless one is nearer; private members of others are not seen.
 - **`other.Pool<int>.made`, `other.Result<int>.Ok(1)` and `other.first<int>`** as a value work as they do without the module.
 - **Traces** name the module of the code: a failure inside `first<int>` of `other` is `other.first<int>`, with the line of that file, whichever file has the copy.
-- **Not built yet:** with modules compiled apart (fifth pull request), a change in the body of a generic does not make the files that copied it old, since only layouts are hashed; and conversions by variance are only known between modules compiled together.
+- **Not built yet:** with modules compiled apart, a change in the body of a generic did not make the files that copied it old, which came with the fifth pull request; and conversions by variance are only known between modules compiled together.
 
 Compile cost. On a program of many files that use each other's generic code (`--stages modulegenerics`: 10,198 lines and 306 KiB in all, some files in cycles; each declares a generic class with a static field, a generic struct and function, an interface with a default method and an extension, and uses those of two others with several types), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
 
@@ -1586,6 +1586,35 @@ Compile cost. Nothing where every value is a constant. Code is gone through when
 | Emit | 11.9 ms | 1,153 bytes |
 
 The 41 generated files of earlier phases give the same modules, byte for byte.
+
+**Fifth pull request, done (23 Dec 2026):** the metadata section, modules compiled against the files of others, and files that know when they are out of date.
+
+- **How to use it.** `Compilation.Create(sources, hostModules, references, options)`. With `CompilationOptions.Metadata`, each file says what others need to be compiled against it; `ModuleReference.From(file)` reads that. A reference can be given to many compilations and is parsed once. Those that nothing imports cost nothing, and a source takes the place of a reference with its name. Without the option the files are the same as before, byte for byte.
+- **What is written is the outline of the source**: its declarations as Thrud code, without comments and without the bodies that no other module needs. Generic code, default methods of interfaces, constants and the initial values of fields stay, because they are compiled into whoever uses them. Lines keep their numbers, for errors and traces. The alternatives were a format of its own for symbols and typed trees, which would need a writer and a reader for every kind of node, and the whole source, which is larger, gives away the code of the game and makes every change visible. An outline is bound by the binder that exists, and a test checks that the outline of an outline is itself.
+- **What the outline cannot say** goes beside it: which constructors are open, and why, and which functions can run code that they receive (function values, overrides, coroutines). The first is for definite assignment in derived classes; the second, for the order of initial values.
+- **Imports that only bodies used are left out**, so the files of those modules are not needed to compile, only to run.
+- **Out of date.** Each declaration has a hash of all that others can have of it in their code: the signature with its default values and whether it is open or can run code it receives, the layout and virtual methods of a type and which of its properties are used without a call, the text of what is copied. A file keeps the hashes that it was compiled with, and loading compares them with those that the modules have now. So a change in a constant, an enum value, a default argument, the order of fields or the body of a generic is an error that names it, and a change in an ordinary body, a comment or a new declaration is not. Files of one compilation are compared too, since each can be compiled again alone.
+- **What a file depends on is found by names** (`Dependencies`), from those in its source through the modules that each one imports. It can find a declaration that only shares its name with one used: that costs compiling again without need, and never the opposite.
+- **Compiling is open** when there are references or metadata: classes that are not sealed or private can have children not seen, so `==` and the text of an object always ask it. Together, the compiler knows when none overrides them.
+- **All that is not private to a function gets a name others can import**, since what later modules use is not known. In code of generic types, a mark after `#` tells apart those that would share a name; traces leave it out.
+- **Initial values of a type of a reference** are compiled again in each module that uses them, as those of generic types are.
+- **Errors in a reference** mean that it was compiled with versions of others that have changed: one error, TH2192, says which file to compile again. A source and a reference that import each other is TH2193.
+- Two mistakes of before are fixed: in a cycle of modules, a static field of a generic type did not count what functions of later modules needed; and an instance of a generic class derived from one of `std` called the constructor of another module instead of its own.
+- **Not built yet:** conversions by variance between modules compiled apart. An object that `other` makes as a `Source<Orc>` is not a `Source<Creature>` in a module compiled against its file, unless `other` names that conversion too: a test gives false, and a call through it fails with an exception. It comes next, in the linker, with `internal` between mods.
+
+The tests of modules, and all the others, also run with each group of modules compiled apart (`THRUD_APART=1`), and give the same results.
+
+Compile cost, on programs of many files that use each other (CoreCLR, one run on a machine in use, so memory is more exact than time):
+
+| | Types of others (80 files, 10,194 lines) | Generic code of others (76 files, 10,198 lines) |
+|---|---|---|
+| Together, without metadata | 127 ms, 8,541 bytes per line | 139 ms, 8,216 bytes per line |
+| Together, with metadata | 144 ms, 10,876 bytes per line | 142 ms, 10,375 bytes per line |
+| Only the last group, reading the files it needs | 8.7 ms | 10.1 ms |
+| The same again, with the references already read | 4.7 ms | 7.4 ms |
+| Size of the files | 940 KB, with metadata 1,331 KB | 928 KB, with metadata 1,434 KB |
+
+These are the worst case, small files where everything uses the others. A single file of 10,014 lines goes from 222 to 266 KB and from 2,450 to 2,629 bytes per line. A third to a half of the growth is the hashes that each file keeps of what it uses. A game that ships its scripts compiled does not need the option.
 
 ### Where the rest of the roadmap fits
 

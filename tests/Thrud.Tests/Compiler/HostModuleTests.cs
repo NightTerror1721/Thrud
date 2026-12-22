@@ -119,7 +119,7 @@ public sealed unsafe class HostModuleTests
     }
 
     private static CompileResult Compile(string script) =>
-        Compilation.Create([SourceText.From("module test\n" + script, "test.thrud")], [SourceText.From(Api, "game/api.d.thrud")]).Emit();
+        Modules.Compile([SourceText.From("module test\n" + script, "test.thrud")], SourceText.From(Api, "game/api.d.thrud"));
 
     private static (Instance Instance, World World) Load(string script)
     {

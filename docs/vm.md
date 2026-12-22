@@ -557,8 +557,11 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Imports | Symbols from other modules and host functions: module, name, kind, signature or layout hash (see [modules.md](modules.md)) |
 | Globals | Name, type and offset of each global, and the initial contents of the global area |
 | Debug | Line table (instruction → line) and source file |
+| Metadata | Only if the header has its flag: what other modules need to be compiled against the file (see [modules.md](modules.md#compiling-against-a-file)) |
 
 Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)); the same for a global with that flag, which is imported from a module without name. An interface with the flag `Converted` is followed by the names of the types that convert to it by variance. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
+
+An import of kind `Declarations` names nothing for the code: it lists, for a module, hashes of the names of declarations and the hash that each must still have. The runtime reads the hashes in the metadata and skips the rest.
 
 `ThrudModule.Load` checks every size, offset and index, so a corrupt file gives `InvalidModuleException` and nothing else. Tests load all the truncated versions of a module and 40,000 corrupted ones. The format version stays at 0, with no compatibility between versions, until the language is usable.
 
@@ -777,7 +780,7 @@ With NativeAOT (one of three similar runs of `--quick`, medians in µs):
 - **Call records** take 32 bytes instead of 24, with pointers instead of indexes.
 - **Register kinds** are inferred by the verifier instead of stored in the module.
 - **ASCII strings** are marked by type instead of by a flag.
-- **Not implemented yet**, because they need the compiler or a host: metadata and attributes, exported constants and generic definitions, serialization, and the string builder and collections of the standard library.
+- **Not implemented yet**, because they need the compiler or a host: attributes, serialization, and the string builder and collections of the standard library.
 
 ## Changes to architecture.md
 

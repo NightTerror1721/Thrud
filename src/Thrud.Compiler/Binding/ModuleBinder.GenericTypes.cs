@@ -334,10 +334,12 @@ internal sealed partial class ModuleBinder
 
     /// <summary>
     /// The initial value of a field as code of this module: a lambda in it, or a generic function that it calls, is a
-    /// function of each module that makes values of the type.
+    /// function of each module that makes values of the type. So it is for any type of a module compiled before, whose
+    /// file does not say what functions its initial values have.
     /// </summary>
     internal BoundExpression? InitializerOf(FieldSymbol field) =>
-        _module.HasOthers && field is { Initializer: { Constant: null } known, Owner: { Generic: not null, IsGenericDefinition: false } type }
+        _module.HasOthers && field is { Initializer: { Constant: null } known, Owner: { IsGenericDefinition: false } type }
+        && (type.Generic is not null || (type.Module is { Reference: not null } home && home != _module))
             ? OwnInitializer(field, type, known)
             : field.Initializer;
 
@@ -351,15 +353,28 @@ internal sealed partial class ModuleBinder
 
         // Its errors were given with the other.
         DiagnosticBag diagnostics = _diagnostics;
-        InContext(type, type.Generic!.Context, () =>
+        if (type.Generic is { } generic)
+        {
+            InContext(type, generic.Context, Bind, isCode: true);
+        }
+        else
+        {
+            (FunctionSymbol? definition, FunctionSymbol? instance, ModuleBinder names) = (_checked, _instance, _names);
+            (_checked, _instance, _names) = (null, null, BinderOf(type.Source));
+            Bind();
+            (_checked, _instance, _names) = (definition, instance, names);
+        }
+
+        _diagnostics = diagnostics;
+        _initializers.Add(field, own ?? known);
+        return own ?? known;
+
+        void Bind()
         {
             _diagnostics = new DiagnosticBag();
             own = BindInitialValue(field, new Binder(this, function: null, type));
             _diagnostics = diagnostics;
-        }, isCode: true);
-        _diagnostics = diagnostics;
-        _initializers.Add(field, own ?? known);
-        return own ?? known;
+        }
     }
 
     private Dictionary<FieldSymbol, BoundExpression>? _initializers;
@@ -601,7 +616,7 @@ internal sealed partial class ModuleBinder
     /// <summary>Static fields and constructors run in the order of their declarations, those of instances with their definition's.</summary>
     private void OrderStatics()
     {
-        if (_hasInstanceStatics)
+        if (_hasInstanceStatics && _module.Reference is null)
         {
             Sort(_module.Globals);
             Sort(_module.StaticConstructors);

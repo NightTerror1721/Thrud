@@ -238,12 +238,12 @@ internal sealed partial class ModuleBinder
     }
 
     /// <summary><c>get => field</c>, or <c>set => field = value</c>.</summary>
-    private static bool IsTrivial(SyntaxNode? body, bool isSetter) => body is ArrowBodySyntax { Expression: var expression } && (isSetter
+    internal static bool IsTrivial(SyntaxNode? body, bool isSetter) => body is ArrowBodySyntax { Expression: var expression } && (isSetter
         ? expression is AssignmentExpressionSyntax { Operator.Kind: SyntaxKind.Equals, Target: NameExpressionSyntax { Name.ValueText: "field" }, Value: NameExpressionSyntax { Name.ValueText: "value" } }
         : expression is NameExpressionSyntax { Name.ValueText: "field" });
 
     /// <summary>Whether a body names <c>field</c>, the storage of its property.</summary>
-    private static bool MentionsField(SyntaxNode body)
+    internal static bool MentionsField(SyntaxNode body)
     {
         var stack = new Stack<SyntaxNode>();
         stack.Push(body);

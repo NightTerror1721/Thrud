@@ -73,5 +73,5 @@ public sealed class VisibilityTests
     }
 
     private static CompileResult Compile(string source) =>
-        Compilation.Create([SourceText.From("module test\nclass S { }\nprivate class P { let n: int = 1 }\n" + source, "test.thrud")]).Emit();
+        Modules.Compile([SourceText.From("module test\nclass S { }\nprivate class P { let n: int = 1 }\n" + source, "test.thrud")]);
 }

@@ -2346,7 +2346,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 |---|---|---|
 | Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
 | String format and builder | Interpolation with a format | Intrinsics |
-| Metadata | Attributes, default values, constants, generics between modules | Section planned in [modules.md](modules.md) |
+| Metadata | Attributes | In the metadata section that modules have for being compiled against ([modules.md](modules.md#compiling-against-a-file)) |
 | Scheduler | `bindTo`, and failing the wait when the event's object of the host is destroyed | Part of the runtime's scheduler. No opcodes |
 | Variance between modules | A class of one module that implements `Source<Orc>`, and another module, compiled apart, that uses `Source<Creature>` | The linker gives the class the interface when both modules are loaded, as the compiler does inside one. It needs the generic definition and the arguments of each instance, which come with the metadata section. No opcodes, and nothing during the frame |
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |

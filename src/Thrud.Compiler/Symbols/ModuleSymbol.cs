@@ -274,6 +274,12 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         }
     }
 
+    /// <summary>The file it comes from, for a module compiled before: it has no code here, and emits no file.</summary>
+    internal ModuleReference? Reference { get; init; }
+
+    /// <summary>Whether its file has metadata, which others can be compiled against.</summary>
+    internal bool HasMetadata { get; init; }
+
     /// <summary>A module that the host registers: it can declare <c>extern</c> functions, and emits no file.</summary>
     public bool IsHost { get; init; }
 

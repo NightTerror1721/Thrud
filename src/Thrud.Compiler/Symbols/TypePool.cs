@@ -12,6 +12,18 @@ public sealed class TypePool
     /// </summary>
     internal bool HasOthers { get; init; }
 
+    /// <summary>
+    /// Whether there are modules that the compilation does not know, because its files say how to be compiled against or
+    /// it uses others that do: they can derive from any class that they see, and give it what they make.
+    /// </summary>
+    internal bool IsOpen { get; init; }
+
+    /// <summary>Whether a class of a module not known, or of one bound later, can derive from one of the name and say itself when two are equal.</summary>
+    internal bool MayHaveEqualityBelow(string name, bool isPrivate, bool isSealed) => IsOpen ? !isPrivate && !isSealed : EqualityBelow?.Contains(name) == true;
+
+    /// <summary>The same for its text.</summary>
+    internal bool MayHaveTextBelow(string name, bool isPrivate, bool isSealed) => IsOpen ? !isPrivate && !isSealed : TextBelow?.Contains(name) == true;
+
     /// <summary>Whether a type of some script says itself when two values are equal, or their hash.</summary>
     internal bool HasEquality { get; init; }
 

@@ -58,8 +58,8 @@ internal static class StandardClasses
         }
 
         // Classes of other modules may derive from it.
-        made.HasEqualityBelow = module.Types.EqualityBelow?.Contains(name) == true;
-        made.HasTextBelow = module.Types.TextBelow?.Contains(name) == true;
+        made.HasEqualityBelow = module.Types.MayHaveEqualityBelow(name, isPrivate: false, isSealed: false);
+        made.HasTextBelow = module.Types.MayHaveTextBelow(name, isPrivate: false, isSealed: false);
         made.Constructors.Add(MakeConstructor(module, made));
         return made;
     }

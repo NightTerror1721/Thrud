@@ -314,7 +314,7 @@ public sealed class ModuleImportTests
     }
 
     private static CompileResult Compile(string test, params (string Name, string Text)[] others) =>
-        Compilation.Create([SourceText.From("module test\n" + test, "test.thrud"), .. others.Select(o => SourceText.From($"module {o.Name}\n{o.Text}", o.Name + ".thrud"))]).Emit();
+        Modules.Compile(test, others);
 
     private static string[] Codes(string test, params (string Name, string Text)[] others) => [.. Compile(test, others).Diagnostics.Select(d => d.Code)];
 

@@ -251,6 +251,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2189 | error | '{0}' is a module, not a value. |
 | TH2190 | error | '{0}' is {1} and mentions '{2}', which is {3}: whoever sees one must see the other. |
 | TH2191 | error | '{0}' must be {1}, as it is in '{2}'; without a word it already is. |
+| TH2192 | error | The module '{0}' was compiled with other versions of those it imports: {1} Compile it again. |
+| TH2193 | error | '{0}' and the module '{1}', compiled before, import each other: compile them together. |
 
 ## Flow
 

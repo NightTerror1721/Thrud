@@ -657,7 +657,13 @@ public sealed unsafe partial class Instance : IDisposable
     internal void KeepAlive(object compiledCode) => _compiledCode.Add(compiledCode);
 
     /// <summary>The full name of a script function.</summary>
-    internal string NameOf(int function) => $"{_functions[function].Module!.Module.Name}.{_functions[function].Function.Name}";
+    internal string NameOf(int function)
+    {
+        // What the compiler adds after # to a name only tells it from others.
+        string name = _functions[function].Function.Name;
+        int mark = name.IndexOf('#', StringComparison.Ordinal);
+        return $"{_functions[function].Module!.Module.Name}.{(mark < 0 ? name : name[..mark])}";
+    }
 
     /// <summary>The code of a script function, without breakpoints.</summary>
     internal ReadOnlySpan<Instruction> OriginalCode(int function)

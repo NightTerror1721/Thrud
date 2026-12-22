@@ -87,13 +87,29 @@ internal static class StageQuickRun
             return;
         }
 
+        // THRUD_APART: what metadata costs, and what compiling the last module against the files of the others saves.
+        bool isApart = Environment.GetEnvironmentVariable("THRUD_APART") is not null;
+        if (isApart)
+        {
+            Thrud.Compiler.CompileResult plain = Thrud.Compiler.Compilation.Create(sources).Emit(), full = Thrud.Compiler.Compilation.Create(sources, [], [], s_metadata).Emit();
+            Console.WriteLine($"Files: {plain.Modules.Sum(m => m.File.Length)} bytes, with metadata {full.Modules.Sum(m => m.File.Length)}.");
+        }
+
         using var reasons = new GcReasons();
         var samples = new Dictionary<string, List<(double Ms, long Bytes)>>();
         var total = Stopwatch.StartNew();
         int runs = 0;
         while (total.ElapsedMilliseconds < 5000 || runs < 10)
         {
-            Once(sources, samples);
+            if (isApart)
+            {
+                Apart(sources, samples);
+            }
+            else
+            {
+                Once(sources, samples);
+            }
+
             runs++;
         }
 
@@ -171,7 +187,7 @@ internal static class StageQuickRun
             return made;
         });
         (BoundModule, List<LoweredFunction>, LoweredFunction?)[] written = [.. modules.Select((module, m) => (module, lowered[m], initializers[m]))];
-        Measure(samples, "Emit", () => ModuleEmitter.Emit(written));
+        Measure(samples, "Emit", () => ModuleEmitter.Emit(written, [], null));
 
         // The parts of the emitter, apart: instruction choice into IR with one emitter for each file, as the
         // module emitter does, then register allocation on copies of the IR made outside the measure.
@@ -208,6 +224,35 @@ internal static class StageQuickRun
         if (bag.Items.Any(d => d.Severity == DiagnosticSeverity.Error))
         {
             throw new InvalidOperationException(bag.Items[0].ToString());
+        }
+    }
+
+    private static readonly Thrud.Compiler.CompilationOptions s_metadata = new() { Metadata = true };
+
+    private static void Apart(SourceText[] sources, Dictionary<string, List<(double Ms, long Bytes)>> samples)
+    {
+        Measure(samples, "Plain", () => Thrud.Compiler.Compilation.Create(sources).Emit());
+        Thrud.Compiler.CompileResult all = Measure(samples, "Metadata", () => Thrud.Compiler.Compilation.Create(sources, [], [], s_metadata).Emit());
+        if (all.Modules.Count < 2)
+        {
+            return;
+        }
+
+        // With those that it imports and import it, if any.
+        SyntaxTree[] trees = [.. sources.Select(SyntaxTree.Parse)];
+        SourceText[] last = [.. ModuleGraph.Order(trees, [.. trees.Select(t => ModuleBinder.ModuleName(t, t.Source.Path))])[^1].Select(i => sources[i])];
+        Thrud.Compiler.ModuleReference[] references = Measure(samples, "Last", () =>
+        {
+            Thrud.Compiler.ModuleReference[] read = [.. all.Modules.SkipLast(last.Length).Select(m => Thrud.Compiler.ModuleReference.From(m.File))];
+            Check(read);
+            return read;
+        });
+        Measure(samples, " again", () => Check(references));
+
+        int Check(Thrud.Compiler.ModuleReference[] read)
+        {
+            Thrud.Compiler.CompileResult result = Thrud.Compiler.Compilation.Create(last, [], read, s_metadata).Emit();
+            return result.Success ? 0 : throw new InvalidOperationException(result.Diagnostics[0].ToString());
         }
     }
 
