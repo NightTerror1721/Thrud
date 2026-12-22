@@ -229,6 +229,9 @@ public sealed partial class Lowerer
             case BoundUnreachable:
                 _output.Add(statement);
                 break;
+            case BoundYield yield:
+                _output.Add(new BoundYield(yield.Syntax, LowerExpression(yield.Value, used: true)));
+                break;
             default:
                 throw new InvalidOperationException($"Cannot lower {statement.GetType().Name}.");
         }
@@ -417,7 +420,7 @@ public sealed partial class Lowerer
                 return Zero(none.Syntax, none.Type);
             case BoundStringLiteral text when _loops is { Count: > 0 }:
                 return HoistedString(text);
-            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment:
+            case BoundLiteral or BoundStringLiteral or BoundVariableExpression or BoundErrorExpression or BoundNextChar or BoundFunctionPointer or BoundEnvironment or BoundYielded:
                 return expression;
             case BoundCapture capture:
                 return Captured(capture);
@@ -561,6 +564,10 @@ public sealed partial class Lowerer
                 return LowerPropertyRead(property);
             case BoundCall call:
                 return LowerCall(call);
+            case BoundStart start:
+                return new BoundStart(start.Syntax, (BoundCall)LowerCall(start.Call), start.Type);
+            case BoundResume resume:
+                return new BoundResume(resume.Syntax, LowerExpression(resume.Generator, true));
             case BoundSequence sequence:
                 return LowerSequence(sequence, used);
             case BoundFieldAccess access:

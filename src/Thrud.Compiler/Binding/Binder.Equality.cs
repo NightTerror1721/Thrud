@@ -99,7 +99,7 @@ internal sealed partial class Binder
         FunctionSymbol? own = (l.Struct ?? l.Class)?.AnyEquality;
 
         // An object of a class that is not known here, which may say itself what it is equal to.
-        bool mayHaveOwn = _owner.HasAnyEquality && l.Class is { IsSealed: false, ListElement: null, MapKey: null };
+        bool mayHaveOwn = _owner.HasAnyEquality && l.Class is { IsSealed: false, IsOfLanguage: false };
         BoundExpression? never = null;
         if (own is null && !mayHaveOwn && !(r.IsHeldInBox && Holds(l, r)) && !(l.IsHeldInBox && Holds(r, l)) && !MayBeSame(l, r))
         {
@@ -147,7 +147,7 @@ internal sealed partial class Binder
 
         // A class that does not implement an interface may have one below that does.
         static bool MayBeSame(TypeSymbol a, TypeSymbol b) =>
-            a.Class is { ListElement: null, MapKey: null } first && b.Class is { ListElement: null, MapKey: null } second
+            a.Class is { IsOfLanguage: false } first && b.Class is { IsOfLanguage: false } second
             && ((first.IsInterface && (second.IsInterface || !second.IsSealed)) || (second.IsInterface && !first.IsSealed));
     }
 

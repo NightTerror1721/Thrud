@@ -748,6 +748,12 @@ internal sealed unsafe class FunctionVerifier(Verifier.ModuleFacts module)
     {
         ReadOnlySpan<byte> held = MemoryMarshal.AsBytes(Frame);
         int register = held.IndexOfAnyInRange((byte)Held.CountedRef, (byte)Held.CountedWeak);
+        if (Current.Op == OpCode.Yield)
+        {
+            CheckYielded(held);
+            return;
+        }
+
         if (register >= 0 && Current.Op is OpCode.Throw or OpCode.Rethrow && register == Current.A)
         {
             // Throw takes its exception from such a register only if a call has just returned it.
@@ -758,6 +764,31 @@ internal sealed unsafe class FunctionVerifier(Verifier.ModuleFacts module)
         if (register >= 0)
         {
             throw Problem($"the reference in r{register} must be moved or released first");
+        }
+    }
+
+    /// <summary>
+    /// The references that a Yield gives away are counted, and its C says which they are, one bit for each of the first
+    /// 16 values: if it cannot suspend, it releases them.
+    /// </summary>
+    private void CheckYielded(ReadOnlySpan<byte> held)
+    {
+        Instruction ins = Current;
+        for (int i = 0; i < 16; i++)
+        {
+            if ((ins.C >> i & 1) != 0 && (i >= ins.B || (Held)held[InFrame(ins.A + i)] != Held.CountedRef))
+            {
+                throw Problem($"value {i} of Yield is not a counted reference");
+            }
+        }
+
+        for (int register = 0; register < held.Length; register++)
+        {
+            int value = register - ins.A;
+            if ((Held)held[register] is Held.CountedRef or Held.CountedWeak && (value is < 0 or >= 16 || (ins.C >> value & 1) == 0))
+            {
+                throw Problem($"the reference in r{register} must be moved or released first");
+            }
         }
     }
 

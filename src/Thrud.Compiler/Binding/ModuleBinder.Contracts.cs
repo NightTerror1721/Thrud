@@ -108,6 +108,8 @@ internal sealed partial class ModuleBinder
             Owner = structure,
             FunctionKind = FunctionKind.Method,
             IsReadonly = method.IsReadonly,
+            IsCoroutine = method.IsCoroutine,
+            YieldType = method.YieldType,
             Property = method.Property,
             IsSetter = method.IsSetter,
             AccessorBody = method.AccessorBody,
@@ -221,6 +223,8 @@ internal sealed partial class ModuleBinder
             Owner = box,
             FunctionKind = FunctionKind.Method,
             ReturnType = runs.ReturnType,
+            IsCoroutine = runs.IsCoroutine,
+            YieldType = runs.YieldType,
             Parameters = CopyOf(runs.Parameters),
             ExportName = $"{box.Name}.{required.Name}",
         };

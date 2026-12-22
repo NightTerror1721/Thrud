@@ -502,6 +502,41 @@ public sealed unsafe partial class Instance : IDisposable
         return status;
     }
 
+    /// <summary>
+    /// Runs what a coroutine that is being cancelled has pending, from the instruction at <c>s-&gt;Ip</c>, as a call of
+    /// the host from there: the caller can be compiled code.
+    /// </summary>
+    internal Status RunCleanup(ObjectHeader* coroutine)
+    {
+        ExecState* s = State;
+        Instruction* ip = s->Ip;
+        ulong* callerBase = s->Base;
+        Span<ulong> arguments = stackalloc ulong[MaxResumeValues + 1];
+        arguments.Clear();
+        Status status = Push(s, _resumeStubs, 0, arguments);
+        if (status == Status.Ok)
+        {
+            s->HostDepth++;
+            try
+            {
+                s->Ip = _resumeStubs->Code;
+                status = Coroutines.Interrupt(s, coroutine);
+                if (status == Status.Ok)
+                {
+                    status = Interpreter.Run(s);
+                }
+            }
+            finally
+            {
+                s->HostDepth--;
+            }
+        }
+
+        s->Ip = ip;
+        s->Base = callerBase;
+        return status;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Status Push(ExecState* s, RuntimeFunction* f, ulong environment, ReadOnlySpan<ulong> arguments)
     {

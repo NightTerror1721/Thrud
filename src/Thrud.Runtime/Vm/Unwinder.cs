@@ -83,7 +83,15 @@ internal static unsafe class Unwinder
 
             if ((returnIp & ReturnTag.Coroutine) != 0)
             {
+                bool isCancellation = Coroutines.IsCancellation(s, exception);
                 Coroutines.Finish(s, null, 0);
+                if (isCancellation)
+                {
+                    // It has done its work: whoever cancelled goes on.
+                    Heap.Release(s, (ulong)exception);
+                    s->Ip++;
+                    return Status.Ok;
+                }
             }
             else
             {

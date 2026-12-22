@@ -135,6 +135,9 @@ public sealed class LocalSymbol(string name, SourceText source, TextSpan locatio
     /// </summary>
     internal bool IsElementOfFor { get; set; }
 
+    /// <summary>The view through which a <c>for</c> walks a fixed array, which the function or an object it holds keeps: it can stay across a wait.</summary>
+    internal bool WalksFixedArray { get; init; }
+
     /// <summary>
     /// The variable of a <c>for ref</c>: a pointer to the element, which reads and assignments go through. It
     /// is one register, whatever its type.
@@ -337,6 +340,21 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <c>readonly</c> also returns it after its result, and the caller stores it back.
     /// </summary>
     public ParameterSymbol? This
+    {
+        get
+        {
+            CompleteSignature();
+            return field;
+        }
+
+        internal set;
+    }
+
+    /// <summary>A <c>co fn</c>: it can wait, so only another one calls it; others start it.</summary>
+    public bool IsCoroutine { get; internal set; }
+
+    /// <summary>The type of the values that a generator, a <c>co fn</c> with <c>yields</c>, gives; null for other functions.</summary>
+    public TypeSymbol? YieldType
     {
         get
         {
@@ -665,6 +683,15 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// </summary>
     public TypeSymbol? ListElement { get; private init; }
 
+    /// <summary>
+    /// For <c>Generator&lt;T&gt;</c>, a class of the compiler: the type of the values it gives. Its objects are the
+    /// coroutines of the runtime, which do not say what they yield.
+    /// </summary>
+    public TypeSymbol? GeneratorElement { get; private init; }
+
+    /// <summary>A class of the language itself made for the types it holds, a collection or a generator: it has no declaration.</summary>
+    internal bool IsOfLanguage => ListElement is not null || MapKey is not null || GeneratorElement is not null;
+
     /// <summary>The fields of a list: <c>items</c>, then <c>count</c>.</summary>
     public FieldSymbol ListItems => Fields[0];
 
@@ -752,6 +779,10 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         };
         return list;
     }
+
+    /// <summary>Makes <c>Generator&lt;T&gt;</c>; <see cref="TypeSymbol.GeneratorOf"/> keeps one for each type of values.</summary>
+    internal static StructSymbol MakeGenerator(TypeSymbol element) =>
+        new($"Generator<{element.Name}>", null!, default, null!, isPublic: true) { IsClass = true, IsSealed = true, GeneratorElement = element, StandardName = "coroutine" };
 
     /// <summary>
     /// For <c>Map&lt;K, V&gt;</c> and <c>Set&lt;T&gt;</c>, classes of the compiler: the type of the keys. Such a

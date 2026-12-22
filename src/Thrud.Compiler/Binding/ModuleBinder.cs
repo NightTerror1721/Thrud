@@ -34,6 +34,7 @@ internal enum Modifiers
     Override = 256,
     Sealed = 512,
     Weak = 1024,
+    Co = 2048,
 }
 
 internal static class ModifiersExtensions
@@ -364,6 +365,54 @@ internal sealed partial class ModuleBinder : TypeCompleter
         return thunk;
     }
 
+    private Dictionary<FunctionSymbol, FunctionSymbol>? _starters;
+
+    /// <summary>
+    /// The <c>co fn</c> that <c>start</c> runs for a method that a subclass or an implementation can give: it takes the
+    /// object and the arguments, and calls the method.
+    /// </summary>
+    internal FunctionSymbol StarterOf(FunctionSymbol method, SyntaxNode syntax)
+    {
+        _starters ??= [];
+        if (_starters.TryGetValue(method, out FunctionSymbol? known))
+        {
+            return known;
+        }
+
+        var self = new ParameterSymbol("this", method.Source!, method.Location, method.Owner!.Type, 0);
+        var parameters = new ParameterSymbol[method.Parameters.Count + 1];
+        var arguments = new BoundExpression[method.Parameters.Count];
+        parameters[0] = self;
+        for (int i = 0; i < arguments.Length; i++)
+        {
+            ParameterSymbol parameter = method.Parameters[i];
+            parameters[i + 1] = new ParameterSymbol(parameter.Name, parameter.Source!, parameter.Location, parameter.Type, i + 1);
+            arguments[i] = new BoundVariableExpression(syntax, parameters[i + 1]);
+        }
+
+        var starter = new FunctionSymbol($"<start of {method.Name}>", method.Source!, method.Location, null, isPublic: false)
+        {
+            FunctionKind = FunctionKind.Function,
+            IsLambda = true,
+            IsCoroutine = true,
+            YieldType = method.YieldType,
+            ExportName = $"{method.ExportName}.<start>",
+            Parameters = parameters,
+            ReturnType = method.ReturnType,
+        };
+        BoundExpression call = BoundCall.Create(syntax, method, arguments, [], new BoundVariableExpression(syntax, self));
+        BoundStatement body = method.ReturnType.IsVoid ? new BoundExpressionStatement(syntax, call) : new BoundReturn(syntax, call);
+        if (_checked is null)
+        {
+            _module.AddMember(starter);
+            _starters.Add(method, starter);
+        }
+
+        Use(method, syntax, noHandles: true, isDispatched: true);
+        AddLambda(starter, new BoundBlock(syntax, [body]));
+        return starter;
+    }
+
     public DiagnosticBag Diagnostics => _diagnostics;
 
     internal static string ModuleName(SyntaxTree tree, string defaultName)
@@ -514,6 +563,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 SyntaxKind.OverrideKeyword => Modifiers.Override,
                 SyntaxKind.SealedKeyword => Modifiers.Sealed,
                 SyntaxKind.WeakKeyword => Modifiers.Weak,
+                SyntaxKind.CoKeyword => Modifiers.Co,
                 _ => Modifiers.None,
             };
             if (flag is Modifiers.Public or Modifiers.Private or Modifiers.Internal || (flag != Modifiers.None && allowed.Has(flag)))
@@ -584,11 +634,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
     private void DeclareFunction(FunctionDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax);
+        Modifiers modifiers = CheckModifiers(syntax, Modifiers.Co);
+        bool isPublic = modifiers.Has(Modifiers.Public);
         // Outside a host module, 'extern' is reported with the modifiers, and the missing body is not.
         bool saysExtern = syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "extern");
         bool isExtern = _module.IsHost && saysExtern;
-        if (NewFunction(null, syntax, isPublic || isExtern, needsBody: !saysExtern) is not { } function || !CheckUnique(function, syntax.Name))
+        if (NewFunction(null, syntax, isPublic || isExtern, needsBody: !saysExtern, isCoroutine: modifiers.Has(Modifiers.Co)) is not { } function || !CheckUnique(function, syntax.Name))
         {
             return;
         }
@@ -598,6 +649,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
             if (function.IsGenericDefinition)
             {
                 Error(Codes.NotSupportedYet, syntax.Name, "generic extern functions");
+                return;
+            }
+
+            if (function.IsCoroutine)
+            {
+                Error(Codes.NotSupportedYet, syntax.Name, "extern co fn");
                 return;
             }
 
@@ -718,7 +775,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         _ => false,
     };
 
-    private FunctionSymbol? NewFunction(StructSymbol? owner, FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody = true)
+    private FunctionSymbol? NewFunction(StructSymbol? owner, FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody, bool isCoroutine)
     {
         if (!TryName(syntax.Name, out string name))
         {
@@ -731,7 +788,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             : [];
 
         // A generic one is never public in the module file: its instances belong to the modules that use them.
-        var function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic && parameters.Length == 0) { Owner = owner };
+        var function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic && parameters.Length == 0) { Owner = owner, IsCoroutine = isCoroutine };
         if (parameters.Length == 0 && syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
         {
             Error(Codes.NotGeneric, syntax.WhereClauses, name);
@@ -746,9 +803,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
             function.Generic = new GenericFunction { Definition = function, Arguments = [.. parameters.Select(p => p.Type)], Shared = new GenericDefinition(parameters), IsOpen = true };
         }
 
-        if (syntax.Yields is { } yields)
+        if (syntax.Yields is { } yields && !isCoroutine)
         {
-            Error(Codes.NotSupportedYet, yields, "generators");
+            Error(Codes.YieldsWithoutCo, yields.YieldsKeyword, name);
         }
 
         if (syntax.Body is null && needsBody)
@@ -949,9 +1006,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
     {
-        Modifiers allowed = structure.IsInterface ? Modifiers.Readonly
+        Modifiers allowed = Modifiers.Co | (structure.IsInterface ? Modifiers.Readonly
             : structure is { IsClass: true, IsExtension: false } ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed | Modifiers.Readonly
-            : Modifiers.Static | Modifiers.Readonly;
+            : Modifiers.Static | Modifiers.Readonly);
         Modifiers modifiers = CheckModifiers(syntax, allowed, structure is { IsClass: true, IsExtension: false });
         bool isStatic = modifiers.Has(Modifiers.Static), isReadonly = modifiers.Has(Modifiers.Readonly);
 
@@ -999,7 +1056,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         bool isPublic = modifiers.Has(Modifiers.Public) || structure.IsInterface;
-        if (NewFunction(structure, syntax, isPublic && structure.IsPublic, needsBody: !isAbstract) is not { } function)
+        if (NewFunction(structure, syntax, isPublic && structure.IsPublic, needsBody: !isAbstract, isCoroutine: modifiers.Has(Modifiers.Co)) is not { } function)
         {
             return;
         }
@@ -1955,6 +2012,50 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
             // The this of a class is a reference: its fields change through it, the reference itself never.
             function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly && !function.Owner.IsClass);
+        }
+
+        if (function.IsCoroutine)
+        {
+            CompleteCoroutine(function, syntax, binder);
+        }
+    }
+
+    /// <summary>
+    /// What a <c>co fn</c> yields, and what it cannot take: its frame outlives the call that starts it, so nothing in
+    /// it may point into the frame of the caller.
+    /// </summary>
+    private void CompleteCoroutine(FunctionSymbol function, FunctionDeclarationSyntax syntax, Binder binder)
+    {
+        if (function.IsEquality)
+        {
+            Error(Codes.CoroutineShape, syntax.Name, function.Name, "be what '==', a hash or a text calls");
+            function.IsCoroutine = false;
+            return;
+        }
+
+        if (syntax.Yields is { } yields)
+        {
+            function.YieldType = binder.BindValueType(yields.Type);
+            if (syntax.ReturnType is { } returnType)
+            {
+                Error(Codes.CoroutineShape, returnType, function.Name, "yield values and give a result with '->' too: it ends with 'return'");
+                function.ReturnType = TypeSymbol.Void;
+            }
+        }
+
+        if (function.ChangesThis)
+        {
+            Error(Codes.CoroutineShape, syntax.Name, function.Name, "change the struct it is a method of: make it readonly");
+        }
+
+        for (int i = 0; i < function.Parameters.Count; i++)
+        {
+            ParameterSymbol parameter = function.Parameters[i];
+            if (parameter.IsByReference || parameter.Type.IsStackOnly)
+            {
+                Error(Codes.CoroutineShape, syntax.Parameters.Parameters.Items[i], function.Name,
+                    parameter.IsByReference ? $"take '{parameter.Name}' by reference: its caller may go on before it ends" : $"take a span, '{parameter.Name}': its caller may go on before it ends");
+            }
         }
     }
 

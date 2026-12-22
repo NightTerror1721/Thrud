@@ -474,7 +474,7 @@ public sealed unsafe class IlTranslatorTests
               Mov w1, by
               Call w0, half
               Mov result, w0
-              Yield result, 1
+              Yield result, 1, 0
               AddK32 by, by, -1
               JmpGeSK32 by, 0, loop
               Ret1 n
@@ -524,7 +524,7 @@ public sealed unsafe class IlTranslatorTests
         using var script = new Script("""
             co fn inner(n: i32) -> (i32) {
               Mov w0, n
-              Yield w0, 1
+              Yield w0, 1, 0
               Ret1 n
             }
             fn middle(n: i32) -> (i32) {

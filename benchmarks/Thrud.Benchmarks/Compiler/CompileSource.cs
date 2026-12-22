@@ -847,6 +847,54 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Generators: per function of the file, a generator with a defer that calls the one before it, a class with one as
+    /// a method, and a function that goes through both with for and next.
+    /// </summary>
+    public static string GenerateGenerators(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Log { var v: int = 0; fn add(x: int) { v = v * 10 + x } }
+
+            co fn count0(n: int, l: Log) yields int { yield n }
+
+
+            """);
+        for (int f = 1; CountLines(text) < lines; f++)
+        {
+            text.Append(f % 3 == 0 ? "public " : "").Append($"co fn count{f}(n: int, l: Log) yields int {{\n")
+                .Append($"  defer {{ l.add({f % 10}) }}\n")
+                .Append("  for i in 0..n {\n")
+                .Append($"    if i % {f % 4 + 2} == 0 {{ continue }}\n")
+                .Append("    yield i * 2\n")
+                .Append("  }\n")
+                .Append($"  count{f - 1}(n - 1, l)\n")
+                .Append("}\n\n")
+                .Append($"class Walk{f} {{\n")
+                .Append($"  var step = {f % 7 + 1}\n")
+                .Append("  co fn names(n: int) yields string {\n")
+                .Append("    var at = 0\n")
+                .Append("    while at < n { yield $\"at {at}\"; at += step }\n")
+                .Append("  }\n")
+                .Append("}\n\n")
+                .Append($"fn use{f}(n: int, l: Log) -> int {{\n")
+                .Append("  var total = 0\n")
+                .Append($"  for x in start count{f}(n, l) {{\n")
+                .Append("    total += x\n")
+                .Append("    if total > 1000 { break }\n")
+                .Append("  }\n")
+                .Append($"  let names = start Walk{f}().names(n)\n")
+                .Append("  if let first = names.next() { total += first.byteLength }\n")
+                .Append("  for name in names { total += name.byteLength }\n")
+                .Append("  return total\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
     /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
     /// between sizes, and an expression that is checked alone, inside a try.
     /// </summary>

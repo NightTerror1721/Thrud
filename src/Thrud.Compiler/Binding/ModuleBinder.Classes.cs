@@ -255,6 +255,10 @@ internal sealed partial class ModuleBinder
             {
                 Error(Codes.NotReadonly, name, method.Name, inherited.Owner!.Name);
             }
+            else if (!SameCoroutine(inherited, method))
+            {
+                Error(Codes.CoroutineMatch, name, method.Name, CoroutineKind(inherited), inherited.Owner!.Name);
+            }
             else if (!inherited.ReturnType.IsSameAs(method.ReturnType) && !method.ReturnType.IsError && !inherited.ReturnType.IsError)
             {
                 Error(Codes.OverrideReturnType, name, method.Name, inherited.ReturnType.Name, inherited.Owner!.Name);
@@ -330,12 +334,24 @@ internal sealed partial class ModuleBinder
         }
     }
 
-    /// <summary>A <c>readonly fn</c> of an interface is implemented only by another.</summary>
+    /// <summary>Whether two methods run the same way when they are called: both are a <c>co fn</c> that yields the same, or none is.</summary>
+    private static bool SameCoroutine(FunctionSymbol required, FunctionSymbol found) =>
+        required.IsCoroutine == found.IsCoroutine
+        && (required.YieldType is { } yielded ? found.YieldType is { } given && (yielded.IsError || given.IsError || yielded.IsSameAs(given)) : found.YieldType is null);
+
+    private static string CoroutineKind(FunctionSymbol function) =>
+        !function.IsCoroutine ? "plain fn" : function.YieldType is { } yielded ? $"co fn that yields {yielded.Name}" : "co fn that yields nothing";
+
+    /// <summary>A <c>readonly fn</c> of an interface is implemented only by another, and a <c>co fn</c> too.</summary>
     private void CheckReadonly(StructSymbol structure, FunctionSymbol required, FunctionSymbol found)
     {
         if (required.IsReadonly && !found.IsReadonly && required.Property is null)
         {
             Error(Codes.NotReadonly, found.Owner == structure && found.NameToken is { } name ? name : NameOf(structure), found.Name, required.Owner!.Name);
+        }
+        else if (!SameCoroutine(required, found))
+        {
+            Error(Codes.CoroutineMatch, found.Owner == structure && found.NameToken is { } name ? name : NameOf(structure), found.Name, CoroutineKind(required), required.Owner!.Name);
         }
     }
 

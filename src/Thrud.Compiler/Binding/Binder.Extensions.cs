@@ -37,7 +37,7 @@ internal sealed partial class Binder
         ["isLetter", "isDigit", "isWhitespace", "isUpper", "isLower", "toUpper", "toLower", "digitValue"];
 
     /// <summary>The struct, the enum, the class or the interface that a program declares; null for a type of the language, lists and maps among them.</summary>
-    internal static StructSymbol? DeclaredOwner(TypeSymbol type) => (type.Struct ?? type.Class) is { ListElement: null, MapKey: null } owner ? owner : null;
+    internal static StructSymbol? DeclaredOwner(TypeSymbol type) => (type.Struct ?? type.Class) is { IsOfLanguage: false } owner ? owner : null;
 
     /// <summary>Whether a type has a member of the name without any extension, also one of the language that is not built yet.</summary>
     internal static bool HasMember(TypeSymbol type, string name) =>
@@ -58,6 +58,7 @@ internal sealed partial class Binder
             : type.IsMap ? s_mapMembers.Contains(name) || s_laterMapMembers.Contains(name)
             : type.IsSet ? s_setMembers.Contains(name) || s_laterSetMembers.Contains(name)
             : type.IsArray || type.IsFixedArray || type.IsSpan ? s_arrayMembers.Contains(name) || s_laterListMembers.Contains(name) || s_laterSpanMembers.Contains(name)
+            : type.IsGenerator ? name is "next" or "cancel"
             : type.IsString ? s_stringMembers.Contains(name) || s_laterStringMembers.Contains(name) || name == "compareTo"
             : type.IsNumeric ? s_numberMembers.Contains(name) || (type.IsFloat ? s_floatMembers : s_integerMembers).Contains(name) || name == "compareTo"
             : type == TypeSymbol.Char ? s_charMembers.Contains(name) || name == "compareTo"

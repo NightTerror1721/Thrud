@@ -67,6 +67,12 @@ public static class Conversions
             return ((to.IsNullable || !from.IsNullable) && parameter.IsSubtypeOf(target)) || VariantTypes.SeenConverts(from, to);
         }
 
+        if (target?.GeneratorElement is { } wanted && source?.GeneratorElement is { } given)
+        {
+            // It only gives values, so those of the first must be of the second.
+            return source != target && (to.IsNullable || !from.IsNullable) && Binder.KeepsRepresentation(given, wanted);
+        }
+
         return (source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target))
             || VariantTypes.SeenConverts(from, to);
     }

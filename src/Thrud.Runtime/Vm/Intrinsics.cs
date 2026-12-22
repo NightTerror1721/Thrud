@@ -93,6 +93,7 @@ public static unsafe partial class Intrinsics
         new("std.key_not_found", "() -> ()", &KeyNotFound),
         new("object.to_string", "(ref) -> (ref)", &ObjectToString),
         new("array.equals", "(ref, ref, i32) -> (bool)", &ArrayEquals),
+        new("coroutine.cancel", "(ref) -> ()", &CoroutineCancel),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -913,6 +914,9 @@ public static unsafe partial class Intrinsics
             ? Return(w, (int)Coroutines.ContextOf(o)->State)
             : Status.InvalidCast;
     }
+
+    /// <summary>Ends a coroutine that is not running, with its pending <c>finally</c> blocks.</summary>
+    private static Status CoroutineCancel(ExecState* s, ulong* w) => Coroutines.Cancel(s, (ObjectHeader*)w[0]);
 
     private readonly struct Entry(string name, string signature, delegate*<ExecState*, ulong*, Status> function)
     {

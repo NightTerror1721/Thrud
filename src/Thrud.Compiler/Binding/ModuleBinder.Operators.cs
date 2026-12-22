@@ -94,7 +94,7 @@ internal sealed partial class ModuleBinder
                     (ConversionTargets ??= []).Add(made.Definition);
                 }
 
-                if (!function.IsImplicit && function.ReturnType.Class is { ListElement: not null } or { MapKey: not null })
+                if (!function.IsImplicit && function.ReturnType.Class is { IsOfLanguage: true })
                 {
                     Error(Codes.NotSupportedYet, syntax.ConversionType!, "an explicit conversion to a collection");
                 }

@@ -104,6 +104,12 @@ internal sealed partial class Binder
             chosen = fitting[0];
         }
 
+        if (chosen.IsCoroutine)
+        {
+            Error(Codes.NotSupportedYet, syntax, "a co fn as a value");
+            return null;
+        }
+
         if (chosen.Parameters.Any(p => p.IsParams))
         {
             Error(Codes.NotSupportedYet, syntax, "functions with params as values");

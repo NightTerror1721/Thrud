@@ -92,7 +92,7 @@ internal static class VariantTypes
         }
 
         (from, to) = (from.NonNull, to.NonNull);
-        if (to.Class is { ListElement: null, MapKey: null } target)
+        if (to.Class is { IsOfLanguage: false } target)
         {
             return !target.IsInterface && AncestorSeenAs(from.Class ?? from.Parameter?.Base, target) is not null;
         }

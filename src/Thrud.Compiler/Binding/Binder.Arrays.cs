@@ -291,7 +291,7 @@ internal sealed partial class Binder
         bool isSpan = array.Type.IsSpan;
         LocalSymbol? held = array is BoundVariableExpression { Variable: ParameterSymbol { IsByReference: false, IsMutable: false } or LocalSymbol { IsMutable: false, IsByReference: false }, Variable.IsWeak: false }
             ? null
-            : new LocalSymbol(isSpan ? "<span>" : "<array>", Source, syntax.Collection.Span, array.Type, isMutable: false) { SpanScope = isSpan ? SpanScope(array) : 0 };
+            : new LocalSymbol(isSpan ? "<span>" : "<array>", Source, syntax.Collection.Span, array.Type, isMutable: false) { SpanScope = isSpan ? SpanScope(array) : 0, WalksFixedArray = _fixedViews?.ContainsKey(array) == true };
         BoundExpression heldRead = held is null ? array : new BoundVariableExpression(syntax.Collection, held);
         var index = new LocalSymbol("<i>", Source, syntax.Collection.Span, TypeSymbol.I32, isMutable: false);
         TypeSymbol element = array.Type.ElementType!;

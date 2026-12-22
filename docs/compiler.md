@@ -1297,7 +1297,7 @@ On the file of phase 2 every stage allocates what it did. On those of lists and 
 - **Finding a member:** extensions are indexed by the name of the member and the definition of the extended type. A member that the type does not have is looked for in its own extensions, those of its parents and those of its interfaces, so the cost does not grow with the extensions of other types. A module without extensions pays one comparison with null.
 - **Members of the language that are not built yet**, such as `List.sum`, count as members of the type (decided 22 Dec 2026): an extension with that name gets the warning today, and does not change meaning when the member arrives.
 - **Diagnostics:** TH2171, a type that cannot be extended; TH2172, a member that an extension cannot have; and the warning TH9011, a member that the type already has.
-- **Not built yet:** extensions of a type of another Thrud module, which need modules that import each other (phase 11), and `co fn`, which comes with coroutines.
+- **Not built yet:** extensions of a type of another Thrud module, which need modules that import each other (phase 11), and `co fn`, which came with coroutines (phase 10).
 
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs. The same member in the type and in an extension:
 
@@ -1381,6 +1381,47 @@ Speed for each element, with collections of 1,000 that are equal:
 | `Map<int, int>`, keys in opposite order | 26.7 ns | 4.9 ns |
 
 Of the 35 generated files, 33 give the same module, byte for byte; the other two, those of spans and stack structs, change because of the correction, and take the same time to compile.
+
+### Phase 10: coroutines
+
+Three pull requests (decided 22 Dec 2026):
+
+1. `co fn` and calls between them, `yields`, `yield` and generators, with the cancellation in the VM that leaving a `for` needs.
+2. The scheduler, `start` of any `co fn`, the waits and `Coroutine<R>`, with events as something to wait for.
+3. Cancelling a coroutine, `bindTo`, and coroutine lambdas and function types.
+
+**First pull request, done (22 Dec 2026):** `co fn`, and generators.
+
+- **A `co fn` is a function with the `Coroutine` flag,** and a call from another one is an ordinary call. What it `yields` is part of its symbol: overriding it or implementing it needs the same (TH2175), and in an interface with variance it counts as a result.
+- **`start f(…)` of a generator** evaluates the receiver and the arguments as a call does, and then `CoCreate` takes them in place of `Call`. A virtual or interface method is started through a hidden `co fn` that makes the dispatched call, one per method, since `CoCreate` takes a function.
+- **`Generator<T>`** is a reference type of the compiler, covariant in `T`. At run time all of them are of one class, so testing an `any` against one gives TH2001.
+- **`for x in g`** is a loop around `CoResume` in a `try` whose `finally` calls `coroutine.cancel`, so every way out ends the generator. When the generator comes from somewhere else, its state is read before each resume, since resuming one that has ended is an error; right after `start` it is not needed. `next()` does the same once and gives `T?`, and `T` itself when it was nullable already, where null can also be a value.
+- **References that are yielded** travel with a count. If a `Yield` cannot suspend, because the game or an ordinary function is in between, the VM has to release them: a third operand says which of the first 16 values they are, and the verifier checks it against the registers. A larger value with references cannot be yielded (TH2001).
+- **Cancelling** (`coroutine.cancel`) goes to where the generator is suspended and unwinds its calls, running only the handlers of `finally`, which are those without a type: a `catch` of everything names the root class inside a `co fn`. One that has no such handler around, or never started, is freed without running anything. An exception out of a `finally` ends the cancellation and reaches whoever cancelled.
+- **A generator that is dropped without ending it** is freed, and its pending `finally` blocks do not run: that would run code of the script wherever the last reference disappears.
+- **Spans, stack structs and references** cannot be used after a `yield` or a call to a `co fn` (TH2181). It is checked with liveness on the flow graph, so one that is no longer used does not matter, and only in a `co fn` that has such locals: the rest pay nothing.
+- **In IL,** a `co fn` and a function that resumes one stay in the interpreter, as their stacks cannot be saved; one that only creates generators is translated.
+- **Not built yet (TH2001):** `start` of a `co fn` that yields nothing (second pull request), a `co fn` as a value (third), and the operations of collections on a generator, such as `map`, with those of the other collections.
+
+Speed: the program `generators` ([benchmarks.md](benchmarks.md#the-programs-of-phases-5-to-7)) goes through 1,000 generators of 100 values each. Three runs with the machine quiet, µs, CoreCLR:
+
+| C# | Lua | Bytecode | Compiled | Compiled ÷ bytecode |
+|---|---|---|---|---|
+| 115 to 141 | 168,000 to 181,000 | 1,799 to 1,980 | 1,959 to 2,289 | 1.05 to 1.16 |
+
+About 20 ns for each value, with the loop that uses it. LuaJIT, measured later with other programs running, took 2,290 to 2,726 when the compiled program took 2,381 to 2,979. The difference with the bytecode by hand is the constants, which the compiler loads in each turn, and the copy of each value to the variable of the loop.
+
+Compile cost. On a generated file (`--stages generators`: 10,012 lines, 202 KiB; per group a generator with a `defer` that calls the one before, a class with another as a method, and a function that goes through both), CoreCLR, with `DOTNET_gcConcurrent=0`. The times are of one run with the machine quiet:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 3.9 ms | 1,539 bytes |
+| Bind | 3.9 ms | 913 bytes |
+| Lower | 2.3 ms | 685 bytes |
+| Flow analysis | 4.1 ms | 480 bytes |
+| Emit | 8.2 ms | 673 bytes |
+
+The 35 generated files without coroutines give the same module, byte for byte. In the three whose stages were compared (phase 2, classes and lambdas), binding allocates at most 0.5% more, and the other stages what they did.
 
 ### Where the rest of the roadmap fits
 

@@ -232,6 +232,17 @@ public static class Codes
     public static readonly DiagnosticDescriptor CannotExtend = E(2171, "'{0}' cannot be extended: {1}.");
     public static readonly DiagnosticDescriptor ExtensionMember = E(2172, "An extension cannot have {0}: it adds methods, computed properties, static functions and explicit conversions.");
 
+    // Coroutines.
+    public static readonly DiagnosticDescriptor CoroutineShape = E(2173, "'{0}' is a co fn, which cannot {1}.");
+    public static readonly DiagnosticDescriptor YieldsWithoutCo = E(2174, "Only a co fn yields values: write 'co fn {0}'.");
+    public static readonly DiagnosticDescriptor CoroutineMatch = E(2175, "'{0}' must be a {1}, as it is in '{2}'.");
+    public static readonly DiagnosticDescriptor CoroutineCalled = E(2176, "'{0}' is a co fn, and only another co fn can call it: write 'start {0}(…)' to run it on its own.");
+    public static readonly DiagnosticDescriptor GeneratorCall = E(2177, "'{0}' cannot be called here: {1}.");
+    public static readonly DiagnosticDescriptor YieldOutsideGenerator = E(2178, "'yield' belongs in a generator, a co fn that says what it 'yields'.");
+    public static readonly DiagnosticDescriptor WaitInCleanup = E(2179, "A {0} block cannot wait, so it cannot {1}.");
+    public static readonly DiagnosticDescriptor StartNeedsCall = E(2180, "'start' runs a call of a co fn on its own, and this is not one.");
+    public static readonly DiagnosticDescriptor StackOnlyAcrossWait = E(2181, "'{0}' is still used after this point, where the co fn stops and its caller goes on: a {1} cannot stay alive meanwhile.");
+
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
     public static readonly DiagnosticDescriptor LetAssignedTwice = E(3002, "'{0}' is a let and may already have a value here.");
@@ -293,6 +304,7 @@ public static class Codes
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
+        CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual,

@@ -377,7 +377,7 @@ public readonly struct OpCodeInfo
         // Coroutines
         new(OpCode.CoCreate, InstructionFormat.ABC, Operand.DstOwned, Operand.FunctionValue, Operand.Count),
         new(OpCode.CoResume, InstructionFormat.ABC, Operand.Window, Operand.Ref, Operand.Count),
-        new(OpCode.Yield, InstructionFormat.ABC, Operand.Any, Operand.Count),
+        new(OpCode.Yield, InstructionFormat.ABC, Operand.Any, Operand.Count, Operand.Count),
         // Modules and generics
         new(OpCode.ExtGlobPtr, InstructionFormat.ABx, Operand.DstPtr, Operand.GlobalImport),
         new(OpCode.LoadType, InstructionFormat.ABx, Operand.DstType, Operand.Type),

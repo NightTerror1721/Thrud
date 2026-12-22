@@ -618,6 +618,33 @@ public sealed class TypeSymbol
         }
     }
 
+    private TypeSymbol? _generator;
+
+    /// <summary><c>Generator&lt;T&gt;</c> of this type, made once.</summary>
+    public TypeSymbol GeneratorOf
+    {
+        get
+        {
+            if (Special == SpecialType.Error)
+            {
+                return this;
+            }
+
+            if (_generator is null)
+            {
+                Interlocked.CompareExchange(ref _generator, StructSymbol.MakeGenerator(this).Type, null);
+            }
+
+            return _generator;
+        }
+    }
+
+    /// <summary><c>Generator&lt;T&gt;</c>: a class of the compiler.</summary>
+    public bool IsGenerator => Class?.GeneratorElement is not null;
+
+    /// <summary>The type of the values that a generator gives. They are not part of it, so those of a <c>readonly</c> one are not read-only.</summary>
+    public TypeSymbol? GeneratorElement => Class?.GeneratorElement;
+
     private TypeSymbol? _set;
     private Dictionary<TypeSymbol, TypeSymbol>? _maps;
 

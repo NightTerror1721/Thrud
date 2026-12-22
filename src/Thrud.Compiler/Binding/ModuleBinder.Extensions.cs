@@ -40,7 +40,7 @@ internal sealed partial class ModuleBinder
     /// </summary>
     internal static object RootOf(TypeSymbol type) =>
         Binder.DeclaredOwner(type) is { } owner ? owner.Definition
-            : type.IsList ? "List" : type.IsMap ? "Map" : type.IsSet ? "Set" : type.IsArray ? "Array" : type.IsSpan ? "Span"
+            : type.IsList ? "List" : type.IsMap ? "Map" : type.IsSet ? "Set" : type.IsGenerator ? "Generator" : type.IsArray ? "Array" : type.IsSpan ? "Span"
             : type.IsFixedArray ? "Fixed" : type.IsTuple ? "Tuple" : type.IsFunctionValue ? "Function" : type;
 
     /// <summary>Declares an extension, once every type of the module has its name.</summary>
@@ -219,7 +219,7 @@ internal sealed partial class ModuleBinder
     {
         if (type.Declared() is not { } generic)
         {
-            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, .. type.Elements])
+            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, type.GeneratorElement, .. type.Elements])
             {
                 if (part is not null)
                 {
