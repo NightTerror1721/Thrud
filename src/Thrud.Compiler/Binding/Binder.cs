@@ -585,11 +585,11 @@ internal sealed partial class Binder
         _statement = syntax.Expression is ParenthesizedExpressionSyntax ? null : syntax.Expression;
         BoundExpression expression = BindExpression(syntax.Expression, target: null, allowVoid: true);
         _statement = outer;
-        // x?.f(), and calls the binder writes out as code, such as the raise of an event, give nothing to use; one that
-        // takes an item out does so whether it is used or not.
+        // x?.f(), and calls the binder writes out as code, such as the raise of an event, give nothing to use. The
+        // methods of the language, such as next() or the add() of a set, are calls like any other.
         bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } }
             || (syntax.Expression is InvocationSyntax && expression.Type.IsVoid)
-            || syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Name.ValueText: "pop" or "next" } };
+            || syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax };
         if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
             && !expression.Type.IsError && !isCall
             || (expression is BoundCall { Function.IsOperator: true } && syntax.Expression is not (AssignmentExpressionSyntax or PostfixUnarySyntax or PrefixUnarySyntax { Operator.Kind: SyntaxKind.PlusPlus or SyntaxKind.MinusMinus })))

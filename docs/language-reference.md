@@ -427,7 +427,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 
 ## Coroutines
 
-- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties and struct methods that are not `readonly` cannot be `co`.
+- A `co fn` can be global, nested, a method, `virtual`, `static` or in an interface. Constructors, operators, properties, struct methods that are not `readonly`, and methods of a `stack struct` cannot be `co`.
 - `start f(x)` evaluates the arguments, creates the coroutine and runs it at once until its first wait; then the scheduler owns it.
 
 | Wait | Continues |

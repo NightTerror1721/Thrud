@@ -2048,6 +2048,11 @@ internal sealed partial class ModuleBinder : TypeCompleter
             Error(Codes.CoroutineShape, syntax.Name, function.Name, "change the struct it is a method of: make it readonly");
         }
 
+        if (function.This is { Type.IsStackOnly: true } self)
+        {
+            Error(Codes.CoroutineShape, syntax.Name, function.Name, $"be a method of {self.Type.Name}: its caller may go on before it ends");
+        }
+
         for (int i = 0; i < function.Parameters.Count; i++)
         {
             ParameterSymbol parameter = function.Parameters[i];

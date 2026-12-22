@@ -7,9 +7,9 @@ namespace Thrud.Tests.Compiler;
 public sealed class GeneratorTests
 {
     /// <summary>What <c>run</c> prints; every object must be gone at the end.</summary>
-    private static string Run(string source)
+    private static string Run(string source, bool hashesAddresses = false)
     {
-        using var script = new CompiledScript(source);
+        using var script = new CompiledScript(source, hashesAddresses: hashesAddresses);
         var lines = new List<string>();
         script.Instance.Output = (_, line) => lines.Add(line);
         int before = script.Instance.LiveBlocks;
@@ -256,6 +256,42 @@ public sealed class GeneratorTests
           return 1 }
         """));
 
+    [Fact]
+    public void GenericDispatchAndIdentity() => Assert.Equal("2 q 1 2 2|2|f8|f9|89-1 true true|89|2|true false", Run("""
+        interface Src<T> { co fn all() yields T }
+        class Base<T> { public var v: T
+          constructor(v: T) { this.v = v }
+          virtual co fn all() yields T { yield v } }
+        class Two<T>: Base<T>, Src<T> { constructor(v: T): super(v) { }
+          override co fn all() yields T { yield v; super.all() } }
+        fn first<T>(b: Base<T>) -> List<T> { let r = List<T>()
+          for x in start b.all() { r.add(x) }
+          return r }
+        fn viaI<T>(b: Src<T>) -> int { var n = 0
+          for x in start b.all() { n += 1 }
+          return n }
+        class Bag<T> { var items: List<T> = List<T>()
+          co fn each() yields T { for x in items { yield x } }
+          fn add(x: T) { items.add(x) }
+          fn count() -> int { var n = 0; for x in start each() { n += 1 }; return n } }
+        co fn inf() yields int { var i = 0; try { while true { yield i; i += 1 } } finally { for x in start small() { print($"f{x}") } } }
+        co fn small() yields int { yield 8; yield 9 }
+        class A { }
+        public fn run() -> int {
+          print($"{first(Two<int>(3)).length} {first(Two<string>("q"))[1]} {first(Base<A>(A())).length} {viaI(Two<string>("z"))} {viaI(Two<int>(1))}")
+          let b = Bag<string>(); b.add("a"); b.add("b"); print($"{b.count()}")
+          for x in start inf() { if x > 2 { break } }
+          let g = start small()
+          let o: Generator<int>? = g
+          print($"{g.next() ?? 0}{o?.next() ?? 0}{o?.next() ?? -1} {g == o} {g.next() == null}")
+          o?.cancel()
+          let h = start small()
+          print($"{(h.next() ?? 0) * 10 + (h.next() ?? 0)}")
+          var s = Set<Generator<int>>(); _ = s.add(g); _ = s.add(g); _ = s.add(h); print($"{s.length}")
+          let k: any = g; print($"{k == g} {k is A}")
+          return 1 }
+        """, hashesAddresses: true));
+
     /// <summary>The game has nowhere to receive a value: a generator it calls ends with an error, and other co fns just run.</summary>
     [Fact]
     public void TheHostCannotCallAGenerator()
@@ -295,6 +331,9 @@ public sealed class GeneratorTests
     [InlineData("co fn f() yields int { return 3 }", "TH2027")]
     [InlineData("fn f() { start w(3) }", "TH2001")]
     [InlineData("fn f() { let v = g }", "TH2001")]
+    [InlineData("stack struct R { var s: Span<int>\n readonly co fn m() yields int { yield s[0] } }", "TH2173")]
+    [InlineData("extend Span<int> { co fn each() yields int { yield this[0] } }", "TH2173")]
+    [InlineData("fn f(x: Generator<int>, s: Set<int>) { x.next(); s.add(1) }", "")]
     [InlineData("struct Q { var x: int\n co fn m() { x = 1 } }", "TH2173")]
     [InlineData("co fn f() yields int { let s: Span<int> = Array<int>(3); yield 3; yield s[0] }", "TH2181")]
     [InlineData("co fn f() yields int { let s: Span<int> = Array<int>(3); yield s[0] }", "")]
