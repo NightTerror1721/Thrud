@@ -947,7 +947,42 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         }
     }
 
-    /// <summary>Whether a value of this type is also one of <paramref name="other"/>: itself, a parent, or an interface it has.</summary>
+    /// <summary>
+    /// The interface through which a value of this type is one of <paramref name="contract"/>: that one, or another
+    /// instance of it that converts by variance. Null when there is none.
+    /// </summary>
+    internal StructSymbol? Implemented(StructSymbol contract)
+    {
+        if (this == contract || AllInterfaces.Contains(contract))
+        {
+            return contract;
+        }
+
+        if (contract.Generic is not { HasVariance: true })
+        {
+            return null;
+        }
+
+        if (VariantTypes.Converts(this, contract))
+        {
+            return this;
+        }
+
+        foreach (StructSymbol type in AllInterfaces)
+        {
+            if (VariantTypes.Converts(type, contract))
+            {
+                return type;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether a value of this type is also one of <paramref name="other"/>: itself, a parent, or an interface it
+    /// has, also by variance.
+    /// </summary>
     public bool IsSubtypeOf(StructSymbol other)
     {
         for (StructSymbol? type = this; type is not null; type = type.Parent)
@@ -958,7 +993,7 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
             }
         }
 
-        return other.IsInterface && AllInterfaces.Contains(other);
+        return other.IsInterface && Implemented(other) is not null;
     }
 
     /// <summary>Whether it derives from <paramref name="other"/>, or is it.</summary>

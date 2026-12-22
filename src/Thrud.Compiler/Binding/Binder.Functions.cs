@@ -147,10 +147,11 @@ internal sealed partial class Binder
     }
 
     /// <summary>The same type, or a conversion that changes nothing in the registers: of a reference or of a function value.</summary>
-    private static bool KeepsRepresentation(TypeSymbol from, TypeSymbol to) =>
+    internal static bool KeepsRepresentation(TypeSymbol from, TypeSymbol to) =>
         from.IsSameAs(to)
         || (from.IsReference && to.IsReference && from.Special != SpecialType.Null && Conversions.IsImplicit(from, to))
-        || FunctionValueConverts(from, to);
+        || FunctionValueConverts(from, to)
+        || VariantTypes.ValueConverts(from, to);
 
     /// <summary>A function value to another function type, or to a nullable one; a nullable one only to a nullable one.</summary>
     internal static bool FunctionValueConverts(TypeSymbol from, TypeSymbol to) =>

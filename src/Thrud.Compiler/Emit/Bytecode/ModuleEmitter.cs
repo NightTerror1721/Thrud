@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using Thrud.Compiler.Binding;
 using Thrud.Compiler.Lowering;
 using Thrud.Compiler.Symbols;
@@ -65,7 +66,7 @@ internal static class ModuleEmitter
             return index;
         }
 
-        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf, LiteralIndexOf = builder.AddLiteral, HostIndexOf = HostIndexOf };
+        var emitter = new FunctionEmitter(module.Tree.Source) { TypeIndexOf = types.IndexOf, TestOf = types.TestOf, LiteralIndexOf = builder.AddLiteral, HostIndexOf = HostIndexOf };
         foreach (LoweredFunction function in functions)
         {
             FunctionSymbol symbol = function.Function!;
@@ -164,7 +165,106 @@ internal static class ModuleEmitter
         /// <summary>The classes whose objects keep type arguments, given at the end: one may be the class itself.</summary>
         private readonly List<(StructSymbol Type, int[] Arguments)> _arguments = [];
 
-        /// <summary>Gives the classes defined their type arguments, which can define more.</summary>
+        /// <summary>The classes with objects that have an interface with <c>in T</c> or <c>out T</c>, or that box a struct with one.</summary>
+        private List<StructSymbol>? _variant;
+
+        /// <summary>For a struct that converts by variance: an interface without methods that the boxes of all that convert to it have.</summary>
+        private Dictionary<StructSymbol, int>? _boxTests;
+
+        /// <summary>
+        /// The type to test for whether an object is of a class or has an interface. A box of a struct that converts
+        /// by variance is of the class of the struct it was made with, so its test is for an interface.
+        /// </summary>
+        public (int Index, bool IsInterface) TestOf(StructSymbol tested)
+        {
+            if (tested.Boxed is not { IsReadonly: true, Generic: { HasVariance: true } } boxed)
+            {
+                return (IndexOf(tested.Body), tested.IsInterface);
+            }
+
+            _boxTests ??= [];
+            if (!_boxTests.TryGetValue(boxed, out int index))
+            {
+                index = builder.DefineType(new TypeDefinition { Name = $"{boxed.Name}.<is>", Kind = TypeKind.Interface });
+                _boxTests.Add(boxed, index);
+            }
+
+            return (index, true);
+        }
+
+        /// <summary>
+        /// Gives each class, besides its interfaces, those of the module to which they convert by variance: a call or
+        /// a test through one of them finds the methods as through any other, and costs the same. Every type that the
+        /// module uses is known by now.
+        /// </summary>
+        private void CompleteVariance()
+        {
+            if (_variant is null)
+            {
+                return;
+            }
+
+            var instances = new Dictionary<StructSymbol, List<StructSymbol>>();
+            foreach (TypeSymbol used in _indexes.Keys)
+            {
+                if (used.Struct is { IsInterface: true, Generic.HasVariance: true } contract)
+                {
+                    (CollectionsMarshal.GetValueRefOrAddDefault(instances, contract.Definition, out _) ??= []).Add(contract);
+                }
+            }
+
+            var definitions = new HashSet<StructSymbol>();
+            foreach (StructSymbol type in _variant)
+            {
+                int index = _indexes[type.Body];
+                definitions.Clear();
+                foreach (StructSymbol written in type.AllInterfaces)
+                {
+                    if (!definitions.Add(written.Definition) || !instances.TryGetValue(written.Definition, out List<StructSymbol>? contracts))
+                    {
+                        continue;
+                    }
+
+                    foreach (StructSymbol contract in contracts)
+                    {
+                        if (type.Implemented(contract) is { } own && own != contract)
+                        {
+                            builder.AddImplementation(index, new InterfaceImplementation(_indexes[contract.Body], MethodsBehind(type, own)));
+                        }
+                    }
+                }
+
+                if (type.Boxed is { } boxed && _boxTests is not null)
+                {
+                    foreach ((StructSymbol tested, int test) in _boxTests)
+                    {
+                        if (tested == boxed || VariantTypes.Converts(boxed, tested))
+                        {
+                            builder.AddImplementation(index, new InterfaceImplementation(test, []));
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>What a class runs for each method of an interface it has: a slot of its vtable, or a function.</summary>
+        private static int[] MethodsBehind(StructSymbol owner, StructSymbol contract)
+        {
+            List<FunctionSymbol> required = [.. contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
+            int[] behind = new int[required.Count];
+            for (int i = 0; i < behind.Length; i++)
+            {
+                FunctionSymbol implementation = owner.Implementations.TryGetValue(required[i], out FunctionSymbol? found) ? found : required[i];
+                behind[i] = implementation.Owner is { IsInterface: false } && implementation.IsVirtual ? ~implementation.Slot : implementation.Index;
+            }
+
+            return behind;
+        }
+
+        /// <summary>
+        /// Gives the classes defined their type arguments, which can define more, and then the interfaces they have by
+        /// variance.
+        /// </summary>
         public void Complete()
         {
             for (int i = 0; i < _arguments.Count; i++)
@@ -188,6 +288,8 @@ internal static class ModuleEmitter
                     }
                 }
             }
+
+            CompleteVariance();
         }
 
         public int IndexOf(TypeSymbol type)
@@ -313,15 +415,12 @@ internal static class ModuleEmitter
             var interfaces = new List<InterfaceImplementation>();
             foreach (StructSymbol contract in hasObjects ? owner.AllInterfaces : [])
             {
-                List<FunctionSymbol> required = [.. contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
-                int[] behind = new int[required.Count];
-                for (int i = 0; i < required.Count; i++)
-                {
-                    FunctionSymbol implementation = owner.Implementations.TryGetValue(required[i], out FunctionSymbol? found) ? found : required[i];
-                    behind[i] = implementation.Owner is { IsInterface: false } && implementation.IsVirtual ? ~implementation.Slot : implementation.Index;
-                }
+                interfaces.Add(new InterfaceImplementation(IndexOf(contract.Body), MethodsBehind(owner, contract)));
+            }
 
-                interfaces.Add(new InterfaceImplementation(IndexOf(contract.Body), behind));
+            if (hasObjects && (owner.AllInterfaces.Any(i => i.Generic is { HasVariance: true }) || owner.Boxed is { IsReadonly: true, Generic: { HasVariance: true } }))
+            {
+                (_variant ??= []).Add(owner);
             }
 
             int stored = ModuleBinder.StoredCount(owner);

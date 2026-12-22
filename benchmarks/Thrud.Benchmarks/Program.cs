@@ -21,8 +21,8 @@ if (args is ["--parse", ..])
 // one of lambdas and closures, "--stages events" on one of callers and events and "--stages exceptions" on one of
 // exceptions and "--stages cleanup" on one of defer and using, and
 // "--stages checked" on one of checked arithmetic and conversions, "--stages generics"
-// on one of generic functions, "--stages generictypes" on one of generic types and "--stages contracts" on one of
-// structs and enums that implement interfaces.
+// on one of generic functions, "--stages generictypes" on one of generic types, "--stages contracts" on one of
+// structs and enums that implement interfaces, and "--stages variance" on one of interfaces with variance.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

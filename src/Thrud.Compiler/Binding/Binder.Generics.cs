@@ -113,11 +113,17 @@ internal sealed partial class Binder
         /// <summary>For each parameter, whether only number literals gave its type, which can still take another.</summary>
         private readonly bool[] _fromLiteral = new bool[function.Generic!.Arguments.Length];
 
+        /// <summary>The types known only from values that receive them, which can still become narrower.</summary>
+        private readonly bool[] _receives = new bool[function.Generic!.Arguments.Length];
+
         /// <summary>The first parameter that got two types, with them.</summary>
         public (TypeParameterSymbol Parameter, TypeSymbol First, TypeSymbol Second)? Conflict { get; private set; }
 
         /// <summary>Matches the type of a parameter with that of its argument.</summary>
-        public void Add(TypeSymbol pattern, TypeSymbol actual, bool isLiteral = false)
+        /// <param name="receives">
+        /// The value given receives values of the type, as a <c>Sink&lt;T&gt;</c> does: one for a wider type serves too.
+        /// </param>
+        public void Add(TypeSymbol pattern, TypeSymbol actual, bool isLiteral = false, bool receives = false)
         {
             if (actual.IsError || actual.Special == SpecialType.Null || !actual.HasValue)
             {
@@ -130,7 +136,7 @@ internal sealed partial class Binder
                 {
                     for (int i = 0; i < wanted.Arguments.Length; i++)
                     {
-                        Add(wanted.Arguments[i], found.Arguments[i]);
+                        Add(wanted.Arguments[i], found.Arguments[i], receives: receives != (wanted.Parameters[i].Variance == Variance.In));
                     }
                 }
 
@@ -140,10 +146,10 @@ internal sealed partial class Binder
             switch (pattern.Special)
             {
                 case SpecialType.TypeParameter when pattern.Parameter!.Ordinal >= Start && pattern.Parameter.Ordinal < Parameters.Length && Parameters[pattern.Parameter.Ordinal] == pattern.Parameter:
-                    Merge(pattern.Parameter.Ordinal, actual, isLiteral);
+                    Merge(pattern.Parameter.Ordinal, actual, isLiteral, receives);
                     break;
                 case SpecialType.Nullable:
-                    Add(pattern.Underlying!, actual.NonNull, isLiteral);
+                    Add(pattern.Underlying!, actual.NonNull, isLiteral, receives);
                     break;
                 case SpecialType.Array when actual.IsArray:
                 case SpecialType.Span when actual.IsSpan || actual.IsArray || actual.IsFixedArray:
@@ -176,10 +182,10 @@ internal sealed partial class Binder
                 case SpecialType.Function when actual.NonNull is { IsFunction: true, Signature: { } given } && given.Parameters.Count == pattern.Signature!.Parameters.Count:
                     for (int i = 0; i < given.Parameters.Count; i++)
                     {
-                        Add(pattern.Signature.Parameters[i], given.Parameters[i]);
+                        Add(pattern.Signature.Parameters[i], given.Parameters[i], receives: !receives);
                     }
 
-                    Add(pattern.Signature.Result, given.Result);
+                    Add(pattern.Signature.Result, given.Result, receives: receives);
                     break;
             }
         }
@@ -204,13 +210,34 @@ internal sealed partial class Binder
             return definition.IsInterface ? type.Class?.AllInterfaces.FirstOrDefault(i => i.Definition == definition)?.Generic : null;
         }
 
-        private void Merge(int ordinal, TypeSymbol type, bool isLiteral)
+        private void Merge(int ordinal, TypeSymbol type, bool isLiteral, bool receives)
         {
             TypeSymbol? known = Types[ordinal];
             if (known is null || (_fromLiteral[ordinal] && !isLiteral && Takes(type, known)))
             {
                 Types[ordinal] = type;
                 _fromLiteral[ordinal] = isLiteral;
+                _receives[ordinal] = receives;
+                return;
+            }
+
+            if (receives && _receives[ordinal] && KeepsRepresentation(type, known))
+            {
+                // Both receive: what the narrower one takes, the other does too.
+                Types[ordinal] = type;
+                return;
+            }
+
+            if (_receives[ordinal] && !receives && KeepsRepresentation(type, known))
+            {
+                // A value that what is known receives.
+                Types[ordinal] = type;
+                _receives[ordinal] = false;
+                return;
+            }
+
+            if (receives && KeepsRepresentation(known, type))
+            {
                 return;
             }
 
@@ -233,7 +260,7 @@ internal sealed partial class Binder
 
         /// <summary>Whether a value of the second type converts by itself to the first.</summary>
         private static bool Accepts(TypeSymbol to, TypeSymbol from) =>
-            from.Nullable == to || (!from.IsAggregate && !to.IsAggregate && Conversions.IsImplicit(from, to)) || FunctionValueConverts(from, to);
+            from.Nullable == to || (!from.IsAggregate && !to.IsAggregate && Conversions.IsImplicit(from, to)) || FunctionValueConverts(from, to) || VariantTypes.ValueConverts(from, to);
     }
 
     private TypeSymbol? Known(Deduction deduction, TypeSymbol type) => type.Substitute(deduction.Parameters, deduction.Types, _owner.Module, deduction.Start);

@@ -39,6 +39,7 @@ internal sealed partial class ModuleBinder
         var parameters = new List<TypeParameterSymbol>();
         foreach (TypeParameterSyntax parameter in syntax.Parameters.Items)
         {
+            Variance variance = Variance.None;
             if (parameter.Modifier is { } modifier)
             {
                 if (modifier.Kind == SyntaxKind.ConstKeyword)
@@ -49,7 +50,7 @@ internal sealed partial class ModuleBinder
 
                 if (ofType)
                 {
-                    Error(Codes.NotSupportedYet, modifier, "variance");
+                    variance = modifier.Kind == SyntaxKind.OutKeyword ? Variance.Out : Variance.In;
                 }
                 else
                 {
@@ -69,7 +70,7 @@ internal sealed partial class ModuleBinder
                 continue;
             }
 
-            parameters.Add(new TypeParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, around.Length + parameters.Count));
+            parameters.Add(new TypeParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, around.Length + parameters.Count) { Variance = variance });
         }
 
         return [.. parameters];

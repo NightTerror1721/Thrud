@@ -1020,6 +1020,49 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Variance: for each part an interface that gives values and one that receives them, a readonly struct, a class for
+    /// each interface, and a function that uses them through other instances and tests for one.
+    /// </summary>
+    public static string GenerateVariance(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Item {
+              var power = 1
+            }
+
+            class Sword: Item {
+              var edge = 2
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"interface Source{f}<out T> {{\n  prop last: T {{ get }}\n  fn next() -> T\n  fn each(f: fn(T)) {{ f(next()) }}\n}}\n\n")
+                .Append($"interface Sink{f}<in T> {{\n  fn put(item: T)\n}}\n\n")
+                .Append($"readonly struct Slot{f}<out T> {{\n  let item: T\n  let count: int\n}}\n\n")
+                .Append($"class Forge{f}: Source{f}<Sword> {{\n  var last: Sword = Sword()\n  fn next() -> Sword {{\n    last = Sword()\n    last.edge = {f % 9}\n    return last\n  }}\n}}\n\n")
+                .Append($"class Chest{f}: Sink{f}<Item> {{\n  var total = 0\n  fn put(item: Item) {{ total += item.power }}\n}}\n\n")
+                .Append($"fn move{f}<T>(from: Source{f}<T>, to: Sink{f}<T>) {{ to.put(from.next()) }}\n\n")
+                .Append($"fn power{f}(from: Source{f}<Item>, slot: Slot{f}<Item>) -> int => from.next().power + slot.item.power * slot.count\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let forge = Forge{f}()\n")
+                .Append($"  let chest = Chest{f}()\n")
+                .Append($"  let swords: Sink{f}<Sword> = chest\n")
+                .Append($"  move{f}(forge, swords)\n")
+                .Append($"  let any: Source{f}<Item> = forge\n")
+                .Append($"  let left = power{f}(any, Slot{f}(forge.last, n))\n")
+                .Append($"  if any is Source{f}<Sword> s {{ return s.last.edge + left + chest.total }}\n")
+                .Append("  return left\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

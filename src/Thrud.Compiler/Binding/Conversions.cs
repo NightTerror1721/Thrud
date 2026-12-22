@@ -83,5 +83,5 @@ public static class Conversions
 
     /// <summary>Whether a conversion to <paramref name="better"/> fits an argument better than one to <paramref name="other"/>.</summary>
     public static bool IsBetterTarget(TypeSymbol better, TypeSymbol other) =>
-        better != other && (IsImplicit(better, other) || IsBoxing(better, other)) && !IsImplicit(other, better);
+        better != other && (IsImplicit(better, other) || IsBoxing(better, other) || VariantTypes.ValueConverts(better, other)) && !IsImplicit(other, better);
 }

@@ -7,7 +7,7 @@ namespace Thrud.Tests.Compiler;
 public sealed class SemanticDiagnosticTests
 {
     [Theory]
-    [InlineData("TH2001", "struct S<out T> { }")]
+    [InlineData("TH2001", "struct S<const N: int> { }")]
     [InlineData("TH2002", "let a = 1\na + 1")]
     [InlineData("TH2003", "fn f() -> int => b")]
     [InlineData("TH2004", "let a = 1\nlet a = 2")]
@@ -187,6 +187,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2162", "fn f<T>() -> T => T()")]
     [InlineData("TH2163", "interface A { readonly fn f() }\nstruct S: A { fn f() { } }")]
     [InlineData("TH2164", "interface A { fn f() { } }\ninterface B { fn f() { } }\nstruct S: A, B { }")]
+    [InlineData("TH2165", "interface A<out T> { fn f(x: T) }")]
+    [InlineData("TH2166", "interface A<out T> { }\nclass B { }\nclass C: B { }\nclass D: A<B>, A<C> { }")]
     [InlineData("TH2151", "class A { fn close() { } }\nfn f() { using a = A() }")]
     [InlineData("TH2151", "fn f() { using a = 1 }")]
     [InlineData("TH2151", "interface Closeable { fn close() }\nclass A: Closeable { fn close() { } }\nfn f() { using a = A() }")]

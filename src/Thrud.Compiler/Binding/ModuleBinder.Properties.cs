@@ -322,7 +322,7 @@ internal sealed partial class ModuleBinder
                     return accessor;
                 }
 
-                if (member is FieldSymbol { IsPrivate: false } field && field.Type.IsSameAs(wanted.Type) && (!required.IsSetter || field.IsMutable))
+                if (member is FieldSymbol { IsPrivate: false } field && (required.IsSetter ? field.IsMutable && field.Type.IsSameAs(wanted.Type) : Binder.KeepsRepresentation(field.Type, wanted.Type)))
                 {
                     return FieldAccessor(field, required);
                 }

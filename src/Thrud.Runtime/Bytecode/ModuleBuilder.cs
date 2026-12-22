@@ -58,6 +58,13 @@ public sealed class ModuleBuilder
 
     public void SetType(int index, TypeDefinition type) => _types[index] = type;
 
+    /// <summary>Gives a class already defined one more interface: one that is only known to be needed later.</summary>
+    public void AddImplementation(int type, InterfaceImplementation implementation)
+    {
+        ArgumentNullException.ThrowIfNull(implementation);
+        _types[type].Add(implementation);
+    }
+
     public FunctionBuilder DefineFunction(string name, Signature signature, FrameLayout frame, FunctionFlags flags = 0)
     {
         ArgumentNullException.ThrowIfNull(signature);

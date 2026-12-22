@@ -151,7 +151,7 @@ public class GenericTypeTests
     [InlineData("TH2152", "class Only<T: Entity> { }\nclass Any<T> { let x: Only<T>? = null }")]
     [InlineData("TH2152", "class Only<T: Source<T>> { }\nclass Bad: Source<int> { fn next() -> int => 1 }\nfn f(x: Only<Bad>) { }")]
     [InlineData("TH2037", "class Two<T, T> { }")]
-    [InlineData("TH2001", "class Two<out T> { }")]
+    [InlineData("TH2001", "class Two<const N: int> { }")]
     [InlineData("TH2160", "class Two<T> where U: class { }")]
     public void MistakesAreReported(string code, string source) => Assert.Equal([code], Codes(source));
 
