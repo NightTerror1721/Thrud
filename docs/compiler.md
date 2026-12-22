@@ -1093,7 +1093,7 @@ Decided while building it (22 Dec 2026):
 - **A variant parameter in a position that does not suit it** is TH2165, at the type where it is written. In a class or a struct only the read-only members count, as in the language.
 - **Two instances of an interface of which one converts to the other** are TH2166, also when one comes from the parent.
 - **An interface of itself.** `class C: Sink<Sink<C>>` can make a conversion ask the same question without end. The compiler looks 16 types deep and then answers no.
-- **Not built yet:** classes, structs that are not `readonly` and enums can declare `in T` and `out T`, and their positions are checked, but they convert only through `readonly`, and neither `readonly T` nor `readonly class` and `readonly enum` exist in the compiler. They are the first part of phase 9. A field such as `List<T>` in a `readonly struct` with `out T` gives TH2001 for the same reason: it is only safe once what the field refers to is read-only.
+- **Through `readonly`:** classes, structs that are not `readonly`, enums and collections convert since [phase 9](#phase-9-read-only-types-and-type-operators).
 
 **Measured (22 Dec 2026).** On the 23 files of earlier parts and on those of the second and third pull requests, the output is byte for byte the same as before, and binding the file of phase 2 allocates the same 467 bytes per line. In a loop of 100,000 turns, on CoreCLR, in microseconds, the same in two runs unless both are given:
 
@@ -1149,6 +1149,28 @@ Compile cost. On a generated file (`--stages readonly`: 10,013 lines; per group,
 | Emit | 10.4 to 14.4 ms | 10.3 to 10.8 ms | 895 to 897 and 888 to 889 bytes |
 
 In files without `readonly`, binding allocates the same (classes), 8 bytes more per line (maps) or about 50 more (generic types, 1%), and the times do not change beyond the noise.
+
+**Second pull request, done (22 Dec 2026):** `readonly class` and `readonly enum`; and the conversions of classes, structs, enums, arrays, lists, sets, maps and spans whose values are only read: `List<Orc>` to `readonly List<Creature>`, `Box<Orc>` to `readonly Box<Creature>`.
+
+- **A `readonly` type has no views.** Its fields have the type `readonly T` as if it were written, so its values give read-only things by themselves and `readonly X` is the same symbol as `X`.
+- **A method of a `readonly` type that returns what it holds says so** (decided 22 Dec 2026): `fn get() -> readonly T`. The rule for the `readonly fn` of other types, whose result follows the value they are called on, does not serve here: `Slot<Orc>` converts to a writable `Source<Orc>`, the interface it implements, and its result would come out writable.
+- **A conversion of what is only read emits nothing**, as with interfaces. The verifier and the opcodes do not know the class of a reference, so nothing changes there.
+- **The argument of a generic type converts as written.** `readonly List<List<Orc>>` is a `readonly List<List<Creature>>`, because all that a list gives through a view is read-only. `readonly Box<Box<Orc>>` is not a `readonly Box<Box<Creature>>`: a method such as `readonly fn each(f: fn(T))` would hand `f` a `Box<Orc>` that it could change. For the same reason a field `Box<Box<T>>` or a base `Source<List<T>>` is TH2165 in a type with `out T`. `readonly fn all() -> List<T>` is valid in a class, where a view gives the list as read-only.
+- **`is`, `as` and `match` on a view follow the conversion**: a `Box<Orc>` seen as read-only is a `Box<Creature>`, and seen as writable it is not. The test uses the hidden interface `Box<Creature>.<is>` that boxes of structs already had, now also in the objects of the classes that convert, and only when some code tests for it.
+- **A method that is not virtual runs the instance of the view.** A `readonly fn empty() -> Box<T>` called on a `Box<Orc>` seen as `readonly Box<Creature>` makes a `Box<Creature>`. A virtual one makes a `Box<Orc>`.
+- **A property with storage of a `readonly` type cannot have `set`** (TH2035). A `readonly class` with a parent that is not `readonly`, or the reverse, is TH2084.
+
+Compile cost. On a generated file (`--stages readonlytypes`: 10,043 lines, 241 KiB; per group, a `readonly class`, a `readonly enum` and a class with `out T`, and functions that use them and a list through instances of the parent class), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 6.7 to 7.4 ms | 1,903 bytes |
+| Bind | 15 to 16 ms | 2,939 to 2,952 bytes |
+| Lower | 2.3 to 2.6 ms | 369 to 379 bytes |
+| Flow analysis | 2.4 to 2.7 ms | 185 bytes |
+| Emit | 65 to 68 ms | 753 bytes |
+
+Emit took 11 ms in another run, with the concurrent collector, in which binding took 72 ms instead: probably a collection of gen2 that falls in one or the other. On the files of generic types and of read-only types, binding allocates the same as before or 2 bytes more per line, and the times do not change beyond the noise. The 27 generated files of earlier parts give the same module, byte for byte.
 
 ### Where the rest of the roadmap fits
 

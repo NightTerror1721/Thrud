@@ -1098,6 +1098,39 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Types that are only read: for each part a readonly class and a readonly enum with <c>out T</c>, a class that can
+    /// change with it, and functions that take them, and a list, through instances of the parent class.
+    /// </summary>
+    public static string GenerateReadonlyTypes(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Item {
+              var power = 1
+            }
+
+            class Sword: Item {
+              var edge = 2
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"readonly class Card{f}<out T> {{\n  let item: T\n  let all: List<T>\n  constructor(item: T, all: List<T>) {{\n    this.item = item\n    this.all = all\n  }}\n  fn best() -> readonly T => item\n  fn count() -> int => all.length + {f % 7}\n}}\n\n")
+                .Append($"readonly enum Found{f}<out T> {{\n  Some(item: T)\n  None\n}}\n\n")
+                .Append($"class Bag{f}<out T> {{\n  var held: T\n  constructor(held: T) {{ this.held = held }}\n  readonly fn get() -> T => held\n  fn put(item: T) {{ held = item }}\n}}\n\n")
+                .Append($"fn power{f}(card: Card{f}<Item>, found: Found{f}<Item>) -> int {{\n  let more = match found {{\n    case .Some(i) => i.power\n    case .None => 0\n  }}\n  return card.best().power + card.item.power + card.count() + more\n}}\n\n")
+                .Append($"fn weigh{f}(bag: readonly Bag{f}<Item>, items: readonly List<Item>) -> int {{\n  var sum = bag.get().power + bag.held.power\n  for i in items {{ sum += i.power }}\n  return bag is Bag{f}<Sword> s ? sum + s.held.edge : sum\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let swords: List<Sword> = [Sword()]\n  let bag = Bag{f}(swords[0])\n  bag.put(Sword())\n")
+                .Append($"  return power{f}(Card{f}(swords[0], swords), Found{f}<Sword>.Some(swords[0])) + weigh{f}(bag, swords) + n\n}}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

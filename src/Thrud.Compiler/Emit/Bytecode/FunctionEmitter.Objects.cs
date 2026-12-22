@@ -34,7 +34,7 @@ internal sealed partial class FunctionEmitter
     public Func<TypeSymbol, int> TypeIndexOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
 
     /// <summary>The type to test for whether an object is of a class or has an interface, and whether it is an interface.</summary>
-    public Func<StructSymbol, (int Index, bool IsInterface)> TestOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
+    public Func<TypeSymbol, (int Index, bool IsInterface)> TestOf { get; init; } = _ => throw new InvalidOperationException("No type table for classes.");
 
     /// <summary>The index of an extern function in the imports of the module.</summary>
     public Func<FunctionSymbol, int> HostIndexOf { get; init; } = _ => throw new InvalidOperationException("No imports for extern functions.");
@@ -193,7 +193,7 @@ internal sealed partial class FunctionEmitter
             return;
         }
 
-        (int index, bool isInterface) = TestOf(Conversions.ClassOf(type)!);
+        (int index, bool isInterface) = TestOf(type.NonNull);
         Instruction(isInterface ? OpCode.IsIface : OpCode.IsType, target, value, index);
     }
 
@@ -206,7 +206,7 @@ internal sealed partial class FunctionEmitter
             return;
         }
 
-        Instruction(OpCode.CheckType, value, wide: TestOf(Conversions.ClassOf(type)!).Index);
+        Instruction(OpCode.CheckType, value, wide: TestOf(type.NonNull).Index);
     }
 
     /// <summary><c>x is Enemy</c>: whether the object is of the class, or implements the interface; false for null.</summary>

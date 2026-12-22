@@ -36,7 +36,7 @@ public sealed class StackStructTests(ITestOutputHelper output)
 
         readonly stack struct Frozen { let s: Span<int> }
 
-        fn sum(xs: Span<int>) -> int {
+        fn sum(xs: readonly Span<int>) -> int {
             var total = 0
             for x in xs { total += x }
             return total

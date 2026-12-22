@@ -734,7 +734,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// </summary>
     private void DeclareStruct(TypeDeclarationSyntax syntax, bool isClass, bool isInterface = false)
     {
-        Modifiers modifiers = CheckModifiers(syntax, isInterface ? Modifiers.None : isClass ? Modifiers.Abstract | Modifiers.Sealed : Modifiers.Readonly);
+        Modifiers modifiers = CheckModifiers(syntax, isInterface ? Modifiers.None : isClass ? Modifiers.Abstract | Modifiers.Sealed | Modifiers.Readonly : Modifiers.Readonly);
         bool isPublic = modifiers.Has(Modifiers.Public);
         if (!TryName(syntax.Name, out string name))
         {
@@ -1057,7 +1057,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
             }
         }
 
-        bool isPublic = CheckModifiers(syntax);
+        Modifiers modifiers = CheckModifiers(syntax, Modifiers.Readonly);
+        bool isPublic = modifiers.Has(Modifiers.Public);
         if (!TryName(syntax.Name, out string name))
         {
             return;
@@ -1084,6 +1085,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         var enumeration = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic && generic is null)
         {
             Generic = generic,
+            IsReadonly = modifiers.Has(Modifiers.Readonly),
             IsEnum = true,
             HasData = hasData,
             IsFlags = isFlags,
@@ -1315,6 +1317,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
                 string name = parameter.Name.ValueText;
                 TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type);
+                type = enumeration.IsReadonly ? type.AsWritten : type;
                 if (!names.Add(name) && !parameter.Name.IsMissing)
                 {
                     Error(Codes.DuplicateParameter, parameter.Name, name);
@@ -1387,6 +1390,11 @@ internal sealed partial class ModuleBinder : TypeCompleter
             {
                 Error(Codes.NullNeedsType, syntax.Binding, field.Name);
                 field.Type = TypeSymbol.Error;
+            }
+
+            if (structure.IsReadonly)
+            {
+                field.Type = field.Type.AsWritten;
             }
 
             if (field.IsWeak && !CanBeWeak(field.Type, syntax.Binding, field.Name))
