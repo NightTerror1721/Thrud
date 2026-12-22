@@ -93,6 +93,12 @@ public sealed class ModuleMetadataTests
     [InlineData("let x: int = 1", "let x: i64 = 1", "int(other.x)")]
     [InlineData("class A { let n: int; constructor(k: int) { n = k }; virtual fn v() { } }", "class A { let n: int; constructor(k: int) { n = k; v() }; virtual fn v() { } }", "B().n\nclass B: other.A { constructor(): super(1) { } }")]
     [InlineData("fn f(g: fn() -> int) -> int => 1", "fn f(g: fn() -> int) -> int => g()", "other.f(() => 2)")]
+    [InlineData("fn f(x: f64 = 1.5) -> f64 => x", "fn f(x: f64 = 2.5) -> f64 => x", "int(other.f())")]
+    [InlineData("class C { prop p: int { get => field; set => field = value } = 1 }", "class C { prop p: int { get => field + 1; set => field = value } = 1 }", "other.C().p")]
+    [InlineData("struct C { prop p: int { get => field } = 1 }", "struct C { prop p: int { get => field + 1 } = 1 }", "other.C().p")]
+    [InlineData("class C { static prop p: int { get; set } = 1 }", "class C { static prop p: int { get => field + 1; set => field = value } = 1 }", "other.C.p")]
+    [InlineData("class C { static prop p: int { get => field + 1; set => field = value } = 1 }", "class C { static prop p: int { get; set } = 1 }", "other.C.p")]
+    [InlineData("extend List<T> { fn f() -> int => 1 }", "extend List<T> { fn f() -> int => 2 }", "[1, 2].f()")]
     [InlineData("interface I { fn f() -> int => 1 }", "interface I { fn f() -> int => 2 }", "f(C())\nfn f(x: other.I) -> int => x.f()\nclass C: other.I { }")]
     public void AFileOutOfDateDoesNotLoad(string before, string after, string body)
     {
@@ -133,6 +139,19 @@ public sealed class ModuleMetadataTests
         Assert.Equal(1, Run([.. first, test]));
         string error = Assert.Throws<ModuleLoadException>(() => Run([.. second, test])).Message;
         Assert.Contains("'P'", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("const N = 1", "const N = 2", "import base.{N as M}\nconst K = M", "other.K")]
+    [InlineData("const N = 1", "const N = 2", "import base as b\nconst K = b.N", "other.K")]
+    [InlineData("struct P { let x: int = 1 }", "struct P { let x: int = 2 }", "import base.{P as Q}\nfn f<T>(t: T) -> int => Q().x", "other.f(1)")]
+    [InlineData("struct P { let x: int = 1; let y: int = 5 }", "struct P { let y: int = 5; let x: int = 1 }", "import base.{P as Q}\nfn get() -> Q => Q()", "other.get().x")]
+    public void NamesThatAnImportChangesLeadToTheirDeclarations(string before, string after, string other, string body)
+    {
+        CompiledModule[] first = Emit([Source("base", before), Source("other", other)]), second = Emit([Source("base", after), Source("other", other)]);
+        CompiledModule test = Emit([Source("test", Test(body))], first)[0];
+        Assert.Equal(1, Run([.. first, test]));
+        Assert.Throws<ModuleLoadException>(() => Run([.. second, test]));
     }
 
     [Fact]

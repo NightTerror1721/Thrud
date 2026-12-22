@@ -10,7 +10,8 @@ public sealed class ModuleMetadata
 {
     /// <summary>
     /// What other modules can have in their code, each with a hash of all they depend on. The first word of a name says
-    /// what it is: <c>fn</c>, <c>let</c>, <c>type</c>, or <c>code</c> for what is compiled into those that use it.
+    /// what it is: <c>fn</c>, <c>let</c>, <c>type</c>, <c>import</c> for names of others that it passes on, or <c>code</c> for
+    /// what is compiled into those that use it.
     /// </summary>
     public IReadOnlyList<(string Name, ulong Hash)> Declarations { get; init; } = [];
 

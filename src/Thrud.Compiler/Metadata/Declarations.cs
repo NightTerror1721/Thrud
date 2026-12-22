@@ -45,7 +45,9 @@ internal static class Declarations
     }
 
     public static ulong HashOf(GlobalSymbol global) =>
-        ModuleMetadata.HashOf($"{(global.IsWeak ? "weak " : "")}{(global.IsMutable ? "var" : "let")} {SharedNames.Of(global.Type)}");
+        ModuleMetadata.HashOf(
+            $"{(global.IsWeak ? "weak " : "")}{(global.IsMutable ? "var" : "let")} {SharedNames.Of(global.Type)}"
+            + string.Concat(global.Owner?.Members.OfType<FunctionSymbol>().Where(f => f.AccessorGlobal == global).Select(f => " " + f.Name) ?? []));
 
     /// <summary>
     /// All that the code of others has of a type: what it is, the types of its fields and where they are, its virtual
@@ -85,6 +87,12 @@ internal static class Declarations
             {
                 text.Append(CultureInfo.InvariantCulture, $" {members[start + i].Offset}");
             }
+        }
+
+        // Using these is using the storage of their property, without a call.
+        foreach (FunctionSymbol accessor in type.Members.OfType<FunctionSymbol>().Where(f => f.AccessorField is not null))
+        {
+            text.Append('\n').Append(accessor.Name);
         }
 
         if (type.IsInterface)

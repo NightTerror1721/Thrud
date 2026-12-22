@@ -106,6 +106,15 @@ internal sealed class Outline
         }
 
         RemoveImports(imports);
+        foreach ((ImportDeclarationSyntax syntax, _, _, OutlineEntry brought) in imports)
+        {
+            if (syntax.PublicKeyword is null && syntax.Names?.Names.Items.Any(n => n.Alias is not null) == true)
+            {
+                // The code of the module says another name than the declaration has.
+                Entries.Add(brought);
+            }
+        }
+
         Text = _text.ToString().TrimEnd('\n');
     }
 
