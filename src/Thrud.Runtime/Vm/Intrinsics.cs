@@ -94,6 +94,20 @@ public static unsafe partial class Intrinsics
         new("object.to_string", "(ref) -> (ref)", &ObjectToString),
         new("array.equals", "(ref, ref, i32) -> (bool)", &ArrayEquals),
         new("coroutine.cancel", "(ref) -> ()", &CoroutineCancel),
+        new("coroutine.start", "(ref) -> ()", &CoroutineStart),
+        new("coroutine.current", "() -> (ref)", &CoroutineCurrent),
+        new("coroutine.wait_frames", "(i32) -> ()", &WaitFrames),
+        new("coroutine.wait_time", "(f64) -> ()", &WaitTime),
+        new("coroutine.wait_real_time", "(f64) -> ()", &WaitRealTime),
+        new("coroutine.wait_event", "() -> ()", &WaitEvent),
+        new("coroutine.await", "(ref) -> ()", &CoroutineAwait),
+        new("coroutine.wait_ends", "(bool) -> (bool)", &WaitEnds),
+        new("coroutine.wake", "() -> ()", &CoroutineWake),
+        new("coroutine.woken", "() -> (i32)", &CoroutineWoken),
+        new("coroutine.outcome", "(ref) -> (i32)", &CoroutineOutcome),
+        new("coroutine.check", "(ref) -> ()", &CoroutineCheck),
+        new("coroutine.values", "(ref) -> (ptr)", &CoroutineValues),
+        new("coroutine.exception", "(ref) -> (ref)", &CoroutineException),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -917,6 +931,127 @@ public static unsafe partial class Intrinsics
 
     /// <summary>Ends a coroutine that is not running, with its pending <c>finally</c> blocks.</summary>
     private static Status CoroutineCancel(ExecState* s, ulong* w) => Coroutines.Cancel(s, (ObjectHeader*)w[0]);
+
+    /// <summary>Gives a new coroutine to the scheduler and runs it until its first wait. Its exceptions stay in it.</summary>
+    private static Status CoroutineStart(ExecState* s, ulong* w) => s->Host.Instance.Schedule(s, (ObjectHeader*)w[0]);
+
+    /// <summary>The coroutine that is running, which the scheduler must have.</summary>
+    private static Status CoroutineCurrent(ExecState* s, ulong* w)
+    {
+        ObjectHeader* current = Scheduler.Current(s);
+        if (current == null)
+        {
+            return Status.InvalidCoroutine;
+        }
+
+        current->Strong++;
+        *w = (ulong)current;
+        return Status.Ok;
+    }
+
+    // What the next Yield waits for. Without any of these, the next frame.
+
+    private static Status WaitFrames(ExecState* s, ulong* w) =>
+        Scheduler.Request(s, (int)w[0] > 1 ? WaitKind.Frames : WaitKind.Frame, (int)w[0]);
+
+    private static Status WaitTime(ExecState* s, ulong* w) => Scheduler.Request(s, WaitKind.Time, F64(w[0]));
+
+    private static Status WaitRealTime(ExecState* s, ulong* w) => Scheduler.Request(s, WaitKind.RealTime, F64(w[0]));
+
+    /// <summary>A function that calls <c>coroutine.wake</c>, subscribed to an event.</summary>
+    private static Status WaitEvent(ExecState* s, ulong* w) => Scheduler.Request(s, WaitKind.Signal, 0);
+
+    /// <summary>
+    /// Whether the current coroutine has to wait for those given to <c>coroutine.await</c>: for all of them, or for any,
+    /// and then <c>coroutine.woken</c> says which has ended.
+    /// </summary>
+    private static Status WaitEnds(ExecState* s, ulong* w)
+    {
+        Status status = Scheduler.TryWaitForEnds(s, (w[0] & 1) != 0, out bool waits);
+        return status == Status.Ok ? Return(w, waits) : status;
+    }
+
+    /// <summary>The end of a coroutine, together with those given before.</summary>
+    private static Status CoroutineAwait(ExecState* s, ulong* w) => Scheduler.Await(s, (ObjectHeader*)w[0]);
+
+    /// <summary>Wakes the coroutine that is the environment of the function, and gives it the function's parameters.</summary>
+    private static Status CoroutineWake(ExecState* s, ulong* w) => Scheduler.WakeByEvent(s);
+
+    /// <summary>
+    /// What ended the last wait of the current coroutine: the position of the coroutine that ended, 0 for an event, or
+    /// -1 if the time passed.
+    /// </summary>
+    private static Status CoroutineWoken(ExecState* s, ulong* w) =>
+        Scheduler.Current(s) == null ? Status.InvalidCoroutine : Return(w, Scheduler.StateOf(s->Context)->Woken);
+
+    /// <summary>0 it has not ended, 1 with its results, 2 with an exception, 3 cancelled.</summary>
+    private static Status CoroutineOutcome(ExecState* s, ulong* w)
+    {
+        var o = (ObjectHeader*)w[0];
+        Status status = Scheduler.Check(s, o);
+        return status == Status.Ok ? Return(w, Scheduler.OutcomeOf(o)) : status;
+    }
+
+    /// <summary>Throws what ended a coroutine, if it was not its return.</summary>
+    private static Status CoroutineCheck(ExecState* s, ulong* w)
+    {
+        var o = (ObjectHeader*)w[0];
+        Status status = Scheduler.Check(s, o);
+        if (status != Status.Ok)
+        {
+            return status;
+        }
+
+        switch (Scheduler.OutcomeOf(o))
+        {
+            case Scheduler.HasResult:
+                return Status.Ok;
+            case Scheduler.HasException:
+                WaitState* wait = Scheduler.StateOf(o);
+                wait->IsObserved = true;
+                wait->Exception->Strong++;
+                Unwinder.SetException(s, wait->Exception);
+                return Status.Exception;
+            case Scheduler.WasCancelled:
+                return Status.Cancelled;
+            default:
+                return Status.InvalidCoroutine;
+        }
+    }
+
+    /// <summary>
+    /// Where the results of a coroutine are, or what the event it waited for gave: a register each. They stay there
+    /// until it waits again or is freed.
+    /// </summary>
+    private static Status CoroutineValues(ExecState* s, ulong* w)
+    {
+        var o = (ObjectHeader*)w[0];
+        Status status = Scheduler.Check(s, o);
+        if (status == Status.Ok && Scheduler.StateOf(o)->Values == null)
+        {
+            status = Status.InvalidCoroutine;
+        }
+
+        *w = status == Status.Ok ? (ulong)Scheduler.StateOf(o)->Values : 0;
+        return status;
+    }
+
+    /// <summary>The exception that ended a coroutine, or null. Whoever reads it takes care of it.</summary>
+    private static Status CoroutineException(ExecState* s, ulong* w)
+    {
+        var o = (ObjectHeader*)w[0];
+        Status status = Scheduler.Check(s, o);
+        if (status != Status.Ok)
+        {
+            return status;
+        }
+
+        WaitState* wait = Scheduler.StateOf(o);
+        wait->IsObserved |= wait->Exception != null;
+        Heap.Retain((ulong)wait->Exception);
+        *w = (ulong)wait->Exception;
+        return Status.Ok;
+    }
 
     private readonly struct Entry(string name, string signature, delegate*<ExecState*, ulong*, Status> function)
     {

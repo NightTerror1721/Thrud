@@ -18,7 +18,8 @@ internal sealed class Script : IDisposable
         ThrudModule module = Assembler.Assemble("module test\n" + text);
         Instance = runtime.CreateInstance(options);
         Assert.Equal(Status.Ok, Instance.Load(module));
-        _twin = Twin.Create(Instance, options, runtime, module);
+        Failures = Twin.FailuresOf(Instance);
+        _twin = Twin.Create(Instance, options, runtime, module, Failures);
         _initialBlocks = Instance.LiveBlocks;
     }
 
@@ -70,6 +71,17 @@ internal sealed class Script : IDisposable
 
     /// <summary>Checks that nothing created since loading is still alive.</summary>
     public void AssertNoLeaks() => Assert.Equal(_initialBlocks, Instance.LiveBlocks);
+
+    /// <summary>Runs a frame of a second, or of the time given.</summary>
+    public void Frame(double seconds = 1, double realSeconds = 1)
+    {
+        _twin?.Start();
+        Instance.RunFrame(seconds, realSeconds);
+        _twin?.RepeatFrame(seconds, realSeconds);
+    }
+
+    /// <summary>How the coroutines that nobody waited for failed.</summary>
+    public List<string> Failures { get; }
 
     public void Dispose()
     {

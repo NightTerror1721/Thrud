@@ -690,7 +690,10 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     public TypeSymbol? GeneratorElement { get; private init; }
 
     /// <summary>A class of the language itself made for the types it holds, a collection or a generator: it has no declaration.</summary>
-    internal bool IsOfLanguage => ListElement is not null || MapKey is not null || GeneratorElement is not null;
+    internal bool IsOfLanguage => ListElement is not null || MapKey is not null || GeneratorElement is not null || CoroutineResult is not null;
+
+    /// <summary>For <c>Coroutine&lt;R&gt;</c>, a class of the compiler as that of generators: what it gives when it ends, or void.</summary>
+    public TypeSymbol? CoroutineResult { get; private init; }
 
     /// <summary>The fields of a list: <c>items</c>, then <c>count</c>.</summary>
     public FieldSymbol ListItems => Fields[0];
@@ -783,6 +786,10 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>Makes <c>Generator&lt;T&gt;</c>; <see cref="TypeSymbol.GeneratorOf"/> keeps one for each type of values.</summary>
     internal static StructSymbol MakeGenerator(TypeSymbol element) =>
         new($"Generator<{element.Name}>", null!, default, null!, isPublic: true) { IsClass = true, IsSealed = true, GeneratorElement = element, StandardName = "coroutine" };
+
+    /// <summary>Makes <c>Coroutine&lt;R&gt;</c>; <see cref="TypeSymbol.CoroutineOf"/> keeps one for each type of results.</summary>
+    internal static StructSymbol MakeCoroutine(TypeSymbol result) =>
+        new($"Coroutine<{result.Name}>", null!, default, null!, isPublic: true) { IsClass = true, IsSealed = true, CoroutineResult = result, StandardName = "coroutine" };
 
     /// <summary>
     /// For <c>Map&lt;K, V&gt;</c> and <c>Set&lt;T&gt;</c>, classes of the compiler: the type of the keys. Such a

@@ -131,6 +131,45 @@ internal static class IntrinsicFunctions
     /// <summary>Ends a coroutine that is not running, with its pending <c>finally</c> blocks.</summary>
     public static FunctionSymbol CoroutineCancel { get; } = Writing(Make("coroutine.cancel", TypeSymbol.Void, TypeSymbol.I32.GeneratorOf));
 
+    // Those of the scheduler. The waits only say until when: the Yield that follows waits.
+
+    private static readonly TypeSymbol s_coroutine = TypeSymbol.I32.CoroutineOf;
+
+    /// <summary>Gives a new coroutine to the scheduler and runs it until its first wait.</summary>
+    public static FunctionSymbol CoroutineStart { get; } = Writing(Make("coroutine.start", TypeSymbol.Void, s_coroutine));
+
+    public static FunctionSymbol CoroutineCurrent { get; } = Make("coroutine.current", s_coroutine);
+
+    public static FunctionSymbol WaitFrames { get; } = Make("coroutine.wait_frames", TypeSymbol.Void, TypeSymbol.I32);
+
+    public static FunctionSymbol WaitTime { get; } = Make("coroutine.wait_time", TypeSymbol.Void, TypeSymbol.F64);
+
+    public static FunctionSymbol WaitRealTime { get; } = Make("coroutine.wait_real_time", TypeSymbol.Void, TypeSymbol.F64);
+
+    public static FunctionSymbol WaitEvent { get; } = Make("coroutine.wait_event", TypeSymbol.Void);
+
+    /// <summary>Adds a coroutine to those whose end the next wait is for.</summary>
+    public static FunctionSymbol CoroutineAwait { get; } = Make("coroutine.await", TypeSymbol.Void, s_coroutine);
+
+    /// <summary>Whether there is something to wait for: the end of all those given, or of any.</summary>
+    public static FunctionSymbol WaitEnds { get; } = Make("coroutine.wait_ends", TypeSymbol.Bool, TypeSymbol.Bool);
+
+    public static FunctionSymbol CoroutineWake { get; } = Writing(Make("coroutine.wake", TypeSymbol.Void));
+
+    /// <summary>What ended the last wait: the position of a coroutine, 0 for an event, -1 if the time passed.</summary>
+    public static FunctionSymbol CoroutineWoken { get; } = Make("coroutine.woken", TypeSymbol.I32);
+
+    /// <summary>0 it has not ended, 1 with its result, 2 with an exception, 3 cancelled.</summary>
+    public static FunctionSymbol CoroutineOutcome { get; } = Make("coroutine.outcome", TypeSymbol.I32, s_coroutine);
+
+    /// <summary>Throws what ended a coroutine, if it was not its return.</summary>
+    public static FunctionSymbol CoroutineCheck { get; } = Make("coroutine.check", TypeSymbol.Void, s_coroutine);
+
+    /// <summary>Where a coroutine keeps its result, or what its event gave.</summary>
+    public static FunctionSymbol CoroutineValues { get; } = Make("coroutine.values", TypeSymbol.Pointer, s_coroutine);
+
+    public static FunctionSymbol CoroutineException { get; } = Make("coroutine.exception", TypeSymbol.Environment, s_coroutine);
+
     private static readonly FunctionSymbol s_fromBool = Make("string.from_bool", TypeSymbol.String, TypeSymbol.Bool);
     private static readonly FunctionSymbol s_fromChar = Make("string.from_char", TypeSymbol.String, TypeSymbol.Char);
     private static readonly FunctionSymbol s_fromI32 = Make("string.from_i32", TypeSymbol.String, TypeSymbol.I32);

@@ -1366,6 +1366,7 @@ internal sealed partial class Binder
             : type.IsSpan ? BindSpanCall(syntax, receiver, member, arguments)
             : type.IsMap || type.IsSet ? BindMapCall(syntax, receiver, member, arguments)
             : type.IsGenerator ? BindGeneratorCall(syntax, receiver, member, arguments)
+            : type.IsCoroutine ? BindCoroutineMethod(syntax, receiver, member)
             : null;
     }
 
@@ -1406,6 +1407,11 @@ internal sealed partial class Binder
                 if (found is null && name.ValueText == "print")
                 {
                     return BindPrint(syntax, arguments);
+                }
+
+                if (found is null && s_waits.Contains(name.ValueText))
+                {
+                    return BindWait(syntax, name.ValueText);
                 }
 
                 if (found is null && name.ValueText is "assert" or "panic" or "unreachable")

@@ -744,7 +744,7 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
-            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, type.GeneratorElement, type.Signature?.Result, .. type.Elements, .. type.Signature?.Parameters ?? []])
+            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, type.GeneratorElement, type.CoroutineResult, type.Signature?.Result, .. type.Elements, .. type.Signature?.Parameters ?? []])
             {
                 if (part is not null)
                 {

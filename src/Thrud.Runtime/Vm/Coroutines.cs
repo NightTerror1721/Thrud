@@ -87,6 +87,18 @@ internal static unsafe class Coroutines
             return Status.InvalidCoroutine;
         }
 
+        WaitState* wait = Scheduler.StateOf(o);
+        if (wait->IsScheduled)
+        {
+            // What it waits for resumes it, and nobody else.
+            if (!wait->CanResume)
+            {
+                return Status.InvalidCoroutine;
+            }
+
+            wait->CanResume = false;
+        }
+
         if (context->Started)
         {
             // The values arrive at the registers of the Yield that suspended it. The first time there is
@@ -118,8 +130,11 @@ internal static unsafe class Coroutines
         StackContext* context = s->Context;
         Instruction ins = *s->Ip;
         if (context == &s->Main || context->HostDepth != s->HostDepth || !CanSuspend(s)
+            || (ins.B > 0 && Scheduler.StateOf(context)->IsScheduled)
             || !TryDeliver(context->Resumer, 0, s->Base + ins.A, ins.B))
         {
+            Scheduler.Forget(s);
+
             // Not in a coroutine, or the game's own frames or those of a normal function are in between. The references
             // came counted, for a resumer that will not get them.
             for (int i = 0; i < 16; i++)
@@ -151,7 +166,15 @@ internal static unsafe class Coroutines
     {
         StackContext* context = s->Context;
         Status status = Status.Ok;
-        if (results != null && !TryDeliver(context->Resumer, 1, results, count))
+        WaitState* wait = Scheduler.StateOf(context);
+        if (results != null && wait->IsScheduled)
+        {
+            // They are for whoever asks later, not for the scheduler.
+            status = Scheduler.TryKeep(s, wait, results, context->CallStart[1].Function->Results, count) ? Status.Ok : Status.OutOfMemory;
+            count = 0;
+        }
+
+        if (results != null && status == Status.Ok && !TryDeliver(context->Resumer, 1, results, count))
         {
             status = Status.InvalidCoroutine;
         }
@@ -191,6 +214,11 @@ internal static unsafe class Coroutines
         if (context->State != CoroutineState.Suspended)
         {
             return context->State == CoroutineState.Finished ? Status.Ok : Status.InvalidCoroutine;
+        }
+
+        if (Scheduler.StateOf(o)->IsScheduled)
+        {
+            return Status.InvalidCoroutine;
         }
 
         s->Budget -= Interpreter.CallCost;
@@ -250,7 +278,7 @@ internal static unsafe class Coroutines
 
     public static StackContext* ContextOf(ObjectHeader* o) => &((CoroutineData*)(o + 1))->Context;
 
-    private static ObjectHeader* ObjectOf(StackContext* context) =>
+    public static ObjectHeader* ObjectOf(StackContext* context) =>
         (ObjectHeader*)((byte*)context - sizeof(ulong)) - 1;
 
     /// <summary>

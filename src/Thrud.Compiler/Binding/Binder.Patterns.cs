@@ -134,7 +134,7 @@ internal sealed partial class Binder
             return _owner.Module.BoxFor(to).Type.As(from.View);
         }
 
-        if (isAny && (to.IsString || to.IsArray || to.IsList || to.IsMap || to.IsSet || to.IsGenerator))
+        if (isAny && (to.IsString || to.IsArray || to.IsList || to.IsMap || to.IsSet || to.IsGenerator || to.IsCoroutine))
         {
             if (!HasOwnClass(to))
             {
@@ -179,7 +179,7 @@ internal sealed partial class Binder
     /// </summary>
     private static bool HasOwnClass(TypeSymbol type)
     {
-        return type.IsGenerator ? false
+        return type.IsGenerator || type.IsCoroutine ? false
             : type.IsArray || type.IsList ? !IsShared((type.ElementType ?? type.ListElement)!)
             : (!type.IsMap && !type.IsSet) || !(IsShared(type.MapKey!) || (type.MapValue is { } value && IsShared(value)));
 

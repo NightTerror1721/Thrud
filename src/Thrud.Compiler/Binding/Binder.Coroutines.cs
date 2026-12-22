@@ -92,13 +92,8 @@ internal sealed partial class Binder
     private BoundExpression Start(SyntaxNode syntax, BoundCall call, TypeSymbol? yielded, bool direct)
     {
         FunctionSymbol function = call.Function;
-        if (yielded is null)
-        {
-            Error(Codes.NotSupportedYet, syntax, "start of a co fn that yields nothing");
-            return new BoundErrorExpression(syntax);
-        }
-
-        if (yielded.IsError)
+        TypeSymbol result = yielded ?? (call.Receiver is { } from ? function.ReturnType.As(from.Type.View) : function.ReturnType);
+        if (result.IsError || (yielded is null && RejectStackOnly(result, syntax)))
         {
             return new BoundErrorExpression(syntax);
         }
@@ -116,7 +111,17 @@ internal sealed partial class Binder
             call = new BoundCall(syntax, starter, [receiver, .. call.Arguments], call.EvaluationOrder.Count == 0 ? [] : [0, .. call.EvaluationOrder.Select(i => i + 1)]);
         }
 
-        return new BoundStart(syntax, call, yielded.GeneratorOf);
+        if (yielded is not null)
+        {
+            return new BoundStart(syntax, call, yielded.GeneratorOf);
+        }
+
+        // It runs until its first wait, and anything can happen in it.
+        _codeCalls++;
+        var statements = new List<BoundStatement>();
+        BoundExpression coroutine = Held(statements, new BoundStart(syntax, call, result.CoroutineOf), "<coroutine>");
+        statements.Add(Statement(CallOf(syntax, IntrinsicFunctions.CoroutineStart, coroutine)));
+        return Block(syntax, statements, coroutine);
     }
 
     /// <summary><c>yield e</c>.</summary>

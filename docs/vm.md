@@ -342,11 +342,24 @@ How these language features map to the VM (**decided 16 December 2026**, Marc):
 ### Representation
 
 - A coroutine is a reference-type object that owns a **value stack and a call stack of its own**. The interpreter already reads every register through `base` and keeps the stacks in `ExecState`, so switching coroutine is swapping those pointers: no copying, no OS thread, no .NET `async`.
-- `CoCreate` makes one from a function value and its arguments; `CoResume` runs it until it yields or finishes; `Yield` suspends it, passing values both ways. References that come out of a coroutine carry a count, like results; those sent into it are borrowed, like arguments. The values of the first resume are ignored, because no `Yield` is waiting for them: the arguments go in `CoCreate`. Waiting is a library function that yields a request (time, event, frame) to the game's scheduler, which resumes the coroutine when it is due.
+- `CoCreate` makes one from a function value and its arguments; `CoResume` runs it until it yields or finishes; `Yield` suspends it, passing values both ways. References that come out of a coroutine carry a count, like results; those sent into it are borrowed, like arguments. The values of the first resume are ignored, because no `Yield` is waiting for them: the arguments go in `CoCreate`. Waiting is a `Yield` to the [scheduler](#the-scheduler), which resumes the coroutine when it is due.
 - Stacks are made of **chunks** (start at 1 KiB, double up to 64 KiB, then 64 KiB each) taken from a per-instance pool. A frame never spans two chunks, so registers stay contiguous and `FramePtr` pointers stay valid: nothing is ever moved.
 - **Cancelling** (`coroutine.cancel (ref) -> ()`, implemented 22 December 2026) ends a suspended coroutine: its frames are unwound from where it waits, and the handlers without a type, those of `finally`, run on its own stack, as if whoever cancels had called them. Handlers of a class do not see it. One that has ended stays as it is; one that is running, or waiting for another that it resumed, raises `InvalidCoroutine`. If a handler throws, that exception replaces the cancellation and comes out of the call. `coroutine.state (ref) -> (i32)` gives 2 for one that has ended.
 - A coroutine that is **released** without cancelling it runs no handlers: only its references are released.
 - A finished or released coroutine unwinds its frames (releasing their references) and returns its chunks to the pool. Coroutines count towards the instance's memory limit and have their own depth limit.
+
+### The scheduler
+
+**Implemented 22 December 2026.** Each instance has one, and it is part of the VM: the host only calls `Instance.RunFrame(seconds, realSeconds)` once per frame, on the thread that owns the instance, with the time of the game (0 during a pause) and the real time since the last one.
+
+- **`coroutine.start`** gives a coroutine that has not begun to the scheduler, which keeps a count on it until it ends, and runs it until its first wait. The host does the same with `Instance.Start`. A scheduled coroutine is resumed only by the scheduler: `CoResume` and `coroutine.cancel` raise `InvalidCoroutine`.
+- **A wait is a `Yield` without values.** Alone, it waits for the next frame. Before it, an intrinsic says until when: `coroutine.wait_frames`, `wait_time`, `wait_real_time`, `wait_event` or, for the end of others, `await` for each and `wait_ends (bool) -> (bool)`, which takes whether it waits for all of them or for any, and gives whether there is still something to wait for. `wait_time` with one of the last two is a limit. `coroutine.woken` then says what ended the wait: the position of the coroutine, 0 for an event, or −1 when the time passed.
+- **The lists are inside the coroutines,** so waiting allocates nothing: linked lists for the next frame and for those woken, and pairing heaps, ordered by when each is due and then by who asked first, for frames, game time and real time. A frame does not look at those that are not due. Only waiting for another coroutine takes a small block for each one, from the heap of the instance.
+- **The order in a frame:** those waiting for the next frame, frames, game time and real time, and then those woken by an event or by the end of another. Those woken during a call from the host run when the outermost call ends, so they go on in the same frame, after all the subscribers.
+- **Budget.** Each due coroutine has its own. The woken ones share one, so that two that wake each other cannot hold the frame; what is left goes on the next time. The first stretch, in `coroutine.start`, uses the budget of its caller.
+- **What it ends with** stays in the coroutine: its results, which `coroutine.values` gives the address of, or its exception. `coroutine.outcome` is 0 while it has not ended, 1 with results, 2 with an exception and 3 when it was cancelled or a limit stopped it; `coroutine.check` raises the exception, or `Cancelled`.
+- **Exceptions that nobody sees** go to `Instance.CoroutineFailed` at the end of the frame or call, unless by then someone has waited for the coroutine or read its exception. Any other stop, such as the budget, goes there at once.
+- **An event** wakes with an ordinary subscriber, a function whose environment is the coroutine: `coroutine.wake` keeps the parameters of that function in the coroutine and puts it in the list of the woken.
 
 ### Performance analysis
 
@@ -488,7 +501,7 @@ The standard classes are types of the `std` module that every module imports by 
 | Source | Becomes |
 |---|---|
 | `throw e` in a script | `Throw` with the user's object |
-| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine`, `InvalidOperation`, `KeyNotFound` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
+| A VM error: `DivideByZero`, `Overflow`, `IndexOutOfRange`, `NullReference`, `InvalidCast`, `InvalidChar`, `InvalidHandle`, `InvalidCoroutine`, `InvalidOperation`, `KeyNotFound`, `Cancelled` | An instance of the matching standard subclass (`ArithmeticException`, `IndexOutOfRangeException`…) created by the VM, then the same unwinding |
 | The game: a host function returns an error or throws a .NET exception | A `HostException` with the .NET type name and message (the .NET object itself never enters the script) |
 
 **Zero cost when nothing is thrown.** `try` emits no instruction. Each function has a table of handlers in the module: protected range of instructions, start of the handler, class caught (or any) and the owned register that receives the exception. Throwing:

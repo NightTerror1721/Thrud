@@ -1444,7 +1444,8 @@ task.cancel()
 - Inside a `co fn`, calling another `co fn` is a normal call: no `await`. From any function, **`start`** launches one in parallel and returns a `Coroutine<R>`. Calling a `co fn` from a normal function without `start` is an error that suggests it.
 - A started coroutine runs until its first wait and then depends on the host's scheduler, which keeps it alive. Its arguments are kept too.
 - Waits: `wait(seconds)`, `waitFrame()`, `waitUntil(condition)`, `waitFor(event)`, which gives the event's data, `waitFor(coroutine)`, which gives its result, `waitAll(…)` and `waitAny(…)`.
-- `task.isRunning`, `task.isFinished`, `task.cancel()`. An exception that it does not catch is reported to the host, or to whoever waits for it.
+- With `timeout: seconds`, `waitFor` gives null if the time passes first. When there is no data or result to give, it gives a `bool`: true if it happened in time.
+- `task.isRunning`, `task.isFinished`, `task.result`, `task.cancel()`. An exception that it does not catch goes to whoever waits for it, or is reported to the host when nobody does.
 - `cancel()` runs the pending `finally` and `defer` blocks. These blocks cannot wait.
 - `co on` answers an event with a new coroutine each time ([answering events](#answering-events-on)).
 - `ref`, `in`, `out` and `Span` cannot be alive across a wait.
@@ -1471,7 +1472,7 @@ let first = numbers.next() ?? 0      // 3
 numbers.cancel()
 ```
 
-**In the VM:** `CoCreate`, `CoResume` and `Yield`. `wait(2.0)` yields a request to the scheduler. A wait costs about the same as a call.
+**In the VM:** `CoCreate`, `CoResume` and `Yield`. `wait(2.0)` leaves a request for the scheduler and yields. Waiting takes no memory, and a wait with its return costs about as much as two or three calls.
 
 ## Memory
 
@@ -2346,7 +2347,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 | Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
 | String format and builder | Interpolation with a format | Intrinsics |
 | Metadata | Attributes, default values, constants, generics between modules | Section planned in [modules.md](modules.md) |
-| Scheduler | `waitFor` with a timeout, `bindTo`, and failing the wait when the event's object is destroyed | Part of the runtime's scheduler, which does not exist yet. No opcodes |
+| Scheduler | `bindTo`, and failing the wait when the event's object of the host is destroyed | Part of the runtime's scheduler. No opcodes |
 | Variance between modules | A class of one module that implements `Source<Orc>`, and another module, compiled apart, that uses `Source<Creature>` | The linker gives the class the interface when both modules are loaded, as the compiler does inside one. It needs the generic definition and the arguments of each instance, which come with the metadata section. No opcodes, and nothing during the frame |
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |
 | Waiting for the host | `extern co fn` | A pending operation that the host completes from the owner thread. Part of the runtime's scheduler; no opcodes |

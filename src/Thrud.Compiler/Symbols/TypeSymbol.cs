@@ -645,6 +645,33 @@ public sealed class TypeSymbol
     /// <summary>The type of the values that a generator gives. They are not part of it, so those of a <c>readonly</c> one are not read-only.</summary>
     public TypeSymbol? GeneratorElement => Class?.GeneratorElement;
 
+    private TypeSymbol? _coroutine;
+
+    /// <summary><c>Coroutine&lt;R&gt;</c> of this type, made once.</summary>
+    public TypeSymbol CoroutineOf
+    {
+        get
+        {
+            if (Special == SpecialType.Error)
+            {
+                return this;
+            }
+
+            if (_coroutine is null)
+            {
+                Interlocked.CompareExchange(ref _coroutine, StructSymbol.MakeCoroutine(this).Type, null);
+            }
+
+            return _coroutine;
+        }
+    }
+
+    /// <summary><c>Coroutine&lt;R&gt;</c>: a class of the compiler.</summary>
+    public bool IsCoroutine => Class?.CoroutineResult is not null;
+
+    /// <summary>What a coroutine gives when it ends, or void.</summary>
+    public TypeSymbol? CoroutineResult => Class?.CoroutineResult;
+
     private TypeSymbol? _set;
     private Dictionary<TypeSymbol, TypeSymbol>? _maps;
 

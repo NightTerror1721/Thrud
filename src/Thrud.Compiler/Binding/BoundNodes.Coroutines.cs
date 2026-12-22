@@ -25,11 +25,20 @@ public sealed class BoundResume(SyntaxNode syntax, BoundExpression generator) : 
     protected override bool ComputeHasBranches() => Generator.HasBranches;
 }
 
-/// <summary>The value that the <see cref="BoundResume"/> just before left: only the initial value of a local.</summary>
-public sealed class BoundYielded(SyntaxNode syntax, TypeSymbol type) : BoundExpression(syntax, type);
-
-/// <summary><c>yield e</c>: gives a value to whoever resumed the generator, and waits to be resumed again.</summary>
-public sealed class BoundYield(SyntaxNode syntax, BoundExpression value) : BoundStatement(syntax)
+/// <summary>
+/// The value that the <see cref="BoundResume"/> just before left, or a copy of the one that a coroutine keeps, a
+/// register for each part, at <paramref name="address"/>. Only the initial value of a local.
+/// </summary>
+public sealed class BoundYielded(SyntaxNode syntax, TypeSymbol type, BoundExpression? address = null) : BoundExpression(syntax, type)
 {
-    public BoundExpression Value { get; } = value;
+    public BoundExpression? Address { get; } = address;
+}
+
+/// <summary>
+/// <c>yield e</c>: gives a value to whoever resumed the generator, and waits to be resumed again. Without a value, a
+/// wait: whoever resumes it is the scheduler.
+/// </summary>
+public sealed class BoundYield(SyntaxNode syntax, BoundExpression? value) : BoundStatement(syntax)
+{
+    public BoundExpression? Value { get; } = value;
 }

@@ -132,6 +132,8 @@ internal sealed unsafe class Linker(Instance instance)
             f->ResultCount = definition.Signature.Results.Length;
             f->Parameters = _blocks.Allocate<RegisterKind>(f->ParameterCount);
             definition.Signature.Parameters.CopyTo(new Span<RegisterKind>(f->Parameters, f->ParameterCount));
+            f->Results = _blocks.Allocate<RegisterKind>(f->ResultCount);
+            definition.Signature.Results.CopyTo(new Span<RegisterKind>(f->Results, f->ResultCount));
             f->Id = instance.AddFunction(draft.Linked, definition);
         }
 

@@ -180,6 +180,7 @@ internal unsafe struct RuntimeFunction
     public int* MemoryRefs;
     public int* MemoryWeakRefs;
     public RegisterKind* Parameters;
+    public RegisterKind* Results;
     public HandlerEntry* Handlers;
 }
 
@@ -281,10 +282,11 @@ internal unsafe struct StackContext
 }
 
 /// <summary>Data of a coroutine object. The list of objects to destroy puts its link in the first 8 bytes.</summary>
-[StructLayout(LayoutKind.Explicit)]
 internal struct CoroutineData
 {
-    [FieldOffset(8)] public StackContext Context;
+    public ulong Link;
+    public StackContext Context;
+    public WaitState Wait;
 }
 
 /// <summary>All the state that the interpreter works on.</summary>
@@ -320,6 +322,7 @@ internal unsafe struct ExecState
     public HostContext Host;
     public StackContext Main;
     public HeapState Heap;
+    public SchedulerState Scheduler;
 }
 
 /// <summary>What a host function receives: its way back to the instance that called it.</summary>

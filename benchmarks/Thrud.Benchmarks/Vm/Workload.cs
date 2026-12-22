@@ -29,6 +29,12 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
 
     public int EventCalls { get; init; }
 
+    /// <summary>
+    /// If not 0, the frames that the host runs after <c>run</c>: the result is then that of <c>total</c>. In Lua and C#,
+    /// <c>run</c> goes through the frames itself.
+    /// </summary>
+    public int Frames { get; init; }
+
     /// <summary>The program in Thrud, for the ones the compiler can already build; the bytecode above is its hand-written version.</summary>
     public string? Source { get; init; }
 
@@ -211,6 +217,16 @@ public sealed class Workload(string name, Func<long> csharp, string lua, string 
         if (EventCalls == 0)
         {
             Check(instance.Invoke(run, [], s_results), instance);
+            if (Frames > 0)
+            {
+                for (int i = 0; i < Frames; i++)
+                {
+                    instance.RunFrame(0.01, 0.01);
+                }
+
+                Check(instance.Invoke(instance.GetFunction("bench", "total"), [], s_results), instance);
+            }
+
             return (long)s_results[0];
         }
 

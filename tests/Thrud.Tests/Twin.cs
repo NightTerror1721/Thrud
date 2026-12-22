@@ -28,8 +28,13 @@ internal sealed unsafe class Twin : IDisposable
     /// </summary>
     private readonly bool _hashesAddresses;
 
-    private Twin(Instance first, Instance second, ThrudModule module, bool hashesAddresses)
+    private readonly List<string> _firstFailures;
+    private readonly List<string> _secondFailures;
+
+    private Twin(Instance first, Instance second, ThrudModule module, bool hashesAddresses, List<string> failures)
     {
+        _firstFailures = failures;
+        _secondFailures = FailuresOf(second);
         _hashesAddresses = hashesAddresses;
         _first = first;
         _second = second;
@@ -37,7 +42,7 @@ internal sealed unsafe class Twin : IDisposable
     }
 
     /// <returns>Null if the test needs something that only one instance can have.</returns>
-    public static Twin? Create(Instance first, InstanceOptions options, ThrudRuntime runtime, ThrudModule module, bool hashesAddresses = false)
+    public static Twin? Create(Instance first, InstanceOptions options, ThrudRuntime runtime, ThrudModule module, List<string> failures, bool hashesAddresses = false)
     {
         if (options.UserData is not null || options.IsDebuggable)
         {
@@ -48,7 +53,7 @@ internal sealed unsafe class Twin : IDisposable
         Assert.Equal(Status.Ok, second.Load(module));
         Assert.Equal(first.RemainingBudget, second.RemainingBudget);
         Assert.Equal(first.LiveBlocks, second.LiveBlocks);
-        return new Twin(first, second, module, hashesAddresses);
+        return new Twin(first, second, module, hashesAddresses, failures);
     }
 
     /// <summary>To call before a call to the first instance.</summary>
@@ -79,6 +84,7 @@ internal sealed unsafe class Twin : IDisposable
         Assert.True(
             _hashesAddresses || _first.RemainingBudget == _second.RemainingBudget,
             $"{function}: a budget of {_first.RemainingBudget}, but {_second.RemainingBudget}");
+        CompareFailures();
         if (!_hasException)
         {
             Assert.Equal(_first.LiveBlocks - _firstBlocks, _second.LiveBlocks - _secondBlocks);
@@ -102,6 +108,33 @@ internal sealed unsafe class Twin : IDisposable
         {
             Assert.Equal(_first.LastTrap, _second.LastTrap);
         }
+    }
+
+    /// <summary>Repeats a frame that the first instance has just run.</summary>
+    public void RepeatFrame(double seconds, double realSeconds)
+    {
+        if (_isOver)
+        {
+            return;
+        }
+
+        _second.RunFrame(seconds, realSeconds);
+        Assert.Equal(_first.LiveBlocks - _firstBlocks, _second.LiveBlocks - _secondBlocks);
+        CompareFailures();
+    }
+
+    /// <summary>Notes how the coroutines that nobody waits for fail.</summary>
+    public static List<string> FailuresOf(Instance instance)
+    {
+        var failures = new List<string>();
+        instance.CoroutineFailed = (from, status, exception) =>
+            failures.Add(status == Status.Exception ? from.DescribeException(exception) : from.LastTrap.ToString());
+        return failures;
+    }
+
+    private void CompareFailures()
+    {
+        Assert.Equal(_firstFailures, _secondFailures);
     }
 
     public void Dispose() => _second.Dispose();

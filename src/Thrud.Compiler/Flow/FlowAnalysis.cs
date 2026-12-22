@@ -404,8 +404,8 @@ public sealed class FlowAnalysis
                 case BoundThrow throwStatement:
                     Visit(throwStatement.Exception, state);
                     break;
-                case BoundYield yield:
-                    Visit(yield.Value, state);
+                case BoundYield { Value: { } yielded }:
+                    Visit(yielded, state);
                     break;
                 case BoundCatchEntry { Exception.Index: >= 0 } entry:
                     state.SetRange(entry.Exception.Index, Width(entry.Exception), true);
@@ -561,6 +561,9 @@ public sealed class FlowAnalysis
                 break;
             case BoundNextChar next:
                 Visit(next.Text, state);
+                break;
+            case BoundYielded { Address: { } address }:
+                Visit(address, state);
                 break;
             case BoundStart created:
                 Visit(created.Call, state);

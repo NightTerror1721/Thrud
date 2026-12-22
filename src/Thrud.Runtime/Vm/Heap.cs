@@ -152,7 +152,8 @@ internal static unsafe class Heap
             TypeDescriptor* type = s->Types[o->Type];
             if (type->Kind == TypeKind.Coroutine)
             {
-                Coroutines.Dispose(s, &((CoroutineData*)(o + 1))->Context);
+                Coroutines.Dispose(s, Coroutines.ContextOf(o));
+                Scheduler.Dispose(s, Scheduler.StateOf(o));
             }
             else
             {

@@ -216,6 +216,11 @@ internal sealed partial class Binder
             return BindSpanProperty(syntax, receiver, name, nameToken);
         }
 
+        if (type.IsCoroutine)
+        {
+            return BindCoroutineProperty(syntax, receiver, name, nameToken);
+        }
+
         if (type.IsFixedArray && name == "length")
         {
             return FixedLength(syntax, receiver);

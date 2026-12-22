@@ -16,6 +16,7 @@ public sealed unsafe partial class Instance
     private readonly List<string> _simpleNames = [];
     private readonly ulong[] _messages = new ulong[(int)Status.BudgetExhausted];
     private readonly RuntimeFunction* _resumeStubs;
+    private readonly RuntimeFunction* _continueStub;
     private int _typeCapacity;
 
     /// <summary>How each class implements its interfaces, for the subclasses that modules loaded later add.</summary>
@@ -193,11 +194,29 @@ public sealed unsafe partial class Instance
                 Status.InvalidHandle => "The game object no longer exists.",
                 Status.InvalidOperation => "The collection changed while it was being walked.",
                 Status.KeyNotFound => "The map has no such key.",
+                Status.Cancelled => "The coroutine was cancelled.",
                 _ => "The coroutine cannot be resumed or suspended here.",
             });
         }
 
         s->SpareException = Heap.New(s, s->Types[(int)StandardType.HostException]);
+    }
+
+    /// <summary>The function through which the scheduler runs a coroutine: it gives and takes no values.</summary>
+    private RuntimeFunction* CreateContinueStub()
+    {
+        // Frame: the coroutine, and the state that it leaves.
+        var frame = new FrameLayout(2, 0, 0, 0, 0, 0);
+        RuntimeFunction* stub = Blocks.Allocate<RuntimeFunction>(1);
+        stub->Code = Blocks.Allocate<Instruction>(2);
+        stub->Code[0] = new Instruction(OpCode.CoResume, 1, 0, 0);
+        stub->Code[1] = new Instruction(OpCode.Ret, 1, 0);
+        stub->Module = Blocks.Allocate<ModuleContext>(1);
+        stub->ParameterCount = 1;
+        stub->FrameSize = frame.Size;
+        stub->Reach = frame.Size;
+        stub->Id = AddFunction(null, new FunctionDefinition { Name = "scheduler", Signature = Signature.Parse("()"), Frame = frame });
+        return stub;
     }
 
     /// <summary>

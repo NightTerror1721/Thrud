@@ -73,6 +73,12 @@ public static class Conversions
             return source != target && (to.IsNullable || !from.IsNullable) && Binder.KeepsRepresentation(given, wanted);
         }
 
+        if (target?.CoroutineResult is { } asked && source?.CoroutineResult is { } result)
+        {
+            // The same with its result.
+            return source != target && (to.IsNullable || !from.IsNullable) && !asked.IsVoid && !result.IsVoid && Binder.KeepsRepresentation(result, asked);
+        }
+
         return (source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target))
             || VariantTypes.SeenConverts(from, to);
     }

@@ -23,6 +23,9 @@ public enum Status
 
     /// <summary>A key that a map does not have, read with <c>map[k]</c>.</summary>
     KeyNotFound,
+
+    /// <summary>A coroutine whose end the script waits for was cancelled.</summary>
+    Cancelled,
     HostError,
 
     // Not catchable: they stop the whole call chain.

@@ -438,17 +438,22 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | `waitUntil(f)`, `waitWhile(f)` | Checked once per frame; does not wait if already fulfilled |
 | `waitFor(event)` | When raised after starting to wait, in the same frame, once all subscribers have run. Gives its data |
 | `waitFor(coroutine)` | When it ends. Gives its result, throws its exception, or `CancelledException` |
-| `waitFor(x, timeout: s)` | The same, or null if the time passes |
-| `waitAll(…)` | When all end; then throws the first exception, if any |
+| `waitFor(x, timeout: s)` | The same, or null if the time passes. If there is nothing to give, a `bool`: whether it happened in time |
+| `waitAll(…)` | When all the coroutines given end; then throws the exception of the first one, in the order written, that ended with one |
 | `waitAny(…)` | When the first ends; gives its position, from 0. The rest go on |
 
+- They can be used in a `co fn` that yields nothing, outside `defer` and `finally`. They are ordinary names: a declaration of the module with the same name hides them.
+- Each frame runs first those that waited for the next frame, in the order they asked, then those whose frames, time or real time have passed, by when they were due, and then those woken by an event or by the end of another. A wait of a time that has already passed ends in the next frame.
 - Waiting for an event whose object is destroyed throws `InvalidHandleException`, since it would never end.
 - `Coroutine<R>`: `isRunning`, `isFinished`, `isCancelled`, `result` (`R?`), `exception` (`Exception?`), `cancel()`, and `bindTo(object)`, which cancels it when that object of the host disappears.
 - **Cancelling** runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
-- An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the host.
+- An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the host at the end of the frame or call if by then nobody has waited for it or read it.
+- `isFinished` is true once it has ended in any way, `isCancelled` only if it was cancelled or stopped by a limit, and `result` is null unless it returned. `Coroutine<void>` has no `result`.
+- A coroutine that a limit stops is always reported to the host, and to whoever waits for it is a cancelled one. In its first stretch, the limit stops whoever wrote `start` too.
 - If the event of a `co on` is raised again before it ends, there are two at once.
 - **Generators:** `start` does not run them until the first value is requested. `next()` gives `T?`, and null always once it has ended. Leaving a `for` with `break`, `return` or an exception cancels it, and so does `cancel()`, which runs its pending `defer` and `finally` blocks; dropping it without cancelling does not. `Generator<out T>` is a type like any other: it can be a field, an argument or an element. Resuming one from inside itself throws `InvalidCoroutineException`. They end with `return` without a value, cannot have `->`, and have the common operations of collections that do not need the length.
-- The instruction limit applies to each stretch.
+- The instruction limit applies to each stretch. The first one shares that of whoever wrote `start`, and those woken by events or by the end of others share one limit per frame: the ones that do not fit go on in the next frame.
+- A `start` inside the first stretch of another counts as a call from the host, with their limit of 100 nested ones.
 
 ## Memory
 
