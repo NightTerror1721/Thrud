@@ -64,7 +64,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         }
 
         // The name is for listings only: two types of different modules may share theirs.
-        StructSymbol made = StructSymbol.MakeHidden(name.Append(' ').Append(_closures.Count).Append('>').ToString(), fields);
+        StructSymbol made = StructSymbol.MakeHidden(name.Append(' ').Append(_closures.Count).Append('>').ToString(), fields, isOfModule: true);
         _closures.Add(made);
         return made;
 
@@ -95,7 +95,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         _boxes ??= [];
         if (!_boxes.TryGetValue(type, out StructSymbol? box))
         {
-            box = StructSymbol.MakeHidden($"<var {type.Name}>", [("value", type, false)]);
+            box = StructSymbol.MakeHidden($"<var {type.Name}>", [("value", type, false)], isOfModule: true);
             _boxes.Add(type, box);
         }
 
@@ -110,16 +110,17 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// </summary>
     internal StructSymbol BoxFor(TypeSymbol type)
     {
-        if (type.Struct is { } structure)
+        if (type.Struct is { } structure && structure.Definition.Module is var home && (home is null || home == this))
         {
             return structure.Box;
         }
 
-        type = WithoutNames(type.Named);
+        // For a type of another module, one of its own: each module file has the methods of the boxes it makes.
+        type = type.Struct is null ? WithoutNames(type.Named) : type;
         _valueBoxes ??= [];
         if (!_valueBoxes.TryGetValue(type, out StructSymbol? box))
         {
-            box = StructSymbol.MakeBox(type.Name, type, []);
+            box = StructSymbol.MakeBox(type.Name, type, type.Struct?.Interfaces ?? []);
             _valueBoxes.Add(type, box);
         }
 
@@ -157,34 +158,8 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// <summary>Whether an import gives a name to a whole module.</summary>
     internal bool HasModuleNames { get; private set; }
 
-    /// <summary>The functions of other modules that this one names, whose code it does not know.</summary>
-    internal HashSet<FunctionSymbol> UsedFunctions => field ??= [];
-
-    /// <summary>Whether it names functions of other modules.</summary>
-    internal bool UsesOthers { get; private set; }
-
-    /// <summary>Notes a symbol of another module that this one uses: that module publishes it.</summary>
-    internal void UseFrom(Symbol symbol)
-    {
-        switch (symbol)
-        {
-            case FunctionSymbol { FunctionKind: not FunctionKind.Extern } function:
-                function.IsUsedOutside = true;
-                UsesOthers = true;
-                UsedFunctions.Add(function);
-                break;
-            case GlobalSymbol global:
-                global.IsUsedOutside = true;
-                break;
-            case ModuleNameSymbol:
-                HasModuleNames = true;
-                break;
-            case EventSymbol symbolOfEvent:
-                UseFrom(symbolOfEvent.Subscribe);
-                UseFrom(symbolOfEvent.Unsubscribe);
-                break;
-        }
-    }
+    /// <summary>Notes a symbol of another module that this one uses, which can be the name of one more.</summary>
+    internal void UseFrom(Symbol symbol) => HasModuleNames |= symbol is ModuleNameSymbol;
 
     /// <summary>
     /// What the module offers to those that import it with this name: its own symbols that are not private, else
@@ -218,7 +193,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
             return symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } or StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));
         }
 
-        return !Has(symbol, SyntaxKind.PrivateKeyword);
+        return !Has(symbol, SyntaxKind.PrivateKeyword) && symbol is not StructSymbol { IsOfLibrary: true };
 
         static bool Has(Symbol symbol, SyntaxKind modifier)
         {
@@ -255,12 +230,16 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
             return import.Symbols ?? [];
         }
 
-        return StandardClasses.IsStandard(name) ? [Standard(name)!] : [];
+        return StandardClasses.IsStandard(name) ? [Standard(name)!]
+            : name == "Closeable" && Closeable is { } closeable ? [closeable]
+            : name == "Comparable" && Comparable is { } comparable ? [comparable]
+            : [];
     }
 
-    private Dictionary<string, StructSymbol>? _standard;
+    /// <summary>Whether it is compiled with other scripts, which can use its types and give it theirs.</summary>
+    internal bool HasOthers => Types.HasOthers;
 
-    /// <summary>A class of <c>std</c>, made the first time the module names it; null for a name that is none.</summary>
+    /// <summary>A class of <c>std</c>, made the first time a module names it; null for a name that is none.</summary>
     internal StructSymbol? Standard(string name)
     {
         if (!StandardClasses.IsStandard(name))
@@ -268,24 +247,46 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
             return null;
         }
 
-        _standard ??= new Dictionary<string, StructSymbol>(StringComparer.Ordinal);
-        if (!_standard.TryGetValue(name, out StructSymbol? made))
+        if (!Types.Standard.TryGetValue(name, out StructSymbol? made))
         {
             made = StandardClasses.Make(this, name);
-            _standard.Add(name, made);
+            Types.Standard.Add(name, made);
         }
 
         return made;
     }
 
-    /// <summary>
-    /// <c>Closeable</c>, the interface of <c>using</c>, when the module names it: an interface of the module, made
-    /// from the declaration of the library, since a script module sees no other script module yet.
-    /// </summary>
-    internal StructSymbol? Closeable { get; set; }
+    private Dictionary<StructSymbol, List<FunctionSymbol>>? _standardConstructors;
 
-    /// <summary><c>Comparable&lt;T&gt;</c>, the interface of <c>&lt;</c> and <c>&gt;</c>, when the module names it, as <see cref="Closeable"/>.</summary>
-    internal StructSymbol? Comparable { get; set; }
+    /// <summary>
+    /// The constructors to call for a type: its own, or for a class of <c>std</c> one of this module, since each
+    /// module file has those it calls.
+    /// </summary>
+    internal List<FunctionSymbol> ConstructorsOf(StructSymbol type)
+    {
+        if (type is not { StandardName: not null, Constructors: [{ IsStandardConstructor: true } made] } || made.HomeModule == this)
+        {
+            return type.Constructors;
+        }
+
+        _standardConstructors ??= [];
+        if (!_standardConstructors.TryGetValue(type, out List<FunctionSymbol>? own))
+        {
+            own = [StandardClasses.MakeConstructor(this, type)];
+            _standardConstructors.Add(type, own);
+        }
+
+        return own;
+    }
+
+    /// <summary>
+    /// <c>Closeable</c>, the interface of <c>using</c>, when some module names it: made from the declaration of the
+    /// library with the first one that does.
+    /// </summary>
+    internal StructSymbol? Closeable => Types.Closeable;
+
+    /// <summary><c>Comparable&lt;T&gt;</c>, the interface of <c>&lt;</c> and <c>&gt;</c>, when some module names it, as <see cref="Closeable"/>.</summary>
+    internal StructSymbol? Comparable => Types.Comparable;
 
     /// <summary><c>Exception</c>, the class of everything that can be thrown.</summary>
     internal StructSymbol ExceptionClass => Standard("Exception")!;
@@ -323,6 +324,7 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
                 Constants.Add(constant);
                 break;
             case StructSymbol structure:
+                structure.Module = this;
                 Structs.Add(structure);
                 break;
         }

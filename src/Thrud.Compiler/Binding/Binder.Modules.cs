@@ -36,6 +36,69 @@ internal sealed partial class Binder
         }
     }
 
+    /// <summary>The type that an expression names, alone or after its module; null, with no error, for anything else.</summary>
+    internal StructSymbol? StructNamed(ExpressionSyntax syntax) => syntax switch
+    {
+        NameExpressionSyntax { Name: { IsMissing: false } name } => _owner.Module.Lookup(name.ValueText) is [StructSymbol alone] ? alone : null,
+        MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name: { IsMissing: false } name, Target: var target } when ModuleNamed(target) is { } module =>
+            MembersOf(module, name.ValueText, out _) is [StructSymbol inside] ? inside : null,
+        _ => null,
+    };
+
+    /// <summary>The module that the first names of a path name, as <see cref="ModuleNamed(ExpressionSyntax)"/>.</summary>
+    private ModuleSymbol? ModuleNamed(SeparatedList<SyntaxToken> path, int count)
+    {
+        bool isOwn = path[0].ValueText == "module";
+        ModuleSymbol? module = !isOwn && !_owner.Module.HasModuleNames ? null
+            : Lookup(path[0].ValueText) switch
+            {
+                ModuleNameSymbol named => named.Module,
+                null when isOwn => _owner.Module,
+                _ => null,
+            };
+        for (int i = 1; i < count && module is not null; i++)
+        {
+            module = MembersOf(module, path[i].ValueText, out _) is [ModuleNameSymbol inner] ? inner.Module : null;
+        }
+
+        return module;
+    }
+
+    /// <summary><c>items.Sword</c> or <c>items.Pool&lt;int&gt;</c>, as a type.</summary>
+    private TypeSymbol BindTypeInModule(NamedTypeSyntax syntax)
+    {
+        SeparatedList<SyntaxToken> path = syntax.Path.Names;
+        if (path.Items.Any(n => n.IsMissing))
+        {
+            return TypeSymbol.Error;
+        }
+
+        if (ModuleNamed(path, path.Count - 1) is not { } module)
+        {
+            Error(Codes.NotAType, syntax, TextOf(syntax.Path));
+            return TypeSymbol.Error;
+        }
+
+        SyntaxToken name = path[^1];
+        switch (FindIn(module, name))
+        {
+            case null:
+                break;
+            case StructSymbol structure when syntax.TypeArguments is { } written:
+                return InstanceOf(structure, written, syntax)?.Type ?? TypeSymbol.Error;
+            case StructSymbol { Generic: { } generic } structure:
+                Error(Codes.TypeArgumentCount, name, structure.Name, generic.Parameters.Length, 0);
+                break;
+            case StructSymbol structure:
+                return structure.Type;
+            default:
+                Error(Codes.NotAType, name, name.ValueText);
+                break;
+        }
+
+        return TypeSymbol.Error;
+    }
+
     private IReadOnlyList<Symbol> MembersOf(ModuleSymbol module, string name, out bool isHidden)
     {
         if (module != _owner.Module)
@@ -72,6 +135,11 @@ internal sealed partial class Binder
             {
                 Report(Codes.NotSupportedYet, what);
                 return null;
+            }
+
+            if (symbol is StructSymbol type)
+            {
+                _owner.NoteType(name, type);
             }
         }
 

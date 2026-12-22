@@ -49,7 +49,7 @@ public sealed class PropertyTests(ITestOutputHelper output)
         // An automatic accessor, or get => field, that nothing overrides is no call: the field itself.
         string listing = CompiledScript.Disassemble("""
             class A { prop x: int { get; set } = 0; prop y: int { get => field set => field = value } = 0 }
-            public fn run(a: A) -> int { a.x += 1; a.y = a.x; return a.y }
+            fn run(a: A) -> int { a.x += 1; a.y = a.x; return a.y }
             """);
         output.WriteLine(listing);
         string run = listing[listing.IndexOf("fn run(", StringComparison.Ordinal)..];

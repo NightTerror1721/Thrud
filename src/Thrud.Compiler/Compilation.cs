@@ -54,7 +54,7 @@ public sealed class Compilation
     public CompileResult Emit()
     {
         var diagnostics = new List<Diagnostic>();
-        var context = new ModuleContext();
+        var context = new ModuleContext(ProgramFacts.Of(_trees));
         foreach (SyntaxTree tree in _hosts)
         {
             DiagnosticBag bag = BagOf(tree);
@@ -97,13 +97,8 @@ public sealed class Compilation
             return new CompileResult(diagnostics, []);
         }
 
-        var output = new List<CompiledModule>(modules.Count);
-        foreach ((BoundModule module, List<LoweredFunction> functions, LoweredFunction? initializer) in modules)
-        {
-            output.Add(new CompiledModule(module.Module.Name, ModuleEmitter.Emit(module, functions, initializer)));
-        }
-
-        return new CompileResult(diagnostics, output);
+        byte[][] files = ModuleEmitter.Emit(modules);
+        return new CompileResult(diagnostics, [.. files.Select((file, i) => new CompiledModule(modules[i].Module.Module.Name, file))]);
     }
 
     private static DiagnosticBag BagOf(SyntaxTree tree)

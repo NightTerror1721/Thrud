@@ -22,6 +22,9 @@ public sealed unsafe partial class Instance
     /// <summary>How each class implements its interfaces, for the subclasses that modules loaded later add.</summary>
     internal Dictionary<nint, Linker.Implementation[]> Implementations { get; } = [];
 
+    /// <summary>The types that the modules share, by their names.</summary>
+    internal Dictionary<string, nint> SharedTypes { get; } = [];
+
     internal IEnumerable<LinkedModule> LoadedModules => _modules.Values;
 
     internal TypeDescriptor* FindStandardType(string name) => (TypeDescriptor*)_standardTypes.GetValueOrDefault(name);
@@ -278,6 +281,13 @@ internal sealed unsafe class LinkedModule(ThrudModule module, ModuleContext* con
         FindGlobal(name) ?? ((_internalGlobals ??= Index(Module.Globals, g => g.Name, g => g.IsInternal)).TryGetValue(name, out int index) ? Module.Globals[index] : null);
 
     public int FindType(string name) => _types.GetValueOrDefault(name, -1);
+
+    private Dictionary<string, int>? _internalTypes;
+
+    /// <summary>A type that another module can import, as <see cref="FindImported"/>.</summary>
+    public int FindImportedType(string name) =>
+        FindType(name) is >= 0 and var index ? index
+            : (_internalTypes ??= Index(Module.Types, t => t.Name, t => t.Flags.HasFlag(TypeFlags.Internal))).GetValueOrDefault(name, -1);
 
     public GlobalDefinition? FindGlobal(string name) =>
         _globals.TryGetValue(name, out int index) ? Module.Globals[index] : null;

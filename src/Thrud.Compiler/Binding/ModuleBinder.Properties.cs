@@ -328,11 +328,9 @@ internal sealed partial class ModuleBinder
         {
             foreach (Symbol member in type.LookupOwn(wanted.Name))
             {
-                if (member is PropertySymbol own && (required.IsSetter ? own.Setter : own.Getter) is { } accessor
-                    && _direct.Remove(accessor.Generic?.Definition ?? accessor))
+                if (member is PropertySymbol own && (required.IsSetter ? own.Setter : own.Getter) is { } accessor && IsDirect(accessor))
                 {
-                    _module.AddMember(accessor.Generic?.Definition ?? accessor);
-                    return accessor;
+                    return MakeFunction(accessor, required);
                 }
 
                 if (member is FieldSymbol { IsPrivate: false } field && (required.IsSetter ? field.IsMutable && field.Type.IsSameAs(wanted.Type) : Binder.KeepsRepresentation(field.Type, wanted.Type)))
@@ -343,6 +341,19 @@ internal sealed partial class ModuleBinder
         }
 
         return null;
+    }
+
+    /// <summary>The function for an interface of an automatic accessor that is none: itself, or for one of another module, one of this with the same field.</summary>
+    private FunctionSymbol MakeFunction(FunctionSymbol accessor, FunctionSymbol required)
+    {
+        FunctionSymbol definition = accessor.Generic?.Definition ?? accessor;
+        if (!_direct.Remove(definition))
+        {
+            return FieldAccessor(accessor.AccessorField!, required);
+        }
+
+        _module.AddMember(definition);
+        return accessor;
     }
 
     /// <summary>The getter or the setter of a field, for an interface: one function per field and kind.</summary>

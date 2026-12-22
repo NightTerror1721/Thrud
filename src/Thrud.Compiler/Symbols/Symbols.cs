@@ -189,11 +189,8 @@ public sealed class GlobalSymbol(string name, SourceText source, TextSpan locati
     /// <summary>The initial value, bound once its type is known; null when there is none.</summary>
     public BoundExpression? Initializer { get; internal set; }
 
-    /// <summary>The module of a written global; null for the storage of a static field, a property or an event.</summary>
+    /// <summary>The module whose file has it; null for that of a generic type until its code joins one.</summary>
     internal ModuleSymbol? Module { get; set; }
-
-    /// <summary>Whether another module of the compilation reads or writes it.</summary>
-    internal bool IsUsedOutside { get; set; }
 
     /// <summary>Its byte offset in the module's global area, given by the emitter.</summary>
     public int Offset { get; internal set; } = -1;
@@ -399,6 +396,9 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// </summary>
     internal ModuleSymbol? PendingModule { get; set; }
 
+    /// <summary>For a constructor of <c>std</c>: the module whose code calls it.</summary>
+    internal ModuleSymbol? HomeModule { get; set; }
+
     /// <summary>A function a call is bound to: a constructor of <c>std</c> joins its module the first time.</summary>
     internal static FunctionSymbol Used(FunctionSymbol function)
     {
@@ -477,9 +477,6 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     /// <summary>The module whose file has it, or that declares it for an <c>extern fn</c>; null until it joins one.</summary>
     internal ModuleSymbol? Module { get; set; }
-
-    /// <summary>Whether another module of the compilation names it.</summary>
-    internal bool IsUsedOutside { get; set; }
 
     /// <summary>The host module of an <c>extern fn</c>, which the host registers it under.</summary>
     public string? HostModule => FunctionKind == FunctionKind.Extern ? Module?.Name : null;
@@ -598,7 +595,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
         _ => null,
     };
 
-    public bool IsPublic { get; } = isPublic;
+    public bool IsPublic { get; internal set; } = isPublic;
 
     public IReadOnlyList<ParameterSymbol> Parameters
     {
@@ -726,9 +723,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// A class of the compiler with these fields, all <c>var</c>, and the constructor that only makes the object:
     /// the environment of a closure, or the object a shared <c>var</c> lives in.
     /// </summary>
-    internal static StructSymbol MakeHidden(string name, IReadOnlyList<(string Name, TypeSymbol Type, bool IsWeak)> fields)
+    internal static StructSymbol MakeHidden(string name, IReadOnlyList<(string Name, TypeSymbol Type, bool IsWeak)> fields, bool isOfModule = false)
     {
-        var made = new StructSymbol(name, null!, default, null!, isPublic: false) { IsClass = true };
+        var made = new StructSymbol(name, null!, default, null!, isPublic: false) { IsClass = true, IsOfModule = isOfModule };
         for (int i = 0; i < fields.Count; i++)
         {
             made.Fields.Add(new FieldSymbol(fields[i].Name, null!, default, made, isMutable: true, isPrivate: true, null) { Type = fields[i].Type, Ordinal = i, IsWeak = fields[i].IsWeak });
@@ -854,6 +851,7 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         }
 
         var map = new StructSymbol(name, null!, default, null!, isPublic: true) { IsClass = true, MapKey = key, MapValue = value };
+        entry.EntryOf = map;
         map.Fields.Add(Hidden("entries", map, entry.Type.ArrayOf, 0));
         map.Fields.Add(Hidden("buckets", map, TypeSymbol.I32.ArrayOf, 1));
         map.Fields.Add(Hidden("count", map, TypeSymbol.I32, 2));
@@ -872,6 +870,21 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         static FieldSymbol Hidden(string name, StructSymbol owner, TypeSymbol type, int ordinal) =>
             new(name, null!, default, owner, isMutable: true, isPrivate: true, null) { Type = type, Ordinal = ordinal };
     }
+
+    /// <summary>The module that declares it; null for an instance, for which its definition says, and for a type of the compiler.</summary>
+    internal ModuleSymbol? Module { get; set; }
+
+    /// <summary>An interface that the compiler gives to the modules that name it, <c>Closeable</c> or <c>Comparable&lt;T&gt;</c>: it is of none.</summary>
+    internal bool IsOfLibrary { get; set; }
+
+    /// <summary>A class that only the code of one module names: the environment of a closure, or the object a shared <c>var</c> lives in.</summary>
+    internal bool IsOfModule { get; init; }
+
+    /// <summary>Declared <c>private</c>: only its module names it.</summary>
+    internal bool IsPrivate { get; init; }
+
+    /// <summary>For the struct of the entries of a map or a set: which.</summary>
+    internal StructSymbol? EntryOf { get; private set; }
 
     /// <summary>A <see cref="TypeDeclarationSyntax"/>, or an <see cref="EnumDeclarationSyntax"/> for an enum.</summary>
     public DeclarationSyntax Declaration { get; } = declaration;
@@ -1042,7 +1055,7 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         }
     } = [];
 
-    /// <summary>In a class that is no instance: whether one that derives from it says itself when two objects are equal.</summary>
+    /// <summary>In a class that is no instance: whether one that derives from it, in any module, says itself when two objects are equal.</summary>
     internal bool HasEqualityBelow { get; set; }
 
     /// <summary>In a class that is no instance: whether one that derives from it has its own <c>toString()</c>.</summary>

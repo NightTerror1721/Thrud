@@ -297,7 +297,7 @@ public sealed class GeneratorTests
     public void TheHostCannotCallAGenerator()
     {
         using var script = new CompiledScript("""
-            class Node { }
+            public class Node { }
             public co fn count() yields Node { yield Node() }
             public co fn twice(n: int) -> int { return n * 2 }
             """);

@@ -1055,7 +1055,7 @@ internal sealed partial class Binder
     /// <summary>super() when the header does not call it: the constructor of the parent without arguments.</summary>
     private BoundExpressionStatement? ImplicitSuper(StructSymbol parent, SyntaxNode where, VariableSymbol self)
     {
-        List<FunctionSymbol> candidates = [.. parent.Constructors.Where(c => c.Parameters.All(p => p.Default is not null || p.DefaultExpression is not null))];
+        List<FunctionSymbol> candidates = [.. _owner.Module.ConstructorsOf(parent).Where(c => c.Parameters.All(p => p.Default is not null || p.DefaultExpression is not null))];
         if (candidates.Count != 1)
         {
             Error(Codes.ParentNeedsArguments, where is ConstructorDeclarationSyntax c ? c.ConstructorWord : where is TypeDeclarationSyntax t ? t.Name : where, parent.Name);
@@ -1109,7 +1109,7 @@ internal sealed partial class Binder
             }
 
             // The constructor of the parent works on the same object, as this(…) does.
-            return new BoundExpressionStatement(syntax, BindCall(syntax, "super", parent.Constructors, Inputs(superArguments.Arguments.Items), new BoundVariableExpression(syntax, self)));
+            return new BoundExpressionStatement(syntax, BindCall(syntax, "super", _owner.Module.ConstructorsOf(parent), Inputs(superArguments.Arguments.Items), new BoundVariableExpression(syntax, self)));
         }
 
         string name = syntax.Target.ValueText;

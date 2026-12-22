@@ -15,10 +15,10 @@ namespace Thrud.Benchmarks.Compiler;
 /// <summary>"--stages": time and bytes allocated by each stage of the compiler, on the generated file of <see cref="CompileSource"/>.</summary>
 internal static class StageQuickRun
 {
-    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "generators" for the one of co fn and yield; "waits" for the one of start and the functions that wait; "coroutinevalues" for the one of co lambdas and of co fn and events as values; "modules" for the many files that import each other; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
+    /// <param name="kind">"values" for the file of structs, tuples and references, "match" for the one of enums and patterns, "classes" for the one of classes, "inheritance" for the one of inheritance and interfaces, "properties" for the one of properties, indexers and weak fields, "valuerefs" for the one of values that hold references, "nullables" for the one of nullable value types, "arrays" for the one of arrays, "strings" for the one of strings, "lists" for the one of lists, "maps" for the one of maps and sets, "spans" for the one of spans and for ref, "fixed" for the one of fixed arrays, span literals and params; "stackstructs" for the one of stack structs; "host" for the one of calls to a host module; "functions" for the one of functions as values; "lambdas" for the one of lambdas and closures; "events" for the one of callers and events; "exceptions" for the one of exceptions; "cleanup" for the one of defer and using; "generators" for the one of co fn and yield; "waits" for the one of start and the functions that wait; "coroutinevalues" for the one of co lambdas and of co fn and events as values; "modules" for the many files that import each other; "moduletypes" for those that use the types of others; "checked" for the one of checked arithmetic; "generics" for the one of generic functions; "generictypes" for the one of generic types; "contracts" for the one of structs and enums that implement interfaces; "variance" for the one of interfaces with variance; else the one of phase 2.</param>
     public static void Run(string? kind = null)
     {
-        string[] files = kind == "modules" ? CompileSource.GenerateModules(10_000) : [];
+        string[] files = kind switch { "modules" => CompileSource.GenerateModules(10_000), "moduletypes" => CompileSource.GenerateModuleTypes(10_000), _ => [] };
         string text = files.Length > 0 ? string.Concat(files) : kind switch
         {
             "values" => CompileSource.GenerateValues(10_000),
@@ -131,7 +131,7 @@ internal static class StageQuickRun
         var bag = new DiagnosticBag();
         BoundModule[] modules = Measure(samples, "Bind", () =>
         {
-            var context = new ModuleContext();
+            var context = new ModuleContext(ProgramFacts.Of(trees));
             if (s_host is not null)
             {
                 context.TryAdd(s_host);
@@ -155,15 +155,8 @@ internal static class StageQuickRun
             return 0;
         });
         LoweredFunction?[] initializers = Array.ConvertAll(modules, m => Lowerer.LowerInitializer(m.Module));
-        Measure(samples, "Emit", () =>
-        {
-            for (int m = 0; m < modules.Length; m++)
-            {
-                ModuleEmitter.Emit(modules[m], lowered[m], initializers[m]);
-            }
-
-            return 0;
-        });
+        (BoundModule, List<LoweredFunction>, LoweredFunction?)[] written = [.. modules.Select((module, m) => (module, lowered[m], initializers[m]))];
+        Measure(samples, "Emit", () => ModuleEmitter.Emit(written));
 
         // The parts of the emitter, apart: instruction choice into IR with one emitter for each file, as the
         // module emitter does, then register allocation on copies of the IR made outside the measure.

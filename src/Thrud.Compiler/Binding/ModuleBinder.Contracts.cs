@@ -146,6 +146,13 @@ internal sealed partial class ModuleBinder
     {
         if (_checked is null && function.DefaultFor is null)
         {
+            if (IsOfOther(function.Default!))
+            {
+                // Its copy for this type would be bound with the names of the other module.
+                Error(Codes.NotSupportedYet, syntax, $"calling the default '{function.Default!.Name}' of an interface of another module on a struct or an enum");
+                return;
+            }
+
             function.DefaultFor = syntax;
             _module.AddMember(function);
         }
@@ -200,7 +207,7 @@ internal sealed partial class ModuleBinder
 
                 if (!made.TryGetValue(found, out FunctionSymbol? method))
                 {
-                    method = BoxMethod(box, required, found);
+                    method = BoxMethod(box, required, found, IsOfOther(structure) ? syntax : structure.Declaration);
                     made.Add(found, method);
                     Use(found, syntax, noHandles: true);
                 }
@@ -214,10 +221,9 @@ internal sealed partial class ModuleBinder
     }
 
     /// <summary><c>fn damage(amount: int) { this.value.damage(amount) }</c>, of a box.</summary>
-    private FunctionSymbol BoxMethod(StructSymbol box, FunctionSymbol required, FunctionSymbol runs)
+    private FunctionSymbol BoxMethod(StructSymbol box, FunctionSymbol required, FunctionSymbol runs, SyntaxNode syntax)
     {
         StructSymbol structure = box.Boxed!.Struct!;
-        SyntaxNode syntax = structure.Declaration;
         var method = new FunctionSymbol(required.Name, structure.Source!, structure.Location, null, isPublic: false)
         {
             Owner = box,

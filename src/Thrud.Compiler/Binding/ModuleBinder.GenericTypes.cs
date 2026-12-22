@@ -521,6 +521,7 @@ internal sealed partial class ModuleBinder
         type.NeedFields();
         foreach (GlobalSymbol global in generic.Globals)
         {
+            global.Module = _module;
             _module.Globals.Add(global);
             _staticFields.Enqueue(global);
         }

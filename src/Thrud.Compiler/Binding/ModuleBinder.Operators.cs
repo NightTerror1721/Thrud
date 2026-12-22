@@ -15,11 +15,11 @@ internal sealed partial class ModuleBinder
     /// <summary>The operators declared, without those of instances, until their signatures are checked.</summary>
     private readonly List<FunctionSymbol> _operators = [];
 
-    /// <summary>Whether the module declares any operator or conversion: without them, nothing looks for one.</summary>
-    internal bool HasOperators => _operators.Count > 0;
+    /// <inheritdoc cref="TypePool.HasOperators"/>
+    internal bool HasOperators => _module.Types.HasOperators;
 
-    /// <summary>The types, without their arguments, that some conversion of the module makes; null for none.</summary>
-    internal HashSet<StructSymbol>? ConversionTargets { get; private set; }
+    /// <inheritdoc cref="TypePool.ConversionTargets"/>
+    internal HashSet<StructSymbol>? ConversionTargets => _module.Types.ConversionTargets;
 
     private void DeclareOperator(StructSymbol structure, OperatorDeclarationSyntax syntax)
     {
@@ -71,6 +71,7 @@ internal sealed partial class ModuleBinder
         if (structure.Completer is null)
         {
             _operators.Add(function);
+            _module.Types.HasOperators = true;
             structure.HasConversions |= function.IsConversion;
         }
     }
@@ -91,7 +92,7 @@ internal sealed partial class ModuleBinder
             {
                 if ((function.ReturnType.Struct ?? function.ReturnType.Class) is { } made)
                 {
-                    (ConversionTargets ??= []).Add(made.Definition);
+                    (_module.Types.ConversionTargets ??= []).Add(made.Definition);
                 }
 
                 if (!function.IsImplicit && function.ReturnType.Class is { IsOfLanguage: true })

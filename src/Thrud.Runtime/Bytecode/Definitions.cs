@@ -64,6 +64,15 @@ public enum TypeFlags : byte
     None = 0,
     Public = 1,
     Abstract = 2,
+
+    /// <summary>For the modules of the same mod: the host does not find it by name.</summary>
+    Internal = 4,
+
+    /// <summary>
+    /// Made by the compiler in each module that uses it, such as <c>List&lt;int&gt;</c>: an instance has one with each
+    /// name, that of the first module loaded, to which the others give the interfaces it lacks.
+    /// </summary>
+    Shared = 8,
 }
 
 public sealed record FieldDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset);
@@ -89,7 +98,9 @@ public sealed class TypeDefinition
 
     public required TypeKind Kind { get; init; }
 
-    public TypeFlags Flags { get; init; }
+    public TypeFlags Flags { get => _flags; init => _flags = value; }
+
+    private TypeFlags _flags;
 
     public int Parent { get; init; } = -1;
 
@@ -112,6 +123,9 @@ public sealed class TypeDefinition
     /// <summary>For <see cref="ModuleBuilder.AddImplementation"/>.</summary>
     internal void Add(InterfaceImplementation implementation) => _interfaces = [.. _interfaces, implementation];
 
+    /// <summary>For <see cref="ModuleBuilder.Publish(int, bool)"/>.</summary>
+    internal void Publish(bool isPublic) => _flags |= isPublic ? TypeFlags.Public : TypeFlags.Internal;
+
     /// <summary>Only for interfaces.</summary>
     public InterfaceMethodDefinition[] Methods { get; init; } = [];
 
@@ -128,6 +142,49 @@ public sealed class TypeDefinition
     /// Never 0.
     /// </summary>
     public ulong LayoutHash { get; internal set; }
+
+    /// <summary>
+    /// What else other modules compile into their code, as text of the compiler that only its hash keeps: null for nothing.
+    /// </summary>
+    public string? CompiledIn { get; init; }
+
+    /// <summary>
+    /// Computes <see cref="LayoutHash"/>, for a module that imports a type and knows its definition: FNV-1a over
+    /// everything that the code of other modules depends on. The type indexes are not part of it.
+    /// </summary>
+    public ulong ComputeLayoutHash()
+    {
+        var w = new ByteWriter();
+        w.Byte((byte)Kind);
+        w.Int32(Size);
+        w.Int32(Alignment);
+        w.Int32(VTableLength);
+        foreach (FieldDefinition field in Fields)
+        {
+            w.String(field.Name);
+            w.Byte((byte)field.Kind);
+            w.Int32(field.Offset);
+        }
+
+        foreach (InterfaceMethodDefinition method in Methods)
+        {
+            w.String(method.Name);
+            w.String(method.Signature.Text);
+        }
+
+        if (CompiledIn is not null)
+        {
+            w.String(CompiledIn);
+        }
+
+        ulong hash = 0xCBF29CE484222325;
+        foreach (byte b in w.ToArray())
+        {
+            hash = (hash ^ b) * 0x100000001B3;
+        }
+
+        return hash == 0 ? 1 : hash;
+    }
 }
 
 [Flags]

@@ -7,13 +7,13 @@ namespace Thrud.Compiler.Binding;
 /// What a module sees of the rest of its compilation: the types made so far, and the modules it can import, which
 /// are those of the host, those of the groups bound before, and those of its own group.
 /// </summary>
-internal sealed class ModuleContext
+internal sealed class ModuleContext(TypePool? types = null)
 {
     private readonly Dictionary<string, ModuleSymbol> _modules = new(StringComparer.Ordinal);
 
     private readonly HashSet<SourceText> _hosts = [];
 
-    public TypePool Types { get; } = new();
+    public TypePool Types { get; } = types ?? new TypePool();
 
     /// <summary>The binders of the modules that are being bound together, by their files; null for a module alone.</summary>
     public Dictionary<SourceText, ModuleBinder>? Group { get; set; }

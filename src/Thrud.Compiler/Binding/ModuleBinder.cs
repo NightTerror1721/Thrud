@@ -1,4 +1,5 @@
 using Thrud.Compiler.Diagnostics;
+using Thrud.Compiler.Emit.Bytecode;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
 using Thrud.Compiler.Text;
@@ -93,32 +94,63 @@ internal sealed partial class ModuleBinder : TypeCompleter
             }
         }
 
-        foreach (Action<ModuleBinder> stage in s_stages)
+        foreach (Action<ModuleBinder[]> stage in s_stages)
         {
-            foreach (ModuleBinder binder in binders)
-            {
-                stage(binder);
-            }
+            stage(binders);
         }
 
         context.Group = null;
         return [.. binders.Select(b => new BoundModule(b._module, b._bodies, b._instances))];
     }
 
-    private static readonly Action<ModuleBinder>[] s_stages =
+    private static readonly Action<ModuleBinder[]>[] s_stages =
     [
-        b => b.CollectDeclarations(),
-        b => b.ResolveImports(),
-        b => b.CompleteBases(),
-        b => b.CheckBases(),
-        b => b.CompleteTypes(),
-        b => b.CheckTypes(),
-        b => b.CompleteSignatures(),
-        b => b.CompleteMembers(),
-        b => b.CompleteValues(),
-        b => b.BindInitializers(),
-        b => b.BindBodies(),
+        Each(b => b.CollectDeclarations()),
+        Each(b => b.ResolveImports()),
+        Each(b => b.CompleteBases()),
+        Each(b => b.CheckInheritanceCycles()),
+        Each(b => b.OrderTypes()),
+        Each(b => b.CompleteTypes()),
+        Each(b => b.CheckTypes()),
+        Each(b => b.CompleteSignatures()),
+        Each(b => b.MakeAutomaticConstructors()),
+        ParentsFirst((b, structure) => b.BuildVirtuals(structure)),
+        Each(b => b.CheckMembers()),
+        Each(b => b.CompleteValues()),
+        Each(b => b.CheckVisibility()),
+        Each(b => b.BindInitializers()),
+        ParentsFirst((_, structure) => FindEmptyConstructor(structure)),
+        Each(b => b.CheckDefinitions()),
+        ParentsFirst((b, structure) => b.BindConstructors(structure)),
+        Each(b => b.BindBodies()),
     ];
+
+    private static Action<ModuleBinder[]> Each(Action<ModuleBinder> stage) => binders =>
+    {
+        foreach (ModuleBinder binder in binders)
+        {
+            stage(binder);
+        }
+    };
+
+    /// <summary>A stage that goes type by type, those of all the modules together, each one after its parent.</summary>
+    private static Action<ModuleBinder[]> ParentsFirst(Action<ModuleBinder, StructSymbol> stage) => binders =>
+    {
+        if (binders is [{ } alone])
+        {
+            foreach (StructSymbol structure in alone._ordered)
+            {
+                stage(alone, structure);
+            }
+
+            return;
+        }
+
+        foreach ((ModuleBinder binder, StructSymbol structure) in binders.SelectMany(b => b._ordered.Select(s => (b, s))).OrderBy(p => Depth(p.s)))
+        {
+            stage(binder, structure);
+        }
+    };
 
     private readonly Dictionary<FunctionSymbol, BoundBlock> _bodies = [];
 
@@ -143,21 +175,27 @@ internal sealed partial class ModuleBinder : TypeCompleter
         foreach (StructSymbol structure in _module.Structs)
         {
             ResolveBases(structure);
-            _hasBases |= structure.IsClass && (structure.Parent is not null || structure.Interfaces.Count > 0);
+            _hasBases |= structure.IsClass && (structure.Parent is not null || structure.Interfaces.Count > 0 || (_module.HasOthers && !structure.IsInterface));
         }
     }
 
-    private void CheckBases()
+    private void CheckInheritanceCycles()
     {
-        // Parents before their children, for vtables, layouts and constructors.
-        _ordered = _module.Structs;
         if (_hasBases)
         {
             foreach (StructSymbol structure in _module.Structs)
             {
                 CheckInheritanceCycle(structure);
             }
+        }
+    }
 
+    private void OrderTypes()
+    {
+        // Parents before their children, for vtables, layouts and constructors.
+        _ordered = _module.Structs;
+        if (_hasBases)
+        {
             _ordered = [.. _module.Structs.OrderBy(Depth)];
         }
 
@@ -242,19 +280,17 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
     }
 
-    /// <summary>What follows from the signatures: automatic constructors, vtables, and the checks between members.</summary>
-    private void CompleteMembers()
+    private void MakeAutomaticConstructors()
     {
         foreach (StructSymbol structure in _module.Structs)
         {
             MakeAutomaticConstructor(structure);
         }
+    }
 
-        foreach (StructSymbol structure in _ordered)
-        {
-            BuildVirtuals(structure);
-        }
-
+    /// <summary>The checks between members, once every type has its vtable.</summary>
+    private void CheckMembers()
+    {
         if (_hasGenericTypes)
         {
             foreach (StructSymbol structure in _module.Structs)
@@ -314,11 +350,10 @@ internal sealed partial class ModuleBinder : TypeCompleter
             BindFieldInitializers(structure);
         }
 
-        foreach (StructSymbol structure in _ordered)
-        {
-            FindEmptyConstructor(structure);
-        }
+    }
 
+    private void CheckDefinitions()
+    {
         if (_hasGenericTypes)
         {
             foreach (StructSymbol structure in _module.Structs)
@@ -330,28 +365,27 @@ internal sealed partial class ModuleBinder : TypeCompleter
         CheckWrittenConstraints();
     }
 
-    private void BindBodies()
+    /// <summary>The constructors of the classes of a module with inheritance, bound before the other functions.</summary>
+    private readonly Dictionary<FunctionSymbol, BoundBlock> _constructors = [];
+
+    /// <summary>The constructors of a class, after those of its parent: a child places super(…) by whether its parent's are open.</summary>
+    private void BindConstructors(StructSymbol structure)
     {
-        // The constructors of a class, parents first: a child places super(…) by whether its parent's are open.
-        var bound = new Dictionary<FunctionSymbol, BoundBlock>();
-        if (_hasBases)
+        if (!_hasBases || !structure.IsClass || structure.IsInterface)
         {
-            foreach (StructSymbol structure in _ordered)
-            {
-                if (!structure.IsClass || structure.IsInterface)
-                {
-                    continue;
-                }
-
-                foreach (FunctionSymbol constructor in structure.Constructors)
-                {
-                    bound.Add(constructor, constructor.Generic is null ? new Binder(this, constructor).BindBody(constructor.Body) : CheckDefinition(constructor));
-                }
-
-                ComputeOpen(structure, bound);
-            }
+            return;
         }
 
+        foreach (FunctionSymbol constructor in structure.Constructors)
+        {
+            _constructors.Add(constructor, constructor.Generic is null ? new Binder(this, constructor).BindBody(constructor.Body) : CheckDefinition(constructor));
+        }
+
+        ComputeOpen(structure, _constructors);
+    }
+
+    private void BindBodies()
+    {
         CheckGenerics();
         BindStaticFields();
 
@@ -360,7 +394,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         {
             BindStaticFields();
             FunctionSymbol function = _module.Functions[i];
-            if (bound.TryGetValue(function, out BoundBlock? done) || LambdaBodies.TryGetValue(function, out done))
+            if (_constructors.TryGetValue(function, out BoundBlock? done) || LambdaBodies.TryGetValue(function, out done))
             {
                 _bodies.Add(function, done);
             }
@@ -653,18 +687,20 @@ internal sealed partial class ModuleBinder : TypeCompleter
             }
         }
 
-        // Closeable, the interface of using, is declared in a module that names it and declares none of its own.
+        // Closeable, the interface of using, is declared in the first module that names it and declares none of its own.
         if (!_module.IsHost && _module.Tree.Source.Text.Contains("Closeable", StringComparison.Ordinal) && _module.Lookup("Closeable").Count == 0)
         {
             DeclareStruct(s_closeable.Value, isClass: true, isInterface: true);
-            _module.Closeable = (StructSymbol)_module.Lookup("Closeable")[0];
+            _module.Types.Closeable = (StructSymbol)_module.Lookup("Closeable")[0];
+            _module.Types.Closeable.IsOfLibrary = true;
         }
 
         // And Comparable, the interface of < and >.
         if (!_module.IsHost && _module.Tree.Source.Text.Contains("Comparable", StringComparison.Ordinal) && _module.Lookup("Comparable").Count == 0)
         {
             DeclareStruct(s_comparable.Value, isClass: true, isInterface: true);
-            _module.Comparable = (StructSymbol)_module.Lookup("Comparable")[0];
+            _module.Types.Comparable = (StructSymbol)_module.Lookup("Comparable")[0];
+            _module.Types.Comparable.IsOfLibrary = true;
         }
 
         // Last: the types that they extend may be declared after them.
@@ -964,6 +1000,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
             IsInterface = isInterface,
             IsAbstract = modifiers.Has(Modifiers.Abstract) || isInterface,
             IsSealed = modifiers.Has(Modifiers.Sealed),
+            IsPrivate = modifiers.Has(Modifiers.Private),
+            HasEqualityBelow = _module.Types.EqualityBelow?.Contains(name) == true,
+            HasTextBelow = _module.Types.TextBelow?.Contains(name) == true,
         };
         if (generic is not null)
         {
@@ -1200,6 +1239,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
         else
         {
+            global.Module = _module;
             _module.Globals.Add(global);
         }
     }
@@ -1282,6 +1322,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             Generic = generic,
             IsReadonly = modifiers.Has(Modifiers.Readonly),
             IsEnum = true,
+            IsPrivate = modifiers.Has(Modifiers.Private),
             HasData = hasData,
             IsFlags = isFlags,
         };
@@ -2168,6 +2209,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// </summary>
     private void CheckOverloads(IEnumerable<FunctionSymbol> functions)
     {
+        static string Types(FunctionSymbol function, Func<TypeSymbol, string> name) =>
+            string.Join(",", function.Parameters.Select(p => (p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ") + name(p.Type)));
+
         static (TypeSymbol, bool) Key(ParameterSymbol p) => (p.Type, p.RefKind is RefKind.Ref or RefKind.Out);
 
         bool SameParameters(FunctionSymbol a, FunctionSymbol b)
@@ -2212,7 +2256,16 @@ internal sealed partial class ModuleBinder : TypeCompleter
             {
                 foreach (FunctionSymbol function in overloads)
                 {
-                    function.ExportName = $"{function.ExportName}({string.Join(",", function.Parameters.Select(p => (p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ") + p.Type.Name))})";
+                    function.ExportName = $"{function.ExportName}({Types(function, t => t.Name)})";
+                }
+
+                if (_module.HasOthers && overloads.DistinctBy(f => f.ExportName).Count() < overloads.Count)
+                {
+                    // Types of different modules with the same name.
+                    foreach (FunctionSymbol function in overloads)
+                    {
+                        function.ExportName = $"{function.ExportName}({Types(function, SharedNames.Of)})";
+                    }
                 }
             }
         }
@@ -2228,7 +2281,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         if (syntax is InvocationSyntax invocation)
         {
             syntax = invocation.Target;
-            if (syntax is NameExpressionSyntax { Name: { IsMissing: false } name } && _module.Lookup(name.ValueText) is [StructSymbol { IsEnum: false, Generic: null } structure])
+            if (binder.StructNamed(syntax) is { IsEnum: false, Generic: null } structure)
             {
                 return structure.Type;
             }
@@ -2244,8 +2297,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
             return made.Lookup(name2.ValueText) is [EnumCaseSymbol] ? made.Type : null;
         }
 
-        return syntax is MemberAccessSyntax { Target: NameExpressionSyntax { Name: { IsMissing: false } type }, Name: { IsMissing: false } member }
-            && _module.Lookup(type.ValueText) is [StructSymbol { IsEnum: true, Generic: null } enumeration]
+        return syntax is MemberAccessSyntax { Target: var target, Name: { IsMissing: false } member }
+            && binder.StructNamed(target) is { IsEnum: true, Generic: null } enumeration
             && enumeration.Lookup(member.ValueText) is [EnumCaseSymbol]
             ? enumeration.Type
             : null;

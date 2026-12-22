@@ -19,7 +19,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 
 ## Imports
 
-**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants and events. Types declared in another script, and signatures that need one, come next ([compiler.md](compiler.md#phase-11-modules)).
+**State on 22 December 2026:** every form of import works, of scripts and of host modules, for functions, global variables, constants, events and types. Generic functions and types of another script, and extensions, come next ([compiler.md](compiler.md#phase-11-modules)).
 
 - `import shop.items` makes the visible names of `shop.items` available, qualified (`items.Sword`) or individually (`import shop.items.{Sword, Rarity}`) ([language.md](language.md#modules-and-visibility)).
 - A module can only import modules the host allows for that instance: a mod cannot reach the host's internal modules or another mod's private code.
@@ -35,7 +35,7 @@ Modules that import each other, directly or through others, form a **cycle group
 
 ## What a module publishes
 
-**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Constants, generic definitions and attributes are not written yet; they need the compiler.
+**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Types carry the same two flags. Constants, generic definitions and attributes are not written yet; they need the compiler.
 
 The module file (see vm.md, *Module format*) publishes, for every public symbol:
 
@@ -57,9 +57,12 @@ Linking happens once per instance, when a module is loaded, after the modules it
 2. **Functions:** each module has its own function table; entries for imported functions point to the other module's descriptors. `Call` indexes that table, so a call to another module costs exactly the same as a local call and needs no special opcode.
 3. **Globals:** the module's imported-globals table receives the address of each imported global; `ExtGlobPtr` loads it, and the `Ind` family reads and writes through it.
 4. **Types:** each module's type indexes map to entries of the instance's type table. A class can inherit from a class of another module: its fields go after the parent's (known from the parent's published layout) and its vtable is built at link time from the parent's. Each class also gets the interfaces of other modules to which its own convert by [variance](language.md#variance), with the same methods behind (planned: inside one module the compiler already writes them).
-5. Static constructors run in the order described under *Cycles*.
+5. **Shared types** (**implemented 22 December 2026**): a type that the compiler makes, such as `List<shop.items::Sword>`, a tuple or a box, belongs to no module. Each file that uses it defines it, with a name that says the module of every type in it. The first one makes the type of the instance and the others use it, if size, fields, parent and methods match; otherwise the load fails. Each can add interfaces that the ones before did not need.
+6. Static constructors run in the order described under *Cycles*.
 
-Field offsets and vtable slots of imported types are compiled into the importing module's code. If the defining module changes its public layout, the hash changes and dependent modules are recompiled.
+**A load that fails leaves nothing behind** (**implemented 22 December 2026**): the instance goes on as if the modules had never come, and can load others with the same names.
+
+Field offsets and vtable slots of imported types are compiled into the importing module's code. If the defining module changes its layout, the hash changes and dependent modules are recompiled.
 
 ## Attributes and metadata
 

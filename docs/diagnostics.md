@@ -249,6 +249,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2187 | error | Modules '{0}' and '{1}' differ only in upper and lower case, which some systems do not tell apart. |
 | TH2188 | error | '{0}' cannot be the name of a module: each folder and file name must be a valid name. Rename it, or write a 'module' line. |
 | TH2189 | error | '{0}' is a module, not a value. |
+| TH2190 | error | '{0}' is {1} and mentions '{2}', which is {3}: whoever sees one must see the other. |
+| TH2191 | error | '{0}' must be {1}, as it is in '{2}'; without a word it already is. |
 
 ## Flow
 

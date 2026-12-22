@@ -163,6 +163,11 @@ internal sealed partial class Binder
             return TypeSymbol.Error;
         }
 
+        if (syntax is NamedTypeSyntax inModule && inModule.Path.Names.Count > 1)
+        {
+            return BindTypeInModule(inModule);
+        }
+
         if (syntax is TupleTypeSyntax tuple)
         {
             return BindTupleType(tuple);
