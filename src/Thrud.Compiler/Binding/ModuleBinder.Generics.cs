@@ -558,6 +558,14 @@ internal sealed partial class ModuleBinder
                     definition.IsExact = true;
                     changed = true;
                 }
+
+                if (!definition.IsExact && function.IsEquality && function.Owner is { IsClass: false } && Array.IndexOf(definition.NeedsHandle, true) >= 0)
+                {
+                    // Called by functions of the compiler, which have no types to give it.
+                    definition.IsExact = true;
+                    changed = true;
+                }
+
                 foreach (GenericUse use in definition.Uses)
                 {
                     if (definition.IsExact)

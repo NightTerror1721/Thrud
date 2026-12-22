@@ -93,6 +93,11 @@ public sealed partial class Lowerer
         var arguments = new BoundExpression[place.Arguments.Count];
         for (int i = 0; i < arguments.Length; i++)
         {
+            if (effects is not null)
+            {
+                Settle(effects, place.Arguments[i]);
+            }
+
             arguments[i] = Keep(LowerExpression(place.Arguments[i], true), effects);
         }
 

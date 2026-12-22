@@ -542,7 +542,7 @@ public sealed partial class Lowerer
             case BoundCompoundAssignment compound:
             {
                 var effects = new List<BoundExpression>();
-                if (WithObjectOnce(compound.Target, effects) is not { } place)
+                if (WithObjectOnce(compound.Target, effects, changes: Branches(compound.Operation) && MayWrite(compound.Operation)) is not { } place)
                 {
                     return new BoundAssignment(compound.Syntax, CapturedPlace(compound.Target), LowerExpression(compound.Operation, true));
                 }
@@ -831,7 +831,8 @@ public sealed partial class Lowerer
     /// For a place that is read and then written, a field of an object that code gives, <c>f().x += 1</c>: the same
     /// field of a temporary that <paramref name="effects"/> assigns, so that the code runs once. Null for any other.
     /// </summary>
-    private BoundExpression? WithObjectOnce(BoundExpression place, List<BoundExpression> effects)
+    /// <param name="changes">Whether statements that run between the two may put another object where this one is.</param>
+    private BoundExpression? WithObjectOnce(BoundExpression place, List<BoundExpression> effects, bool changes = false)
     {
         if (place is not BoundFieldAccess access)
         {
@@ -841,9 +842,9 @@ public sealed partial class Lowerer
         BoundExpression? receiver;
         if (!access.Receiver.Type.IsReference)
         {
-            receiver = WithObjectOnce(access.Receiver, effects);
+            receiver = WithObjectOnce(access.Receiver, effects, changes);
         }
-        else if (!access.Receiver.HasSideEffects)
+        else if (!access.Receiver.HasSideEffects && (!changes || IsRereadable(access.Receiver, mayWrite: true)))
         {
             receiver = null;
         }
@@ -921,6 +922,16 @@ public sealed partial class Lowerer
     /// </summary>
     private BoundExpression LowerCall(BoundCall call)
     {
+        if (call.Function.Replacement is { } intrinsic)
+        {
+            // Without strings, the identity of the two objects: one instruction.
+            return LowerExpression(
+                intrinsic == IntrinsicFunctions.ObjectEquals && Conversions.IsObject(call.Arguments[0].Type) && Conversions.IsObject(call.Arguments[1].Type)
+                    ? new BoundBinary(call.Syntax, BinaryOperator.Equal, call.Arguments[0], call.Arguments[1], TypeSymbol.Bool, null)
+                    : new BoundCall(call.Syntax, intrinsic, call.Arguments, []),
+                used: true);
+        }
+
         BoundExpression? receiver = call.Receiver;
         if (receiver is not null && call.Function.ChangesThis)
         {

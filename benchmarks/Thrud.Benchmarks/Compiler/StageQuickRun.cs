@@ -48,6 +48,7 @@ internal static class StageQuickRun
             "readonlytypes" => CompileSource.GenerateReadonlyTypes(10_000),
             "operators" => CompileSource.GenerateOperators(10_000),
             "operators-off" => CompileSource.GenerateOperators(10_000, asFunctions: true),
+            "equality" => CompileSource.GenerateEquality(10_000),
             "readonly" => CompileSource.GenerateReadonly(10_000),
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),

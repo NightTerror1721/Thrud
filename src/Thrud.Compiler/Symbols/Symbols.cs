@@ -395,6 +395,36 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// </remarks>
     public bool WritesReferences { get => (Generic is not null && NeedsDispatch) || (Code == this ? field : Code.WritesReferences); internal set; }
 
+    /// <summary>For a function that gives the entry of a key of a map, or throws: the one that adds the key when it is new; null for others.</summary>
+    internal FunctionSymbol? MapInsertion { get; set; }
+
+    /// <summary>
+    /// For a function of the compiler that asks an object whether it is equal to another, in a module where no
+    /// object says so itself: the intrinsic that does the same, which lowering calls instead. Null otherwise.
+    /// </summary>
+    internal FunctionSymbol? Replacement { get; set; }
+
+    /// <summary>
+    /// Whether it may be the <c>equals(other: T)</c> or the <c>hash()</c> of its type, which <c>==</c>, maps and sets
+    /// use. Such a method changes nothing: its <c>this</c> and its <c>other</c> are read-only.
+    /// </summary>
+    internal bool IsEquality
+    {
+        get
+        {
+            if (Name is not ("equals" or "hash"))
+            {
+                // Without asking for the signature, which may be of an instance that nothing uses.
+                return false;
+            }
+
+            CompleteSignature();
+            return field;
+        }
+
+        set;
+    }
+
     /// <summary>For a generic function, its definition or one with its type arguments: which it is; null for others.</summary>
     internal GenericFunction? Generic { get; set; }
 
@@ -435,7 +465,21 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };
 
     /// <summary>A <c>readonly fn</c>: it cannot change <c>this</c>.</summary>
-    public bool IsReadonly { get; internal set; }
+    public bool IsReadonly
+    {
+        get
+        {
+            if (Pending is not null && Name is "equals" or "hash")
+            {
+                // They are, when they are those of their type: see IsEquality.
+                CompleteSignature();
+            }
+
+            return field;
+        }
+
+        internal set;
+    }
 
     /// <summary>Whether it is a function of the module, or shares the code of one: false for a member of a generic type that nothing uses.</summary>
     internal bool HasCode => Generic is null || Generic.Code is not null;
@@ -894,6 +938,71 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
             return field;
         }
     } = [];
+
+    /// <summary>In a class that is no instance: whether one that derives from it says itself when two objects are equal.</summary>
+    internal bool HasEqualityBelow { get; set; }
+
+    /// <summary>
+    /// The method that says when two values are equal: the nearest <c>equals(other: T)</c> of this type or of its
+    /// parents, with the most derived <c>T</c> when it has several. Null when it is the automatic one.
+    /// </summary>
+    internal FunctionSymbol? Equality
+    {
+        get
+        {
+            for (StructSymbol? type = this; type is not null; type = type.Parent)
+            {
+                FunctionSymbol? best = null;
+                foreach (Symbol member in type.LookupOwn("equals"))
+                {
+                    if (member is FunctionSymbol { IsEquality: true, Parameters: [var other] } found && Taken(other) is { } taken && DerivesFrom(taken)
+                        && (best is null || taken.DerivesFrom(Taken(best.Parameters[0])!)))
+                    {
+                        best = found;
+                    }
+                }
+
+                if (best is not null)
+                {
+                    return best;
+                }
+            }
+
+            return null;
+
+            static StructSymbol? Taken(ParameterSymbol other) => other.Type.Writable is var type ? type.Struct ?? type.Class : null;
+        }
+    }
+
+    /// <summary>The nearest <c>hash()</c> of this type or of its parents; null when it is the automatic one.</summary>
+    internal FunctionSymbol? Hashing
+    {
+        get
+        {
+            for (StructSymbol? type = this; type is not null; type = type.Parent)
+            {
+                foreach (Symbol member in type.LookupOwn("hash"))
+                {
+                    if (member is FunctionSymbol { IsEquality: true } found)
+                    {
+                        return found;
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
+    /// <summary>Gives a class, or the class of a box, one more interface, of the compiler, once it has the others.</summary>
+    internal void AddInterface(StructSymbol contract)
+    {
+        var all = (List<StructSymbol>)AllInterfaces;
+        if (!all.Contains(contract))
+        {
+            all.Add(contract);
+        }
+    }
 
     /// <summary>Slots of its vtable: those of the parent, then one for each new virtual method.</summary>
     public int VTableLength => VTable.Length;

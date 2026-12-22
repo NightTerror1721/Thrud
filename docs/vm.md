@@ -420,9 +420,17 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 | `map.remove_at` | `(ref, i32) -> ()` | Removes the live entry at an index that `map.find` gave |
 | `map.clear` | `(ref) -> ()` | Releases every entry and keeps the arrays |
 | `map.reserve` | `(ref, i32) -> ()` | Room for at least that many entries |
+| `map.first` | `(ref, i32) -> (i32)` | The first entry whose hash is the one given, or -1 |
+| `map.next` | `(ref, i32) -> (i32)` | The next entry of the same chain with the same hash as this one, or -1 |
+| `map.append` | `(ref, i32) -> (i32)` | The index of a new entry with that hash, its key and value zero |
+| `std.key_not_found` | `() -> ()` | Always fails with `KeyNotFound` |
+| `object.hash` | `(ref) -> (i32)` | The hash that agrees with `object.equals`: of the bytes of a string, of the identity of others, 0 for null |
+| `math.hash_f32`, `math.hash_f64` | `(f32) -> (i32)`, `(f64) -> (i32)` | One hash for `0.0` and `-0.0`, and one for every NaN |
+| `fn.hash` | `(fn) -> (i32)` | The hash of the function of a function value, without its environment |
 | `object.equals` | `(ref, ref) -> (bool)` | Whether two objects are equal when shared generic code does not know their type: two strings by their bytes, others by identity; null equals only null |
 
 - **Keys.** Only the bytes of the key's kind count. `0.0` and `-0.0` are one key, and every NaN is one key. A reference whose object is a string compares by its bytes, with the hash of `string.hash`; any other reference by identity. Other keys are mixed into a hash with a shift, a multiply and a shift.
+- **Keys that the script compares.** Structs, tuples, nullable values and objects with their own `equals` are keys that the runtime cannot compare. The script walks the chain itself with `map.first` and `map.next`, compares each candidate, and adds a key with `map.append`; the entry then has a zero key that the script writes. The other intrinsics refuse such a map with `InvalidCast`, except those that take no key. A comparison can run code that changes the map: `map.next` then fails with `InvalidOperation` if its entry is past the places used. Otherwise the key may not be found, or be added twice, but nothing is read outside the array. **Implemented 22 December 2026.**
 - **The intrinsics check the object they receive:** a class with those five fields, an array of structs whose first fields are `next`, `hash` and a key of a kind a key can be, buckets of the standard `i32[]` of a power-of-two length, and counts within the array. Another shape fails with `InvalidCast`, and a count or a chain that points outside the array with `IndexOutOfRange`; a chain is followed at most `used` steps. So bytecode from outside that writes the fields can make a map wrong, but never read or write past its arrays.
 - **The shape is checked once per type.** Whether a class has the fields of a map, and which keys the entries of an array have, does not change, so it is worked out when the type is created and kept in its descriptor (`MapShape`). Each call only compares that, and checks the lengths, the counts and the indexes, which do change. **Implemented 22 December 2026.**
 - **Lookups have a short path** for what is nearly always the case: a right map with entries, whose keys are integers of 4 or 8 bytes, or references to strings. It works only with locals, which the JIT keeps in CPU registers, and leaves everything else to the general code, errors included. When it finds that a key is new, the general code adds it without looking again.

@@ -214,6 +214,11 @@ internal sealed partial class ModuleBinder
         {
             FunctionSymbol? inherited = InheritedMethod(structure, method);
             SyntaxToken name = (SyntaxToken)method.NameToken!;
+            if (inherited is null && method.IsEquality && StartsEquality(structure, method, vtable))
+            {
+                continue;
+            }
+
             if (!method.IsOverride)
             {
                 if (inherited is not null)
@@ -337,7 +342,7 @@ internal sealed partial class ModuleBinder
     {
         foreach (Symbol member in structure.Members)
         {
-            if (member is FunctionSymbol { IsVirtual: true })
+            if (member is FunctionSymbol { IsVirtual: true } or FunctionSymbol { Name: "equals" or "hash", IsEquality: true })
             {
                 return true;
             }

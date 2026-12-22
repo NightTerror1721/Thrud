@@ -83,6 +83,14 @@ public static unsafe partial class Intrinsics
         new("map.clear", "(ref) -> ()", &MapClear),
         new("map.reserve", "(ref, i32) -> ()", &MapReserve),
         new("object.equals", "(ref, ref) -> (bool)", &ObjectEquals),
+        new("object.hash", "(ref) -> (i32)", &ObjectHash),
+        new("math.hash_f32", "(f32) -> (i32)", &HashF32),
+        new("math.hash_f64", "(f64) -> (i32)", &HashF64),
+        new("fn.hash", "(fn) -> (i32)", &HashFunction),
+        new("map.first", "(ref, i32) -> (i32)", &MapFirst),
+        new("map.next", "(ref, i32) -> (i32)", &MapNext),
+        new("map.append", "(ref, i32) -> (i32)", &MapAppend),
+        new("std.key_not_found", "() -> ()", &KeyNotFound),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -306,6 +314,16 @@ public static unsafe partial class Intrinsics
     /// <summary>For generic code that does not know what it compares: strings by their text, other objects by identity.</summary>
     private static Status ObjectEquals(ExecState* s, ulong* w) =>
         w[0] != 0 && w[1] != 0 && IsString(w[0]) && IsString(w[1]) ? StringEquals(s, w) : Return(w, w[0] == w[1]);
+
+    /// <summary>The hash that agrees with <see cref="ObjectEquals"/>, and with the keys of maps: a string's from its text, another object's from its identity.</summary>
+    private static Status ObjectHash(ExecState* s, ulong* w) => Return(w, ReferenceKeyOf(s, w[0]).Hash);
+
+    /// <summary>From the bits of the number, with 0.0 and -0.0 as one and every NaN as another.</summary>
+    private static Status HashF32(ExecState* s, ulong* w) => Return(w, Mix(SmallOrFloatKey(MapShape.KeyF32, w[0])));
+
+    private static Status HashFunction(ExecState* s, ulong* w) => Return(w, Mix(w[0]));
+
+    private static Status HashF64(ExecState* s, ulong* w) => Return(w, Mix(SmallOrFloatKey(MapShape.KeyF64, w[0])));
 
     private static bool IsString(ulong reference) =>
         (StandardType)((ObjectHeader*)reference)->Type is StandardType.String or StandardType.AsciiString;
@@ -827,6 +845,9 @@ public static unsafe partial class Intrinsics
 
     /// <summary>Called by a <c>for</c> over a list that finds its count changed.</summary>
     private static Status CollectionModified(ExecState* s, ulong* w) => Status.InvalidOperation;
+
+    /// <summary>Called when the script looks for a key itself, and the map does not have it.</summary>
+    private static Status KeyNotFound(ExecState* s, ulong* w) => Status.KeyNotFound;
 
     /// <summary>0 suspended, 1 active, 2 finished.</summary>
     private static Status CoroutineStateOf(ExecState* s, ulong* w)

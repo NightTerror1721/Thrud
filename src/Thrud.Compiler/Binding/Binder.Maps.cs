@@ -32,8 +32,8 @@ internal sealed partial class Binder
         new BoundBinary(syntax, BinaryOperator.NotEqual, index, IntLiteral(syntax, -1), TypeSymbol.Bool, null);
 
     /// <summary>
-    /// Keys of this part: numbers, <c>bool</c>, <c>char</c>, enums without data and references, which the runtime
-    /// compares by their bits, strings by their contents. Others wait for <c>equals</c> and <c>hash()</c> (phase 9).
+    /// Any type that a map can keep. The runtime compares numbers, enums without data, strings and objects without
+    /// their own equality (<see cref="ModuleBinder.IsPlainKey"/>); the script, the others.
     /// </summary>
     private bool CheckKey(SyntaxNode syntax, TypeSymbol key)
     {
@@ -42,7 +42,7 @@ internal sealed partial class Binder
             return false;
         }
 
-        if (key.Special is >= SpecialType.Bool and <= SpecialType.F64 or SpecialType.Enum or SpecialType.String or SpecialType.Class or SpecialType.Array)
+        if (key.HasValue && key.Special != SpecialType.Null && !HoldsSpan(key))
         {
             return true;
         }
@@ -283,8 +283,8 @@ internal sealed partial class Binder
         {
             SyntaxNode at = keys[i].Syntax;
             statements.Add(Statement(owner.IsSet
-                ? CallOf(at, IntrinsicFunctions.MapAdd(owner.MapKey!), map, keys[i])
-                : new BoundAssignment(at, EntryPart(at, map, CallOf(at, IntrinsicFunctions.MapAt(owner.MapKey!), map, keys[i]), owner.MapEntry.EntryValue), values[i])));
+                ? KeyCall(at, SynthesizedKind.KeyAdd, map, keys[i])
+                : new BoundAssignment(at, EntryPart(at, map, KeyAt(at, map, keys[i], isPlace: true), owner.MapEntry.EntryValue), values[i])));
         }
 
         return Block(syntax, statements, map);
@@ -336,7 +336,7 @@ internal sealed partial class Binder
             map = Held(statements, map, "<map>");
         }
 
-        BoundExpression value = EntryPart(syntax, map, CallOf(syntax, IntrinsicFunctions.MapAt(owner.MapKey!), map, key), owner.MapEntry.EntryValue);
+        BoundExpression value = EntryPart(syntax, map, KeyAt(syntax, map, key, isPlace: syntax == _placeSyntax), owner.MapEntry.EntryValue);
         return Block(syntax, statements, value);
     }
 
@@ -397,7 +397,7 @@ internal sealed partial class Binder
             case "contains" when isSet && PlainArguments(arguments, 1):
             {
                 BoundExpression probe = BindSoughtKey((ExpressionSyntax)arguments[0].Value, key);
-                return probe.Type.IsError ? probe : Found(syntax, CallOf(syntax, IntrinsicFunctions.MapFind(key), map, probe));
+                return probe.Type.IsError ? probe : Found(syntax, KeyCall(syntax, SynthesizedKind.KeyFind, map, probe));
             }
 
             case "get" when !isSet && PlainArguments(arguments, 1):
@@ -406,7 +406,7 @@ internal sealed partial class Binder
             {
                 _codeCalls++;
                 BoundExpression item = BindConverted((ExpressionSyntax)arguments[0].Value, key);
-                return item.Type.IsError ? item : Found(syntax, CallOf(syntax, IntrinsicFunctions.MapAdd(key), map, item));
+                return item.Type.IsError ? item : Found(syntax, KeyCall(syntax, SynthesizedKind.KeyAdd, map, item));
             }
 
             case "add" when !isSet && PlainArguments(arguments, 2):
@@ -421,7 +421,7 @@ internal sealed partial class Binder
                     return probe;
                 }
 
-                return isSet ? CallOf(syntax, IntrinsicFunctions.MapRemove(key), map, probe) : BindMapRemove(syntax, map, probe);
+                return isSet ? KeyCall(syntax, SynthesizedKind.KeyRemove, map, probe) : BindMapRemove(syntax, map, probe);
             }
 
             case "clear" when arguments.Count == 0:
@@ -464,7 +464,7 @@ internal sealed partial class Binder
         StructSymbol owner = map.Type.Class!;
         var statements = new List<BoundStatement>();
         BoundExpression target = Rereadable(map) ? map : Held(statements, map, "<map>");
-        BoundExpression index = Held(statements, CallOf(syntax, IntrinsicFunctions.MapFind(owner.MapKey!), target, key), "<i>");
+        BoundExpression index = Held(statements, KeyCall(syntax, SynthesizedKind.KeyFind, target, key), "<i>");
         TypeSymbol result = map.Type.MapValue!.Nullable;
         MarkValueBranches();
         // The null last, so that a ?? after it can take its place.
@@ -490,7 +490,7 @@ internal sealed partial class Binder
         BoundExpression target = HeldList(statements, map, key);
         BoundExpression probe = Steady(key) ? key : Held(statements, key, "<key>");
         BoundExpression item = Steady(value) ? value : Held(statements, value, "<value>");
-        BoundExpression index = Held(statements, CallOf(syntax, IntrinsicFunctions.MapAdd(owner.MapKey!), target, probe), "<i>");
+        BoundExpression index = Held(statements, KeyCall(syntax, SynthesizedKind.KeyAdd, target, probe), "<i>");
         statements.Add(new BoundIf(syntax, Found(syntax, index), Statement(new BoundAssignment(syntax, EntryPart(syntax, target, index, owner.MapEntry.EntryValue), item)), null));
         return Block(syntax, statements, Found(syntax, index));
     }
@@ -504,7 +504,7 @@ internal sealed partial class Binder
         StructSymbol owner = map.Type.Class!;
         var statements = new List<BoundStatement>();
         BoundExpression target = Rereadable(map) ? map : Held(statements, map, "<map>");
-        BoundExpression index = Held(statements, CallOf(syntax, IntrinsicFunctions.MapFind(owner.MapKey!), target, key), "<i>");
+        BoundExpression index = Held(statements, KeyCall(syntax, SynthesizedKind.KeyFind, target, key), "<i>");
         TypeSymbol result = map.Type.MapValue!.Nullable;
         var taken = new List<BoundStatement>();
         BoundExpression old = Held(taken, EntryPart(syntax, target, index, owner.MapEntry.EntryValue), "<value>");

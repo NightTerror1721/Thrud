@@ -133,6 +133,9 @@ public sealed partial class Lowerer
     /// <summary>The array of a list: a field of a class that the compiler made for it.</summary>
     private static bool IsListItems(BoundExpression array) => array is BoundFieldAccess { Field.Owner.ListElement: not null };
 
+    /// <summary>What a call to a function of the compiler runs: the intrinsic that does the same when it can.</summary>
+    private static FunctionSymbol Called(FunctionSymbol function) => function.Replacement ?? function;
+
     /// <summary>The array of entries of a map or a set: a field of a class that the compiler made for it.</summary>
     private static bool IsMapEntries(BoundExpression array) => array is BoundFieldAccess { Field.Owner.MapKey: not null };
 
@@ -198,9 +201,8 @@ public sealed partial class Lowerer
             value = new BoundVariableExpression(value.Syntax, held);
         }
 
-        TypeSymbol keyType = map.Type.Class!.MapKey!;
         bool whole = place is BoundFieldAccess { Receiver: BoundElementAccess };
-        FunctionSymbol again = whole ? IntrinsicFunctions.MapInsert(keyType) : IntrinsicFunctions.MapAt(keyType);
+        FunctionSymbol again = Called(whole ? call.Function.MapInsertion! : call.Function);
         var index = new LocalSymbol("<entry>", call.Syntax.FirstToken!.Source, call.Syntax.Span, TypeSymbol.I32, isMutable: false);
         effects.Add(new BoundAssignment(call.Syntax, index, new BoundCall(call.Syntax, again, [map, key], []), isInitialization: true));
         return (WithIndex(place, new BoundVariableExpression(call.Syntax, index)), value);
@@ -261,7 +263,7 @@ public sealed partial class Lowerer
         }
 
         var index = new LocalSymbol("<entry>", call.Syntax.FirstToken!.Source, call.Syntax.Span, TypeSymbol.I32, isMutable: false);
-        effects.Add(new BoundAssignment(call.Syntax, index, new BoundCall(call.Syntax, IntrinsicFunctions.MapInsert(map.Type.Class!.MapKey!), [map, key], []), isInitialization: true));
+        effects.Add(new BoundAssignment(call.Syntax, index, new BoundCall(call.Syntax, Called(call.Function.MapInsertion!), [map, key], []), isInitialization: true));
         var place = new BoundFieldAccess(target.Syntax,
             new BoundElementAccess(element.Syntax, new BoundFieldAccess(entries.Syntax, map, entries.Member, entries.Field, entries.Name), new BoundVariableExpression(call.Syntax, index)),
             target.Member, target.Field, target.Name);
@@ -272,7 +274,7 @@ public sealed partial class Lowerer
     private static bool IsMapStore(BoundExpression target, out BoundFieldAccess value, out BoundElementAccess element, out BoundCall call)
     {
         if (target is BoundFieldAccess { Receiver: BoundElementAccess { Array: BoundFieldAccess entries, Index: BoundCall { Arguments.Count: 2 } at } entry } access
-            && IsMapEntries(entries) && at.Function.Name is "map.at" or "map.at_ref")
+            && IsMapEntries(entries) && at.Function.MapInsertion is not null)
         {
             value = access;
             element = entry;
@@ -362,7 +364,8 @@ public sealed partial class Lowerer
             {
                 // An item of a list: the list and the index once; its array is read where it is used, since it
                 // changes when the list grows.
-                BoundExpression list = Steady(PrepareElement(items.Receiver, effects, mayWrite), effects, mayWrite);
+                BoundExpression list = Steady(PrepareElement(items.Receiver, effects, mayWrite), effects, mayWrite || MayWrite(element.Index));
+                Settle(effects, element.Index);
                 BoundExpression index = LowerExpression(element.Index, true);
                 if (index is BoundCheckedIndex check && IsRereadable(check.Index, mayWrite))
                 {
@@ -382,15 +385,17 @@ public sealed partial class Lowerer
             {
                 // A value of a map: the map and the key once, then the index of the entry, which may move when the
                 // map grows, so its array is read where it is used.
-                BoundExpression held = Steady(LowerExpression(map, true), effects, mayWrite);
+                BoundExpression held = Steady(LowerExpression(map, true), effects, mayWrite || MayWrite(key));
+                Settle(effects, key);
                 BoundExpression probe = Steady(LowerExpression(key, true), effects, mayWrite);
-                BoundExpression index = Steady(new BoundCall(call.Syntax, call.Function, [held, probe], []), effects, mayWrite);
+                BoundExpression index = Steady(new BoundCall(call.Syntax, Called(call.Function), [held, probe], []), effects, mayWrite);
                 return new BoundElementAccess(element.Syntax, new BoundFieldAccess(entries.Syntax, held, entries.Member, entries.Field, entries.Name), index);
             }
 
             case BoundElementAccess element:
             {
-                BoundExpression array = Steady(PrepareElement(element.Array, effects, mayWrite), effects, mayWrite);
+                BoundExpression array = Steady(PrepareElement(element.Array, effects, mayWrite), effects, mayWrite || MayWrite(element.Index));
+                Settle(effects, element.Index);
                 BoundExpression index = Steady(LowerExpression(element.Index, true), effects, mayWrite);
                 return new BoundElementAccess(element.Syntax, array, index);
             }

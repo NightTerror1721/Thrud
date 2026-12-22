@@ -848,6 +848,123 @@ public sealed class OperatorTests
          return m[57] * 100 + l[1].a * 10 + l[0].a }
         """));
 
+    /// <summary>Each check that fails is a bit of the result.</summary>
+    [Fact]
+    public void AnIndexThatBranchesComesAfterItsArray() => Assert.Equal(0, Run("""
+        var log = 0
+        class H { public var x: int = 0
+         public var a: int[] = [0, 0, 0] }
+        var g = H()
+        fn arr(k: int, a: int[]) -> int[] { log = log * 10 + k
+         return a }
+        fn lst(k: int, a: List<int>) -> List<int> { log = log * 10 + k
+         return a }
+        fn mp(k: int, a: Map<int, int>) -> Map<int, int> { log = log * 10 + k
+         return a }
+        fn f(k: int) -> int { log = log * 10 + k
+         return 1 }
+        fn swap() -> int { g = H()
+         return 5 }
+        fn took() -> int { let r = log
+         log = 0
+         return r }
+        public fn run() -> int { let c = true
+         var bad = 0
+         let a: int[] = [1, 2, 3]
+         let l = [1, 2, 3]
+         arr(1, a)[c ? f(2) : 0] += 1
+         if took() != 12 { bad += 1 }
+         arr(1, a)[c ? f(2) : 0] = f(3)
+         if took() != 123 { bad += 2 }
+         arr(1, a)[c ? f(2) : 0]++
+         if took() != 12 { bad += 4 }
+         arr(1, a)[c ? f(2) : 0] += c ? f(3) : 1
+         if took() != 123 { bad += 8 }
+         let old = g
+         g.x = c ? swap() : 1
+         if old.x != 5 { bad += 16 }
+         let old2 = g
+         g.x = swap()
+         if old2.x != 5 { bad += 32 }
+         let old3 = g
+         g.x += c ? swap() : 1
+         if old3.x != 5 { bad += 64 }
+         let old4 = g
+         g.a[1] = c ? swap() : 1
+         if old4.a[1] != 5 { bad += 128 }
+         var h = H()
+         let old5 = h
+         let re = () => { h = H()
+          return 7 }
+         h.x = c ? re() : 1
+         if old5.x != 7 { bad += 256 }
+         let old6 = h
+         h.x = re()
+         if old6.x != 7 { bad += 512 }
+         arr(1, a)[c ? f(2) : 0]++
+         if took() != 12 { bad += 1024 }
+         arr(1, a)[c ? f(2) : 0] = c ? f(3) : 1
+         if took() != 123 { bad += 2048 }
+         return bad }
+        """));
+
+    /// <summary>Also with indexers and captured variables.</summary>
+    [Fact]
+    public void AnObjectIsReadBeforeWhatPutsAnotherInItsPlace() => Assert.Equal(0, Run("""
+        var log = 0
+        class H { public var x: int = 0
+         public var a: int[] = [0, 0, 0]
+         public prop this[i: int]: int { get => a[i]
+          set { a[i] = value } } }
+        var g = H()
+        let gm: Map<int, int> = [0: 0, 1: 1]
+        fn arr(k: int, a: int[]) -> int[] { log = log * 10 + k
+         return a }
+        fn get(k: int) -> H { log = log * 10 + k
+         return g }
+        fn f(k: int) -> int { log = log * 10 + k
+         return 1 }
+        fn swap() -> int { g = H()
+         return 5 }
+        fn took() -> int { let r = log
+         log = 0
+         return r }
+        public fn run() -> int { let c = true
+         var bad = 0
+         let a: int[] = [1, 2, 3]
+         arr(1, a)[c ? f(2) : 0] = 7
+         if took() != 12 { bad += 1 }
+         let z = arr(1, a)[c ? f(2) : 0]
+         if took() != 12 || z != 7 { bad += 2 }
+         get(1)[c ? f(2) : 0] += 1
+         if took() != 12 { bad += 4 }
+         get(1)[c ? f(2) : 0] = c ? f(3) : 1
+         if took() != 123 { bad += 8 }
+         get(1)[c ? f(2) : 0]++
+         if took() != 12 { bad += 16 }
+         get(1).a[c ? f(2) : 0] += c ? f(3) : 1
+         if took() != 123 { bad += 32 }
+         let old = g
+         g.x += swap()
+         if old.x != 5 { bad += 64 }
+         var h = H()
+         let old2 = h
+         let re = () => { h = H()
+          return 7 }
+         h.x += c ? re() : 1
+         if old2.x != 7 { bad += 128 }
+         let old3 = g
+         g.a[1] += c ? swap() : 1
+         if old3.a[1] != 5 { bad += 256 }
+         let old4 = g
+         g.a[c ? swap() - 4 : 0] = 9
+         if old4.a[1] != 9 { bad += 512 }
+         let old5 = g
+         g[1] += c ? swap() : 1
+         if old5.a[1] != 5 { bad += 1024 }
+         return bad }
+        """));
+
     private const string Types = """
 
         struct M { let n: i64

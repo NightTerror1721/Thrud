@@ -200,6 +200,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         binder.CheckOperators();
+        binder.CheckEquality();
 
         foreach (GlobalSymbol global in module.Globals)
         {
@@ -273,7 +274,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         binder.BindStaticFields();
 
         // By index: binding a body adds the lambdas in it, whose bodies are bound with it.
-        for (int i = 0; i < module.Functions.Count; i++)
+        for (int i = 0; i < module.Functions.Count || binder.CompleteContract(i); i++)
         {
             binder.BindStaticFields();
             FunctionSymbol function = module.Functions[i];
@@ -1921,6 +1922,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
         function.ReturnType = syntax.ReturnType is { } returnType ? binder.BindReturnType(returnType.Type) : TypeSymbol.Void;
         if (function.FunctionKind == FunctionKind.Method)
         {
+            CompleteEquality(function, parameters);
+
             // The this of a class is a reference: its fields change through it, the reference itself never.
             function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly && !function.Owner.IsClass);
         }
