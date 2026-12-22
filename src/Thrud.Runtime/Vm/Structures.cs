@@ -44,6 +44,27 @@ internal unsafe struct InterfaceEntry
     public RuntimeFunction** Itable;
 }
 
+/// <summary>
+/// What a type is for the functions of maps, which check it in every call. The keys are in the order of the size of
+/// what they compare.
+/// </summary>
+internal enum MapShape : byte
+{
+    None,
+
+    /// <summary>A class with the fields of a map.</summary>
+    Map,
+
+    /// <summary>An array of entries whose key has one byte. The rest are arrays of entries too.</summary>
+    Key1,
+    Key2,
+    Key4,
+    Key8,
+    KeyF32,
+    KeyF64,
+    KeyRef,
+}
+
 internal unsafe struct TypeDescriptor
 {
     public int Id;
@@ -53,6 +74,7 @@ internal unsafe struct TypeDescriptor
     public bool RefAtZero;
     public bool WeakAtZero;
     public bool IsAbstract;
+    public MapShape MapShape;
 
     /// <summary>Position in the hierarchy; also the index of this type in its own <see cref="Ancestors"/>.</summary>
     public int Depth;

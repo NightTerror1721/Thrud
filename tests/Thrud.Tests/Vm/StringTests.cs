@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Thrud.Runtime;
 using Xunit;
@@ -45,6 +46,21 @@ public sealed class StringTests
         public fn from_i32(x: i32) -> (ref) {
           Mov w0, x
           CallIntrinsic w0, string.from_i32
+          Ret1 w0
+        }
+        public fn from_u32(x: u32) -> (ref) {
+          Mov w0, x
+          CallIntrinsic w0, string.from_u32
+          Ret1 w0
+        }
+        public fn from_i64(x: i64) -> (ref) {
+          Mov w0, x
+          CallIntrinsic w0, string.from_i64
+          Ret1 w0
+        }
+        public fn from_u64(x: u64) -> (ref) {
+          Mov w0, x
+          CallIntrinsic w0, string.from_u64
           Ret1 w0
         }
         public fn from_f64(x: f64) -> (ref) {
@@ -157,6 +173,17 @@ public sealed class StringTests
         lock (s_script)
         {
             Assert.Equal("-2147483648", s_script.CallString("from_i32", 0x80000000));
+            foreach (int value in (int[])[0, 9, 10, -1, -10, 99, 100, int.MaxValue])
+            {
+                Assert.Equal(value.ToString(CultureInfo.InvariantCulture), s_script.CallString("from_i32", (uint)value));
+            }
+
+            Assert.Equal("4294967295", s_script.CallString("from_u32", uint.MaxValue));
+            Assert.Equal("-9223372036854775808", s_script.CallString("from_i64", 1ul << 63));
+            Assert.Equal("9223372036854775807", s_script.CallString("from_i64", long.MaxValue));
+            Assert.Equal("9999999999999999999", s_script.CallString("from_u64", 9_999_999_999_999_999_999));
+            Assert.Equal("10000000000000000000", s_script.CallString("from_u64", 10_000_000_000_000_000_000));
+            Assert.Equal("18446744073709551615", s_script.CallString("from_u64", ulong.MaxValue));
             Assert.Equal("0.1", s_script.CallString("from_f64", Script.F64(0.1)));
             foreach ((string text, bool isValid, long value) in ((string, bool, long)[])
                 [("42", true, 42), ("-9223372036854775808", true, long.MinValue), ("9223372036854775808", false, 0), ("", false, 0), ("1x", false, 0), ("1.5", false, 0)])

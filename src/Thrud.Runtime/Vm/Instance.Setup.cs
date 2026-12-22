@@ -68,6 +68,7 @@ public sealed unsafe partial class Instance
             array->WeakRefs = element->WeakRefs;
             array->RefAtZero = element->RefAtZero;
             array->WeakAtZero = element->WeakAtZero;
+            array->MapShape = Intrinsics.ShapeOfEntries(element);
         }
         else
         {
@@ -106,6 +107,7 @@ public sealed unsafe partial class Instance
         type->WeakRefs = CopyToBlocks(weak);
         type->RefAtZero = refs.Length > 0 && refs[0] == 0;
         type->WeakAtZero = weak.Length > 0 && weak[0] == 0;
+        type->MapShape = Intrinsics.ShapeOfClass(type);
 
         int[] Offsets(FieldKind kind) => [.. fields.Where(f => f.Kind == kind).Select(f => f.Offset).Order()];
     }

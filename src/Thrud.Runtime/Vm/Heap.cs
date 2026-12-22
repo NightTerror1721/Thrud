@@ -105,6 +105,14 @@ internal static unsafe class Heap
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Destroy(ExecState* s, ObjectHeader* o)
     {
+        TypeDescriptor* own = s->Types[o->Type];
+        if (own->RefCount + own->WeakCount == 0 && own->Kind != TypeKind.Coroutine)
+        {
+            // Such as a string: nothing to release inside.
+            WeakRelease(s, (ulong)o);
+            return;
+        }
+
         HeapState* heap = &s->Heap;
         AddPending(s, o);
         if (heap->IsDraining)
