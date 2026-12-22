@@ -126,8 +126,6 @@ internal sealed partial class ModuleBinder
         }
     }
 
-
-
     private bool CheckPosition(StructSymbol structure, TypeSymbol type, Position position, SyntaxElement at, bool readOnly = false)
     {
         if (Misused(type, position, readOnly) is not var (parameter, found))
