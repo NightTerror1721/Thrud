@@ -91,7 +91,31 @@ internal static unsafe class Heap
 
     /// <summary>Creates a zeroed object with one strong count, or returns null if there is no memory.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static ObjectHeader* New(ExecState* s, TypeDescriptor* type) => Create(s, type, type->Size, 0);
+    public static ObjectHeader* New(ExecState* s, TypeDescriptor* type)
+    {
+        ulong* free = &s->Heap.Free[type->SizeClass];
+        var o = (ObjectHeader*)*free;
+        if (o == null)
+        {
+            // There are no free blocks, which is always so for class 0.
+            return Create(s, type, type->Size, 0);
+        }
+
+        *free = *(ulong*)o;
+        o->Strong = 1;
+        o->Weak = 1;
+        o->Type = type->Id;
+        o->Length = 0;
+        ulong* p = (ulong*)(o + 1);
+        for (int size = type->Size; size > 0; size -= 16)
+        {
+            p[0] = 0;
+            p[1] = 0;
+            p += 2;
+        }
+
+        return o;
+    }
 
     /// <summary>Like <see cref="New"/>, for arrays and strings.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -109,7 +133,7 @@ internal static unsafe class Heap
         if (own->RefCount + own->WeakCount == 0 && own->Kind != TypeKind.Coroutine)
         {
             // Such as a string: nothing to release inside.
-            WeakRelease(s, (ulong)o);
+            Drop(s, o, own);
             return;
         }
 
@@ -135,7 +159,7 @@ internal static unsafe class Heap
                 ReleaseContents(s, o, type);
             }
 
-            WeakRelease(s, (ulong)o);
+            Drop(s, o, type);
         }
 
         heap->IsDraining = false;
@@ -259,6 +283,26 @@ internal static unsafe class Heap
         return o;
     }
 
+    /// <summary>Takes from a dead object the weak count that all the strong ones had together.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Drop(ExecState* s, ObjectHeader* o, TypeDescriptor* type)
+    {
+        if (--o->Weak != 0)
+        {
+            return;
+        }
+
+        if (type->SizeClass != 0)
+        {
+            ulong* free = &s->Heap.Free[type->SizeClass];
+            *(ulong*)o = *free;
+            *free = (ulong)o;
+            return;
+        }
+
+        FreeObject(s, o);
+    }
+
     private static void FreeObject(ExecState* s, ObjectHeader* o)
     {
         TypeDescriptor* type = s->Types[o->Type];
@@ -273,7 +317,7 @@ internal static unsafe class Heap
             TypeDescriptor* type = s->Types[o->Type];
             if (type->RefCount + type->WeakCount == 0 && type->Kind != TypeKind.Coroutine)
             {
-                WeakRelease(s, (ulong)o);
+                Drop(s, o, type);
                 return;
             }
 
@@ -306,6 +350,22 @@ internal static unsafe class Heap
     private static void ReleaseContents(ExecState* s, ObjectHeader* o, TypeDescriptor* type)
     {
         byte* data = (byte*)(o + 1);
+        if (type->Kind != TypeKind.Array && type->WeakCount == 0)
+        {
+            // The loop below for the usual objects.
+            int* end = type->Refs + type->RefCount;
+            for (int* offset = type->Refs + (type->RefAtZero ? 1 : 0); offset < end; offset++)
+            {
+                var child = *(ObjectHeader**)(data + *offset);
+                if (child != null && --child->Strong == 0)
+                {
+                    AddPending(s, child);
+                }
+            }
+
+            return;
+        }
+
         int count = type->Kind == TypeKind.Array ? o->Length : 1;
         for (int e = 0; e < count; e++, data += type->Size)
         {
@@ -324,6 +384,12 @@ internal static unsafe class Heap
             }
         }
     }
+
+    /// <summary>For <see cref="TypeDescriptor.SizeClass"/>.</summary>
+    internal static byte SizeClassOf(TypeDescriptor* type) =>
+        type->Kind is TypeKind.Class or TypeKind.Boxed or TypeKind.Coroutine && type->Size <= MaxSmall - sizeof(ObjectHeader)
+            ? (byte)ClassOf(sizeof(ObjectHeader) + type->Size)
+            : (byte)0;
 
     private static int ClassOf(int size) => size switch
     {

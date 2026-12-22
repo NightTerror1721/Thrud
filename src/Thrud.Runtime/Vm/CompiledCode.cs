@@ -26,6 +26,28 @@ internal static unsafe class CompiledCode
     /// <summary>An execution counts as one call more for each 1,024 units of budget.</summary>
     private const int WorkPerCallShift = 10;
 
+    /// <summary>
+    /// The last limit found for this thread, or 0. Its stack does not move, so what was true of an address still is.
+    /// </summary>
+    [ThreadStatic]
+    private static nuint t_limit;
+
+    /// <summary>
+    /// A limit for what is called from here: the last one of this thread if this is above it, because asking .NET costs
+    /// more. It can be higher than <see cref="CurrentLimit"/>, and then <see cref="EnterPastLimit"/> lowers it.
+    /// </summary>
+    public static nuint KnownLimit()
+    {
+        byte here;
+        nuint limit = t_limit;
+        if (limit == 0 || (nuint)(&here) < limit)
+        {
+            t_limit = limit = CurrentLimit();
+        }
+
+        return limit;
+    }
+
     /// <summary>The <see cref="ExecState.NativeLimit"/> for what is called from here.</summary>
     public static nuint CurrentLimit()
     {
@@ -202,7 +224,16 @@ internal static unsafe class CompiledCode
         s->Ip = ip;
         s->Base = frame;
         s->Budget = budget;
-        return Interpreter.CallHost(s, f, window, environment);
+        try
+        {
+            // As in Interpreter.CallHost. It is not called from here because one call less is noticeable.
+            s->Host.CurrentEnvironment = environment;
+            return f->Host(&s->Host, window);
+        }
+        catch (Exception e)
+        {
+            return s->Host.Instance.SetHostError(e.GetType().FullName ?? "", e.Message);
+        }
     }
 
     /// <summary>An instruction of a compiled function has failed.</summary>

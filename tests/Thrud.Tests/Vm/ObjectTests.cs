@@ -87,6 +87,87 @@ public sealed class ObjectTests
         script.AssertNoLeaks();
     }
 
+    /// <summary>With sizes at both sides of each limit between classes of blocks.</summary>
+    [Fact]
+    public unsafe void NewObjectsAreZeroedWhateverTheirSize()
+    {
+        int[] fields = [0, 1, 2, 3, 4, 5, 61, 62, 63, 94, 95, 126, 127, 190, 191, 253, 254, 255, 300];
+        var text = new System.Text.StringBuilder();
+        foreach (int count in fields)
+        {
+            text.Append($"class C{count} {{\n");
+            for (int i = 0; i < count; i++)
+            {
+                text.Append($"  f{i}: i64\n");
+            }
+
+            text.Append($"}}\npublic fn make{count}() -> (ref) {{\n  strong o\n  New o, C{count}\n  RefTake w0, o\n  Ret1 w0\n}}\n");
+        }
+
+        using var script = new Script(text.ToString());
+        foreach (int count in fields)
+        {
+            for (int round = 0; round < 3; round++)
+            {
+                ulong first = script.Call($"make{count}");
+                ulong second = script.Call($"make{count}");
+                foreach (ulong o in (ulong[])[first, second])
+                {
+                    var data = new Span<ulong>((ulong*)o + 2, count);
+                    Assert.Equal(-1, data.IndexOfAnyExcept(0ul));
+                    data.Fill(ulong.MaxValue);
+                }
+
+                script.Instance.Release(first);
+                script.Instance.Release(second);
+            }
+
+            script.AssertNoLeaks();
+        }
+    }
+
+    [Fact]
+    public void AnotherThreadCanReleaseWhileScriptsRun()
+    {
+        using var script = new Script("""
+            class Node {
+              next: ref
+            }
+            public fn make() -> (ref) {
+              strong o
+              New o, Node
+              RefTake w0, o
+              Ret1 w0
+            }
+            """);
+        var made = new System.Collections.Concurrent.BlockingCollection<ulong>(16);
+        var thread = new Thread(() =>
+        {
+            foreach (ulong o in made.GetConsumingEnumerable())
+            {
+                script.Instance.ReleaseDeferred(o);
+            }
+        });
+        thread.Start();
+
+        // Not with Script.Call, which compares how many objects each backend has, and here that depends on the thread.
+        FunctionHandle make = script.Instance.GetFunction("test", "make");
+        var results = new ulong[1];
+        for (int i = 0; i < 20_000; i++)
+        {
+            Assert.Equal(Status.Ok, script.Instance.Invoke(make, [], results));
+            made.Add(results[0], TestContext.Current.CancellationToken);
+        }
+
+        made.CompleteAdding();
+        thread.Join();
+
+        // Each call releases what was waiting before it starts.
+        Assert.Equal(Status.Ok, script.Instance.Invoke(make, [], results));
+        script.Instance.Release(results[0]);
+        script.AssertNoLeaks();
+    }
+
     [Fact]
     public void WeakReferencesBecomeNullAndBreakCycles()
     {

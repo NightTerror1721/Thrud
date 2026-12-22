@@ -274,6 +274,8 @@ Status Instance.Invoke(FunctionHandle f, ReadOnlySpan<ulong> args, Span<ulong> r
 
 Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide the registers. Re-entrancy is allowed: a host function may call back into the same instance; depth and budget keep counting, and there is a limit of 100 nested entries, because each one uses the .NET stack.
 
+An entry costs about 10 ns, so what it asks of .NET shows. **Implemented 22 December 2026:** whether another thread has left objects to release (`ReleaseDeferred`) is a flag, not a question to the queue; and the limit of the .NET stack is asked once per thread and remembered, since a stack does not move.
+
 ## Structs in registers
 
 - A struct in a frame is a group of registers, one per scalar field (flattened). Field access is register addressing, done by the compiler.
@@ -292,7 +294,8 @@ Generated typed wrappers (`instance.Call(handle, creature, damage)`) will hide t
 - `LdElem32 A, B, C`: element C of array B, **with a bounds check** (one unsigned compare against the header length).
 - `ElemPtr A, B, C`: address of an element or field, for passing large structs or for batch views. The pointer is **borrowed**: valid only while the compiler keeps the owner alive.
 - `RefCopy A, B` (increment and store, releasing the old value of A), `RefMove A, B` (take without touching counts, B becomes null), `RefRelease A`.
-- Releasing to zero puts the object on the instance's pending list. Freeing walks that list, not the recursion, as architecture.md requires.
+- Releasing to zero puts the object on the instance's pending list. Freeing walks that list, not the recursion, as architecture.md requires. An object without references inside, such as a string, is freed at once.
+- **The size of the block is worked out once per type** (`SizeClass`, in its descriptor), so creating an object takes the first free block of that list and freeing it puts it back. Arrays, strings and objects of more than 2 KiB work it out each time. **Implemented 22 December 2026.**
 
 **Null.** Reference types in the language are non-nullable by default; nullable references (`T?`) and weak upgrades are checked explicitly with `IsNull` or a fused `JmpIfNull`. Field and element instructions do **not** check for null. This relies on the compiler, and on the verifier if bytecode ever comes from outside (see open question 4).
 

@@ -178,6 +178,52 @@ public sealed unsafe class IlTranslatorTests
         }
     }
 
+    /// <summary>The limit of the stack is remembered for each thread, and must not be used in another.</summary>
+    [Fact]
+    public void DeepRecursionOfOneInstanceInSeveralThreads()
+    {
+        using var script = new CompiledScript(
+            Recursion, new InstanceOptions { CallDepth = 100_000, StackBytes = 32 * 1024 * 1024 });
+        Exception? error = null;
+        foreach (int kilobytes in (int[])[4096, 256, 1024, 256, 512])
+        {
+            var thread = new Thread(Run, kilobytes * 1024);
+            thread.Start();
+            thread.Join();
+            Assert.Null(error);
+        }
+
+        void Run()
+        {
+            try
+            {
+                Assert.Equal(Status.Ok, script.TryCall("sum", out _, 5));
+                Below(20);
+                Assert.Equal(Status.Ok, script.TryCall("fail", out _, 50_000));
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+        }
+
+        void Below(int frames)
+        {
+            Span<byte> space = stackalloc byte[1024];
+            space.Fill(1);
+            if (frames > 0)
+            {
+                Below(frames - 1);
+            }
+            else
+            {
+                Assert.Equal(Status.Ok, script.TryCall("sum", out _, 50_000));
+            }
+
+            Assert.Equal(1, space[^1]);
+        }
+    }
+
     /// <summary>Short functions, whose code goes in the place of the calls, inside of one another.</summary>
     private const string Short = """
         struct Vector {
