@@ -1100,7 +1100,6 @@ internal sealed partial class Binder
             case BoundElementAccess element:
                 // The elements of an array change through any reference to it that is not read-only.
                 return CanChangeThrough(element.Array, place.Syntax, action);
-
             default:
                 Error(Codes.ChangeReadonlyValue, place.Syntax, action);
                 return false;

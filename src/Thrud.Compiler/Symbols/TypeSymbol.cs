@@ -857,6 +857,7 @@ public sealed class TypeSymbol
             _hasReferences = same.HasReferences;
             return;
         }
+
         if (!IsAggregate)
         {
             int scalar = HasValue ? ScalarSize : 0;

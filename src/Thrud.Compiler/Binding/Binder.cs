@@ -388,6 +388,7 @@ internal sealed partial class Binder
             // Not with the signature, when the fields of structs may not have their types yet.
             self.Type = self.Type.As(ViewKind.Reached);
         }
+
         foreach (ParameterSymbol parameter in function.Parameters)
         {
             // A repeated name was reported with the signature.

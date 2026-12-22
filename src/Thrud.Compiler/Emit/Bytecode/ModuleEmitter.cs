@@ -303,6 +303,7 @@ internal static class ModuleEmitter
                     _indexes.Add(type, index);
                     return index;
                 }
+
                 if (type.Struct is { StandardName: { } standard })
                 {
                     // A class of std: the runtime has it, with its layout.

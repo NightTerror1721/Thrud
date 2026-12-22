@@ -299,6 +299,34 @@ public class ReadonlyTests
     public void ThisIsReadOnly(string source, string codes) =>
         Assert.Equal(codes, string.Join(' ', CompiledScript.Compile(Types + source).Diagnostics.Where(d => d.Severity == Thrud.Compiler.Diagnostics.DiagnosticSeverity.Error).Select(d => d.Code)));
 
+    [Theory]
+    [InlineData(" readonly fn r1() { let f = () => { this.hp = 1 } }", "", "TH2045")]
+    [InlineData(" readonly fn r2() { let f = () => { hit() } }", "", "TH2045")]
+    [InlineData(" readonly fn r5() { hurt(part) }", "", "TH2008")]
+    [InlineData(" readonly fn r7() { defer { hp = 1 } }", "", "TH2045")]
+    [InlineData(" readonly fn r9() -> fn() { return hit }", "", "TH2045")]
+    [InlineData(" readonly fn r4() { hurt += (p: Part) => { } }", "", "")]
+    [InlineData("", "fn f(e: readonly K) { e.hurt += (p: Part) => { } }", "")]
+    [InlineData("", "fn f(e: readonly K) { let s: Span<int> = e.nums[0..1] }", "TH2008")]
+    [InlineData("", "fn f(e: readonly K) { e.nums[0..1][0] = 2 }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { e[0].n = 1 }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { e[0] = Part(1) }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { e.map[\"a\"].add(Part(1)) }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { if let l = e.map.get(\"a\") { l.clear() } }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { e.set.add(1) }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { (e.hp, e.nums[0]) = (1, 2) }", "TH2045 TH2045")]
+    [InlineData("", "fn f(e: readonly K) { let l = [e.part: 1]; for (k, v) in l { k.n = 1 } }", "TH2045")]
+    [InlineData("", "fn f(e: readonly K) { let f: fn(int) = (x: int) => { e.hp = x } }", "TH2045")]
+    public void WhatAnObjectHoldsStaysReadOnly(string member, string function, string codes) =>
+        Assert.Equal(codes, string.Join(' ', CompiledScript.Compile(Types + $$"""
+            class K { public var hp: int = 5; public var part: Part = Part(1); public var arr: Part[] = []; public var nums: int[] = [1, 2]; public var set: Set<int> = []; public var map: Map<string, List<Part>> = [:]
+             public event hurt(p: Part)
+             public prop this[i: int]: Part { get => arr[i]; set { arr[i] = value } }
+             public fn hit() { hp -= 1 }
+            {{member}} }
+            {{function}}
+            """).Diagnostics.Where(d => d.Severity == Thrud.Compiler.Diagnostics.DiagnosticSeverity.Error).Select(d => d.Code)));
+
     [Fact]
     public void WhatThisReachesCanBeReturned() => Assert.Equal(28, Run("""
         class Box { var item: Part = Part(1); var items: List<Part> = []; var opt: Part? = null; var m: Map<string, Part> = [:]
