@@ -199,6 +199,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
             binder.CheckOverloads(structure.Constructors);
         }
 
+        binder.CheckOperators();
+
         foreach (GlobalSymbol global in module.Globals)
         {
             binder.CompleteGlobalType(global);
@@ -494,6 +496,10 @@ internal sealed partial class ModuleBinder : TypeCompleter
             else if (modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "stack" && declaration is TypeDeclarationSyntax { Keyword.Kind: SyntaxKind.StructKeyword })
             {
                 // A stack struct: read by DeclareStruct.
+            }
+            else if (modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "implicit" && declaration is OperatorDeclarationSyntax { OperatorToken: null })
+            {
+                // A conversion that is used without writing it.
             }
             else if (modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "extern")
             {
@@ -801,7 +807,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             {
                 case SyntaxToken:
                     break;
-                case FunctionDeclarationSyntax or ConstructorDeclarationSyntax or PropertyDeclarationSyntax when _module.IsHost:
+                case FunctionDeclarationSyntax or ConstructorDeclarationSyntax or PropertyDeclarationSyntax or OperatorDeclarationSyntax when _module.IsHost:
                     Error(Codes.NotSupportedYet, FirstToken((SyntaxNode)item), "Thrud code in host modules");
                     break;
                 case VariableDeclarationSyntax variable when isInterface:
@@ -824,6 +830,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
                     break;
                 case EventDeclarationSyntax eventDeclaration:
                     DeclareEvent(structure, eventDeclaration);
+                    break;
+                case OperatorDeclarationSyntax defined:
+                    DeclareOperator(structure, defined);
                     break;
                 case DeclarationSyntax declaration:
                     Error(Codes.NotSupportedYet, FirstToken(declaration), Binder.Describe(declaration.Kind) + (isInterface ? "s in an interface" : isClass ? "s in a class" : "s in a struct"));
@@ -1139,6 +1148,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
                     break;
                 case PropertyDeclarationSyntax property:
                     DeclareProperty(enumeration, property);
+                    break;
+                case OperatorDeclarationSyntax defined:
+                    DeclareOperator(enumeration, defined);
                     break;
                 case ConstructorDeclarationSyntax constructor:
                     Error(Codes.EnumMember, constructor.ConstructorWord, "constructors");
@@ -1756,6 +1768,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         {
             FunctionDeclarationSyntax f => f.Parameters.Parameters.Items,
             ConstructorDeclarationSyntax { Parameters: { } c } => c.Parameters.Items,
+            OperatorDeclarationSyntax o => o.Parameters.Parameters.Items,
             PropertyDeclarationSyntax { Parameters: { } p } when function.Property is not null => p.Items,
             _ => [],
         };
@@ -1891,6 +1904,19 @@ internal sealed partial class ModuleBinder : TypeCompleter
             return;
         }
 
+        if (function.Declaration is OperatorDeclarationSyntax defined)
+        {
+            function.ReturnType = defined.ConversionType is { } converted ? binder.BindValueType(converted)
+                : defined.ReturnType is { } result ? binder.BindReturnType(result.Type)
+                : TypeSymbol.Void;
+            if (function.IsConversion)
+            {
+                function.ExportName = $"{function.Owner!.Name}.operator {function.ReturnType.Name}";
+            }
+
+            return;
+        }
+
         var syntax = (FunctionDeclarationSyntax)function.Declaration!;
         function.ReturnType = syntax.ReturnType is { } returnType ? binder.BindReturnType(returnType.Type) : TypeSymbol.Void;
         if (function.FunctionKind == FunctionKind.Method)
@@ -1910,6 +1936,11 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
         bool SameParameters(FunctionSymbol a, FunctionSymbol b)
         {
+            if (a.IsConversion && !a.ReturnType.IsSameAs(b.ReturnType))
+            {
+                return false;
+            }
+
             if (a.Generic is { } generic && b.Generic is { } other)
             {
                 if (generic.Arguments.Length != other.Arguments.Length)
@@ -1933,7 +1964,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                     if (SameParameters(overloads[i], overloads[j]))
                     {
                         _diagnostics.Add(new Diagnostic(
-                            Codes.DuplicateOverload, _module.Tree.Source, overloads[i].Location, [overloads[i].Name],
+                            Codes.DuplicateOverload, _module.Tree.Source, overloads[i].Location, [overloads[i].IsConversion ? $"operator {overloads[i].ReturnType}" : overloads[i].Name],
                             [new RelatedLocation(_module.Tree.Source, overloads[j].Location, "the other overload")]));
                         break;
                     }

@@ -228,7 +228,7 @@ public sealed class BoundAssignment : BoundExpression
     /// <summary>The same assignment of another value.</summary>
     public BoundAssignment WithValue(BoundExpression value) => new(Syntax, Type, _target, value, IsInitialization);
 
-    protected override bool ComputeHasBranches() => Value.HasBranches;
+    protected override bool ComputeHasBranches() => Value.HasBranches || (_target as BoundExpression)?.HasBranches == true;
 }
 
 /// <summary><c>_ = value</c>: the value is computed and dropped.</summary>
@@ -243,19 +243,22 @@ public sealed class BoundDiscard(SyntaxNode syntax, BoundExpression value) : Bou
 public sealed class BoundCompoundAssignment(SyntaxNode syntax, BoundExpression target, BoundExpression operation)
     : BoundExpression(syntax, target.Type)
 {
-    /// <summary>A place whose parts have no side effects, so lowering can read and write it.</summary>
+    /// <summary>The place, whose parts lowering evaluates once.</summary>
     public BoundExpression Target { get; } = target;
 
     /// <summary>The new value, which reads the target once.</summary>
     public BoundExpression Operation { get; } = operation;
 
-    protected override bool ComputeHasBranches() => Operation.HasBranches;
+    protected override bool ComputeHasBranches() => Operation.HasBranches || Target.HasBranches;
 }
 
 /// <summary><c>++x</c>, <c>x++</c>, <c>--x</c>, <c>x--</c>, before lowering.</summary>
-public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix, bool isChecked = false)
-    : BoundExpression(syntax, target.Type)
+/// <param name="step">For a type that defines them, its function: the step, or a form that takes the place by <c>ref</c>, whose result is the value.</param>
+public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix, bool isChecked = false, FunctionSymbol? step = null)
+    : BoundExpression(syntax, step?.ReturnType ?? target.Type)
 {
+    public FunctionSymbol? Step { get; } = step;
+
     public BoundExpression Target { get; } = target;
 
     public bool IsIncrement { get; } = isIncrement;
@@ -264,6 +267,8 @@ public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bo
 
     /// <summary>On an integer inside <c>checked</c>: it throws at the end of its range.</summary>
     public bool IsChecked { get; } = isChecked;
+
+    protected override bool ComputeHasBranches() => Target.HasBranches;
 }
 
 /// <summary>
@@ -459,7 +464,7 @@ public sealed class BoundReference(SyntaxNode syntax, BoundExpression? place, Bo
     /// <summary>The local of <c>out let x</c>, declared by the call.</summary>
     public LocalSymbol? Declared { get; } = declared;
 
-    protected override bool ComputeHasBranches() => Value?.HasBranches == true;
+    protected override bool ComputeHasBranches() => (Place ?? Value)?.HasBranches == true;
 }
 
 /// <summary>

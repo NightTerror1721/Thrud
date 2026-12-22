@@ -25,7 +25,7 @@ internal sealed partial class Binder
     {
         if (syntax.Value is { } value)
         {
-            return new BoundThrow(syntax, BindConverted(value, ExceptionClass.Type), isRethrow: false);
+            return new BoundThrow(syntax, BindThrown(value), isRethrow: false);
         }
 
         if (_caught is not { Count: > 0 })
@@ -40,7 +40,7 @@ internal sealed partial class Binder
     /// <summary><c>x ?? throw e</c>: no value, so the type of the place, or never.</summary>
     private BoundExpression BindThrowExpression(ThrowExpressionSyntax syntax, TypeSymbol? target)
     {
-        BoundExpression exception = BindConverted(syntax.Value, ExceptionClass.Type);
+        BoundExpression exception = BindThrown(syntax.Value);
         MarkValueBranches();
         return new BoundThrowExpression(syntax, exception, target is { IsError: false, IsVoid: false } ? target : TypeSymbol.Never);
     }

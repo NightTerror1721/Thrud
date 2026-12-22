@@ -226,6 +226,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2164 | error | '{0}' must write its own '{1}': both '{2}' and '{3}' bring one. |
 | TH2165 | error | '{0}' is '{1} {0}' in '{2}', so its values can only {3}, and here they {4}. |
 | TH2166 | error | '{0}' has both '{1}' and '{2}', and one converts to the other. |
+| TH2167 | error | The operator '{0}' of '{1}' {2}. |
+| TH2168 | error | The conversion from {0} to {1} cannot be declared: {2}. |
 
 ## Flow
 
@@ -257,3 +259,5 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9005 | warning | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |
 | TH9006 | warning | The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this]. |
 | TH9007 | warning | This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant. |
+| TH9008 | warning | An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'. |
+| TH9009 | warning | This implicit conversion creates a {0}, a cost that nothing shows where it is used. |

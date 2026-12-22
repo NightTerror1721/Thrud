@@ -317,7 +317,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 ## Operators of a type and extensions
 
-- Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators.
+- Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators. They are inherited, and picked as a call with overloads.
 - `++` and `--`: the step `operator ++(a: T) -> T`, and the forms `operator prefix ++(ref x: T)` and `operator postfix ++(ref x: T)`, each optional. A `readonly` type cannot have them, except the step.
 - Extensions can have methods, `co fn`, computed properties, and static members without storage. They see what any code of their module sees: `public` members, and `internal` ones if the type is of the same mod; never `private` or `protected` ones.
 - They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<int>`).

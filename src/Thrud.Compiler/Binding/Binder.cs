@@ -565,7 +565,8 @@ internal sealed partial class Binder
         bool isCall = syntax.Expression is InvocationSyntax { Target: MemberAccessSyntax { Dot.Kind: SyntaxKind.QuestionDot } }
             || (syntax.Expression is InvocationSyntax && expression.Type.IsVoid);
         if (expression is not (BoundCall or BoundAssignment or BoundCompoundAssignment or BoundIncrement or BoundDiscard or BoundDeconstruction or BoundErrorExpression)
-            && !expression.Type.IsError && !isCall)
+            && !expression.Type.IsError && !isCall
+            || (expression is BoundCall { Function.IsOperator: true } && syntax.Expression is not (AssignmentExpressionSyntax or PostfixUnarySyntax or PrefixUnarySyntax { Operator.Kind: SyntaxKind.PlusPlus or SyntaxKind.MinusMinus })))
         {
             _owner.Diagnostics.Add(Codes.ValueNotUsed, Source, syntax.Span);
         }

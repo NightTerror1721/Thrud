@@ -947,7 +947,10 @@ struct Money {
 }
 ```
 
-- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-`, `++` and `--`. At least one operand must be of the type itself. Operators are static.
+- Can be defined: `+ - * / % & | ^ << >> ~`, unary `-`, `++` and `--`. At least one operand must be of the type itself. Operators are static, always give a value, and take no `ref`, `out`, `params` or default values.
+- `a + b` looks at the operators of the types of both operands, with those that their classes inherit, and picks one as in a call with overloads. An operator of a type comes before the ones of the language, such as joining strings.
+- An operator does not see the type expected of its result, so its operands do not take it. An operand that needs a type, such as `.Case` or a lambda, takes that of the parameter when only one operator fits.
+- A `[Flags]` enum already has `& | ^ ~` and cannot define them between its own values.
 - `+=` comes from `+`, and so on for every compound assignment. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
 - `==` and `!=` are not operators of a type: they call `equals` ([Equality, hashing and text](#equality-hashing-and-text)).
 - `&&`, `||`, `??`, `=` and `===` cannot be defined.
@@ -970,8 +973,8 @@ struct Version {
 }
 ```
 
-- `operator ++(a: T) -> T` is the step. With it the compiler builds `++x` as `x = step(x)`, giving `x`, and `x++` as keeping the old value, `x = step(x)`, giving the old one.
-- `operator prefix ++(ref x: T) -> R` and `operator postfix ++(ref x: T) -> R` replace one form each, so a type can change itself in place without copying, or a class can avoid creating an object. `R` can be any type. A form that is not written comes from the step if there is one; otherwise it does not exist and using it is an error. One form is never built from the other, because for a class the old value would be the same object.
+- `operator ++(a: T) -> T` is the step. With it the compiler builds `++x` as `x = step(x)`, giving `x`, and `x++` as keeping the old value, `x = step(x)`, giving the old one. A `readonly` type can only have the step, since the other forms change the value in place.
+- `operator prefix ++(ref x: T) -> R` and `operator postfix ++(ref x: T) -> R` replace one form each, so a type can change itself in place without copying, or a class can avoid creating an object. `R` can be any type, or none. A form that is not written comes from the step if there is one; otherwise it does not exist and using it is an error. One form is never built from the other, because for a class the old value would be the same object.
 - `prefix` and `postfix` are words only here. Defining `++` does not define `+=` or the other way round.
 
 ### Conversions of a type
@@ -995,7 +998,7 @@ let c = Color(myVector)
 
 - `operator T(x: S)` converts `S` to `T`; its result is `T`, so it is not written. It is static, like every operator.
 - It can be declared in `S`, in `T`, or in an extension of either, which is the only operator an extension can add. An extension's conversion is seen where the extension is imported.
-- `T(x)` looks at the constructors of `T` with one parameter and the conversion operators from the type of `x` to `T` that are visible. The type of `x` must be exactly `S` (or a subclass, for classes); there are no chains `S` to `U` to `T`. Two candidates are an ambiguity error at the call; a constructor and a conversion with the same parameter type in the same module are an error at the declaration.
+- `T(x)` looks at the constructors of `T` with one parameter and the conversion operators from the type of `x` to `T` that are visible. The type of `x` must be exactly `S` (or a subclass, for classes); there are no chains `S` to `U` to `T`. Two candidates are an ambiguity error at the call; a constructor and an explicit conversion with the same parameter type in the same module are an error at the declaration. An implicit conversion can have the parameter type of a constructor, since it adds the use without writing `T(x)`; then `T(x)` calls the constructor.
 - It cannot redefine a conversion the language already has: between numbers, to a parent or an interface, to `T?`, `any` or `Span`.
 - It can be generic, `operator List<T>(s: Set<T>)`, and can throw if the value does not fit.
 - `as` and `as!` never use them: they check, they do not convert.
@@ -1014,7 +1017,7 @@ Limits, so that overloads stay predictable and costs stay visible:
 - Declared only in `S` or `T`, never in an extension, so that what a line does does not depend on the imports.
 - At most one user conversion per value, never chained. Before it nothing; after it, only `T` to `T?`, to a parent or to an interface.
 - In overloads, a candidate that needs no user conversion beats one that does. Two that need one are an ambiguity error at the call.
-- Not applied to the object of a member access (`x.method()` does not look in `T`), to `ref` and `out` arguments, to the operands of `==`, `===`, `is`, `as` and `??`, or to deduce generic arguments.
+- Not applied to the object of a member access (`x.method()` does not look in `T`), to `ref` and `out` arguments, to conditions, to the operands of the operators of the language, such as `angle + 1.0`, `==`, `is` or `??`, or to deduce generic arguments. The operands of an operator that a type defines are arguments, so they do convert.
 - It cannot redefine a conversion the language already has, nor convert to or from `any`, an interface, or a parent or child of the other type.
 - It should be cheap and should not fail. The compiler warns if its body can throw, and if it creates a class object (a cost hidden in a line that looks free).
 - Every implicit conversion can also be written explicitly, `T(x)`.
@@ -2365,7 +2368,7 @@ member        = declaration | constructor | operator | conditional ;
 constructor   = { attributes } { modifier } "constructor" [ "[" [ ":" ] "]" ] [ parameters ]
                 [ ":" initializer { "," initializer } ] ( block | arrowBody | ";" ) ;
 initializer   = ( "super" | "this" ) arguments | name "=" expression ;
-operator      = { modifier } "operator" ( [ "prefix" | "postfix" ] op parameters "->" type | [ "implicit" ] type parameters )
+operator      = { modifier } [ "implicit" ] "operator" ( [ "prefix" | "postfix" ] op parameters [ "->" type ] | type parameters )
                 ( block | arrowBody ) ;
 event         = "event" name parameters ;
 enum          = "enum" name [ typeParams ] [ bases ] "{" { enumCase [ "," ] } { member } "}" ;

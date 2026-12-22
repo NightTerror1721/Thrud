@@ -46,6 +46,8 @@ internal static class StageQuickRun
             "contracts" => CompileSource.GenerateContracts(10_000),
             "variance" => CompileSource.GenerateVariance(10_000),
             "readonlytypes" => CompileSource.GenerateReadonlyTypes(10_000),
+            "operators" => CompileSource.GenerateOperators(10_000),
+            "operators-off" => CompileSource.GenerateOperators(10_000, asFunctions: true),
             "readonly" => CompileSource.GenerateReadonly(10_000),
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),

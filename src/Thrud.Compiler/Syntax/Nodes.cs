@@ -569,7 +569,7 @@ public sealed class ConstructorInitializerSyntax(SyntaxToken target, ArgumentLis
 }
 
 /// <summary>
-/// <c>operator [prefix|postfix] op (params) -&gt; T body</c>, or a conversion <c>operator [implicit] T(params) body</c>.
+/// <c>operator [prefix|postfix] op (params) -&gt; T body</c>, or a conversion <c>[implicit] operator T(params) body</c>.
 /// </summary>
 public sealed class OperatorDeclarationSyntax(
     SyntaxList<AttributeListSyntax> attributes, SyntaxList<SyntaxToken> modifiers, SyntaxToken keyword, SyntaxToken? fixity,
@@ -578,10 +578,13 @@ public sealed class OperatorDeclarationSyntax(
 {
     public SyntaxToken OperatorKeyword { get; } = keyword;
 
-    /// <summary><c>prefix</c>, <c>postfix</c> or <c>implicit</c>.</summary>
+    /// <summary><c>prefix</c> or <c>postfix</c>.</summary>
     public SyntaxToken? Fixity { get; } = fixity;
 
     public SyntaxToken? OperatorToken { get; } = operatorToken;
+
+    /// <summary>A conversion that needs no <c>T(x)</c>.</summary>
+    public bool IsImplicit => OperatorToken is null && Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "implicit");
 
     /// <summary>The target type of a conversion.</summary>
     public TypeSyntax? ConversionType { get; } = conversionType;
