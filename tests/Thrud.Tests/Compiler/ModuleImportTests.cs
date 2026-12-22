@@ -164,6 +164,27 @@ public sealed class ModuleImportTests
         Assert.Equal((ulong)expected, script.Call("run"));
     }
 
+    [Theory]
+    [InlineData("fn g(f: fn(int) -> int) { }\nfn f() { g(x => items.nothing) }")]
+    [InlineData("fn f() { let g = (x: int) => items.nothing }")]
+    [InlineData("fn g(a: int) { }\nfn g(a: string) { }\nfn f() { g(items.nothing) }")]
+    [InlineData("fn f<T>(x: T) { items.nothing() }\nfn h() { f(1) }")]
+    [InlineData("fn f() { items.nothing += 1 }")]
+    public void AMistakeIsReportedOnceEvenInWhatIsBoundTwice(string source) =>
+        Assert.Equal(["TH2137"], Codes("import shop.items\n" + source, ("shop.items", Items)));
+
+    [Theory]
+    [InlineData("fn g(f: fn(int) -> int) { }\nfn g(f: fn(int) -> string) { }\nfn f() { g(x => NAME) }")]
+    [InlineData("fn g<T>(f: fn(int) -> T) { }\nfn f() { g(x => NAME(x)) }")]
+    [InlineData("fn g<T>(a: T, f: fn(T) -> int) { }\nfn f() { g(1, x => NAME) }")]
+    [InlineData("fn g<T>(a: T, b: T) { }\nfn f() { g(1, NAME) }")]
+    public void AMistakeCountsAsThatOfANameAlone(string source)
+    {
+        string[] alone = Codes(source.Replace("NAME", "nothing", StringComparison.Ordinal));
+        Assert.NotEmpty(alone);
+        Assert.Equal(alone, Codes("import shop.items\n" + source.Replace("NAME", "items.nothing", StringComparison.Ordinal), ("shop.items", Items)).Select(c => c == "TH2137" ? "TH2003" : c));
+    }
+
     [Fact]
     public void AnUnusedImportWithUnderscoreIsMeant() => Assert.Empty(Codes("import other as _other", ("other", "")));
 

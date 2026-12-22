@@ -47,8 +47,11 @@ internal sealed partial class Binder
         return module.Lookup(name);
     }
 
-    /// <summary>The last name of a module that was reported: it can be looked at again.</summary>
-    private SyntaxToken? _reportedName;
+    /// <summary>
+    /// The last name of a module that was reported, since it can be looked at again, and where: what is bound only
+    /// to try reports to a list that is thrown away.
+    /// </summary>
+    private (SyntaxToken Name, DiagnosticBag Diagnostics)? _reported;
 
     /// <summary>
     /// What a name after a module stands for, as <see cref="Lookup"/> gives it, noted as used from here; null after an
@@ -84,9 +87,9 @@ internal sealed partial class Binder
 
         void Report(DiagnosticDescriptor descriptor, params object[] arguments)
         {
-            if (_reportedName != name)
+            if (_reported is not { } last || last.Name != name || last.Diagnostics != _owner.Diagnostics)
             {
-                _reportedName = name;
+                _reported = (name, _owner.Diagnostics);
                 Error(descriptor, name, arguments);
             }
         }
