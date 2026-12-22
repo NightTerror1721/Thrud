@@ -635,6 +635,18 @@ internal sealed partial class ModuleBinder
         }
 
         SourceText source = type.Source!;
+        if (BinderOf(source) is var home && home != this && _context.Group?.ContainsKey(source) == true && home._withStatics?.Contains(type) == true)
+        {
+            // Loaded together with the module that declares it, which gives them.
+            foreach (GlobalSymbol global in assigned)
+            {
+                global.Initializer = null;
+            }
+
+            _module.StaticConstructors.Remove(constructor!);
+            return;
+        }
+
         GlobalSymbol ready = new GlobalSymbol("<ready>", source, type.Location, TypeSymbol.Bool, isMutable: true, isPublic: false, null) { Owner = type }.DefinedIn(_module);
         _module.Globals.Add(ready);
         if (BinderOf(source) == this)
@@ -667,8 +679,9 @@ internal sealed partial class ModuleBinder
             HasValueBranches = true,
         };
         _module.AddMember(function);
-        _module.TypeInitializers.Add(function);
-        _bodies.Add(function, new BoundBlock(syntax, statements));
+        var body = new BoundBlock(syntax, statements);
+        _module.TypeInitializers.Add(new TypeInitializer(function, type, assigned, constructor, body));
+        _bodies.Add(function, body);
         (_instances ??= []).Add(function, type.Generic!.StaticContext);
 
         static BoundExpressionStatement Assign(GlobalSymbol global, BoundExpression value)

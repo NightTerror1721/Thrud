@@ -775,7 +775,7 @@ let orc = Orc("Grom")
 - **Several constructors** are allowed. One that calls another does it in its header, `: this(…)`, alone, and leaves the assignment of fields to it.
 - A class that does not write one has a constructor without parameters, if every field has an initial value.
 - Methods are not virtual unless they say so: `virtual` to allow changing them, `override` to change them, `abstract` to require it, and `sealed` to stop it, on a method or a class.
-- `static` members belong to the type. A `static constructor { }` block, or `static constructor => …`, runs once, when the module is loaded: after the globals of the module get their initial values, in the order the types are written.
+- `static` members belong to the type. A `static constructor { }` block, or `static constructor => …`, runs once, when the module is loaded: after the globals of the module get their initial values, in the order the types are written, or before when one of those values uses a static field of the type.
 - There are no destructors.
 
 ### Order of construction
@@ -1504,7 +1504,7 @@ public import mymod.core.{Config}        // also offers it to whoever imports th
 ```
 
 - A file is a module, named after its path from the mod's root: `ai/boss.thrud` in the mod `mymod` is `mymod.ai.boss`.
-- A file contains declarations only: there is no loose code. Globals are initialized when loading, in order of dependency.
+- A file contains declarations only: there is no loose code. Globals are initialized when loading, in the order of the file, except that a value goes after those it uses, itself or through the functions it calls. A value that needs itself does not compile.
 - The `std` module is always imported.
 - There is no `import shop.items.*`: it hides where each name comes from, and an update of the imported module could cause conflicts.
 

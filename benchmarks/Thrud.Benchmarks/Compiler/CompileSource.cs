@@ -1135,6 +1135,41 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Many files with values given when loading, in groups of four that import each other: per block, a class with static
+    /// fields and a static constructor, lists made through a function that takes another, and values that use some
+    /// written after them and some of the next module.
+    /// </summary>
+    public static string[] GenerateInitialValues(int lines)
+    {
+        var files = new List<string>();
+        for (int m = 0, written = 0; written < lines || files.Count % 4 != 0; m++)
+        {
+            int next = m % 4 == 3 ? m - 3 : m + 1;
+            var text = new StringBuilder($"module game.part{m}\n\nimport game.part{next} as next\n\n")
+                .Append("fn build(n: int, make: fn(int) -> int) -> List<int> {\n  let made = List<int>()\n  for i in 0..n { made.add(make(i)) }\n  return made\n}\n\n")
+                .Append("fn base() -> int => 3\n\n");
+            for (int b = 0; b < 10; b++)
+            {
+                text.Append($"class Table{b} {{\n  static let rows: List<int> = build({b} + 2, i => i * size{b})\n  static var used: int = 0\n")
+                    .Append($"  let n: int\n\n  static constructor {{\n    for r in rows {{ used += weigh{b}(r) }}\n  }}\n\n")
+                    .Append($"  constructor(n: int) {{\n    this.n = n + Table{b}.used\n  }}\n\n  fn row(i: int) -> int => rows[i % rows.length] + n\n}}\n\n")
+                    .Append($"fn weigh{b}(r: int) -> int => r > size{b} ? r - size{b} : r\n\n")
+                    .Append($"let table{b}: Table{b} = Table{b}(first{b})\n")
+                    .Append($"let first{b}: int = pick{b}(1)\n")
+                    .Append($"let size{b}: int = {(b > 0 ? $"size{b - 1}" : "base()")} + 1\n")
+                    .Append($"let names{b}: List<string> = [\"a\", \"b\", $\"{{size{b}}}\"]\n")
+                    .Append($"let far{b}: int = {(m % 4 == 3 ? $"table{b}.n" : $"next.table{b}.row({b})")} + names{b}.length\n\n")
+                    .Append($"fn pick{b}(i: int) -> int => i < Table{b}.rows.length ? Table{b}.rows[i] : 0\n\n");
+            }
+
+            files.Add(text.ToString());
+            written += CountLines(text);
+        }
+
+        return [.. files];
+    }
+
+    /// <summary>
     /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
     /// between sizes, and an expression that is checked alone, inside a try.
     /// </summary>

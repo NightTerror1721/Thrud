@@ -1,3 +1,4 @@
+using Thrud.Compiler.Binding;
 using Thrud.Compiler.Syntax;
 
 namespace Thrud.Compiler.Symbols;
@@ -206,9 +207,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
 
     /// <summary>
     /// The functions that give the static fields of generic types of other modules their values, unless a module loaded
-    /// before did: the initializer calls them first.
+    /// before did.
     /// </summary>
-    internal List<FunctionSymbol> TypeInitializers => field ??= [];
+    internal List<TypeInitializer> TypeInitializers => field ??= [];
 
     /// <summary>For the generic types of this module, what says that their static fields have their values: the initializer sets them last.</summary>
     internal List<GlobalSymbol> Ready => field ??= [];
@@ -395,3 +396,8 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
 
     public override string ToString() => Name;
 }
+
+/// <summary>The static fields of a generic type of another module that get their values from code, and that code.</summary>
+/// <param name="Constructor">The static constructor of the type, which goes last; null for none.</param>
+/// <param name="Body">A test of whether it was done, a statement for each field, the call of the constructor, and the mark that it is done.</param>
+internal sealed record TypeInitializer(FunctionSymbol Function, StructSymbol Type, IReadOnlyList<GlobalSymbol> Globals, FunctionSymbol? Constructor, BoundBlock Body);

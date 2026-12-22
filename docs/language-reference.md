@@ -42,7 +42,7 @@ A file has, in this order: module attributes, an optional `module` line, the imp
 When things run:
 
 1. Compiling: constants are computed and types checked.
-2. Loading: globals and `static` members are initialized in order of dependency, then static constructors run. Imported modules go first.
+2. Loading: globals and `static` members are initialized in order of dependency, then static constructors run, each one before anything outside its type that uses its static fields. Imported modules go first.
 3. Running: the host raises events that `on` answers, calls functions, and coroutines continue.
 4. Closing: all memory is freed at once, without running script code.
 

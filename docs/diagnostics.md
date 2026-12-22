@@ -270,6 +270,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH4002 | error | The value of '{0}' depends on itself. |
 | TH4003 | error | This division by zero would throw when it runs. |
 | TH4004 | error | This operation overflows {0}, and would throw when it runs. |
+| TH4005 | error | An initial value depends on itself: {0}. |
 
 ## Warnings
 

@@ -228,6 +228,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH4002", "const A = B\nconst B = A")]
     [InlineData("TH4003", "const A = 1 / 0")]
     [InlineData("TH4004", "const A = -2147483648 / -1")]
+    [InlineData("TH4005", "let a: int = f()\nfn f() -> int => a")]
     [InlineData("TH9002", "fn f() -> int { return 1; let a = 2 }")]
     [InlineData("TH9003", "fn f(a: int) { a + 1 }")]
     [InlineData("TH9004", "class C { }\nfn f(c: C?) { if let d = c { } }")]
