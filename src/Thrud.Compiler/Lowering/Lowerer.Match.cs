@@ -289,8 +289,9 @@ public sealed partial class Lowerer
 
                 if (typePattern.Binding is { } name)
                 {
-                    // The object is known to be of the class: the name holds the same reference as one.
-                    Test(name, new BoundConversion(syntax, value, typePattern.Tested, isExplicit: false, null), fail, assume, alias);
+                    // The object is known to be of the class: the name holds the same reference as one, or what the box holds.
+                    var known = new BoundConversion(syntax, value, typePattern.Tested, isExplicit: false, null);
+                    Test(name, typePattern.Tested.Class is { Boxed: not null } ? Binder.Unboxed(syntax, known) : known, fail, assume, alias);
                 }
 
                 return;

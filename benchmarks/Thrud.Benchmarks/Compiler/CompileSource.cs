@@ -991,6 +991,35 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Structs and enums that implement interfaces: for each part an interface with a default, a struct, an enum and a
+    /// class that implement it, a generic function and a function that calls it with the three and boxes the struct.
+    /// </summary>
+    public static string GenerateContracts(int lines)
+    {
+        var text = new StringBuilder("module generated\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"interface Target{f} {{\n  prop hp: int {{ get }}\n  fn damage(amount: int)\n  readonly fn isDead() -> bool => hp <= 0\n}}\n\n")
+                .Append($"struct Barrel{f}: Target{f} {{\n  var hp: int = {f % 90 + 10}\n  fn damage(amount: int) {{ hp -= amount }}\n}}\n\n")
+                .Append($"enum State{f}: Target{f} {{\n  Whole, Broken\n  prop hp: int => this == .Whole ? 1 : 0\n  fn damage(amount: int) {{ this = .Broken }}\n}}\n\n")
+                .Append($"class Wall{f}: Target{f} {{\n  var hp = 50\n  fn damage(amount: int) {{ hp -= amount }}\n}}\n\n")
+                .Append($"fn blast{f}<T: Target{f}>(ref target: T, amount: int) -> int {{\n  target.damage(amount)\n  if target.isDead() {{ return 0 }}\n  return target.hp\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  var barrel = Barrel{f}()\n")
+                .Append($"  var state = State{f}.Whole\n")
+                .Append($"  var wall = Wall{f}()\n")
+                .Append($"  let left = blast{f}(ref barrel, n) + blast{f}(ref state, n) + blast{f}(ref wall, n)\n")
+                .Append($"  let any = barrel as! Target{f}\n")
+                .Append("  any.damage(n)\n")
+                .Append($"  if any is Barrel{f} b {{ return b.hp + left }}\n")
+                .Append("  return left\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

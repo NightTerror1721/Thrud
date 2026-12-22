@@ -425,7 +425,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>A constructor of a class: it receives the new object as <c>this</c> and returns nothing.</summary>
     public bool IsClassConstructor => FunctionKind == FunctionKind.Constructor && Owner is { IsClass: true };
 
-    /// <summary>A <c>readonly fn</c> of a struct: it cannot change <c>this</c>.</summary>
+    /// <summary>A <c>readonly fn</c>: it cannot change <c>this</c>.</summary>
     public bool IsReadonly { get; internal set; }
 
     /// <summary>Whether it is a function of the module, or shares the code of one: false for a member of a generic type that nothing uses.</summary>
@@ -459,6 +459,8 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
         public GlobalSymbol? Global;
         public EventSymbol? Event;
         public bool Removes;
+        public FunctionSymbol? Default;
+        public SyntaxNode? DefaultFor;
     }
 
     private AccessorData? _accessor;
@@ -488,6 +490,15 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     /// <summary>The function of an event that removes a subscriber.</summary>
     public bool Removes { get => _accessor?.Removes ?? false; internal set => Accessor.Removes = value; }
+
+    /// <summary>
+    /// For the copy of a default method of an interface that a struct or an enum runs without boxing: the method.
+    /// Its body is the same, with the value as <c>this</c>. Null for other functions.
+    /// </summary>
+    internal FunctionSymbol? Default { get => _accessor?.Default; init => Accessor.Default = value; }
+
+    /// <summary>For such a copy, where it was first asked for; null until then.</summary>
+    internal SyntaxNode? DefaultFor { get => _accessor?.DefaultFor; set => Accessor.DefaultFor = value; }
 
     /// <summary>The token that names it, for messages: its name, or the name of its property.</summary>
     public SyntaxElement? NameToken => Declaration switch
@@ -628,6 +639,32 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         };
         return made;
     }
+
+    /// <summary>
+    /// For a struct or an enum: the class of the objects that hold a copy of one as a value of an interface, with a
+    /// field, <c>value</c>, and its interfaces. Made when first asked for.
+    /// </summary>
+    internal StructSymbol Box
+    {
+        get
+        {
+            if (field is null)
+            {
+                field = MakeHidden($"{Name}.<box>", [("value", Type, false)]);
+                field.IsSealed = true;
+                field.Boxed = this;
+                field.Interfaces.AddRange(Interfaces);
+            }
+
+            return field;
+        }
+    }
+
+    /// <summary>For the class of a box: the struct or the enum it holds; null for others.</summary>
+    internal StructSymbol? Boxed { get; private set; }
+
+    /// <summary>For the class of a box: whether the module makes any, and so has its methods.</summary>
+    internal bool HasBoxes { get; set; }
 
     /// <summary>Makes <c>List&lt;T&gt;</c>; <see cref="TypeSymbol.ListOf"/> keeps one for each element type.</summary>
     internal static StructSymbol MakeList(TypeSymbol element)
@@ -833,7 +870,7 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         internal set;
     }
 
-    /// <summary>The interfaces written in its declaration: those a class implements, or those an interface extends.</summary>
+    /// <summary>The interfaces written in its declaration: those a type implements, or those an interface extends.</summary>
     public List<StructSymbol> Interfaces
     {
         get

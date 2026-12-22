@@ -222,6 +222,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2160 | error | '{0}' is not a type parameter of '{1}'. |
 | TH2161 | error | {0} cannot be a constraint of '{1}': {2}. |
 | TH2162 | error | '{0}()' needs the constraint '{0}: constructor()'. |
+| TH2163 | error | '{0}' must be a readonly fn, as it is in '{1}'. |
+| TH2164 | error | '{0}' must write its own '{1}': both '{2}' and '{3}' bring one. |
 
 ## Flow
 
@@ -252,3 +254,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9004 | warning | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |
 | TH9005 | warning | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |
 | TH9006 | warning | The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this]. |
+| TH9007 | warning | This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant. |

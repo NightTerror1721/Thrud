@@ -260,9 +260,9 @@ internal static class ModuleEmitter
 
         /// <summary>
         /// Whether the class fills its vtable: a generic one of which the module makes no objects has none, and so
-        /// gives nothing to the classes that derive from it.
+        /// gives nothing to the classes that derive from it. The same for a box that is only tested for.
         /// </summary>
-        private static bool HasMethods(StructSymbol type) => type.Generic is null or { IsLive: true };
+        private static bool HasMethods(StructSymbol type) => type.Boxed is null ? type.Generic is null or { IsLive: true } : type.HasBoxes;
 
         /// <summary>
         /// A class in a hierarchy: its parent, its own fields, the slots it fills and the methods behind its

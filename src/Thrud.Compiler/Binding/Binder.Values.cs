@@ -148,6 +148,10 @@ internal sealed partial class Binder
     /// <summary>What a member or an element is read from: a value, or <c>super</c>, which is this as its parent.</summary>
     private BoundExpression BindReceiver(ExpressionSyntax target)
     {
+        if (Contract is not null && Unparenthesize(target) is KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression } named)
+        {
+            return ThisRead(named, This!, implicitUse: true);
+        }
         if (target is not KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } super)
         {
             return BindValue(target, null);

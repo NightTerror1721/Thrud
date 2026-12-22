@@ -56,6 +56,14 @@ public static class Conversions
         return source is not null && target is not null && source != target && (to.IsNullable || !from.IsNullable) && source.IsSubtypeOf(target);
     }
 
+    /// <summary>
+    /// A struct or an enum, or its nullable form, to an interface it implements: a copy of it goes to a new object.
+    /// Out of a nullable only into one.
+    /// </summary>
+    public static bool IsBoxing(TypeSymbol from, TypeSymbol to) =>
+        from.NonNull.Struct is { Interfaces.Count: > 0 } value && ClassOf(to) is { IsInterface: true } contract
+        && (to.IsNullable || !from.IsNullable) && value.IsSubtypeOf(contract);
+
     /// <summary>Whether its values are objects of classes, or null: a class or an interface, or a type parameter that is one.</summary>
     public static bool IsObject(TypeSymbol type) => type.NonNull is { IsClass: true } or { Parameter.IsObject: true };
 
@@ -75,5 +83,5 @@ public static class Conversions
 
     /// <summary>Whether a conversion to <paramref name="better"/> fits an argument better than one to <paramref name="other"/>.</summary>
     public static bool IsBetterTarget(TypeSymbol better, TypeSymbol other) =>
-        better != other && IsImplicit(better, other) && !IsImplicit(other, better);
+        better != other && (IsImplicit(better, other) || IsBoxing(better, other)) && !IsImplicit(other, better);
 }

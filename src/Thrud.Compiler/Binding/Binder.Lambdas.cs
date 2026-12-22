@@ -253,6 +253,11 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression ThisRead(SyntaxNode syntax, VariableSymbol self, bool implicitUse = false)
     {
+        if (Contract is { } contract)
+        {
+            return ThisThrough(contract, syntax, self, isReceiver: implicitUse);
+        }
+
         if (_enclosing is null)
         {
             return new BoundVariableExpression(syntax, self);
@@ -425,6 +430,17 @@ internal sealed partial class Binder
         if (ChooseFunction(syntax, name, overloads, target) is not { } method)
         {
             return new BoundErrorExpression(syntax);
+        }
+
+        if (ValueBehind(receiver) is { } value)
+        {
+            // A struct in generic code: the method of the struct, with a copy of it.
+            if (_owner.ImplementationOf(value.Type.Struct!, method) is not { } own)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            (method, receiver) = (own, value);
         }
 
         if (method.ChangesThis)

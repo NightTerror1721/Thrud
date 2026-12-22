@@ -684,12 +684,31 @@ internal sealed partial class Binder
 
     /// <summary>
     /// A value whose type is a parameter, as the class or the interface among its constraints that has the member;
-    /// any other value as it is.
+    /// any other value as it is. In an instance, a struct is seen through the same interface, and so is a class that
+    /// takes the member's default from it.
     /// </summary>
-    private static BoundExpression Constrained(BoundExpression receiver, string member) =>
-        receiver.Type.Parameter?.OwnerOf(member) is { } owner
-            ? new BoundConversion(receiver.Syntax, receiver, owner.Type, isExplicit: false, null)
-            : receiver;
+    private BoundExpression Constrained(BoundExpression receiver, string member)
+    {
+        if (receiver.Type.Parameter is { } parameter)
+        {
+            if (parameter.OwnerOf(member) is not { } owner)
+            {
+                return receiver;
+            }
+
+            if (owner.IsInterface && GenericAround is { IsGenericDefinition: true } definition)
+            {
+                definition.Generic!.Shared.Contracts[(receiver.Syntax, member)] = owner;
+            }
+
+            return new BoundConversion(receiver.Syntax, receiver, owner.Type, isExplicit: false, null);
+        }
+
+        return IsInstance && (receiver.Type.Struct is not null || (receiver.Type.Class is { } type && type.Lookup(member).Count == 0))
+            && GenericAround!.Generic!.Shared.Contracts.TryGetValue((receiver.Syntax, member), out StructSymbol? contract)
+                ? new BoundConversion(receiver.Syntax, receiver, InInstance(contract.Type), isExplicit: false, null)
+                : receiver;
+    }
 
     /// <summary><c>T()</c>: the constructor of the argument, which makes each class have a copy of the code.</summary>
     private BoundExpression BindCreation(InvocationSyntax syntax, TypeParameterSymbol parameter)

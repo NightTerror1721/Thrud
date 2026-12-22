@@ -257,6 +257,12 @@ internal sealed partial class ModuleBinder
     /// <remarks>For the other parameters, see <see cref="GenericUse"/>.</remarks>
     internal void Use(FunctionSymbol function, SyntaxNode syntax, bool noHandles, bool isDispatched = false, bool constructs = false)
     {
+        if (function.Default is not null)
+        {
+            UseDefault(function, syntax);
+            return;
+        }
+
         if (function.Generic is not { } generic)
         {
             return;
@@ -334,33 +340,51 @@ internal sealed partial class ModuleBinder
         _diagnostics = new DiagnosticBag();
         _instance = function;
         (_instances ??= []).Add(function, function);
-        BoundBlock body = new Binder(this, function).BindBody(function.Body);
+        BoundBlock body = new Binder(this, function, function.Default?.Owner).BindBody(function.Body);
         _instance = null;
         ReportInstance(function, _diagnostics, diagnostics);
         _diagnostics = diagnostics;
         return body;
     }
 
-    internal static void ReportInstance(FunctionSymbol instance, DiagnosticBag found, DiagnosticBag diagnostics) =>
+    internal static void ReportInstance(FunctionSymbol instance, DiagnosticBag found, DiagnosticBag diagnostics)
+    {
+        if (found.Items.Count == 0 || (instance.Default is { } method && HasErrors(method, diagnostics)))
+        {
+            return;
+        }
+
         ReportInstance(
-            (instance.Generic!.OwnStart > 0 && instance.Owner is { } owner ? owner.Name + "." : "") + instance.Name + instance.TypeArgumentList,
-            instance.Generic.RequestedBy!, instance.Source!, found, diagnostics);
+            ((instance.Default is not null || instance.Generic!.OwnStart > 0) && instance.Owner is { } owner ? owner.Name + "." : "") + instance.Name + instance.TypeArgumentList,
+            instance.DefaultFor ?? instance.Generic!.RequestedBy!, instance.Source!, found, diagnostics);
+    }
 
     /// <summary>
     /// Reports, where an instance was asked for, the first error that its types give and those of the definition
-    /// do not; its warnings are those of the definition, already given.
+    /// do not; its warnings are those of the definition, already given, except that it boxes a value.
     /// </summary>
     private static bool ReportInstance(string name, SyntaxNode requestedBy, Text.SourceText source, DiagnosticBag found, DiagnosticBag diagnostics)
     {
+        Diagnostic? boxed = null;
         foreach (Diagnostic diagnostic in found.Items)
         {
-            if (diagnostic.Severity == DiagnosticSeverity.Error)
+            if (diagnostic.Descriptor == Codes.ValueBoxed)
+            {
+                boxed ??= diagnostic;
+            }
+            else if (diagnostic.Severity == DiagnosticSeverity.Error)
             {
                 diagnostics.Add(new Diagnostic(
                     Codes.InstanceError, source, requestedBy.Span, [name, diagnostic.Message],
                     [new RelatedLocation(diagnostic.Source, diagnostic.Span, "needed here")]));
                 return true;
             }
+        }
+
+        if (boxed is not null && !diagnostics.Items.Any(d => d.Descriptor == Codes.ValueBoxed && d.Span == boxed.Span))
+        {
+            // Unless the definition boxes a value of a type it names, which it said.
+            diagnostics.Add(boxed);
         }
 
         return false;
@@ -796,7 +820,7 @@ internal sealed partial class ModuleBinder
 
         StructSymbol WithArguments(StructSymbol type) => type.Type.Substitute(parameters, arguments, _module)!.Class!;
 
-        bool Is(StructSymbol type) => argument.Class?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false;
+        bool Is(StructSymbol type) => (argument.Class ?? argument.Struct)?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false;
     }
 
     /// <summary>Whether <c>S()</c> is valid anywhere: a public constructor that takes nothing, or the automatic one when every field has a value.</summary>

@@ -415,6 +415,12 @@ internal sealed partial class Binder
             return new BoundConversion(syntax, expression, type, isExplicit, null);
         }
 
+        if (Conversions.IsBoxing(expression.Type, type))
+        {
+            _owner.Diagnostics.Add(Codes.ValueBoxed, Source, syntax.Span, expression.Type.NonNull.Name, type.NonNull.Name);
+            return Boxed(expression, type, syntax);
+        }
+
         if (expression.Type.IsAggregate || type.IsAggregate)
         {
             Error(isExplicit ? Codes.NoExplicitConversion : Codes.CannotConvert, syntax, expression.Type.Name, type.Name);
@@ -480,7 +486,8 @@ internal sealed partial class Binder
         || (expression is BoundLiteral literal && Adapt(literal, type) is not null)
         || (expression is BoundAggregate { Type.IsTuple: true } tuple && type.IsTuple && tuple.Parts.Count == type.Elements.Count
             && tuple.Parts.Select((p, i) => ConvertsImplicitly(p, type.Elements[i])).All(ok => ok))
-        || (!expression.Type.IsAggregate && !type.IsAggregate && Conversions.IsImplicit(expression.Type, type));
+        || (!expression.Type.IsAggregate && !type.IsAggregate && Conversions.IsImplicit(expression.Type, type))
+        || Conversions.IsBoxing(expression.Type, type);
 
     // Names.
 
@@ -1031,7 +1038,7 @@ internal sealed partial class Binder
         switch (place)
         {
             case BoundVariableExpression { Variable: var variable }:
-                if (variable.IsMutable || (wholeVariable && variable is LocalSymbol))
+                if (variable.IsMutable || (wholeVariable && variable is LocalSymbol) || variable == _closing)
                 {
                     return true;
                 }
@@ -1061,8 +1068,8 @@ internal sealed partial class Binder
                     return false;
                 }
 
-                // The fields of an object change through any reference to it.
-                return access.Receiver.Type.IsClass || CanChange(access.Receiver, wholeVariable: false, action);
+                // The fields of an object change through any reference to it, but not through the this of a readonly fn.
+                return access.Receiver.Type.IsClass ? CanChangeThis(access.Receiver, place.Syntax, action) : CanChange(access.Receiver, wholeVariable: false, action);
             case BoundPropertyAccess property:
                 return CanAssign(property, action);
             case BoundElementAccess element when FixedArrayOf(element) is { } fixedArray:
@@ -1307,7 +1314,7 @@ internal sealed partial class Binder
                     return BindSuperCall(syntax, super, member, arguments);
                 }
 
-                BoundExpression receiver = BindValue(member.Target, null);
+                BoundExpression receiver = BindReceiver(member.Target);
                 if (receiver.Type.IsError)
                 {
                     break;
@@ -1399,7 +1406,7 @@ internal sealed partial class Binder
                 break;
             case ElementAccessSyntax or InvocationSyntax or PostfixUnarySyntax or KeywordExpressionSyntax { Kind: SyntaxKind.ThisExpression }:
                 // handlers[i](x), make()(x), this(x): the value of the expression is called.
-                return BindValueCall(syntax, BindValue(callee, null));
+                return BindValueCall(syntax, BindReceiver(callee));
             default:
                 Error(Codes.NotSupportedYet, syntax.Target, "calls of this kind");
                 break;
@@ -1425,9 +1432,20 @@ internal sealed partial class Binder
 
         bool traps = syntax.Operator.Kind == SyntaxKind.AsBang;
         string what = traps ? "as!" : "as";
+        if (!to.IsNullable && Conversions.IsBoxing(value.Type.NonNull, to))
+        {
+            // Written, so the copy is meant.
+            return Boxed(value, value.Type.IsNullable || !traps ? to.Nullable : to, syntax);
+        }
+
         if (CastTarget(value.Type, to, syntax.Type, what) is not { } target)
         {
             return new BoundErrorExpression(syntax);
+        }
+
+        if (target.Class is { Boxed: not null })
+        {
+            return Unbox(syntax, value, target, traps);
         }
 
         bool nullable = value.Type.IsNullable || !traps;
@@ -1679,7 +1697,7 @@ internal sealed partial class Binder
             // An instance of a generic function: its definition chose already.
             candidates = [recorded];
             deducesOwner = false;
-            if (receiver is { Type.Class.IsInterface: false } && recorded.IsInterfaceMethod)
+            if (receiver is { Type: { Class.IsInterface: false } or { Struct: not null } } && recorded.IsInterfaceMethod)
             {
                 receiver = new BoundConversion(receiver.Syntax, receiver, recorded.Owner!.Type, isExplicit: false, null);
             }
@@ -1902,6 +1920,18 @@ internal sealed partial class Binder
         }
 
         // The receiver: a method needs one, a static function or a constructor has none.
+        FunctionSymbol declared = function;
+        if (ValueBehind(receiver) is { } behind)
+        {
+            // A struct in generic code: its own method, called without boxing it.
+            if (_owner.ImplementationOf(behind.Type.Struct!, function) is not { } own)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            (function, receiver) = (own, behind);
+        }
+
         if (function.FunctionKind == FunctionKind.Method)
         {
             if (receiver is null)
@@ -1910,7 +1940,8 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             }
 
-            if (function.ChangesThis && CheckMutablePlace(receiver, $"'{function.Name}' changes it") is null)
+            if (function.ChangesThis ? CheckMutablePlace(receiver, $"'{function.Name}' changes it") is null
+                : !function.IsReadonly && receiver.Type.IsClass && !CanChangeThis(receiver, syntax, $"'{function.Name}' may change it"))
             {
                 return new BoundErrorExpression(syntax);
             }
@@ -1942,7 +1973,8 @@ internal sealed partial class Binder
 
         for (int i = 0; i < bound.Length; i++)
         {
-            ParameterSymbol parameter = function.Parameters[i];
+            // What is left out is what the function called declares, not the one of a struct behind it.
+            ParameterSymbol parameter = declared.Parameters[i];
             if (parameter.IsParams && bound[i] is null)
             {
                 bound[i] = ParamsSpan(syntax, parameter.Type, values);
@@ -1950,23 +1982,27 @@ internal sealed partial class Binder
             }
 
             bound[i] ??= parameter.DefaultExpression ?? new BoundLiteral(syntax, parameter.Default!.Value);
-            if (parameter.RefKind == RefKind.In && bound[i] is not BoundReference)
+            if (function.Parameters[i].RefKind == RefKind.In && bound[i] is not BoundReference)
             {
-                bound[i] = MakeInReference(bound[i], parameter);
+                bound[i] = MakeInReference(bound[i], function.Parameters[i]);
             }
         }
 
-        // Arguments run in the order written; defaults are constants and need no order. The values of params
-        // are one argument, where the first of them is.
+        // Arguments run in the order written, then the defaults, which are constants or initial values. The values
+        // of params are one argument, where the first of them is.
         int[] order = values is null ? best.Map : [.. best.Map.Select(p => p < 0 ? ~p : p).Distinct()];
+        if (order.Length < bound.Length && !InOrder(order))
+        {
+            order = [.. order, .. Enumerable.Range(0, bound.Length).Except(order)];
+        }
         if (function.ChangesThis && receiver is not null)
         {
             CheckReceiverEscape(receiver, bound);
         }
 
         _codeCalls++;
-        Record(syntax, name, function);
-        if (function.Generic is not null)
+        Record(syntax, name, declared);
+        if (function.Generic is not null || function.Default is not null)
         {
             // A constructor called on this, from the header of another, makes no object.
             bool constructs = function.IsClassConstructor && receiver is null;

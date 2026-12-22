@@ -35,6 +35,17 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (ValueBehind(receiver) is { } value)
+        {
+            // A struct in generic code: its own property or field, reached without boxing it.
+            if (_owner.ImplementationOf(value.Type.Struct!, property) is not { } own)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            (property, receiver) = (own, value);
+        }
+
         if (syntax == _placeSyntax)
         {
             return new BoundPropertyAccess(syntax, receiver, property, arguments, direct);
@@ -58,7 +69,7 @@ internal sealed partial class Binder
     /// <summary>Notes the call of an accessor, or of a function of an event, of a generic type.</summary>
     private void UseAccessor(SyntaxNode syntax, FunctionSymbol accessor, bool direct)
     {
-        if (accessor.Generic is null)
+        if (accessor.Generic is null && accessor.Default is null)
         {
             return;
         }
@@ -140,7 +151,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression receiver = BindReceiver(syntax.Target);
+        BoundExpression receiver = Constrained(BindReceiver(syntax.Target), ModuleBinder.IndexerName);
         TypeSymbol type = receiver.Type;
         if (type.IsError)
         {
@@ -317,7 +328,12 @@ internal sealed partial class Binder
         }
 
         UseAccessor(place.Syntax, setter, place.Direct);
-        return place.Receiver is not { } receiver || receiver.Type.IsClass || setter.IsReadonly || CanChange(receiver, wholeVariable: false, action);
+        if (place.Receiver is not { } receiver || setter.IsReadonly)
+        {
+            return true;
+        }
+
+        return receiver.Type.IsClass ? CanChangeThis(receiver, place.Syntax, action) : CanChange(receiver, wholeVariable: false, action);
     }
 
     /// <summary>A compound assignment or an increment also reads the property.</summary>

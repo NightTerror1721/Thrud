@@ -724,7 +724,7 @@ Decided while building it (20 Dec 2026):
 - **A method that changes a stack struct** may store its stack-only arguments in it, so they must live as long as the variable that holds the receiver (TH2126).
 - **The returned value of a function** must come from its stack-only parameters (TH2127), as for spans.
 - **In memory** a span field is 16 bytes, the pointer and the length. Nothing stores a stack struct in memory yet; the type table describes it so that the layout is known when debugging data and `ref` parameters need it.
-- **Not built yet** gives TH2001: `ref` fields, which only the core library's `Span` needs, and the core library is not written in Thrud yet; `ref`, `in` and `out` stack struct parameters; and initial values of fields of a stack-only type. A stack struct that implements an interface is an error once structs can implement interfaces, in phase 8, and so is one used as a generic argument; lambdas and `wait` refuse them once those exist.
+- **Not built yet** gives TH2001: `ref` fields, which only the core library's `Span` needs, and the core library is not written in Thrud yet; `ref`, `in` and `out` stack struct parameters; and initial values of fields of a stack-only type. A stack struct that implements an interface is an error (TH2084, since phase 8), and so is one used as a generic argument; lambdas and `wait` refuse them once those exist.
 
 **Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, five runs:
 
@@ -996,7 +996,7 @@ Decided while building it (22 Dec 2026):
 - **`==` on a `T`** means that of the actual type. In shared code it is the intrinsic `object.equals`: strings by their text, other objects by identity. With a class constraint it is identity, with no call.
 - **Deduction** goes over the arguments from left to right, and an argument that converts to the type already found, or the reverse, does not conflict. A number literal takes the type of the other arguments when it can: `1` with a `float` is a `float`, and an `int` with `2.5` gives `float`. A lambda whose parameter types are not known yet waits for the other arguments, and its result can give the types still missing. A literal such as `[1, 2]` for a `Span<T>` stays in the frame, as when the type is written. With overloads, a function that is not generic wins over a generic one that fits the same.
 - **Errors:** an argument that does not meet a constraint is TH2152; a type that cannot be deduced, TH2153, or that gets two types, TH2154; the wrong number of type arguments, TH2155, or some for a function that is not generic, TH2156; types that grow without end, TH2157; a generic method that is virtual or of an interface, TH2158; a mistake in `where`, TH2160 and TH2161; `T()` without its constraint, TH2162. An error that only some types give, such as `==` on a struct until phase 9, is TH2159 at the call that asks for them.
-- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `hash()`, `toString()` and interpolation of a `T`, and a `T` as the key of a map, which are phase 9; `extern` generic functions; and constant parameters, which are phase 12. A `List`, `Map` or `Set` does not meet `T: class`. Until the third pull request, no struct or enum meets an interface constraint.
+- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `hash()`, `toString()` and interpolation of a `T`, and a `T` as the key of a map, which are phase 9; `extern` generic functions; and constant parameters, which are phase 12. A `List`, `Map` or `Set` does not meet `T: class`.
 
 Building it found an error of earlier phases: in `f(4) + g("abc").byteLength`, the call on the right overwrote the result of the one on the left, and the sum was wrong. It happened when the right side was a call inside `length`, `byteLength` or an index. An expression that the emitter does not know is now taken as one that may call.
 
@@ -1043,6 +1043,45 @@ Compile cost. On a generated file of generic types (`--stages generictypes`: 10,
 | Emit | 15 to 29 ms | 1,417 bytes |
 
 Binding is again the largest stage: it checks each definition and then binds, for each instance, what the program uses of it. With the default background collector it took 77 ms in one run.
+
+**Third pull request, done (22 Dec 2026):** structs and enums that implement interfaces, used without boxing in generic code and boxed when stored as the interface; `is`, `as`, `as!` and `match` that give the struct back; `readonly fn` in interfaces and classes; and computed properties and indexers in enums, which an interface can ask for. The programs run on the VM and as IL with the same results.
+
+Decided while building it (22 Dec 2026):
+
+- **Generic code calls the struct's own members.** The definition notes through which interface each member of a `T` is reached. An instance for a struct binds the same syntax again, finds the member in that interface and replaces it with what the struct has: its method, its property or its field. A field that implements a property is read and written as a field.
+- **Each struct that uses a default gets a copy of it**, `Barrel.Damageable.isDead`, with the struct as `this`, made when some code calls it. So a default costs a direct call, and nothing inside it is boxed unless it uses `this` as a value. An error that only the struct gives in it is TH2159 where it was first asked for.
+- **A `T` that is a struct follows the rules of structs.** A definition may call a method that is not `readonly` on a `let` or a parameter of type `T`, which is right for a class. With a struct it would change a copy and lose the change, so the use with one is TH2159. The alternative, an error in the definition, would make generic code for classes write `ref` for no reason.
+- **A box is a class made for the struct**, `Barrel.<box>`, with one field, `value`, and the interfaces of the struct. Each method behind its interfaces calls the struct's on that field. A default runs on the box as on any object. The class and its methods are in the module only if some code makes a box, or tests for one.
+- **Boxing is a `New` and the stores of the fields**, not the opcode `Box`, which takes the fields from adjacent registers: the values go from where they are straight to the object, and no register is copied before.
+- **Boxing gives a warning**, TH9007, except when it is written: `barrel as! Damageable`. In generic code the warning is where the instance is used, since only there the type is known.
+- **`x is Barrel` does not narrow `x`.** What it holds is a copy, so it needs a name: `x is Barrel b`.
+- **Two defaults for the same member** are an error in the type that gets both (TH2164), in classes too, where it was not checked. An ordinary method that implements a `readonly fn` is TH2163.
+- **Not built yet** gives TH2001: interfaces of the structs of a host module. A member whose result is more specific than the interface asks comes with variance, and until then is TH2092.
+
+Building it found an error of earlier phases: a call that skips an optional parameter with a named argument, such as `f(b: 1)` with `a` and `b` optional, made the compiler fail.
+
+**Measured (22 Dec 2026).** On the 23 files of earlier parts the output is byte for byte the same as before this pull request, and binding the file of phase 2 allocates 467 bytes per line against 466. In a loop of 100,000 turns that calls a method that changes a struct of two fields and a default that reads it, on CoreCLR, in microseconds, two runs:
+
+| How it is called | Interpreter | IL |
+|---|---|---|
+| Generic function with the struct as `T` | 2,058 to 2,234 | 83 to 84 |
+| The same function written for the struct | 2,045 to 2,355 | 84 to 87 |
+| Through the interface, with a struct boxed once | 3,210 to 3,613 | 358 to 378 |
+| Through the interface, with an object of a class | 1,770 to 2,554 | 312 to 580 |
+
+Passing the struct 100,000 times to a function that reads it takes 816 to 1,187 µs in the interpreter and 59 to 61 µs as IL when the function is generic, and 2,848 to 3,067 µs and 1,220 to 1,380 µs when each call boxes it: about 12 ns per box as IL.
+
+Compile cost. On a generated file (`--stages contracts`: 10,026 lines, 218 KiB; per group of about 45 lines, an interface with a default, a struct, an enum and a class that implement it, a generic function, and a function that calls it with the three, boxes the struct and takes it back), CoreCLR, with `DOTNET_gcConcurrent=0`, two runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 5.7 to 5.9 ms | 1,554 bytes |
+| Bind | 9.4 to 9.5 ms | 1,905 bytes |
+| Lower | 1.8 to 1.9 ms | 339 bytes |
+| Flow analysis | 3.4 ms | 313 bytes |
+| Emit | 51 ms | 1,318 bytes |
+
+Most of the time of emitting is not its own: writing the arrays of the module, 698 KB in one file, reaches the limit of the large object heap in most runs, and a collection of gen2 falls there. In one run measured by parts, making the code of all functions took 9 ms and writing the file, with that collection, 53 ms; on the file of generic types, writing it without a collection took 3 ms.
 
 ### Where the rest of the roadmap fits
 

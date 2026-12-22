@@ -137,7 +137,10 @@ internal sealed partial class Binder
             read = new BoundConversion(syntax, read, plain, isExplicit: false, null);
         }
 
+        // close() may change the struct, which nothing uses after it.
+        _closing = local;
         BoundExpression call = BindCall(syntax, "close", methods, Inputs([]), Constrained(read, "close"));
+        _closing = null;
         BoundStatement statement = new BoundExpressionStatement(syntax, call);
         if (!type.IsNullable)
         {

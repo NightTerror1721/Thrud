@@ -75,8 +75,9 @@ internal sealed partial class Binder
             return new BoundDiscardPattern(syntax, type);
         }
 
+        // A struct is tested by its box, and the name holds what is in it.
         BoundBindingPattern? binding = null;
-        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target, names) is BoundBindingPattern named)
+        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class?.Boxed?.Type ?? target, names) is BoundBindingPattern named)
         {
             binding = named;
         }
@@ -86,7 +87,8 @@ internal sealed partial class Binder
 
     /// <summary>
     /// The class a test or a cast of a reference names, after reporting a value that is not a reference, a type
-    /// that is not a class or an interface, and a test that can never succeed.
+    /// that is not a class or an interface, and a test that can never succeed. For a struct or an enum that
+    /// implements interfaces, the class of its boxes.
     /// </summary>
     private TypeSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
     {
@@ -100,6 +102,18 @@ internal sealed partial class Binder
         {
             Error(Codes.CastNeedsReference, at, what, from.Name);
             return null;
+        }
+
+        if (to.Struct is { Interfaces.Count: > 0 } value)
+        {
+            NeedsTypeOf(to);
+            if (!IsInstance && Conversions.ClassOf(from) is { } holds && !value.IsSubtypeOf(holds))
+            {
+                Error(Codes.CastNeverSucceeds, at, holds.Name, to.Name);
+                return null;
+            }
+
+            return value.Box.Type;
         }
 
         if (to.IsNullable || !Conversions.IsObject(to))

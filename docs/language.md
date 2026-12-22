@@ -887,7 +887,7 @@ struct Barrel : Damageable {
 ```
 
 - They can contain methods, properties, indexers and events, with or without a default implementation (events never have one), and extend other interfaces. They have no fields. A struct cannot implement an interface that asks for an event. A field of the class can implement a property of the interface.
-- A `readonly fn` of an interface can be called on a read-only value, and only a `readonly fn` implements it.
+- A `readonly fn` of an interface can be called on a read-only value, and only a `readonly fn` implements it. A default `readonly fn` can only use the members that are read-only too.
 - Two ways to use one, with different costs:
 
 ```thrud
@@ -896,6 +896,10 @@ fn blastAny(target: Damageable) { target.damage(5) }          // a struct is box
 ```
 
 A boxed struct is a copy: changing it does not change the original. A value of interface type is a reference, so its methods that are not `readonly` can be called even from a `let` or a parameter, unless its type is `readonly`.
+
+Writing the conversion, `barrel as! Damageable`, says that the copy is meant, and gives no warning. `target is Barrel b`, `target as Barrel` (a `Barrel?`) and `target as! Barrel` give back a copy of the struct that the object holds. `target is Barrel` alone does not make `target` a `Barrel`, as it does with a class: the struct is a copy, which needs a name.
+
+In generic code a `T` that is a struct follows the rules of structs. A method that is not `readonly` changes the variable it is called on, so with a struct as `T` it cannot be called on a `let` or a parameter that is not `ref`: the call `blast(barrel)` of a function that does so is an error, and with a class it is not.
 
 **In the VM:** a value of interface type is only the reference to the object, so converting an object to an interface emits nothing and an interface fits wherever a reference does. `CallIface` finds the method through the object's type, with a cache at each call site that makes the common case, always the same type there, one comparison more than a virtual call. `Box` for value types.
 
