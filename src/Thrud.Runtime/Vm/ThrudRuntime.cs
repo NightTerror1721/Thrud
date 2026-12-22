@@ -37,6 +37,7 @@ public sealed unsafe class ThrudRuntime
     public Instance CreateInstance(InstanceOptions? options = null)
     {
         _isFrozen = true;
+        InterpreterPlacement.Prepare();
         return new Instance(this, options ?? new InstanceOptions());
     }
 

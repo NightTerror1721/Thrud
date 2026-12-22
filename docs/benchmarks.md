@@ -195,7 +195,11 @@ And with `--warmup`, milliseconds from loading a program until it has run once, 
 
 **Where the code of the interpreter ends up**, **Measured (2026-12-22)**. .NET places the method that runs the bytecode, `Interpreter.Run`, at a multiple of 32 bytes, and whether it is also a multiple of 64 depends on what was compiled before it. A test that compiled other methods first, to move it, measured a simple loop at ten addresses: 2.93 ms in all those that are multiples of 64, and 3.63 ms, 24 % more, in all the others. Two versions of the runtime gave the same two times.
 
-So any change in the program can make the interpreter faster or slower without touching it. In `--compiled`, `loop` and `checked` have gone from one version to another 1.4 to 1.5 times slower for no other reason that was found, as the machine code was the same instruction by instruction. To compare two versions of the interpreter, first look at the address. Making it always start at a multiple of 64 is still to be tried. It is not known yet whether this is also the cause on NativeAOT.
+So any change in the program could make the interpreter faster or slower without touching it. In `--compiled`, `loop` and `checked` had gone from one version to another 1.4 to 1.5 times slower while the machine code was the same instruction by instruction.
+
+Now the runtime places it at a multiple of 64 when it creates the first instance ([vm.md](vm.md#size-of-the-set-and-the-instruction-cache)). To see what that is worth, all the programs ran on the interpreter with the code placed on purpose in each of the two positions, four alternate rounds. In the bad position they take **8 % more on average**, comparing medians. `loop` takes 1.47 times as long, `stackstructs` 1.3, and `spans`, `sieve` and `fixed` 1.2. `events`, `virtual1` and `virtual3` were 6 to 8 % faster there by the medians, but at most 3 % by the best round of each. The machine had other work, so differences below 10 % say little.
+
+**On NativeAOT the address is not what makes `loop` and `checked` slower.** The benchmark program had the interpreter in the bad position, but another build with it at a multiple of 64 gave about the same times: 4.9 to 5.4 ms in `loop` and 9.8 to 10.2 ms in `checked`. The cause is still not known.
 
 ### On NativeAOT
 
