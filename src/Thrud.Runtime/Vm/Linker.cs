@@ -24,6 +24,9 @@ internal sealed unsafe class Linker(Instance instance)
     /// <summary>The conversions that these modules brought.</summary>
     private readonly List<(string From, nint To)> _madeConversions = [];
 
+    /// <summary>The classes made while linking these modules, of which <see cref="Instance.Implementations"/> keeps the interfaces.</summary>
+    private readonly List<nint> _madeClasses = [];
+
     /// <summary>What the shared types that were there before had, for those that get interfaces.</summary>
     private readonly List<(nint Type, bool IsAbstract, nint VTable, nint Interfaces, Implementation[] Implementations)> _changed = [];
 
@@ -68,6 +71,12 @@ internal sealed unsafe class Linker(Instance instance)
             type->Interfaces = (InterfaceEntry*)interfaces;
             type->InterfaceCount = implementations.Length;
             instance.Implementations[address] = implementations;
+        }
+
+        // Last: the loop above also goes over these.
+        foreach (nint address in _madeClasses)
+        {
+            instance.Implementations.Remove(address);
         }
     }
 
@@ -819,6 +828,11 @@ internal sealed unsafe class Linker(Instance instance)
 
     private void SetInterfaces(string name, TypeDescriptor* type, List<Implementation> implementations)
     {
+        if (!instance.Implementations.ContainsKey((nint)type))
+        {
+            _madeClasses.Add((nint)type);
+        }
+
         instance.Implementations[(nint)type] = [.. implementations];
         type->InterfaceCount = implementations.Count;
         type->Interfaces = _blocks.Allocate<InterfaceEntry>(implementations.Count);

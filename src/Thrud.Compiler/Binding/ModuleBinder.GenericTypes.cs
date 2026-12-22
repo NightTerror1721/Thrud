@@ -328,7 +328,6 @@ internal sealed partial class ModuleBinder
         InModule(() => BindFieldInitializers(type.Definition));
         FunctionSymbol context = type.Generic!.Context;
 
-
         // With several scripts, only to know it: see InitializerOf.
         InContext(type, context, () => BindFieldInitializer(field, new Binder(this, function: null, type)), isCode: !_module.HasOthers);
     }

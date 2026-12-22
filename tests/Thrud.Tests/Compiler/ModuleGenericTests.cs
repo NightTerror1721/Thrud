@@ -257,7 +257,8 @@ public sealed class ModuleGenericTests
         CompileResult result = Compile("import maker as _m\nimport tester as _t", ("base", Base),
             ("maker", """
                 import base.{A, B, Source, Sink, Box, Cell, made}
-                class Bs: Source<B> { virtual fn next() -> B => B() }
+                interface Own { fn own() -> int }
+                class Bs: Source<B>, Own { virtual fn next() -> B => B(); fn own() -> int => 1 }
                 class Low: Bs { override fn next() -> B { calls += 1; return B() } }
                 class As: Sink<A> { fn put(x: A) -> int => x.n + 5 }
                 readonly class Named: Box<B> { constructor(): super(B()) { } }
@@ -266,6 +267,7 @@ public sealed class ModuleGenericTests
                 """),
             ("tester", """
                 import base.{A, B, Source, Sink, Box, Cell, made}
+                public fn same(x: any) -> bool => x is Source<B>
                 public fn go() -> int {
                     var t = 0
                     for x in made {
