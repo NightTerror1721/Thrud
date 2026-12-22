@@ -18,7 +18,7 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        var binder = new Binder(this, function: null);
+        var binder = new Binder(this, function: null) { GenericAround = structure.Generic?.Context };
         for (int i = 0; i < bases.Types.Count; i++)
         {
             TypeSyntax syntax = bases.Types[i];
@@ -76,8 +76,13 @@ internal sealed partial class ModuleBinder
             Error(Codes.InheritanceCycle, ((TypeDeclarationSyntax)structure.Declaration).Name, structure.Name);
             structure.Parent = null;
             structure.Interfaces.Clear();
+            if (structure.Generic is { } generic)
+            {
+                generic.HasNoBases = true;
+            }
         }
 
+        // By definitions: a generic type that reaches itself does so with any arguments.
         static bool Reaches(StructSymbol from, StructSymbol target, HashSet<StructSymbol> seen)
         {
             if (!seen.Add(from))
@@ -85,12 +90,12 @@ internal sealed partial class ModuleBinder
                 return false;
             }
 
-            if (from.Parent is { } parent && (parent == target || Reaches(parent, target, seen)))
+            if (from.Parent?.Definition is { } parent && (parent == target || Reaches(parent, target, seen)))
             {
                 return true;
             }
 
-            foreach (StructSymbol extended in from.Interfaces)
+            foreach (StructSymbol extended in from.Interfaces.Select(i => i.Definition))
             {
                 if (extended == target || Reaches(extended, target, seen))
                 {
@@ -235,10 +240,10 @@ internal sealed partial class ModuleBinder
             foreach (FunctionSymbol required in contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method))
             {
                 FunctionSymbol? found = Implementation(structure, required);
-                if (found is not null && _direct.Remove(found))
+                if (found is not null && _direct.Remove(found.Generic?.Definition ?? found))
                 {
                     // An automatic accessor that its class reaches as a field: the interface needs it as a function.
-                    _module.AddMember(found);
+                    _module.AddMember(found.Generic?.Definition ?? found);
                 }
 
                 found ??= ImplementWithStorage(structure, required);
@@ -346,7 +351,9 @@ internal sealed partial class ModuleBinder
 
     /// <summary>Whether using a property calls an accessor, which may read any field; an automatic one that is no function does not.</summary>
     private bool RunsCode(PropertySymbol property) =>
-        (property.Getter is { } getter && !_direct.Contains(getter)) || (property.Setter is { } setter && !_direct.Contains(setter));
+        (property.Getter is { } getter && !IsDirect(getter)) || (property.Setter is { } setter && !IsDirect(setter));
+
+    private bool IsDirect(FunctionSymbol accessor) => _direct.Contains(accessor.Generic?.Definition ?? accessor);
 
     private static string Reason(SyntaxNode because) => because switch
     {

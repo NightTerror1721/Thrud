@@ -17,6 +17,12 @@ internal static class ModuleEmitter
         var types = new TypeTable(builder);
         foreach (StructSymbol structure in module.Structs)
         {
+            if (structure.IsGenericDefinition)
+            {
+                // Its instances are defined where something needs them.
+                continue;
+            }
+
             // An enum without data is an integer: it has no definition. A class is defined by the data of its objects.
             if (structure.IsClass)
             {
@@ -74,6 +80,7 @@ internal static class ModuleEmitter
             Assemble(builder, "<init>", Signature.Parse("() -> ()"), FunctionFlags.None, code);
         }
 
+        types.Complete();
         return builder.Build();
     }
 
@@ -154,6 +161,35 @@ internal static class ModuleEmitter
         /// <summary>Kept here, not in the symbols, so that writing a module twice gives each file its own indexes.</summary>
         private readonly Dictionary<TypeSymbol, int> _indexes = [];
 
+        /// <summary>The classes whose objects keep type arguments, given at the end: one may be the class itself.</summary>
+        private readonly List<(StructSymbol Type, int[] Arguments)> _arguments = [];
+
+        /// <summary>Gives the classes defined their type arguments, which can define more.</summary>
+        public void Complete()
+        {
+            for (int i = 0; i < _arguments.Count; i++)
+            {
+                (StructSymbol? type, int[] arguments) = _arguments[i];
+                int end = arguments.Length;
+                for (; type is not null; type = type.Parent)
+                {
+                    if (type.Generic is not { } generic)
+                    {
+                        continue;
+                    }
+
+                    // Those of the parents come first.
+                    for (int j = generic.Parameters.Length - 1; j >= 0; j--)
+                    {
+                        if (generic.Parameters[j].IsStored)
+                        {
+                            arguments[--end] = IndexOf(generic.Arguments[j].Class!.Body);
+                        }
+                    }
+                }
+            }
+        }
+
         public int IndexOf(TypeSymbol type)
         {
             if (!_indexes.TryGetValue(type, out int index))
@@ -187,7 +223,7 @@ internal static class ModuleEmitter
                 };
             }
 
-            if (type.Struct is { IsClass: true } owner && (owner.IsInterface || owner.Parent is not null || owner.VTableLength > 0 || owner.AllInterfaces.Count > 0))
+            if (type.Struct is { IsClass: true } owner && (owner.IsInterface || owner.Parent is not null || owner.Generic is not null || owner.VTableLength > 0 || owner.AllInterfaces.Count > 0))
             {
                 return ClassDefinition(type, owner, name, names);
             }
@@ -223,6 +259,12 @@ internal static class ModuleEmitter
                 : part.FieldKind;
 
         /// <summary>
+        /// Whether the class fills its vtable: a generic one of which the module makes no objects has none, and so
+        /// gives nothing to the classes that derive from it.
+        /// </summary>
+        private static bool HasMethods(StructSymbol type) => type.Generic is null or { IsLive: true };
+
+        /// <summary>
         /// A class in a hierarchy: its parent, its own fields, the slots it fills and the methods behind its
         /// interfaces; or an interface, with the signatures of its methods.
         /// </summary>
@@ -255,10 +297,11 @@ internal static class ModuleEmitter
                 fields.Add(new FieldDefinition(names[i], KindOf(type, i, part), typeIndex, members[i].Offset));
             }
 
-            // The slots this class fills: new ones, and those of the parent it overrides.
+            // The slots this class fills: new ones, and those of the parent it overrides, or leaves empty.
+            bool hasObjects = HasMethods(owner);
             var virtuals = new List<VirtualMethod>();
-            FunctionSymbol[] inherited = owner.Parent?.VTable ?? [];
-            for (int slot = 0; slot < owner.VTable.Length; slot++)
+            FunctionSymbol[] inherited = owner.Parent is { } above && HasMethods(above) ? above.VTable : [];
+            for (int slot = 0; slot < owner.VTable.Length && hasObjects; slot++)
             {
                 FunctionSymbol method = owner.VTable[slot];
                 if (!method.IsAbstract && (slot >= inherited.Length || inherited[slot] != method))
@@ -268,7 +311,7 @@ internal static class ModuleEmitter
             }
 
             var interfaces = new List<InterfaceImplementation>();
-            foreach (StructSymbol contract in owner.AllInterfaces)
+            foreach (StructSymbol contract in hasObjects ? owner.AllInterfaces : [])
             {
                 List<FunctionSymbol> required = [.. contract.Members.OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
                 int[] behind = new int[required.Count];
@@ -281,11 +324,19 @@ internal static class ModuleEmitter
                 interfaces.Add(new InterfaceImplementation(IndexOf(contract.Body), behind));
             }
 
+            int stored = ModuleBinder.StoredCount(owner);
+            int[] arguments = stored == 0 || owner.Type.HasParameter() ? [] : new int[stored];
+            if (arguments.Length > 0)
+            {
+                _arguments.Add((owner, arguments));
+            }
+
             return new TypeDefinition
             {
                 Name = name,
                 Kind = TypeKind.Class,
-                Flags = owner.IsAbstract ? TypeFlags.Abstract : TypeFlags.None,
+                Flags = owner.IsAbstract || !hasObjects ? TypeFlags.Abstract : TypeFlags.None,
+                TypeArguments = arguments,
                 Parent = parent,
                 Size = type.Size,
                 Alignment = Math.Max(1, type.Alignment),

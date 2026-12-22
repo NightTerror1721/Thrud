@@ -439,6 +439,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        NeedsActualContract(method);
         FunctionSymbol thunk = _owner.ThunkOf(method, syntax);
         Closure closure = thunk.Closure!;
         BoundExpression self = Convert(receiver, closure.Slots[0].Type, syntax, isExplicit: false);

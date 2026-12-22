@@ -186,7 +186,7 @@ internal sealed partial class FunctionEmitter
     {
         if (type.NonNull.Parameter is { } parameter)
         {
-            Instruction(OpCode.IsTypeDyn, target, value, _handles[parameter]);
+            Instruction(OpCode.IsTypeDyn, target, value, HandleOf(parameter));
             return;
         }
 
@@ -199,7 +199,7 @@ internal sealed partial class FunctionEmitter
     {
         if (type.NonNull.Parameter is { } parameter)
         {
-            Instruction(OpCode.CheckTypeDyn, value, _handles[parameter]);
+            Instruction(OpCode.CheckTypeDyn, value, HandleOf(parameter));
             return;
         }
 

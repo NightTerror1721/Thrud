@@ -18,10 +18,6 @@ public sealed class BoundModule(ModuleSymbol module, IReadOnlyDictionary<Functio
     public IReadOnlyDictionary<FunctionSymbol, FunctionSymbol>? Instances { get; } = instances;
 }
 
-/// <summary>
-/// Binds one module: collects its declarations, completes their signatures and types, then binds every body.
-/// Constants are computed the first time something needs them, so their order does not matter.
-/// </summary>
 /// <summary>The modifiers a declaration can have.</summary>
 [Flags]
 internal enum Modifiers
@@ -40,15 +36,27 @@ internal enum Modifiers
     Weak = 1024,
 }
 
+internal static class ModifiersExtensions
+{
+    /// <summary>As <c>HasFlag</c>, which allocates in code that the JIT has not optimized yet.</summary>
+    public static bool Has(this Modifiers modifiers, Modifiers flag) => (modifiers & flag) == flag;
+}
+
 /// <summary>What a module sees of the rest of its compilation: the host modules it can import, and the names of the scripts.</summary>
 internal sealed record ModuleContext(IReadOnlyDictionary<string, ModuleSymbol> Hosts, IReadOnlySet<string> Scripts);
 
-internal sealed partial class ModuleBinder
+/// <summary>
+/// Binds one module: collects its declarations, completes their signatures and types, then binds every body.
+/// Constants are computed the first time something needs them, so their order does not matter.
+/// </summary>
+internal sealed partial class ModuleBinder : TypeCompleter
 {
     private readonly ModuleSymbol _module;
 
-    /// <summary>Where errors go: apart while an instance of a generic function is bound.</summary>
+    /// <summary>Where errors go: apart while an instance of a generic function or type is bound.</summary>
     private DiagnosticBag _diagnostics;
+
+    private readonly DiagnosticBag _moduleDiagnostics;
 
     private readonly ModuleContext? _context;
 
@@ -59,6 +67,7 @@ internal sealed partial class ModuleBinder
     {
         _module = module;
         _diagnostics = diagnostics;
+        _moduleDiagnostics = diagnostics;
         _context = context;
     }
 
@@ -68,6 +77,16 @@ internal sealed partial class ModuleBinder
         var module = new ModuleSymbol(ModuleName(tree, defaultName), tree) { IsHost = isHost };
         var binder = new ModuleBinder(module, diagnostics, context);
         binder.CollectDeclarations();
+        bool hasGenericTypes = false;
+        foreach (StructSymbol structure in module.Structs)
+        {
+            if (structure.IsGenericDefinition)
+            {
+                hasGenericTypes = true;
+                binder.CompleteConstraints(structure);
+            }
+        }
+
         bool hasBases = false;
         foreach (StructSymbol structure in module.Structs)
         {
@@ -115,10 +134,19 @@ internal sealed partial class ModuleBinder
             }
         }
 
-        foreach (StructSymbol structure in module.Structs)
+        if (hasGenericTypes)
         {
+            // First: what a type contains is only finite without the fields that this leaves without a type.
+            binder.CheckTypeExpansion();
+        }
+
+        foreach (StructSymbol structure in hasGenericTypes ? [.. module.Structs.OrderBy(s => !s.IsGenericDefinition)] : module.Structs)
+        {
+            // Definitions first: a type made from one that contains itself would go on without end.
             binder.CheckContainment(structure);
         }
+
+        binder.CheckFixedArrays();
 
         foreach (EventSymbol symbol in binder._events)
         {
@@ -171,6 +199,17 @@ internal sealed partial class ModuleBinder
             binder.CompleteGlobalType(global);
         }
 
+        if (hasGenericTypes)
+        {
+            foreach (StructSymbol structure in module.Structs)
+            {
+                foreach (GlobalSymbol global in structure.Generic?.Globals ?? [])
+                {
+                    binder.CompleteGlobalType(global);
+                }
+            }
+        }
+
         foreach (ConstantSymbol constant in module.Constants)
         {
             binder.Constant(constant);
@@ -191,6 +230,16 @@ internal sealed partial class ModuleBinder
             FindEmptyConstructor(structure);
         }
 
+        if (hasGenericTypes)
+        {
+            foreach (StructSymbol structure in module.Structs)
+            {
+                binder.CheckStaticFields(structure);
+            }
+        }
+
+        binder.CheckWrittenConstraints();
+
         // The constructors of a class, parents first: a child places super(…) by whether its parent's are open.
         var bound = new Dictionary<FunctionSymbol, BoundBlock>();
         if (hasBases)
@@ -204,7 +253,7 @@ internal sealed partial class ModuleBinder
 
                 foreach (FunctionSymbol constructor in structure.Constructors)
                 {
-                    bound.Add(constructor, new Binder(binder, constructor).BindBody(constructor.Body));
+                    bound.Add(constructor, constructor.Generic is null ? new Binder(binder, constructor).BindBody(constructor.Body) : binder.CheckDefinition(constructor));
                 }
 
                 binder.ComputeOpen(structure, bound);
@@ -214,10 +263,12 @@ internal sealed partial class ModuleBinder
         var bodies = new Dictionary<FunctionSymbol, BoundBlock>();
 
         binder.CheckGenerics();
+        binder.BindStaticFields();
 
         // By index: binding a body adds the lambdas in it, whose bodies are bound with it.
         for (int i = 0; i < module.Functions.Count; i++)
         {
+            binder.BindStaticFields();
             FunctionSymbol function = module.Functions[i];
             if (bound.TryGetValue(function, out BoundBlock? done) || binder.LambdaBodies.TryGetValue(function, out done))
             {
@@ -231,8 +282,12 @@ internal sealed partial class ModuleBinder
             {
                 bodies.Add(function, new Binder(binder, function).BindBody(function.Body));
             }
+
+            binder.BindStaticFields();
         }
 
+        binder.OrderStatics();
+        binder.ReportTypeErrors();
         return new BoundModule(module, bodies, binder._instances);
     }
 
@@ -291,7 +346,7 @@ internal sealed partial class ModuleBinder
             _thunks.Add(method, thunk);
         }
 
-        Use(method, syntax, noHandles: true);
+        Use(method, syntax, noHandles: true, isDispatched: method.NeedsDispatch);
         AddLambda(thunk, new BoundBlock(syntax, [body]));
         return thunk;
     }
@@ -385,17 +440,17 @@ internal sealed partial class ModuleBinder
     }
 
     /// <summary>Checks the modifiers of a top-level declaration and says whether it is public.</summary>
-    private bool CheckModifiers(DeclarationSyntax declaration) => CheckModifiers(declaration, Modifiers.None).HasFlag(Modifiers.Public);
+    private bool CheckModifiers(DeclarationSyntax declaration) => CheckModifiers(declaration, Modifiers.None).Has(Modifiers.Public);
 
     /// <summary>The old form: visibility, static and readonly.</summary>
     private bool CheckModifiers(DeclarationSyntax declaration, out bool isPrivate, out bool isStatic, out bool isReadonly, bool allowStatic = false, bool allowReadonly = false, bool inClass = false, bool allowWeak = false)
     {
         Modifiers allowed = (allowStatic ? Modifiers.Static : 0) | (allowReadonly ? Modifiers.Readonly : 0) | (inClass ? Modifiers.Protected : 0) | (allowWeak ? Modifiers.Weak : 0);
         Modifiers found = CheckModifiers(declaration, allowed, inClass);
-        isPrivate = found.HasFlag(Modifiers.Private);
-        isStatic = found.HasFlag(Modifiers.Static);
-        isReadonly = found.HasFlag(Modifiers.Readonly);
-        return found.HasFlag(Modifiers.Public);
+        isPrivate = found.Has(Modifiers.Private);
+        isStatic = found.Has(Modifiers.Static);
+        isReadonly = found.Has(Modifiers.Readonly);
+        return found.Has(Modifiers.Public);
     }
 
     /// <summary>
@@ -427,7 +482,7 @@ internal sealed partial class ModuleBinder
                 SyntaxKind.WeakKeyword => Modifiers.Weak,
                 _ => Modifiers.None,
             };
-            if (flag is Modifiers.Public or Modifiers.Private or Modifiers.Internal || (flag != Modifiers.None && allowed.HasFlag(flag)))
+            if (flag is Modifiers.Public or Modifiers.Private or Modifiers.Internal || (flag != Modifiers.None && allowed.Has(flag)))
             {
                 found |= flag;
             }
@@ -495,7 +550,7 @@ internal sealed partial class ModuleBinder
         // Outside a host module, 'extern' is reported with the modifiers, and the missing body is not.
         bool saysExtern = syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "extern");
         bool isExtern = _module.IsHost && saysExtern;
-        if (NewFunction(syntax, isPublic || isExtern, needsBody: !saysExtern) is not { } function || !CheckUnique(function, syntax.Name))
+        if (NewFunction(null, syntax, isPublic || isExtern, needsBody: !saysExtern) is not { } function || !CheckUnique(function, syntax.Name))
         {
             return;
         }
@@ -625,32 +680,32 @@ internal sealed partial class ModuleBinder
         _ => false,
     };
 
-    private FunctionSymbol? NewFunction(FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody = true)
+    private FunctionSymbol? NewFunction(StructSymbol? owner, FunctionDeclarationSyntax syntax, bool isPublic, bool needsBody = true)
     {
         if (!TryName(syntax.Name, out string name))
         {
             return null;
         }
 
-        FunctionSymbol function;
-        if (syntax.TypeParameters is { } typeParameters && DeclareTypeParameters(typeParameters) is { Length: > 0 } parameters)
+        // A function of an instance has the type parameters of its definition.
+        TypeParameterSymbol[] parameters = syntax.TypeParameters is { } typeParameters && owner?.Completer is null
+            ? DeclareTypeParameters(typeParameters, owner?.Generic?.Parameters ?? [], ofType: false)
+            : [];
+
+        // A generic one is never public in the module file: its instances belong to the modules that use them.
+        var function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic && parameters.Length == 0) { Owner = owner };
+        if (parameters.Length == 0 && syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
         {
-            // Never public in the module file: its instances belong to the modules that use them.
-            var shared = new GenericDefinition(parameters);
-            GenericFunction? generic = null;
-            function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic: false)
-            {
-                Generic = generic = new GenericFunction { Definition = null!, Arguments = [.. parameters.Select(p => p.Type)], Shared = shared },
-            };
-            generic.Definition = function;
+            Error(Codes.NotGeneric, syntax.WhereClauses, name);
         }
-        else
+
+        if (owner is not null)
         {
-            function = new FunctionSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic);
-            if (syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
-            {
-                Error(Codes.NotGeneric, syntax.WhereClauses, name);
-            }
+            Link(owner, function, parameters);
+        }
+        else if (parameters.Length > 0)
+        {
+            function.Generic = new GenericFunction { Definition = function, Arguments = [.. parameters.Select(p => p.Type)], Shared = new GenericDefinition(parameters), IsOpen = true };
         }
 
         if (syntax.Yields is { } yields)
@@ -675,15 +730,15 @@ internal sealed partial class ModuleBinder
     private void DeclareStruct(TypeDeclarationSyntax syntax, bool isClass, bool isInterface = false)
     {
         Modifiers modifiers = CheckModifiers(syntax, isInterface ? Modifiers.None : isClass ? Modifiers.Abstract | Modifiers.Sealed : Modifiers.Readonly);
-        bool isPublic = modifiers.HasFlag(Modifiers.Public);
+        bool isPublic = modifiers.Has(Modifiers.Public);
         if (!TryName(syntax.Name, out string name))
         {
             return;
         }
 
-        if (syntax.TypeParameters is { } typeParameters)
+        if (syntax.TypeParameters is { } typeParameters && _module.IsHost)
         {
-            Error(Codes.NotSupportedYet, typeParameters, isInterface ? "generic interfaces" : isClass ? "generic classes" : "generic structs");
+            Error(Codes.NotSupportedYet, typeParameters, "generic types in host modules");
         }
 
         if (syntax.Bases is { } bases && !isClass)
@@ -691,26 +746,33 @@ internal sealed partial class ModuleBinder
             Error(Codes.NotSupportedYet, bases, "interfaces of structs");
         }
 
-        if (syntax.WhereClauses.Count > 0)
+        if (syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
         {
-            Error(Codes.NotSupportedYet, syntax.WhereClauses, "generic constraints");
+            Error(Codes.NotGeneric, syntax.WhereClauses, name);
         }
 
-        if (modifiers.HasFlag(Modifiers.Abstract) && modifiers.HasFlag(Modifiers.Sealed))
+        if (modifiers.Has(Modifiers.Abstract) && modifiers.Has(Modifiers.Sealed))
         {
             Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.SealedKeyword), "sealed");
             modifiers &= ~Modifiers.Sealed;
         }
 
-        var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
+        GenericType? generic = DeclareGenericType(name, syntax.Name, syntax.TypeParameters);
+        var structure = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic && generic is null)
         {
-            IsReadonly = modifiers.HasFlag(Modifiers.Readonly),
+            Generic = generic,
+            IsReadonly = modifiers.Has(Modifiers.Readonly),
             IsStack = !isClass && !isInterface && syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "stack"),
             IsClass = isClass,
             IsInterface = isInterface,
-            IsAbstract = modifiers.HasFlag(Modifiers.Abstract) || isInterface,
-            IsSealed = modifiers.HasFlag(Modifiers.Sealed),
+            IsAbstract = modifiers.Has(Modifiers.Abstract) || isInterface,
+            IsSealed = modifiers.Has(Modifiers.Sealed),
         };
+        if (generic is not null)
+        {
+            generic.Definition = structure;
+        }
+
         if (!CheckUnique(structure, syntax.Name))
         {
             return;
@@ -722,6 +784,12 @@ internal sealed partial class ModuleBinder
             Error(Codes.NotSupportedYet, syntax.Name, "classes in host modules");
         }
 
+        DeclareMembers(structure, syntax);
+    }
+
+    private void DeclareMembers(StructSymbol structure, TypeDeclarationSyntax syntax)
+    {
+        (bool isClass, bool isInterface) = (structure.IsClass, structure.IsInterface);
         foreach (SyntaxElement item in syntax.Members.Items)
         {
             switch (item)
@@ -759,6 +827,12 @@ internal sealed partial class ModuleBinder
                     Error(Codes.ExpectedMember, statement, Binder.Describe(statement.Kind));
                     break;
             }
+        }
+
+        if (structure.Generic is not null && isClass && !isInterface && structure.Constructors.Count == 0)
+        {
+            // Among its functions from the start, for its instances.
+            AddAutomaticClassConstructor(structure);
         }
     }
 
@@ -822,7 +896,7 @@ internal sealed partial class ModuleBinder
             };
             if (AddMember(structure, global, binding.Name))
             {
-                _module.Globals.Add(global);
+                AddStatic(structure, global);
             }
 
             return;
@@ -838,7 +912,7 @@ internal sealed partial class ModuleBinder
             : structure.IsClass ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed
             : Modifiers.Static | Modifiers.Readonly;
         Modifiers modifiers = CheckModifiers(syntax, allowed, structure.IsClass);
-        bool isStatic = modifiers.HasFlag(Modifiers.Static), isReadonly = modifiers.HasFlag(Modifiers.Readonly);
+        bool isStatic = modifiers.Has(Modifiers.Static), isReadonly = modifiers.Has(Modifiers.Readonly);
         if (isReadonly && structure.IsInterface)
         {
             // It matters once structs implement interfaces.
@@ -846,7 +920,7 @@ internal sealed partial class ModuleBinder
             isReadonly = false;
         }
 
-        bool isAbstract = modifiers.HasFlag(Modifiers.Abstract) || (structure.IsInterface && syntax.Body is null);
+        bool isAbstract = modifiers.Has(Modifiers.Abstract) || (structure.IsInterface && syntax.Body is null);
         if (isStatic && isReadonly)
         {
             Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.ReadonlyKeyword), "readonly");
@@ -872,9 +946,9 @@ internal sealed partial class ModuleBinder
         {
             bool wrong = modifier.Kind switch
             {
-                SyntaxKind.VirtualKeyword => modifiers.HasFlag(Modifiers.Abstract) || modifiers.HasFlag(Modifiers.Override) || structure.IsSealed,
-                SyntaxKind.SealedKeyword => !modifiers.HasFlag(Modifiers.Override),
-                SyntaxKind.AbstractKeyword => modifiers.HasFlag(Modifiers.Sealed) || syntax.Body is not null,
+                SyntaxKind.VirtualKeyword => modifiers.Has(Modifiers.Abstract) || modifiers.Has(Modifiers.Override) || structure.IsSealed,
+                SyntaxKind.SealedKeyword => !modifiers.Has(Modifiers.Override),
+                SyntaxKind.AbstractKeyword => modifiers.Has(Modifiers.Sealed) || syntax.Body is not null,
                 _ => false,
             };
             if (wrong)
@@ -888,23 +962,21 @@ internal sealed partial class ModuleBinder
             Error(Codes.AbstractInConcreteClass, syntax.Name, syntax.Name.ValueText, structure.Name);
         }
 
-        bool isPublic = modifiers.HasFlag(Modifiers.Public) || structure.IsInterface;
-        if (NewFunction(syntax, isPublic && structure.IsPublic, needsBody: !isAbstract) is not { } function)
+        bool isPublic = modifiers.Has(Modifiers.Public) || structure.IsInterface;
+        if (NewFunction(structure, syntax, isPublic && structure.IsPublic, needsBody: !isAbstract) is not { } function)
         {
             return;
         }
-
-        function.Owner = structure;
-        function.IsPrivate = modifiers.HasFlag(Modifiers.Private);
-        function.IsProtected = modifiers.HasFlag(Modifiers.Protected);
+        function.IsPrivate = modifiers.Has(Modifiers.Private);
+        function.IsProtected = modifiers.Has(Modifiers.Protected);
         function.FunctionKind = isStatic ? FunctionKind.Static : FunctionKind.Method;
         function.IsReadonly = !isStatic && (isReadonly || structure.IsReadonly);
         function.IsAbstract = isAbstract && !isStatic;
-        function.IsOverride = modifiers.HasFlag(Modifiers.Override);
-        function.IsSealed = modifiers.HasFlag(Modifiers.Sealed);
+        function.IsOverride = modifiers.Has(Modifiers.Override);
+        function.IsSealed = modifiers.Has(Modifiers.Sealed);
         function.IsVirtual = !isStatic && (structure.IsInterface || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override)) != 0);
         function.ExportName = $"{structure.Name}.{function.Name}";
-        if (function.IsGenericDefinition && function.IsVirtual)
+        if (function.Generic is { TakesTypes: true } && function.IsVirtual)
         {
             Error(Codes.GenericVirtual, syntax.Name, function.Name);
             return;
@@ -913,14 +985,27 @@ internal sealed partial class ModuleBinder
         if (AddMember(structure, function, syntax.Name))
         {
             // A method without a body is no function of the module: only a slot to fill.
-            if (function.IsAbstract)
+            if (!function.IsAbstract)
+            {
+                Register(function);
+            }
+            else if (structure.Completer is null)
             {
                 _abstract.Add(function);
             }
-            else
-            {
-                _module.AddMember(function);
-            }
+        }
+    }
+
+    /// <summary>A static field, or the storage of a static property or event: a global of the module, unless its type is generic.</summary>
+    private void AddStatic(StructSymbol structure, GlobalSymbol global)
+    {
+        if (structure.Generic is { } generic)
+        {
+            generic.Globals.Add(global);
+        }
+        else
+        {
+            _module.Globals.Add(global);
         }
     }
 
@@ -947,8 +1032,9 @@ internal sealed partial class ModuleBinder
             FunctionKind = FunctionKind.Constructor,
             ExportName = $"{structure.Name}.constructor",
         };
+        Link(structure, function, []);
         structure.Constructors.Add(function);
-        _module.AddMember(function);
+        Register(function);
     }
 
     // Enums.
@@ -977,9 +1063,9 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        if (syntax.TypeParameters is { } typeParameters)
+        if (syntax.TypeParameters is { } typeParameters && _module.IsHost)
         {
-            Error(Codes.NotSupportedYet, typeParameters, "generic enums");
+            Error(Codes.NotSupportedYet, typeParameters, "generic types in host modules");
         }
 
         bool hasData = false;
@@ -994,18 +1080,30 @@ internal sealed partial class ModuleBinder
             hasData = false;
         }
 
-        var enumeration = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
+        GenericType? generic = DeclareGenericType(name, syntax.Name, syntax.TypeParameters);
+        var enumeration = new StructSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic && generic is null)
         {
+            Generic = generic,
             IsEnum = true,
             HasData = hasData,
             IsFlags = isFlags,
         };
+        if (generic is not null)
+        {
+            generic.Definition = enumeration;
+        }
+
         if (!CheckUnique(enumeration, syntax.Name))
         {
             return;
         }
 
         _module.Add(enumeration);
+        DeclareMembers(enumeration, syntax);
+    }
+
+    private void DeclareMembers(StructSymbol enumeration, EnumDeclarationSyntax syntax)
+    {
         foreach (SyntaxElement item in syntax.Members.Items)
         {
             switch (item)
@@ -1049,7 +1147,7 @@ internal sealed partial class ModuleBinder
             }
         }
 
-        if (isFlags && enumeration.Lookup("None").Count == 0)
+        if (enumeration.IsFlags && enumeration.Lookup("None").Count == 0)
         {
             // A [Flags] enum always has None, with no bit set.
             var none = new EnumCaseSymbol("None", _module.Tree.Source, syntax.Name.Span, enumeration, enumeration.Cases.Count, null);
@@ -1173,6 +1271,12 @@ internal sealed partial class ModuleBinder
             return;
         }
 
+        if (enumeration.EnumParts.Count > 0)
+        {
+            // Done already, for one of its instances.
+            return;
+        }
+
         enumeration.EnumParts.Add(("tag", TypeSymbol.I32));
         foreach (EnumCaseSymbol enumCase in enumeration.Cases)
         {
@@ -1228,6 +1332,7 @@ internal sealed partial class ModuleBinder
                 ReturnType = enumeration.Type,
                 Parameters = parameters,
             };
+            LinkConstructor(enumeration, enumCase.Constructor, enumeration.IsGenericDefinition ? null : enumeration.Definition.Cases[enumCase.Ordinal].Constructor);
         }
     }
 
@@ -1239,6 +1344,12 @@ internal sealed partial class ModuleBinder
             if (field.Declaration is not { } syntax)
             {
                 // The storage of a property takes the type of the property.
+                continue;
+            }
+
+            if (structure.Completer is not null && structure.Definition.Fields[field.Ordinal].Type.IsError && _definitionsHaveFields)
+            {
+                // It has an error in the definition, such as containing itself.
                 continue;
             }
 
@@ -1255,7 +1366,7 @@ internal sealed partial class ModuleBinder
             {
                 field.Type = binder.BindExpression(initializer.Value, target: null).Type;
             }
-            else if (syntax.Initializer is { } construction && ConstructedType(construction.Value) is { } built)
+            else if (syntax.Initializer is { } construction && ConstructedType(construction.Value, binder) is { } built)
             {
                 field.Type = built;
             }
@@ -1296,15 +1407,19 @@ internal sealed partial class ModuleBinder
                 (string name, TypeSymbol type, int part) = enumCase.Fields[i];
                 if (Contains(type, structure, []))
                 {
-                    Error(Codes.StructContainsItself, enumCase.Declaration!.Fields!.Parameters[i].Name, structure.Name, $"{enumCase.Name}.{name}");
-                    enumCase.Fields[i] = (name, TypeSymbol.Error, part);
-                    structure.EnumParts[part] = (structure.EnumParts[part].Name, TypeSymbol.Error);
+                    Error(Codes.StructContainsItself, WhereData(enumCase, i), structure.Name, $"{enumCase.Name}.{name}");
+                    RemoveData(structure, enumCase, i);
                 }
             }
         }
 
         static bool Contains(TypeSymbol type, StructSymbol target, HashSet<StructSymbol> seen)
         {
+            while (type.IsValueNullable || type.IsFixedArray)
+            {
+                type = type.Underlying ?? type.ElementType!;
+            }
+
             if (type.IsTuple)
             {
                 return type.Elements.Any(e => Contains(e, target, seen));
@@ -1315,8 +1430,65 @@ internal sealed partial class ModuleBinder
                 return false;
             }
 
-            return inner == target || (seen.Add(inner)
+            return inner.Definition == target || (seen.Add(inner)
                 && (inner.Fields.Any(f => Contains(f.Type, target, seen)) || inner.EnumParts.Any(p => Contains(p.Type, target, seen))));
+        }
+    }
+
+    /// <summary>Whether the fields of the definitions have their types, and those with an error none, which their instances follow.</summary>
+    private bool _definitionsHaveFields;
+
+    private static SyntaxElement WhereData(EnumCaseSymbol enumCase, int index) => enumCase.Declaration!.Fields!.Parameters[index].Name;
+
+    /// <summary>Leaves a value of an enum case without a type, after an error.</summary>
+    private static void RemoveData(StructSymbol enumeration, EnumCaseSymbol enumCase, int index)
+    {
+        (string name, _, int part) = enumCase.Fields[index];
+        enumCase.Fields[index] = (name, TypeSymbol.Error, part);
+        enumeration.EnumParts[part] = (enumeration.EnumParts[part].Name, TypeSymbol.Error);
+    }
+
+    /// <summary>The fixed arrays written before every field has its type, and the instance they are written in; null from then on.</summary>
+    private List<(TypeSymbol Type, SyntaxNode Syntax, StructSymbol? Instance)>? _fixedArrays = [];
+
+    /// <summary>
+    /// Whether a fixed array has a size that is allowed, which is reported when not. While the fields of the
+    /// module get their types that is left for later: the element can be a struct declared further on.
+    /// </summary>
+    internal bool CheckFixedArray(TypeSymbol type, SyntaxNode syntax)
+    {
+        if (_fixedArrays is not null)
+        {
+            _fixedArrays.Add((type, syntax, _apart));
+            return true;
+        }
+
+        long slots = type.FixedSlots;
+        if (slots <= Binder.MaxFixedSlots)
+        {
+            return true;
+        }
+
+        Error(Codes.FixedArrayTooLarge, syntax, type.Name, Binder.MaxFixedSlots, slots);
+        return false;
+    }
+
+    private void CheckFixedArrays()
+    {
+        List<(TypeSymbol Type, SyntaxNode Syntax, StructSymbol? Instance)> written = _fixedArrays!;
+        _fixedArrays = null;
+        foreach ((TypeSymbol type, SyntaxNode syntax, StructSymbol? instance) in written)
+        {
+            if (instance is null)
+            {
+                CheckFixedArray(type, syntax);
+            }
+            else
+            {
+                (DiagnosticBag around, StructSymbol? outer) = StartApart(instance);
+                CheckFixedArray(type, syntax);
+                EndApart(instance, around, outer);
+            }
         }
     }
 
@@ -1326,6 +1498,12 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private void MakeAutomaticConstructor(StructSymbol structure)
     {
+        if (structure is { Generic: not null, IsClass: true, Constructors: [{ Declaration: null }] })
+        {
+            CheckFieldValues(structure);
+            return;
+        }
+
         if (structure.Constructors.Count > 0 || structure.IsEnum)
         {
             return;
@@ -1338,7 +1516,8 @@ internal sealed partial class ModuleBinder
 
         if (structure.IsClass)
         {
-            MakeAutomaticClassConstructor(structure);
+            CheckFieldValues(structure);
+            AddAutomaticClassConstructor(structure);
             return;
         }
 
@@ -1348,6 +1527,7 @@ internal sealed partial class ModuleBinder
             FunctionKind = FunctionKind.AutomaticConstructor,
             ReturnType = structure.Type,
         };
+        LinkConstructor(structure, function, structure.IsGenericDefinition ? null : structure.Definition.AutomaticConstructor);
         var parameters = new List<ParameterSymbol>();
         foreach (FieldSymbol field in structure.Fields)
         {
@@ -1368,11 +1548,8 @@ internal sealed partial class ModuleBinder
         structure.AutomaticConstructor = function;
     }
 
-    /// <summary>
-    /// A class without a written constructor has one without parameters, which gives the fields their initial
-    /// values; every field needs one. Unlike that of a struct, it is a function, called after New.
-    /// </summary>
-    private void MakeAutomaticClassConstructor(StructSymbol structure)
+    /// <summary>Every field of a class without a written constructor needs an initial value.</summary>
+    private void CheckFieldValues(StructSymbol structure)
     {
         foreach (FieldSymbol field in structure.Fields)
         {
@@ -1381,6 +1558,14 @@ internal sealed partial class ModuleBinder
                 Error(Codes.ClassNeedsConstructor, Where(field), structure.Name, field.Name);
             }
         }
+    }
+
+    /// <summary>
+    /// A class without a written constructor has one without parameters, which gives the fields their initial
+    /// values. Unlike that of a struct, it is a function, called after New.
+    /// </summary>
+    private void AddAutomaticClassConstructor(StructSymbol structure)
+    {
 
         // That of an abstract class is for its subclasses only.
         var function = new FunctionSymbol("constructor", _module.Tree.Source, structure.Location, null, structure.IsPublic)
@@ -1390,9 +1575,10 @@ internal sealed partial class ModuleBinder
             ExportName = $"{structure.Name}.constructor",
             IsProtected = structure.IsAbstract,
         };
+        Link(structure, function, []);
         function.This = new ParameterSymbol("this", _module.Tree.Source, structure.Location, structure.Type, -1);
         structure.Constructors.Add(function);
-        _module.AddMember(function);
+        Register(function);
     }
 
     /// <summary>
@@ -1401,25 +1587,49 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private void BindFieldInitializers(StructSymbol structure)
     {
-        var binder = new Binder(this, function: null, structure);
-        foreach (FieldSymbol field in structure.Fields)
+        if (structure.Generic is not { } generic)
         {
-            if (InitialValue(field) is { } initializer)
-            {
-                field.Initializer = binder.BindInitializer(initializer, field.Type);
-            }
-            else if (field.Event is not null)
-            {
-                // No subscribers yet: no array.
-                field.Initializer = binder.ZeroOf(field.Type, Where(field));
-            }
-            else if (field.Type.IsFixedArray && Binder.HasZeroValue(field.Type))
-            {
-                // A fixed array without a value starts with zeros.
-                field.Initializer = binder.ZeroOf(field.Type, Where(field));
-            }
+            Bind();
+        }
+        else if (!generic.HasInitializers)
+        {
+            generic.HasInitializers = true;
+            CheckContext(generic.Context, Bind);
         }
 
+        void Bind()
+        {
+            var binder = new Binder(this, function: null, structure);
+            foreach (FieldSymbol field in structure.Fields)
+            {
+                BindFieldInitializer(field, binder);
+            }
+
+            SetDefaults(structure);
+        }
+    }
+
+    private static void BindFieldInitializer(FieldSymbol field, Binder binder)
+    {
+        if (InitialValue(field) is { } initializer)
+        {
+            field.Initializer = binder.BindInitializer(initializer, field.Type);
+        }
+        else if (field.Event is not null)
+        {
+            // No subscribers yet: no array.
+            field.Initializer = binder.ZeroOf(field.Type, Where(field));
+        }
+        else if (field.Type.IsFixedArray && Binder.HasZeroValue(field.Type))
+        {
+            // A fixed array without a value starts with zeros.
+            field.Initializer = binder.ZeroOf(field.Type, Where(field));
+        }
+    }
+
+    /// <summary>The initial values as those of the arguments left out in the automatic constructor of a struct.</summary>
+    private static void SetDefaults(StructSymbol structure)
+    {
         if (structure.AutomaticConstructor is { } automatic)
         {
             foreach (ParameterSymbol parameter in automatic.Parameters)
@@ -1464,7 +1674,7 @@ internal sealed partial class ModuleBinder
 
     private void DeclareGlobal(VariableDeclarationSyntax syntax)
     {
-        bool isPublic = CheckModifiers(syntax, Modifiers.Weak).HasFlag(Modifiers.Public);
+        bool isPublic = CheckModifiers(syntax, Modifiers.Weak).Has(Modifiers.Public);
         if (_module.IsHost)
         {
             Error(Codes.NotSupportedYet, syntax.Binding, "globals in host modules");
@@ -1533,14 +1743,27 @@ internal sealed partial class ModuleBinder
             PropertyDeclarationSyntax { Parameters: { } p } when function.Property is not null => p.Items,
             _ => [],
         };
-        var binder = new Binder(this, function: null, function.Owner) { GenericAround = function.IsGenericDefinition ? function : null };
-        if (function.IsGenericDefinition)
+
+        // A type in the signature can need other signatures, which then take a binder of their own.
+        Binder binder = _signatures ?? new Binder(this, function: null);
+        _signatures = null;
+        binder.TurnTo(function);
+        BindSignature(function, list, binder);
+        _signatures = binder;
+    }
+
+    /// <summary>The binder of <see cref="CompleteSignature"/>, while no signature uses it.</summary>
+    private Binder? _signatures;
+
+    private void BindSignature(FunctionSymbol function, IReadOnlyList<ParameterSyntax> list, Binder binder)
+    {
+        if (function is { IsGenericDefinition: true, Generic.TakesTypes: true })
         {
             CompleteConstraints(function, binder);
         }
 
-        var parameters = new List<ParameterSymbol>();
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var parameters = new List<ParameterSymbol>(list.Count);
+        HashSet<string>? names = list.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
         foreach (ParameterSyntax parameter in list)
         {
             if (parameter.Attributes.Count > 0)
@@ -1587,7 +1810,7 @@ internal sealed partial class ModuleBinder
                 Error(Codes.NotSupportedYet, parameter.Name, "a ref, in or out parameter larger than 256 bytes");
             }
 
-            if (!names.Add(name) && !parameter.Name.IsMissing)
+            if (names?.Add(name) == false && !parameter.Name.IsMissing)
             {
                 Error(Codes.DuplicateParameter, parameter.Name, name);
             }
@@ -1671,8 +1894,12 @@ internal sealed partial class ModuleBinder
 
         bool SameParameters(FunctionSymbol a, FunctionSymbol b)
         {
-            if (a.Generic is { } generic && b.Generic is { } other && generic.Arguments.Length == other.Arguments.Length)
+            if (a.Generic is { } generic && b.Generic is { } other)
             {
+                if (generic.Arguments.Length != other.Arguments.Length)
+                {
+                    return false;
+                }
                 // f<T>(x: T) and f<U>(x: U): the same with the same names.
                 return a.Parameters.Select(p => (p.Type.Substitute(generic.Shared.Parameters, other.Arguments, _module)!, p.RefKind is RefKind.Ref or RefKind.Out)).SequenceEqual(b.Parameters.Select(Key));
             }
@@ -1698,7 +1925,7 @@ internal sealed partial class ModuleBinder
             }
 
             // A generic function is not in the module file, and its instances have their types in the name.
-            if (overloads.Count > 1 && overloads.Count(f => f.Generic is null) != 1)
+            if (overloads.Count > 1 && overloads[0].Owner?.Generic is null && overloads.Count(f => f.Generic is null) != 1)
             {
                 foreach (FunctionSymbol function in overloads)
                 {
@@ -1712,20 +1939,30 @@ internal sealed partial class ModuleBinder
     /// The type that <c>S(…)</c>, <c>E.Case</c> or <c>E.Case(…)</c> gives, which gives a field or a global its
     /// type without binding the value.
     /// </summary>
-    private TypeSymbol? ConstructedType(ExpressionSyntax value)
+    private TypeSymbol? ConstructedType(ExpressionSyntax value, Binder binder)
     {
         ExpressionSyntax syntax = Binder.Unparenthesize(value);
         if (syntax is InvocationSyntax invocation)
         {
             syntax = invocation.Target;
-            if (syntax is NameExpressionSyntax { Name: { IsMissing: false } name } && _module.Lookup(name.ValueText) is [StructSymbol { IsEnum: false } structure])
+            if (syntax is NameExpressionSyntax { Name: { IsMissing: false } name } && _module.Lookup(name.ValueText) is [StructSymbol { IsEnum: false, Generic: null } structure])
             {
                 return structure.Type;
             }
+
+            if (syntax is GenericNameExpressionSyntax generic && binder.DeclaredTypeNamed(generic) is { } instance)
+            {
+                return instance is { IsEnum: false } ? instance.Type : null;
+            }
+        }
+
+        if (syntax is MemberAccessSyntax { Target: GenericNameExpressionSyntax written, Name: { IsMissing: false } name2 } && binder.DeclaredTypeNamed(written) is { IsEnum: true } made)
+        {
+            return made.Lookup(name2.ValueText) is [EnumCaseSymbol] ? made.Type : null;
         }
 
         return syntax is MemberAccessSyntax { Target: NameExpressionSyntax { Name: { IsMissing: false } type }, Name: { IsMissing: false } member }
-            && _module.Lookup(type.ValueText) is [StructSymbol { IsEnum: true } enumeration]
+            && _module.Lookup(type.ValueText) is [StructSymbol { IsEnum: true, Generic: null } enumeration]
             && enumeration.Lookup(member.ValueText) is [EnumCaseSymbol]
             ? enumeration.Type
             : null;
@@ -1739,7 +1976,7 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        var binder = new Binder(this, function: null, global.Owner);
+        Binder binder = StaticBinder(global);
         if (syntax.Type is { } type)
         {
             global.Type = binder.BindValueType(type.Type);
@@ -1750,7 +1987,7 @@ internal sealed partial class ModuleBinder
             {
                 global.Type = binder.BindExpression(initializer.Value, target: null).Type;
             }
-            else if (ConstructedType(initializer.Value) is { } built)
+            else if (ConstructedType(initializer.Value, binder) is { } built)
             {
                 global.Type = built;
             }
@@ -1774,8 +2011,24 @@ internal sealed partial class ModuleBinder
     {
         if (global.InitialValue is { } initializer)
         {
-            var binder = new Binder(this, function: null, global.Owner);
-            global.Initializer = binder.BindInitializer(initializer, global.Type);
+            global.Initializer = StaticBinder(global).BindInitializer(initializer, global.Type);
+        }
+    }
+
+    private Binder StaticBinder(GlobalSymbol global) => new(this, function: null, global.Owner) { GenericAround = global.Owner?.Generic?.StaticContext };
+
+    /// <summary>The static fields of a generic type and their values, which only its instances have.</summary>
+    private void CheckStaticFields(StructSymbol structure)
+    {
+        if (structure is { IsGenericDefinition: true, Generic: { Globals.Count: > 0 } generic })
+        {
+            CheckContext(generic.StaticContext, () =>
+            {
+                foreach (GlobalSymbol global in generic.Globals)
+                {
+                    BindGlobalInitializer(global);
+                }
+            });
         }
     }
 

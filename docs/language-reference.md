@@ -325,7 +325,11 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 ## Generics
 
-- Type arguments are all deduced or all written.
+- Type arguments are all deduced or all written. The name of a generic type alone always asks to deduce them, also inside the type; a static field, a static property or a case without data has nothing to deduce from, so there they are written.
+- A generic type can have generic methods. Their type parameters cannot repeat the name of one of the type.
+- Each combination of type arguments is a type of its own: with its static fields, its static constructor, and no conversion to another, except by [variance](language.md#variance).
+- Overloads are chosen once, in the definition: in `Pool<T>` with `f(x: T)` and `f(x: int)`, a call with a `T` is the first one, also in `Pool<int>`.
+- A type can implement the same generic interface with several arguments, such as `Source<int>` and `Source<string>`, if it can declare the members of all.
 - A generic method cannot be `virtual` or belong to an interface: it would need versions that no one has compiled.
 - `T` without constraints: store, pass, return, `is`, `==`, `hash()`, `toString()`.
 - `T: class` allows `===` and `weak`. `T: struct` means a non-nullable value type. `T: enum` means one without data.

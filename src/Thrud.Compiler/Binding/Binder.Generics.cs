@@ -14,7 +14,7 @@ internal sealed partial class Binder
     /// The generic function around the code, a definition or an instance, also from its lambdas; null for other
     /// code. Set apart for a definition whose signature is being bound, before there is a body.
     /// </summary>
-    internal FunctionSymbol? GenericAround { get; init; }
+    internal FunctionSymbol? GenericAround { get; set; }
 
     /// <summary>Whether the code is bound again with actual types: the definition was already checked.</summary>
     private bool IsInstance => GenericAround is { IsGenericDefinition: false };
@@ -97,13 +97,18 @@ internal sealed partial class Binder
     // Type arguments.
 
     /// <summary>What the arguments of a call say so far about the type parameters of a function.</summary>
-    private sealed class Deduction(FunctionSymbol function)
+    /// <param name="ofOwner">The type arguments of the type around are deduced too; otherwise they are known.</param>
+    private sealed class Deduction(FunctionSymbol function, bool ofOwner)
     {
         public FunctionSymbol Function { get; } = function;
 
+        /// <summary>The first parameter to deduce.</summary>
+        public int Start { get; } = ofOwner ? 0 : function.Generic!.OwnStart;
+
         public TypeParameterSymbol[] Parameters { get; } = function.Generic!.Shared.Parameters;
 
-        public TypeSymbol?[] Types { get; } = new TypeSymbol?[function.Generic!.Arguments.Length];
+        public TypeSymbol?[] Types { get; } =
+            [.. function.Generic!.Arguments.Select((a, i) => !ofOwner && i < function.Generic.OwnStart ? a : null)];
 
         /// <summary>For each parameter, whether only number literals gave its type, which can still take another.</summary>
         private readonly bool[] _fromLiteral = new bool[function.Generic!.Arguments.Length];
@@ -119,9 +124,22 @@ internal sealed partial class Binder
                 return;
             }
 
+            if (pattern.Declared() is { HasParameter: true } wanted)
+            {
+                if (InstanceIn(actual.NonNull, wanted.Definition) is { } found)
+                {
+                    for (int i = 0; i < wanted.Arguments.Length; i++)
+                    {
+                        Add(wanted.Arguments[i], found.Arguments[i]);
+                    }
+                }
+
+                return;
+            }
+
             switch (pattern.Special)
             {
-                case SpecialType.TypeParameter when pattern.Parameter!.Ordinal < Parameters.Length && Parameters[pattern.Parameter.Ordinal] == pattern.Parameter:
+                case SpecialType.TypeParameter when pattern.Parameter!.Ordinal >= Start && pattern.Parameter.Ordinal < Parameters.Length && Parameters[pattern.Parameter.Ordinal] == pattern.Parameter:
                     Merge(pattern.Parameter.Ordinal, actual, isLiteral);
                     break;
                 case SpecialType.Nullable:
@@ -166,6 +184,26 @@ internal sealed partial class Binder
             }
         }
 
+        /// <summary>The instance of a generic type that a type is, or that it has as a parent or an interface.</summary>
+        private static GenericType? InstanceIn(TypeSymbol type, StructSymbol definition)
+        {
+            if (type.Parameter is { } parameter)
+            {
+                return (parameter.Base is { } known ? InstanceIn(known.Type, definition) : null)
+                    ?? parameter.Interfaces.Select(i => InstanceIn(i.Type, definition)).FirstOrDefault(i => i is not null);
+            }
+
+            for (StructSymbol? around = type.Struct ?? type.Class; around is not null; around = around.Parent)
+            {
+                if (around.Definition == definition)
+                {
+                    return around.Generic;
+                }
+            }
+
+            return definition.IsInterface ? type.Class?.AllInterfaces.FirstOrDefault(i => i.Definition == definition)?.Generic : null;
+        }
+
         private void Merge(int ordinal, TypeSymbol type, bool isLiteral)
         {
             TypeSymbol? known = Types[ordinal];
@@ -198,7 +236,11 @@ internal sealed partial class Binder
             from.Nullable == to || (!from.IsAggregate && !to.IsAggregate && Conversions.IsImplicit(from, to)) || FunctionValueConverts(from, to);
     }
 
-    private TypeSymbol? Known(Deduction deduction, TypeSymbol type) => type.Substitute(deduction.Parameters, deduction.Types, _owner.Module);
+    private TypeSymbol? Known(Deduction deduction, TypeSymbol type) => type.Substitute(deduction.Parameters, deduction.Types, _owner.Module, deduction.Start);
+
+    /// <summary>The name of a function in messages: for a constructor, that of its type.</summary>
+    private static string NameOf(FunctionSymbol function) =>
+        function is { FunctionKind: FunctionKind.Constructor or FunctionKind.AutomaticConstructor, Owner: { } owner } ? owner.Definition.Name : function.Name;
 
     /// <summary>The function with the type arguments deduced; null when one is missing or does not fit, which is reported if asked.</summary>
     private FunctionSymbol? Complete(Deduction deduction, SyntaxNode? reportAt)
@@ -208,7 +250,7 @@ internal sealed partial class Binder
         {
             if (reportAt is not null)
             {
-                Error(Codes.DeducedTypes, reportAt, parameter.Name, definition.Name, first.Name, second.Name);
+                Error(Codes.DeducedTypes, reportAt, parameter.Name, NameOf(definition), first.Name, second.Name);
             }
 
             return null;
@@ -221,7 +263,7 @@ internal sealed partial class Binder
             {
                 if (reportAt is not null)
                 {
-                    Error(Codes.CannotDeduce, reportAt, deduction.Parameters[i].Name, definition.Name);
+                    Error(Codes.CannotDeduce, reportAt, deduction.Parameters[i].Name, i < definition.Generic!.OwnStart ? definition.Owner!.Definition.Name : NameOf(definition));
                 }
 
                 return null;
@@ -230,10 +272,10 @@ internal sealed partial class Binder
             arguments[i] = type;
         }
 
-        return MeetsConstraints(definition, arguments, reportAt) ? _owner.Construct(definition, arguments) : null;
+        return MeetsConstraints(definition, arguments, deduction.Start, reportAt) ? _owner.Construct(definition.Generic!.Definition, arguments) : null;
     }
 
-    private bool MeetsConstraints(FunctionSymbol definition, TypeSymbol[] arguments, SyntaxNode? reportAt)
+    private bool MeetsConstraints(FunctionSymbol definition, TypeSymbol[] arguments, int start, SyntaxNode? reportAt)
     {
         if (IsInstance)
         {
@@ -242,13 +284,13 @@ internal sealed partial class Binder
         }
 
         TypeParameterSymbol[] parameters = definition.Generic!.Shared.Parameters;
-        for (int i = 0; i < arguments.Length; i++)
+        for (int i = start; i < arguments.Length; i++)
         {
-            if (ModuleBinder.Unmet(parameters[i], arguments[i]) is { } missing)
+            if (_owner.Unmet(parameters[i], arguments[i], parameters, arguments) is { } missing)
             {
                 if (reportAt is not null)
                 {
-                    Error(Codes.ConstraintNotMet, reportAt, arguments[i].Name, parameters[i].Name, definition.Name, missing);
+                    Error(Codes.ConstraintNotMet, reportAt, arguments[i].Name, parameters[i].Name, i < definition.Generic.OwnStart ? definition.Owner!.Definition.Name : NameOf(definition), missing);
                 }
 
                 return false;
@@ -258,8 +300,8 @@ internal sealed partial class Binder
         return true;
     }
 
-    /// <summary>The candidates that take the type arguments written, with them; null after an error.</summary>
-    private List<Symbol>? WithTypeArguments(string name, IReadOnlyList<Symbol> candidates, TypeArgumentListSyntax written)
+    /// <summary>The type arguments written; null after an error in one.</summary>
+    private TypeSymbol[]? BindTypeArguments(TypeArgumentListSyntax written)
     {
         IReadOnlyList<SyntaxNode> items = written.Arguments.Items;
         var arguments = new TypeSymbol[items.Count];
@@ -279,21 +321,119 @@ internal sealed partial class Binder
             failed |= arguments[i].IsError;
         }
 
-        List<FunctionSymbol> generic = [.. candidates.OfType<FunctionSymbol>().Where(f => f.IsGenericDefinition)];
+        return failed ? null : arguments;
+    }
+
+    /// <summary><c>Pool&lt;Bullet&gt;</c> where a type is written.</summary>
+    private TypeSymbol BindGenericType(SyntaxNode syntax, SyntaxToken name, TypeArgumentListSyntax written)
+    {
+        switch (Lookup(name.ValueText))
+        {
+            case StructSymbol structure:
+                return InstanceOf(structure, written, syntax)?.Type ?? TypeSymbol.Error;
+            case null when name.ValueText is "List" or "Span" or "Set" or "Map":
+                Error(Codes.TypeArgumentCount, written, name.ValueText, name.ValueText == "Map" ? 2 : 1, written.Arguments.Items.Count);
+                break;
+            case null when TypeSymbol.FromName(name.ValueText) is null:
+                Error(Codes.NotSupportedYet, name, $"the type '{name.ValueText}'");
+                break;
+            case null or TypeParameterSymbol:
+                Error(Codes.NotGeneric, written, name.ValueText);
+                break;
+            default:
+                Error(Codes.NotAType, name, name.ValueText);
+                break;
+        }
+
+        return TypeSymbol.Error;
+    }
+
+    /// <summary>The generic type with the type arguments written; null after an error.</summary>
+    private StructSymbol? InstanceOf(StructSymbol structure, TypeArgumentListSyntax written, SyntaxNode syntax)
+    {
+        TypeSymbol[]? arguments = BindTypeArguments(written);
+        if (structure.Generic is not { } generic)
+        {
+            Error(Codes.NotGeneric, written, structure.Name);
+            return null;
+        }
+
+        int count = written.Arguments.Items.Count;
+        if (count != generic.Parameters.Length)
+        {
+            Error(Codes.TypeArgumentCount, written, structure.Name, generic.Parameters.Length, count);
+            return null;
+        }
+
+        if (arguments is null)
+        {
+            return null;
+        }
+
+        StructSymbol made = _owner.Instantiate(structure.Definition, arguments);
+        made.Generic!.RequestedBy ??= syntax;
+
+        // Inside an instance, checked with the definition.
+        return IsInstance || made.IsGenericDefinition || _owner.CheckConstraints(made, syntax) ? made : null;
+    }
+
+    /// <summary>The generic type that a name with type arguments gives, without reporting why it is none.</summary>
+    internal StructSymbol? DeclaredTypeNamed(GenericNameExpressionSyntax syntax) =>
+        !syntax.Name.IsMissing && Lookup(syntax.Name.ValueText) is StructSymbol { Generic: not null } structure
+            ? _owner.Quietly(() => InstanceOf(structure, syntax.TypeArguments, syntax))
+            : null;
+
+    /// <summary>The last type before a dot that had an error, reported once although it is looked at again.</summary>
+    private SyntaxNode? _rejected;
+
+    /// <summary><c>Pool&lt;Bullet&gt;</c> before a dot.</summary>
+    private StructSymbol? StaticInstance(StructSymbol structure, GenericNameExpressionSyntax syntax)
+    {
+        if (syntax == _rejected)
+        {
+            return null;
+        }
+
+        StructSymbol? made = InstanceOf(structure, syntax.TypeArguments, syntax);
+        if (made is null)
+        {
+            _rejected = syntax;
+        }
+        else
+        {
+            _owner.UseStatics(made);
+        }
+
+        return made;
+    }
+
+    /// <summary>
+    /// Whether a type named before a dot is generic and has no type arguments, also inside its own definition: only
+    /// a call can deduce them.
+    /// </summary>
+    private static bool LacksArguments(ExpressionSyntax syntax, StructSymbol structure) =>
+        structure.IsGenericDefinition && Unparenthesize(syntax) is NameExpressionSyntax;
+
+    /// <summary>The candidates that take the type arguments written, with them; null after an error.</summary>
+    private List<Symbol>? WithTypeArguments(string name, IReadOnlyList<Symbol> candidates, TypeArgumentListSyntax written)
+    {
+        TypeSymbol[]? arguments = BindTypeArguments(written);
+        int count = written.Arguments.Items.Count;
+        List<FunctionSymbol> generic = [.. candidates.OfType<FunctionSymbol>().Where(f => f.TakesTypeArguments)];
         if (generic.Count == 0)
         {
             Error(Codes.NotGeneric, written, name);
             return null;
         }
 
-        List<FunctionSymbol> fitting = [.. generic.Where(f => f.Generic!.Arguments.Length == arguments.Length)];
+        List<FunctionSymbol> fitting = [.. generic.Where(f => f.Generic!.Arguments.Length - f.Generic.OwnStart == count)];
         if (fitting.Count == 0)
         {
-            Error(Codes.TypeArgumentCount, written, name, generic[0].Generic!.Arguments.Length, arguments.Length);
+            Error(Codes.TypeArgumentCount, written, name, generic[0].Generic!.Arguments.Length - generic[0].Generic!.OwnStart, count);
             return null;
         }
 
-        if (failed)
+        if (arguments is null)
         {
             return null;
         }
@@ -301,9 +441,11 @@ internal sealed partial class Binder
         var made = new List<Symbol>();
         foreach (FunctionSymbol function in fitting)
         {
-            if (MeetsConstraints(function, arguments, fitting.Count == 1 ? written : null))
+            GenericFunction own = function.Generic!;
+            TypeSymbol[] all = own.OwnStart == 0 ? arguments : [.. own.Arguments.AsSpan(0, own.OwnStart), .. arguments];
+            if (MeetsConstraints(function, all, own.OwnStart, fitting.Count == 1 ? written : null))
             {
-                made.Add(_owner.Construct(function, arguments));
+                made.Add(_owner.Construct(own.Definition, all));
             }
         }
 
@@ -319,13 +461,13 @@ internal sealed partial class Binder
     /// The candidates of a call with overloads, each generic one with the type arguments that the arguments give
     /// it; those that they do not fit are left out.
     /// </summary>
-    private List<Symbol> Deduced(IReadOnlyList<Symbol> candidates, List<Argument> arguments, SyntaxNode syntax)
+    private List<Symbol> Deduced(IReadOnlyList<Symbol> candidates, List<Argument> arguments, SyntaxNode syntax, bool deducesOwner)
     {
         var made = new List<Symbol>(candidates.Count);
         foreach (Symbol candidate in candidates)
         {
             var function = (FunctionSymbol)candidate;
-            if (!function.IsGenericDefinition)
+            if (!deducesOwner && !function.TakesTypeArguments)
             {
                 made.Add(function);
                 continue;
@@ -336,7 +478,7 @@ internal sealed partial class Binder
                 continue;
             }
 
-            var deduction = new Deduction(function);
+            var deduction = new Deduction(function, deducesOwner);
             for (int i = 0; i < arguments.Count; i++)
             {
                 Deduce(deduction, map[i] < 0 ? function.Parameters[~map[i]].Type.ElementType! : function.Parameters[map[i]].Type, arguments[i].Value);
@@ -407,7 +549,7 @@ internal sealed partial class Binder
     /// <summary>A generic function named as a value, with the type arguments that the expected type gives it.</summary>
     private FunctionSymbol? DeducedFrom(FunctionSymbol definition, TypeSymbol? expected, SyntaxNode? reportAt)
     {
-        var deduction = new Deduction(definition);
+        var deduction = new Deduction(definition, ofOwner: false);
         if (expected?.Signature is { } signature && signature.Parameters.Count == definition.Parameters.Count)
         {
             for (int i = 0; i < signature.Parameters.Count; i++)
@@ -434,7 +576,14 @@ internal sealed partial class Binder
             case null when TypeSymbol.FromName(name) is null && name is not ("List" or "Array" or "Map" or "Set" or "Span"):
                 Error(Codes.UndefinedName, syntax.Name, name);
                 break;
-            case StructSymbol or null:
+            case StructSymbol structure when structure.Generic is not null:
+                if (syntax != _rejected && InstanceOf(structure, syntax.TypeArguments, syntax) is not null)
+                {
+                    Error(Codes.NotSupportedYet, syntax, "types as values");
+                }
+
+                break;
+            case null:
                 Error(Codes.NotSupportedYet, syntax, "types as values");
                 break;
             default:
@@ -461,8 +610,12 @@ internal sealed partial class Binder
             case null:
                 Error(Codes.UndefinedName, callee.Name, name);
                 break;
-            case StructSymbol:
-                Error(Codes.NotSupportedYet, callee, "generic types");
+            case StructSymbol structure:
+                if (InstanceOf(structure, callee.TypeArguments, callee) is { } made)
+                {
+                    return BindConstruction(syntax, made, Inputs(syntax.Arguments.Arguments.Items));
+                }
+
                 break;
             default:
                 Error(Codes.NotGeneric, callee.TypeArguments, name);
@@ -479,6 +632,14 @@ internal sealed partial class Binder
         string name = member.Name.ValueText;
         BoundExpression? receiver = null;
         StructSymbol? owner = StaticTarget(member.Target);
+        if (owner is not null && LacksArguments(member.Target, owner))
+        {
+            // All the type arguments are deduced, or all are written.
+            Error(Codes.TypeArgumentCount, member.Target, owner.Name, owner.Generic!.Parameters.Length, 0);
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
+        }
+
         if (owner is null)
         {
             receiver = Constrained(BindReceiver(member.Target), name);
@@ -556,9 +717,52 @@ internal sealed partial class Binder
         return new BoundCall(syntax, parameter.Creator, [], []);
     }
 
-    /// <summary>Notes in the definition that its shared code tests objects against a parameter, whose type comes as a handle.</summary>
+    /// <summary>
+    /// Notes in the definition that the type itself, with the actual arguments, takes part when it runs: to make an
+    /// object, to test one, to call an interface or to reach static fields. Each class needs its copy of the code.
+    /// </summary>
+    private void NeedsActual(StructSymbol type)
+    {
+        if (GenericAround is { IsGenericDefinition: true } definition && type.Type.IsOpen())
+        {
+            definition.Generic!.Shared.IsExact = true;
+        }
+    }
+
+    /// <summary>The same for a method called through the interface that declares it.</summary>
+    private void NeedsActualContract(FunctionSymbol method)
+    {
+        if (method.IsInterfaceMethod)
+        {
+            NeedsActual(method.Owner!);
+        }
+    }
+
+    /// <summary>The same for a static field, of which each type has its own.</summary>
+    private void NeedsActualStorage(GlobalSymbol global)
+    {
+        if (global.Owner is { } owner)
+        {
+            NeedsActual(owner);
+        }
+    }
+
+    /// <summary>
+    /// Notes in the definition that its shared code tests objects against a parameter, whose type comes as a handle,
+    /// or against a type made with one, for which there is none.
+    /// </summary>
     private void NeedsTypeOf(TypeSymbol type)
     {
+        if (type.Parameter is null)
+        {
+            if (GenericAround is { IsGenericDefinition: true } around && type.IsOpen())
+            {
+                around.Generic!.Shared.IsExact = true;
+            }
+
+            return;
+        }
+
         if (type.Parameter is { } parameter && GenericAround is { IsGenericDefinition: true } definition)
         {
             GenericDefinition shared = definition.Generic!.Shared;

@@ -291,7 +291,16 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     public bool IsSealed { get; internal set; }
 
     /// <summary>Its slot in the vtable of its class, or its position among the methods of its interface; -1 for none.</summary>
-    public int Slot { get; internal set; } = -1;
+    public int Slot
+    {
+        get
+        {
+            Owner?.NeedVirtuals();
+            return field;
+        }
+
+        internal set;
+    } = -1;
 
     /// <summary>
     /// The methods that a call to this one may run instead: its overrides, and the implementations of an
@@ -312,19 +321,40 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     public bool IsOpen => OpenReason is not null;
 
     /// <summary>Why a constructor is open, in words, such as "it calls describe()"; null when it is closed.</summary>
-    public string? OpenReason { get; internal set; }
+    public string? OpenReason { get => Generic is { } generic && generic.Definition != this ? generic.Definition.OpenReason : field; internal set; }
 
     /// <summary>
     /// <c>this</c> of a method: passed in registers before the parameters. A method that is not
     /// <c>readonly</c> also returns it after its result, and the caller stores it back.
     /// </summary>
-    public ParameterSymbol? This { get; internal set; }
+    public ParameterSymbol? This
+    {
+        get
+        {
+            CompleteSignature();
+            return field;
+        }
+
+        internal set;
+    }
+
+    /// <summary>For a member of a generic type with its arguments: what gives it its parameters and its result, the first time they are read.</summary>
+    internal TypeCompleter? Pending { get; set; }
+
+    private void CompleteSignature()
+    {
+        if (Pending is { } completer)
+        {
+            Pending = null;
+            completer.CompleteMember(this);
+        }
+    }
 
     /// <summary>The value a written constructor builds, as a local of its body.</summary>
     public LocalSymbol? ConstructorThis { get; internal set; }
 
     /// <summary>The automatic constructor of a class whose fields all start at zero or null: New is enough, without a call.</summary>
-    public bool IsEmptyConstructor { get; internal set; }
+    public bool IsEmptyConstructor { get => Generic is { } generic && generic.Definition != this ? generic.Definition.IsEmptyConstructor : field; internal set; }
 
     /// <summary>The constructor of an exception class of <c>std</c>: it gives the fields their arguments.</summary>
     public bool IsStandardConstructor { get; internal set; }
@@ -351,13 +381,22 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// Whether it may store a reference to a field or a global, itself or through what it calls, which can
     /// release an object; set by the emitter, for the modules that have references.
     /// </summary>
-    public bool WritesReferences { get => Code == this ? field : Code.WritesReferences; internal set; }
+    /// <remarks>
+    /// Which methods a virtual call of a generic type may run is not known in the code that references share: it may.
+    /// </remarks>
+    public bool WritesReferences { get => (Generic is not null && NeedsDispatch) || (Code == this ? field : Code.WritesReferences); internal set; }
 
     /// <summary>For a generic function, its definition or one with its type arguments: which it is; null for others.</summary>
-    internal GenericFunction? Generic { get; init; }
+    internal GenericFunction? Generic { get; set; }
 
     /// <summary>A generic function as declared: it is checked, but only its instances are functions of the module.</summary>
     public bool IsGenericDefinition => Generic is { } generic && generic.Definition == this;
+
+    /// <summary>Whether it has type parameters of its own that a call must give, written or deduced.</summary>
+    internal bool TakesTypeArguments => Generic is { IsOpen: true };
+
+    /// <summary>Whether it has type parameters of its own, or their arguments.</summary>
+    internal bool HasTypeArguments => Generic is { TakesTypes: true };
 
     /// <summary>The function whose code a call to this one runs: another for an instance that shares code.</summary>
     public FunctionSymbol Code => Generic?.Code ?? this;
@@ -388,6 +427,9 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     /// <summary>A <c>readonly fn</c> of a struct: it cannot change <c>this</c>.</summary>
     public bool IsReadonly { get; internal set; }
+
+    /// <summary>Whether it is a function of the module, or shares the code of one: false for a member of a generic type that nothing uses.</summary>
+    internal bool HasCode => Generic is null || Generic.Code is not null;
 
     /// <summary>A method that can change <c>this</c>, and so returns it.</summary>
     public bool ChangesThis => FunctionKind == FunctionKind.Method && !IsReadonly && Owner is { IsClass: false };
@@ -458,9 +500,27 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 
     public bool IsPublic { get; } = isPublic;
 
-    public IReadOnlyList<ParameterSymbol> Parameters { get; internal set; } = [];
+    public IReadOnlyList<ParameterSymbol> Parameters
+    {
+        get
+        {
+            CompleteSignature();
+            return field;
+        }
 
-    public TypeSymbol ReturnType { get; internal set; } = TypeSymbol.Void;
+        internal set;
+    } = [];
+
+    public TypeSymbol ReturnType
+    {
+        get
+        {
+            CompleteSignature();
+            return field;
+        }
+
+        internal set;
+    } = TypeSymbol.Void;
 
     /// <summary>The name in the module file: the plain name, or with its parameter types when overloaded.</summary>
     public string ExportName { get; internal set; } = name;
@@ -468,8 +528,8 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>Its index among the module's functions.</summary>
     public int Index { get => Code == this ? field : Code.Index; internal set; }
 
-    /// <summary><c>&lt;int, T&gt;</c>, for messages and names; empty for a function that is not generic.</summary>
-    internal string TypeArgumentList => Generic is { } generic ? "<" + string.Join(", ", generic.Arguments.Select(a => a.Name)) + ">" : "";
+    /// <summary><c>&lt;int, T&gt;</c>, for messages and names, without those of its type; empty for a function that is not generic.</summary>
+    internal string TypeArgumentList => Generic is { TakesTypes: true } generic ? "<" + string.Join(", ", generic.Arguments.Skip(generic.OwnStart).Select(a => a.Name)) + ">" : "";
 
     /// <summary>The parameters as text, for messages: <c>fib(n: int) -&gt; int</c>.</summary>
     public string Display => Property is { } property
@@ -679,17 +739,73 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary><c>[Flags]</c>: its cases are bits that <c>|</c>, <c>&amp;</c> and <c>~</c> combine.</summary>
     public bool IsFlags { get; internal set; }
 
+    /// <summary>For a generic type, its definition or one with its type arguments: which it is; null for others.</summary>
+    internal GenericType? Generic { get; init; }
+
+    /// <summary>A generic type as declared, with its own parameters as arguments: it is checked, but only its instances are types of the module.</summary>
+    public bool IsGenericDefinition => Generic is { } generic && generic.Definition == this;
+
+    /// <summary>The type as declared: itself, or that of an instance.</summary>
+    public StructSymbol Definition => Generic?.Definition ?? this;
+
+    /// <summary>For a generic type with its arguments: what fills it, a part at a time, when something reads that part.</summary>
+    internal TypeCompleter? Completer { get; init; }
+
+    private TypeParts _completed;
+
+    private void Need(TypeParts part)
+    {
+        if (Completer is { } completer && (_completed & part) == 0)
+        {
+            Fill(completer, part);
+        }
+    }
+
+    private void Fill(TypeCompleter completer, TypeParts part)
+    {
+        if (part is not (TypeParts.Members or TypeParts.Bases))
+        {
+            Need(TypeParts.Members);
+        }
+
+        // While its members are declared, its fields are only listed.
+        TypeParts listed = part == TypeParts.Members ? TypeParts.Fields : 0;
+        _completed |= part | listed;
+        completer.Complete(this, part);
+        _completed &= ~listed;
+    }
+
+    /// <summary>The types of its fields, properties, events, static fields and cases.</summary>
+    internal void NeedFields() => Need(TypeParts.Fields);
+
+    /// <summary>The vtable, the slots of its methods and what implements its interfaces.</summary>
+    internal void NeedVirtuals() => Need(TypeParts.Virtuals);
+
     /// <summary>The integer type of an enum without data: <c>int</c> unless written.</summary>
-    public TypeSymbol EnumBase { get; internal set; } = TypeSymbol.I32;
+    public TypeSymbol EnumBase { get => Completer is null ? field : Definition.EnumBase; internal set; } = TypeSymbol.I32;
 
     /// <summary>The cases of an enum, in order: their tags for an enum with data.</summary>
-    public List<EnumCaseSymbol> Cases { get; } = [];
+    public List<EnumCaseSymbol> Cases
+    {
+        get
+        {
+            Need(TypeParts.Fields);
+            return field;
+        }
+    } = [];
 
     /// <summary>
     /// The parts of an enum with data, as a struct would have fields: the tag, then the data of each case in
     /// order, apart so that no two cases share a register.
     /// </summary>
-    public List<(string Name, TypeSymbol Type)> EnumParts { get; } = [];
+    public List<(string Name, TypeSymbol Type)> EnumParts
+    {
+        get
+        {
+            Need(TypeParts.Fields);
+            return field;
+        }
+    } = [];
 
     public TypeSymbol Type => field ??= new TypeSymbol(this, IsClass ? SpecialType.Class : !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
 
@@ -706,19 +822,51 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     public bool IsSealed { get; internal set; }
 
     /// <summary>The class it derives from, or null.</summary>
-    public StructSymbol? Parent { get; internal set; }
+    public StructSymbol? Parent
+    {
+        get
+        {
+            Need(TypeParts.Bases);
+            return field;
+        }
+
+        internal set;
+    }
 
     /// <summary>The interfaces written in its declaration: those a class implements, or those an interface extends.</summary>
-    public List<StructSymbol> Interfaces { get; } = [];
+    public List<StructSymbol> Interfaces
+    {
+        get
+        {
+            Need(TypeParts.Bases);
+            return field;
+        }
+    } = [];
 
     /// <summary>Slots of its vtable: those of the parent, then one for each new virtual method.</summary>
     public int VTableLength => VTable.Length;
 
     /// <summary>The method each slot of its vtable calls in this class; an abstract one where none is given.</summary>
-    public FunctionSymbol[] VTable { get; internal set; } = [];
+    public FunctionSymbol[] VTable
+    {
+        get
+        {
+            Need(TypeParts.Virtuals);
+            return field;
+        }
+
+        internal set;
+    } = [];
 
     /// <summary>For a class: the method that implements each method of its interfaces, a default of the interface where it gives none.</summary>
-    public Dictionary<FunctionSymbol, FunctionSymbol> Implementations { get; } = [];
+    public Dictionary<FunctionSymbol, FunctionSymbol> Implementations
+    {
+        get
+        {
+            Need(TypeParts.Virtuals);
+            return field;
+        }
+    } = [];
 
     /// <summary>The number of fields its parents give an object before its own.</summary>
     public int FieldBase => Parent is null ? 0 : Parent.FieldBase + Parent.Fields.Count;
@@ -803,25 +951,81 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     public FieldSymbol FieldAt(int index) => index >= FieldBase ? Fields[index - FieldBase] : Parent!.FieldAt(index);
 
     /// <summary>The instance fields, in the order of the declaration, which is their order in memory.</summary>
-    public List<FieldSymbol> Fields { get; } = [];
+    public List<FieldSymbol> Fields
+    {
+        get
+        {
+            Need(TypeParts.Fields);
+            return field;
+        }
+    } = [];
 
     /// <summary>The written constructors; empty when the struct has its automatic one.</summary>
-    public List<FunctionSymbol> Constructors { get; } = [];
+    public List<FunctionSymbol> Constructors
+    {
+        get
+        {
+            Need(TypeParts.Members);
+            return field;
+        }
+    } = [];
 
     /// <summary>The constructor made from the fields when none is written; null until the fields have their types.</summary>
-    public FunctionSymbol? AutomaticConstructor { get; internal set; }
+    public FunctionSymbol? AutomaticConstructor
+    {
+        get
+        {
+            Need(TypeParts.AutomaticConstructor);
+            return field;
+        }
+
+        internal set;
+    }
 
     /// <summary><c>static constructor { … }</c>, run once when the module is loaded; null for none.</summary>
-    public FunctionSymbol? StaticConstructor { get; internal set; }
+    public FunctionSymbol? StaticConstructor
+    {
+        get
+        {
+            Need(TypeParts.Members);
+            return field;
+        }
+
+        internal set;
+    }
 
     /// <summary>Methods, static functions and static fields.</summary>
-    public List<Symbol> Members { get; } = [];
+    public List<Symbol> Members
+    {
+        get
+        {
+            Need(TypeParts.Members);
+            return field;
+        }
+    } = [];
 
     /// <summary>Whether its fields are being given their layout: a struct that contains itself.</summary>
     internal bool IsBeingLaidOut { get; set; }
 
     /// <summary>The fields, methods and static members with this name declared in this type.</summary>
-    public IReadOnlyList<Symbol> LookupOwn(string name) => _members.TryGetValue(name, out List<Symbol>? found) ? found : [];
+    public IReadOnlyList<Symbol> LookupOwn(string name) => Own(name) ?? [];
+
+    private List<Symbol>? Own(string name)
+    {
+        if (Completer is null)
+        {
+            return _members.GetValueOrDefault(name);
+        }
+
+        Need(TypeParts.Members);
+        if (_members.TryGetValue(name, out List<Symbol>? found) && found[0] is not FunctionSymbol)
+        {
+            // A field, a property, an event, a case or a static field: with its type.
+            Need(TypeParts.Fields);
+        }
+
+        return found;
+    }
 
     /// <summary>
     /// The members with this name: its own, or else those of the nearest parent that has some; for an
@@ -829,7 +1033,7 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// </summary>
     public IReadOnlyList<Symbol> Lookup(string name)
     {
-        if (_members.TryGetValue(name, out List<Symbol>? found))
+        if (Own(name) is { } found)
         {
             return found;
         }
@@ -857,7 +1061,8 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     {
         if (!_members.TryGetValue(symbol.Name, out List<Symbol>? list))
         {
-            list = [];
+            // Most names have one member.
+            list = new List<Symbol>(1);
             _members.Add(symbol.Name, list);
         }
 
@@ -897,7 +1102,23 @@ public sealed class FieldSymbol(string name, SourceText source, TextSpan locatio
     public int Ordinal { get; internal set; }
 
     /// <summary>The initial value, which constructors assign first; null when there is none.</summary>
-    public BoundExpression? Initializer { get; internal set; }
+    public BoundExpression? Initializer
+    {
+        get
+        {
+            if (!_hasInitializer && Owner.Completer is { } completer)
+            {
+                _hasInitializer = true;
+                completer.CompleteInitializer(this);
+            }
+
+            return field;
+        }
+
+        internal set;
+    }
+
+    private bool _hasInitializer;
 
     /// <summary>Visible inside its class and its subclasses.</summary>
     public bool IsProtected { get; internal set; }

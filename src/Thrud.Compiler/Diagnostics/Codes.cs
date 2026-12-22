@@ -215,7 +215,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor DeducedTypes = E(2154, "The arguments of '{1}' give {0} two types, {2} and {3}: convert one, or write the type arguments.");
     public static readonly DiagnosticDescriptor TypeArgumentCount = E(2155, "'{0}' takes {1} type arguments, not {2}.");
     public static readonly DiagnosticDescriptor NotGeneric = E(2156, "'{0}' is not generic, so it takes no type arguments.");
-    public static readonly DiagnosticDescriptor EndlessGeneric = E(2157, "This call makes '{0}' call itself with ever larger types, without end.");
+    public static readonly DiagnosticDescriptor EndlessGeneric = E(2157, "This makes '{0}' use itself with ever larger types, without end.");
     public static readonly DiagnosticDescriptor GenericVirtual = E(2158, "'{0}' cannot be generic: a method that is virtual, or of an interface, would need versions that no one has compiled.");
     public static readonly DiagnosticDescriptor InstanceError = E(2159, "'{0}' cannot be used with these types. {1}");
     public static readonly DiagnosticDescriptor UnknownTypeParameter = E(2160, "'{0}' is not a type parameter of '{1}'.");

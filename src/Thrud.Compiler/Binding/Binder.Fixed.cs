@@ -45,14 +45,8 @@ internal sealed partial class Binder
             return TypeSymbol.Error;
         }
 
-        long slots = (long)count * Math.Max(1, element.Slots);
-        if (slots > MaxFixedSlots)
-        {
-            Error(Codes.FixedArrayTooLarge, syntax, $"{element.Name}[{count}]", MaxFixedSlots, slots);
-            return TypeSymbol.Error;
-        }
-
-        return element.FixedArrayOf(count);
+        TypeSymbol made = element.FixedArrayOf(count);
+        return _owner.CheckFixedArray(made, syntax) ? made : TypeSymbol.Error;
     }
 
     /// <summary>The value whose bytes are all zero, which <see cref="HasZeroValue"/> says the type has.</summary>
@@ -83,6 +77,11 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindFixedLiteral(ExpressionSyntax syntax, TypeSymbol type)
     {
+        if (type.IsTooLarge)
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
         TypeSymbol element = type.ElementType!;
         int length = type.FixedLength;
         var parts = new BoundExpression?[length];
@@ -255,6 +254,11 @@ internal sealed partial class Binder
         if (index.Type.IsError)
         {
             return index;
+        }
+
+        if (array.Type.IsTooLarge)
+        {
+            return new BoundErrorExpression(syntax);
         }
 
         int length = array.Type.FixedLength;

@@ -267,7 +267,16 @@ internal sealed partial class Binder
             return new BoundDiscardPattern(syntax, type);
         }
 
-        if (typeSyntax is not null)
+        if (typeSyntax is NamedTypeSyntax { TypeArguments: null, Path.Names: [{ } alone] } && Lookup(alone.ValueText) is StructSymbol { IsGenericDefinition: true } definition)
+        {
+            // Option.Some(x): the arguments are those of the value.
+            if (type.Struct?.Definition != definition)
+            {
+                Error(Codes.PatternType, syntax, type.Name);
+                return new BoundDiscardPattern(syntax, type);
+            }
+        }
+        else if (typeSyntax is not null)
         {
             TypeSymbol written = BindType(typeSyntax);
             if (written.IsError)
@@ -436,7 +445,7 @@ internal sealed partial class Binder
             {
                 if (type.Struct!.Lookup(name) is [FieldSymbol fieldSymbol])
                 {
-                    if (fieldSymbol.IsPrivate && type.Struct != _struct)
+                    if (fieldSymbol.IsPrivate && !IsAround(type.Struct))
                     {
                         Error(Codes.PrivateMember, nameToken, name, type.Struct.Name);
                         continue;

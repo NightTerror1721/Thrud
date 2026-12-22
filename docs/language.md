@@ -1097,6 +1097,8 @@ let pool = Pool<Bullet>()
 
 - Without constraints, a `T` can be stored, passed, tested with `is`, and use the members of every type: `==`, `hash()`, `toString()`.
 - `f<A>(x)` is read as a generic call only if what is between `<` and `>` can be types and the next character is one of `( ) ] } , . ; : ?` or an equality operator. The `>>` of `List<List<int>>` closes two lists.
+- **The name of a generic type without arguments** means that they are deduced: `Pair(1, "a")`, `Option.Some(5)`, `Pool.create(bullet)`. It works where there are arguments to deduce from: a constructor, a case with data or a static function. Elsewhere they are written: `Option<int>.None`, `Counter<Orc>.total`, and `x: Pair<int, string>` as a type. It means the same inside the type itself: in `Node<T>`, `Node(value)` deduces and `Node<T>` is the type around.
+- `.Some(5)` and `.None` take the type from where they are used, as with any enum. In a pattern, `Option.Some(v)` needs no arguments: the value already has them.
 - `List<Orc>` is not a `List<Creature>`: adding a goblin to it would be valid through the second type. Functions that only read take a read-only view, `readonly List<Creature>`, which is covariant, or `ReadOnlyList<Creature>` to accept arrays too.
 
 **In the VM:** specialized code for value types. Function values take two registers, so as type arguments they are also specialized. Classes, interfaces, arrays and strings are references and share code, with the type as a hidden argument.

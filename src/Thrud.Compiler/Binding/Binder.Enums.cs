@@ -73,7 +73,8 @@ internal sealed partial class Binder
     }
 
     /// <summary><c>Effect.Damage(10, kind: .Fire)</c>: the data are checked as the arguments of a call.</summary>
-    private BoundExpression BindCaseCall(InvocationSyntax syntax, EnumCaseSymbol enumCase, IReadOnlyList<ArgumentSyntax> arguments)
+    /// <param name="deduces">The enum is generic and named without type arguments: the data give them.</param>
+    private BoundExpression BindCaseCall(InvocationSyntax syntax, EnumCaseSymbol enumCase, IReadOnlyList<ArgumentSyntax> arguments, bool deduces = false)
     {
         if (enumCase.Constructor is not { } constructor)
         {
@@ -82,12 +83,12 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (BindCall(syntax, enumCase.Name, [constructor], Inputs(arguments), receiver: null) is not BoundCall call)
+        if (BindCall(syntax, enumCase.Name, [constructor], Inputs(arguments), receiver: null, deducesOwner: deduces) is not BoundCall call)
         {
             return new BoundErrorExpression(syntax);
         }
 
-        return DataCase(syntax, enumCase, call.Arguments, call.EvaluationOrder);
+        return DataCase(syntax, call.Function.Case!, call.Arguments, call.EvaluationOrder);
     }
 
     /// <summary>

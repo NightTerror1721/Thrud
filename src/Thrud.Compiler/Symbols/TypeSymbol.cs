@@ -592,6 +592,12 @@ public sealed class TypeSymbol
     /// <summary>Registers the value takes: one for a scalar, the sum of its parts for an aggregate.</summary>
     public int Slots => IsAggregate ? Leaves.Count : HasValue ? 1 : 0;
 
+    /// <summary>For a fixed array, the registers its elements take, at least one each: also for one that is too large.</summary>
+    internal long FixedSlots => (long)FixedLength * Math.Max(1, ElementType!.Slots);
+
+    /// <summary>For a fixed array: whether it has more elements than allowed, an error already reported, and so no members.</summary>
+    internal bool IsTooLarge => FixedSlots > Binding.Binder.MaxFixedSlots;
+
     /// <summary>The alignment in memory: that of its largest part, or its size for a scalar.</summary>
     public int Alignment
     {
@@ -630,7 +636,8 @@ public sealed class TypeSymbol
             SpecialType.Nullable => [Bool, Underlying!],
             SpecialType.Function => [FunctionPointer, Environment],
             SpecialType.Span => [Pointer, I32],
-            SpecialType.FixedArray => Enumerable.Repeat(ElementType!, FixedLength),
+            // One that is too large is an error: a list of its parts could take all the memory.
+            SpecialType.FixedArray => IsTooLarge ? [] : Enumerable.Repeat(ElementType!, FixedLength),
             _ => Elements,
         };
         var members = new List<Member>();

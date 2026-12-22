@@ -3,7 +3,7 @@ using Thrud.Compiler.Text;
 
 namespace Thrud.Compiler.Symbols;
 
-/// <summary>A type parameter of a generic function, with what its constraints say about it.</summary>
+/// <summary>A type parameter of a generic function or type, with what its constraints say about it.</summary>
 public sealed class TypeParameterSymbol : Symbol
 {
     private readonly SourceText _source;
@@ -18,7 +18,7 @@ public sealed class TypeParameterSymbol : Symbol
 
     public override SymbolKind Kind => SymbolKind.TypeParameter;
 
-    /// <summary>Its position among the type parameters of its function.</summary>
+    /// <summary>Its position among the type parameters of its type, or of its function, which come after those of the type around.</summary>
     public int Ordinal { get; }
 
     /// <summary>The type it is inside the generic definition, which is checked once with it.</summary>
@@ -48,6 +48,15 @@ public sealed class TypeParameterSymbol : Symbol
     /// <summary>The interfaces its arguments implement.</summary>
     public List<StructSymbol> Interfaces { get; } = [];
 
+    /// <summary>
+    /// For one of a generic class: whether the type of its objects keeps the argument, because some code reads it from
+    /// the object.
+    /// </summary>
+    internal bool IsStored { get; set; }
+
+    /// <summary>Whether a constraint names a type parameter, as <c>T: Comparable&lt;T&gt;</c> does.</summary>
+    internal bool HasOpenConstraint => Base?.Type.HasParameter() == true || Interfaces.Exists(i => i.Type.HasParameter());
+
     /// <summary>Whether every argument it accepts is an object of a class.</summary>
     public bool IsObject => IsClass || Base is not null;
 
@@ -71,8 +80,23 @@ internal sealed class GenericFunction
     /// <summary>The function as declared, with its type parameters.</summary>
     public required FunctionSymbol Definition { get; set; }
 
-    /// <summary>The type of each parameter: its own type in the definition.</summary>
+    /// <summary>The type of each parameter, those of the type around first: its own type in the definition.</summary>
     public required TypeSymbol[] Arguments { get; init; }
+
+    /// <summary>How many of the parameters are those of the type around.</summary>
+    public int OwnStart { get; init; }
+
+    /// <summary>Whether it has type parameters of its own.</summary>
+    public bool TakesTypes => Arguments.Length > OwnStart;
+
+    /// <summary>Its own type parameters have no arguments yet: a call deduces them.</summary>
+    public bool IsOpen { get; init; }
+
+    /// <summary>For a function declared in a generic type: its place among those of the type; -1 for others.</summary>
+    public int Member { get; init; } = -1;
+
+    /// <summary>The arguments of the type around come from the object: a method or a constructor of a class.</summary>
+    public bool ReadsFromObject => OwnStart > 0 && Definition is { Owner: { IsClass: true, IsInterface: false } } and ({ FunctionKind: FunctionKind.Method } or { IsClassConstructor: true });
 
     /// <summary>What the module knows of the definition, shared by all its instances.</summary>
     public required GenericDefinition Shared { get; init; }
@@ -84,7 +108,8 @@ internal sealed class GenericFunction
     public FunctionSymbol? Code { get; set; }
 
     /// <summary>The type parameters that the code takes as handles; read once the definitions are checked.</summary>
-    public TypeParameterSymbol[] Handles => field ??= [.. Shared.Parameters.Where(p => Shared.NeedsHandle[p.Ordinal] && Arguments[p.Ordinal] == p.SharedType)];
+    public TypeParameterSymbol[] Handles => field ??=
+        [.. Shared.Parameters.Where(p => Shared.NeedsHandle[p.Ordinal] && Arguments[p.Ordinal] == p.SharedType && !(p.Ordinal < OwnStart && ReadsFromObject))];
 
     /// <summary>
     /// A function named as a value, which has no caller to give it type handles: it shares code only when that
@@ -113,24 +138,116 @@ internal sealed class GenericDefinition(TypeParameterSymbol[] parameters)
     /// <summary>Its body has errors, already reported: no instance is made.</summary>
     public bool HasErrors { get; set; }
 
+    /// <summary>Its body is checked.</summary>
+    public bool IsChecked { get; set; }
+
     /// <summary>
     /// The function each call and each function value in the body chose. An instance does not choose again: with
     /// the actual types another overload could fit better.
     /// </summary>
-    public Dictionary<(SyntaxNode, string), FunctionSymbol> Choices { get; } = [];
+    public Dictionary<(SyntaxNode, string), FunctionSymbol> Choices => field ??= [];
 
     /// <summary>The types that locals without a written one take from their values, for those that name a parameter.</summary>
-    public Dictionary<SyntaxNode, TypeSymbol> LocalTypes { get; } = [];
+    public Dictionary<SyntaxNode, TypeSymbol> LocalTypes => field ??= [];
 
     /// <summary>The generic functions that the body uses.</summary>
-    public List<GenericUse> Uses { get; } = [];
+    public List<GenericUse> Uses => field ??= [];
 
     /// <summary>The functions made from it, by their arguments.</summary>
-    public Dictionary<GenericKey, FunctionSymbol> Instances { get; } = [];
+    public Dictionary<GenericKey, FunctionSymbol> Instances => field ??= [];
 }
 
 /// <param name="NoHandles">Used as a value or inside a lambda, where the type handles of the function around are out of reach.</param>
-internal readonly record struct GenericUse(FunctionSymbol Function, SyntaxNode Syntax, bool NoHandles);
+/// <param name="IsDispatched">Called through the vtable of the object: which code runs does not depend on the caller.</param>
+/// <param name="Constructs">A constructor of a class called for a new object, not by <c>super(…)</c> or <c>this(…)</c>.</param>
+internal readonly record struct GenericUse(FunctionSymbol Function, SyntaxNode Syntax, bool NoHandles, bool IsDispatched = false, bool Constructs = false);
+
+/// <summary>The parts of a generic type with its arguments, each filled when something first reads it.</summary>
+[Flags]
+internal enum TypeParts
+{
+    /// <summary>Its members, still without their types.</summary>
+    Members = 1,
+
+    /// <summary>Its parent and its interfaces.</summary>
+    Bases = 2,
+
+    /// <summary>The types of its fields, properties, events, static fields and cases.</summary>
+    Fields = 4,
+
+    /// <summary>The vtable, the slots and what implements each interface.</summary>
+    Virtuals = 8,
+
+    /// <summary>The constructor of a struct without a written one, with the initial values of its fields.</summary>
+    AutomaticConstructor = 16,
+}
+
+/// <summary>What makes the instances of the generic types of a module and fills them: its binder.</summary>
+internal abstract class TypeCompleter
+{
+    public abstract StructSymbol Instantiate(StructSymbol definition, TypeSymbol[] arguments);
+
+    public abstract void Complete(StructSymbol type, TypeParts part);
+
+    public abstract void CompleteMember(FunctionSymbol function);
+
+    public abstract void CompleteInitializer(FieldSymbol field);
+}
+
+/// <summary>
+/// What only a generic type has: a definition, or one with its type arguments, which declares again the members of
+/// the definition from its syntax, with the actual types.
+/// </summary>
+internal sealed class GenericType
+{
+    public required StructSymbol Definition { get; set; }
+
+    /// <summary>The type of each parameter: its own type in the definition.</summary>
+    public required TypeSymbol[] Arguments { get; init; }
+
+    public required TypeParameterSymbol[] Parameters { get; init; }
+
+    /// <summary>What makes and fills its instances.</summary>
+    public required TypeCompleter Maker { get; init; }
+
+    /// <summary>
+    /// A function that is none: what the code outside functions is bound in, such as the initial values of the
+    /// fields, with the parameters of the type.
+    /// </summary>
+    public required FunctionSymbol Context { get; init; }
+
+    /// <summary>The same for its static fields, whose values no constructor needs.</summary>
+    public required FunctionSymbol StaticContext { get; init; }
+
+    /// <summary>Whether an argument is or has a type parameter.</summary>
+    public bool HasParameter { get; init; }
+
+    /// <summary>In a definition: the types made from it, by their arguments.</summary>
+    public Dictionary<GenericKey, StructSymbol> Instances => field ??= [];
+
+    /// <summary>The functions declared in it, in order: one of an instance is at the place of the one it comes from.</summary>
+    public List<FunctionSymbol> Functions => field ??= [];
+
+    /// <summary>Its static fields, and the storage of its static properties and events, in order.</summary>
+    public List<GlobalSymbol> Globals => field ??= [];
+
+    public List<EventSymbol> Events => field ??= [];
+
+    /// <summary>In a definition that reached itself through its bases: it has none, and neither do its instances.</summary>
+    public bool HasNoBases { get; set; }
+
+    /// <summary>In a definition: its initial values are bound, or being bound.</summary>
+    public bool HasInitializers { get; set; }
+
+    /// <summary>A class of which the program makes objects, or a parent of one: its virtual methods are emitted.</summary>
+    public bool IsLive { get; set; }
+
+    /// <summary>Its static fields and its static constructor are in the initializer of the module.</summary>
+    public bool HasStatics { get; set; }
+
+    /// <summary>Where it was first named, to report an error that only these arguments give.</summary>
+    public SyntaxNode? RequestedBy { get; set; }
+}
 
 /// <summary>The type arguments of an instance, compared by identity: types are interned.</summary>
 internal readonly struct GenericKey(TypeSymbol[] arguments, bool isValue) : IEquatable<GenericKey>
@@ -161,13 +278,36 @@ internal static class GenericTypes
     /// <summary>Whether the type is a type parameter or is made with one.</summary>
     public static bool HasParameter(this TypeSymbol type) => Any(type, _ => true);
 
+    /// <summary>Whether it is made with a type parameter of a definition, not of the code that references share.</summary>
+    public static bool IsOpen(this TypeSymbol type) => Any(type, p => !p.IsShared);
+
+    /// <summary>The generic type that a declared one is, with its arguments; null for other types.</summary>
+    public static GenericType? Declared(this TypeSymbol type) => (type.Struct ?? type.Class)?.Generic;
+
     /// <summary>Whether <paramref name="test"/> accepts a type parameter that the type is or is made with.</summary>
-    public static bool Any(TypeSymbol type, Func<TypeParameterSymbol, bool> test)
+    public static bool Any(TypeSymbol type, Func<TypeSymbol, bool> test)
     {
+        if (type.Declared() is { } declared)
+        {
+            // Not with a lambda: it would allocate in every call of this method.
+            if (declared.HasParameter)
+            {
+                foreach (TypeSymbol argument in declared.Arguments)
+                {
+                    if (Any(argument, test))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         switch (type.Special)
         {
             case SpecialType.TypeParameter:
-                return test(type.Parameter!);
+                return test(type);
             case SpecialType.Nullable:
                 return Any(type.Underlying!, test);
             case SpecialType.Array or SpecialType.Span or SpecialType.FixedArray:
@@ -203,11 +343,17 @@ internal static class GenericTypes
     /// The type with each of the parameters replaced by its argument; null when it names one whose argument is
     /// null, not known yet.
     /// </summary>
-    public static TypeSymbol? Substitute(this TypeSymbol type, TypeParameterSymbol[] parameters, TypeSymbol?[] arguments, ModuleSymbol module)
+    /// <param name="start">The first parameter to replace: those of the type around may have their arguments already.</param>
+    public static TypeSymbol? Substitute(this TypeSymbol type, TypeParameterSymbol[] parameters, TypeSymbol?[] arguments, ModuleSymbol module, int start = 0)
     {
         if (!type.HasParameter())
         {
             return type;
+        }
+
+        if (type.Declared() is { } declared)
+        {
+            return ReplaceAll(declared.Arguments) is { } replaced ? declared.Maker.Instantiate(declared.Definition, replaced).Type : null;
         }
 
         switch (type.Special)
@@ -215,7 +361,7 @@ internal static class GenericTypes
             case SpecialType.TypeParameter:
             {
                 TypeParameterSymbol parameter = type.Parameter!;
-                return parameter.Ordinal < parameters.Length && parameters[parameter.Ordinal] == parameter ? arguments[parameter.Ordinal] : type;
+                return parameter.Ordinal >= start && parameter.Ordinal < parameters.Length && parameters[parameter.Ordinal] == parameter ? arguments[parameter.Ordinal] : type;
             }
 
             case SpecialType.Nullable:
@@ -243,7 +389,7 @@ internal static class GenericTypes
             }
         }
 
-        TypeSymbol? Replace(TypeSymbol part) => part.Substitute(parameters, arguments, module);
+        TypeSymbol? Replace(TypeSymbol part) => part.Substitute(parameters, arguments, module, start);
 
         TypeSymbol[]? ReplaceAll(IReadOnlyList<TypeSymbol> parts)
         {

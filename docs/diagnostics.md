@@ -216,7 +216,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2154 | error | The arguments of '{1}' give {0} two types, {2} and {3}: convert one, or write the type arguments. |
 | TH2155 | error | '{0}' takes {1} type arguments, not {2}. |
 | TH2156 | error | '{0}' is not generic, so it takes no type arguments. |
-| TH2157 | error | This call makes '{0}' call itself with ever larger types, without end. |
+| TH2157 | error | This makes '{0}' use itself with ever larger types, without end. |
 | TH2158 | error | '{0}' cannot be generic: a method that is virtual, or of an interface, would need versions that no one has compiled. |
 | TH2159 | error | '{0}' cannot be used with these types. {1} |
 | TH2160 | error | '{0}' is not a type parameter of '{1}'. |

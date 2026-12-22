@@ -230,7 +230,6 @@ public class GenericTests
     [InlineData("fn f<const N: int>() { }\nfn g() { f<3>() }")]
     [InlineData("fn f<out T>(x: T) { }")]
     [InlineData("fn f<T>(x: T) { let y: Missing<T> }")]
-    [InlineData("class C<T> { fn f<U>(x: U) { } }")]
     [InlineData("fn f<T: Entity>(x: T) { x.nothing = 1; x.power(1) }")]
     [InlineData("fn f<T>(x: T) { x += 1; x++ }")]
     [InlineData("fn f<T>(x: T?) { x.y }")]
