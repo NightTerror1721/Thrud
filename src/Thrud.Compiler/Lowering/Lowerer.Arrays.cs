@@ -364,7 +364,8 @@ public sealed partial class Lowerer
             {
                 // An item of a list: the list and the index once; its array is read where it is used, since it
                 // changes when the list grows.
-                BoundExpression list = Steady(PrepareElement(items.Receiver, effects, mayWrite), effects, mayWrite);
+                BoundExpression list = Steady(PrepareElement(items.Receiver, effects, mayWrite), effects, mayWrite || MayWrite(element.Index));
+                Settle(effects, element.Index);
                 BoundExpression index = LowerExpression(element.Index, true);
                 if (index is BoundCheckedIndex check && IsRereadable(check.Index, mayWrite))
                 {
@@ -384,7 +385,8 @@ public sealed partial class Lowerer
             {
                 // A value of a map: the map and the key once, then the index of the entry, which may move when the
                 // map grows, so its array is read where it is used.
-                BoundExpression held = Steady(LowerExpression(map, true), effects, mayWrite);
+                BoundExpression held = Steady(LowerExpression(map, true), effects, mayWrite || MayWrite(key));
+                Settle(effects, key);
                 BoundExpression probe = Steady(LowerExpression(key, true), effects, mayWrite);
                 BoundExpression index = Steady(new BoundCall(call.Syntax, Called(call.Function), [held, probe], []), effects, mayWrite);
                 return new BoundElementAccess(element.Syntax, new BoundFieldAccess(entries.Syntax, held, entries.Member, entries.Field, entries.Name), index);
@@ -392,7 +394,8 @@ public sealed partial class Lowerer
 
             case BoundElementAccess element:
             {
-                BoundExpression array = Steady(PrepareElement(element.Array, effects, mayWrite), effects, mayWrite);
+                BoundExpression array = Steady(PrepareElement(element.Array, effects, mayWrite), effects, mayWrite || MayWrite(element.Index));
+                Settle(effects, element.Index);
                 BoundExpression index = Steady(LowerExpression(element.Index, true), effects, mayWrite);
                 return new BoundElementAccess(element.Syntax, array, index);
             }

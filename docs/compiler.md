@@ -1211,6 +1211,8 @@ A module that declares no operators does not look for them. The first version al
 - **Diagnostics:** TH2169 for an `equals` or a `hash()` that is not declared as it must, TH2170 for an `equals` without `hash()`, and the warning TH9010 for an `equals` of a subclass that `==` between two values of the parent does not use.
 - **Not built yet:** `equals(other: any)`, which comes with the type `any`, so comparing unrelated types is still an error; `contentEquals`; `==` on spans and stack structs; and keys of a struct without fields (TH2001).
 
+Finishing the review of the third pull request found two errors in the order of evaluation, now fixed: in `f()[c ? g() : 0] += 1`, and in any other place whose index has a `?:` or a `match`, the index ran before what gives the array; and in `node.x += c ? h() : 1`, when `h` puts another object in `node`, the result went to the new one.
+
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 1.2 seconds of runs:
 
 | Case | Interpreter | IL |

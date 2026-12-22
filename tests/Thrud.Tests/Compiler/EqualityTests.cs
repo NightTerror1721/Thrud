@@ -15,6 +15,25 @@ public sealed class EqualityTests
     }
 
     [Fact]
+    public void HashesNeverOverflow() => Assert.Equal(15, Run("""
+        struct Q { let a: i64
+         let b: u32 }
+        struct V { let x: int
+         let y: int
+         fn equals(in other: V) -> bool => x == other.x
+         fn hash() -> int => x }
+        public fn run() -> int { var r = 0
+         let big = 0x7fff_ffff_ffffi64
+         let u = 0xffff_ffffu32
+         checked { if big.hash() == big.hash() && u.hash() == u.hash() && Q(big, u).hash() == Q(big, u).hash() { r += 1 } }
+         checked { let s: Set<Q> = [Q(big, u)]
+          if s.contains(Q(big, u)) { r += 2 } }
+         if checked(big.hash()) == big.hash() { r += 4 }
+         if V(1, 2) == V(1, 3) && V(1, 2) != V(2, 2) { r += 8 }
+         return r }
+        """));
+
+    [Fact]
     public void ValuesCompareByTheirParts() => Assert.Equal(32767, Run("""
         public struct V { var x: float; var y: float }
         public struct Big { var a: int; var b: string; var c: V; var d: V; var e: i64; var f: int?; var g: bool }
@@ -406,6 +425,80 @@ public sealed class EqualityTests
          if Q(.A, z / z) == Q(.B, z / z) && Q(.A, 0.0).hash() == Q(.B, -0.0).hash() { r += 64 }
          let nn: float? = z / z
          if nn != nn { r += 128 }
+         return r }
+        """));
+
+    [Fact]
+    public void SharedCodeAndNullKeys() => Assert.Equal(255, Run("""
+        struct P { var x: int
+         var y: int }
+        class M { let v: int
+         constructor(v: int) { this.v = v }
+         override fn equals(other: M) -> bool => v == other.v
+         override fn hash() -> int => v }
+        class Box<T> { public var item: T
+         public var maybe: T? = null
+         constructor(item: T) { this.item = item }
+         fn has(x: T) -> bool => item == x || maybe == x
+         fn both() -> int => item.hash() + (maybe == null ? 0 : 1) }
+        enum Tree<T> { Leaf
+         Item(v: T, n: int) }
+        fn tree<T>(a: T, b: T) -> bool { let x: Tree<T> = .Item(a, 1)
+         let y: Tree<T> = .Item(b, 1)
+         return x == y && x.hash() == y.hash() && x != .Leaf }
+        fn index<T>(items: List<T>) -> Map<T, int> { let m: Map<T, int> = Map()
+         for i in items { m[i] = (m.get(i) ?? 0) + 1 }
+         return m }
+        fn pairs<T>(a: T, b: T) -> int { let m: Map<(T, int), int> = Map()
+         m[(a, 1)] = 1
+         m[(b, 1)] = 2
+         return m.length }
+        fn arr(a: int[], b: int[]) -> bool => a == b
+        public fn run() -> int { var r = 0
+         if Box(M(1)).has(M(1)) && !Box(M(1)).has(M(2)) && Box("a").has("a") && Box(P(1, 2)).has(P(1, 2)) && Box(1.5).has(1.5) { r += 1 }
+         if tree(M(1), M(1)) && !tree(M(1), M(2)) && tree("a", "a") && tree(P(1, 1), P(1, 1)) && tree(3, 3) { r += 2 }
+         let m = index([M(1), M(2), M(1)])
+         if m.length == 2 && m[M(1)] == 2 && m.remove(M(2)) != null && !m.containsKey(M(2)) { r += 4 }
+         let s = index(["a", "b", "a"])
+         if s.length == 2 && s["a"] == 2 { r += 8 }
+         if pairs(M(1), M(1)) == 1 && pairs(M(1), M(2)) == 2 && pairs("x", "x") == 1 && pairs(P(1, 1), P(1, 1)) == 1 { r += 16 }
+         let a: int[] = [1]
+         if arr(a, a) && !arr(a, [1]) { r += 32 }
+         let q: Map<M?, int> = Map()
+         q[null] = 1
+         q[M(1)] = 2
+         q[null] = 3
+         if q.length == 2 && q[null] == 3 && index<M?>([null, M(1), null])[null] == 2 { r += 64 }
+         for i in 0..200 { q[M(i)] = i }
+         for i in 0..200 { if i % 3 == 0 { q.remove(M(i)) } }
+         var n = 0
+         for (k, v) in q { n += 1 }
+         if n == q.length && n == 134 && q[M(100)] == 100 && !q.containsKey(M(99)) { r += 128 }
+         return r }
+        """));
+
+    [Fact]
+    public void PlacesOfMapsWithKeysOfTheScript() => Assert.Equal(23, Run("""
+        struct P { var x: int
+         var y: int }
+        class H { var m: Map<P, int> = Map()
+         var n: Map<P, int?> = Map()
+         fn set(p: P, v: int) { m[p] = v }
+         fn get(p: P) -> int => m[p] }
+        public fn run() -> int { var r = 0
+         let m: Map<P, int> = Map()
+         (m[P(1, 1)]) = 3
+         if m[P(1, 1)] == 3 { r += 1 }
+         let h = H()
+         h.set(P(2, 2), 4)
+         h.m[P(3, 3)] = 5
+         if h.get(P(2, 2)) == 4 && h.m[P(3, 3)] == 5 { r += 2 }
+         h.n[P(1, 1)] = null
+         h.n[P(1, 1)] = 8
+         if h.n[P(1, 1)] == 8 { r += 4 }
+         m[P(4, 4)] = r > 3 ? 1 : 2
+         m[P(4, 4)]++
+         if m[P(4, 4)] == 2 { r += 16 }
          return r }
         """));
 

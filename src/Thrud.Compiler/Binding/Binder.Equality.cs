@@ -303,12 +303,18 @@ internal sealed partial class Binder
             return new BoundConditional(syntax, value, IntLiteral(syntax, 1), IntLiteral(syntax, 0), TypeSymbol.I32);
         }
 
-        if (type.IsSimpleEnum)
-        {
-            value = AsScalar(value);
-            type = value.Type;
-        }
+        // Inside checked too: a hash takes bits, and none is out of range.
+        bool wasChecked = _checked;
+        _checked = false;
+        BoundExpression bits = NumberHash(syntax, type.IsSimpleEnum ? AsScalar(value) : value);
+        _checked = wasChecked;
+        return bits;
+    }
 
+    /// <summary>The hash of an integer or a <c>char</c>: itself, or its two halves as one.</summary>
+    private BoundExpression NumberHash(SyntaxNode syntax, BoundExpression value)
+    {
+        TypeSymbol type = value.Type;
         if (!type.Is64)
         {
             return Convert(value, TypeSymbol.I32, syntax, isExplicit: true);
