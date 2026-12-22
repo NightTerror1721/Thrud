@@ -152,6 +152,7 @@ internal sealed partial class Binder
         {
             return ThisRead(named, This!, implicitUse: true);
         }
+
         if (target is not KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } super)
         {
             return BindValue(target, null);

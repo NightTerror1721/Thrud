@@ -27,6 +27,7 @@ internal sealed partial class ModuleBinder
             {
                 continue;
             }
+
             TypeSymbol type = binder.BindValueType(syntax);
             if (type.IsError)
             {

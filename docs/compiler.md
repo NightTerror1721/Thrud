@@ -1056,6 +1056,7 @@ Decided while building it (22 Dec 2026):
 - **Boxing gives a warning**, TH9007, except when it is written: `barrel as! Damageable`. In generic code the warning is where the instance is used, since only there the type is known.
 - **`x is Barrel` does not narrow `x`.** What it holds is a copy, so it needs a name: `x is Barrel b`.
 - **Two defaults for the same member** are an error in the type that gets both (TH2164), in classes too, where it was not checked. An ordinary method that implements a `readonly fn` is TH2163.
+- **A `readonly fn` of a class cannot assign the fields of `this`, its properties, or call its methods that are not `readonly`** (TH2045). What `this` refers to is not read-only yet: that comes with `readonly T`.
 - **Not built yet** gives TH2001: interfaces of the structs of a host module. A member whose result is more specific than the interface asks comes with variance, and until then is TH2092.
 
 Building it found an error of earlier phases: a call that skips an optional parameter with a named argument, such as `f(b: 1)` with `a` and `b` optional, made the compiler fail.

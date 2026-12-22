@@ -1995,6 +1995,7 @@ internal sealed partial class Binder
         {
             order = [.. order, .. Enumerable.Range(0, bound.Length).Except(order)];
         }
+
         if (function.ChangesThis && receiver is not null)
         {
             CheckReceiverEscape(receiver, bound);

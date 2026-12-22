@@ -547,6 +547,99 @@ public class StructInterfaceTests
          return y.v * 100 + t.sum() }
         """));
 
+    [Fact]
+    public void NullableStructsInGenericCode() => Assert.Equal(1003109067, Run("""
+        interface I { readonly fn v() -> int; fn bump() { }; readonly fn dbl() -> int => v() * 2 }
+        struct S : I { var n: int; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        class C : I { public var n: int = 50; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        fn f<T: I>(t: T?) -> int => t?.dbl() ?? 7
+        fn g<T: I>(t: T?) -> int { if t == null { return 1 }
+         return t.dbl() + t.v() }
+        fn h<T: I>(t: T?) -> int => t == null ? 0 : t.v()
+        public fn run() -> int { let n: S? = null
+         let s: S? = S(3)
+         return f(n) + f(s) * 10 + g(s) * 1000 + g(n) * 100000 + h(s) * 1000000 + f<C>(C()) * 10000000 }
+        """));
+
+    [Fact]
+    public void CloseableAsAValue() => Assert.Equal(123, Run("""
+        var log: int = 0
+        struct F : Closeable { var id: int; public fn close() { log = log * 10 + id } }
+        fn end(c: Closeable) { c.close() }
+        public fn run() -> int { log = 0
+         let c = F(1) as! Closeable
+         c.close(); end(F(2))
+         if true { using d = F(3) as! Closeable
+          log += 0 }
+         return log }
+        """));
+
+    [Fact]
+    public void BoxesInGlobalsAndFields() => Assert.Equal(91265, Run("""
+        interface I { readonly fn v() -> int; fn bump() { }; readonly fn dbl() -> int => v() * 2 }
+        struct S : I { var n: int; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        class C : I { public var n: int = 50; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        let one: I = S(4)
+        var two: I? = null
+        class K { public var i: I = S(5); static let st: I = S(6)
+         public static fn get() -> I => st }
+        public fn run() -> int { one.bump(); two = S(9); let k = K(); k.i.bump()
+         let r = one.v() + k.i.v() * 10 + K.get().dbl() * 100 + (two?.v() ?? 0) * 10000
+         one.bump(); two = null
+         return r }
+        """));
+
+    [Fact]
+    public void GenericCollectionsOfStructs() => Assert.Equal(4215315, Run("""
+        interface I { readonly fn v() -> int; fn bump() { }; readonly fn dbl() -> int => v() * 2 }
+        struct S : I { var n: int; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        class C : I { public var n: int = 50; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        class Q<T: I> { var items: List<T> = []; public fn add(t: T) { items.add(t) }
+          public fn all() -> int { var s = 0
+           for i in 0..items.length { items[i].bump(); s += items[i].dbl() }
+           for x in items { s += x.v() }
+           return s }
+          public fn first() -> I => items[0]
+          public fn m() -> fn() -> int => items[0].dbl }
+        public fn run() -> int { let q = Q<S>(); q.add(S(1)); q.add(S(2))
+         let c = Q<C>(); c.add(C())
+         return q.all() + c.all() * 100 + q.first().v() * 100000 + q.m()() * 1000000 }
+        """));
+
+    [Fact]
+    public void BoxesWithSeveralFields() => Assert.Equal(150512221, Run("""
+        interface I { readonly fn v() -> int; fn bump() { }; readonly fn dbl() -> int => v() * 2 }
+        struct S : I { var n: int; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        class C : I { public var n: int = 50; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        fn t<T: I>(a: T, b: T) -> (T, int) => (a, b.v())
+        fn m<T: I>(xs: Map<int, T>) -> int { var s = 0
+         for (k, x) in xs { s += k * x.dbl() }
+         return s }
+        struct Big : I { let a: string; let s: S; let o: C?; public readonly fn v() -> int => s.n + (o?.n ?? 0) }
+        public fn run() -> int { let r = t(S(1), S(2))
+         let mm: Map<int, S> = [1: S(3), 2: S(4)]
+         let b: I = Big("x", S(1), C())
+         let bb = b as! Big
+         let q = b as Big
+         return r.0.v() + r.1 * 10 + m(mm) * 100 + b.v() * 10000 + (bb.o?.n ?? 0) * 1000000 + (q != null ? q.s.n : 0) * 100000000 }
+        """));
+
+    [Fact]
+    public void TestsOfANullableInterface() => Assert.Equal(73920, Run("""
+        interface I { readonly fn v() -> int; fn bump() { }; readonly fn dbl() -> int => v() * 2 }
+        struct S : I { var n: int; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        class C : I { public var n: int = 50; public readonly fn v() -> int => n; public fn bump() { n += 1 } }
+        fn sw(i: I?) -> int { if i == null { return 0 }
+         match i {
+          case is S s => { return s.n }
+          case _ => { return 9 } } }
+        fn neg(i: I) -> int { if i is S s { return s.n }
+         return 0 }
+        fn both(i: I) -> int { if i is S s && s.n > 2 { return s.n }
+         return 0 }
+        public fn run() -> int => sw(null) + sw(S(2)) * 10 + sw(C()) * 100 + both(S(3)) * 1000 + both(C()) + neg(S(7)) * 10000
+        """));
+
     private const string Types = """
 
         interface Hit { prop hp: int { get }; fn damage(amount: int); readonly fn isDead() -> bool => hp <= 0 }
