@@ -18,8 +18,14 @@ internal sealed unsafe class Linker(Instance instance)
     /// <summary>The shared types made while linking these modules.</summary>
     private readonly List<string> _made = [];
 
+    /// <summary>The shared globals that these modules brought.</summary>
+    private readonly List<string> _madeGlobals = [];
+
+    /// <summary>The conversions that these modules brought.</summary>
+    private readonly List<(string From, nint To)> _madeConversions = [];
+
     /// <summary>What the shared types that were there before had, for those that get interfaces.</summary>
-    private readonly List<(nint Type, bool IsAbstract, nint Interfaces, Implementation[] Implementations)> _changed = [];
+    private readonly List<(nint Type, bool IsAbstract, nint VTable, nint Interfaces, Implementation[] Implementations)> _changed = [];
 
     /// <exception cref="ModuleLoadException">They do not fit; the instance can go on, and load others, as if they had never come.</exception>
     public LinkedModule[] Link(ReadOnlySpan<ThrudModule> modules)
@@ -43,10 +49,21 @@ internal sealed unsafe class Linker(Instance instance)
             instance.SharedTypes.Remove(name);
         }
 
+        foreach (string name in _madeGlobals)
+        {
+            instance.SharedGlobals.Remove(name);
+        }
+
+        foreach ((string from, nint to) in _madeConversions)
+        {
+            instance.Conversions[from].Remove(to);
+        }
+
         for (int i = _changed.Count - 1; i >= 0; i--)
         {
-            (nint address, bool isAbstract, nint interfaces, Implementation[] implementations) = _changed[i];
+            (nint address, bool isAbstract, nint table, nint interfaces, Implementation[] implementations) = _changed[i];
             var type = (TypeDescriptor*)address;
+            type->VTable = (RuntimeFunction**)table;
             type->IsAbstract = isAbstract;
             type->Interfaces = (InterfaceEntry*)interfaces;
             type->InterfaceCount = implementations.Length;
@@ -115,6 +132,7 @@ internal sealed unsafe class Linker(Instance instance)
             }
         }
 
+        AddConverted(order);
         if (instance.Options.Verify)
         {
             foreach (Draft draft in order)
@@ -298,14 +316,14 @@ internal sealed unsafe class Linker(Instance instance)
             || type->VTableLength != definition.VTableLength || (type->Depth == 0 ? null : type->Ancestors[type->Depth - 1]) != parent
             || !MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(fields)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<FieldSlot>(type->Fields, type->FieldCount))))
         {
-            throw Different(draft, definition);
+            throw Different(draft, definition.Name);
         }
 
         return type;
     }
 
-    private static ModuleLoadException Different(Draft draft, TypeDefinition definition) =>
-        new($"'{draft.Module.Name}' defines '{definition.Name}' in another way than a module loaded before.");
+    private static ModuleLoadException Different(Draft draft, string name) =>
+        new($"'{draft.Module.Name}' defines '{name}' in another way than a module loaded before.");
 
     private TypeDescriptor* BuildType(Draft draft, TypeDefinition definition)
     {
@@ -470,6 +488,23 @@ internal sealed unsafe class Linker(Instance instance)
 
         draft.Context->Globals = (byte*)_blocks.AllocateBytes(module.GlobalData.Length);
         module.GlobalData.Span.CopyTo(new Span<byte>(draft.Context->Globals, module.GlobalData.Length));
+        foreach (GlobalDefinition global in module.Globals)
+        {
+            if (!global.IsShared)
+            {
+                continue;
+            }
+
+            nint type = global.Kind == FieldKind.Struct ? (nint)draft.Context->Types[global.TypeIndex] : 0;
+            if (instance.SharedGlobals.TryAdd(global.Name, ((nint)(draft.Context->Globals + global.Offset), global.Kind, type)))
+            {
+                _madeGlobals.Add(global.Name);
+            }
+            else if (instance.SharedGlobals[global.Name] is var known && (known.Kind != global.Kind || known.Type != type))
+            {
+                throw Different(draft, global.Name);
+            }
+        }
     }
 
     private void ResolveFunctions(Draft draft)
@@ -513,6 +548,14 @@ internal sealed unsafe class Linker(Instance instance)
         draft.Context->ImportedGlobals = (byte**)_blocks.AllocatePointers<byte>(imports.Length);
         for (int i = 0; i < imports.Length; i++)
         {
+            if (imports[i].Module.Length == 0)
+            {
+                // Shared by the modules that define it, this one among them.
+                (nint address, FieldKind kind, _) = instance.SharedGlobals.TryGetValue(imports[i].Name, out var shared) ? shared : throw Missing(draft, imports[i]);
+                draft.Context->ImportedGlobals[i] = kind == imports[i].FieldKind ? (byte*)address : throw Different(draft, imports[i].Name);
+                continue;
+            }
+
             LinkedModule module = FindModule(draft, imports[i]);
             GlobalDefinition global = module.FindImportedGlobal(imports[i].Name) ?? throw Missing(draft, imports[i]);
             if (global.Kind != imports[i].FieldKind)
@@ -576,7 +619,7 @@ internal sealed unsafe class Linker(Instance instance)
             if (definition.Kind == TypeKind.Interface && definition.Flags.HasFlag(TypeFlags.Shared)
                 && !MethodsOf(type).Select(m => (m.Name, m.Signature.Text)).SequenceEqual(definition.Methods.Select(m => (m.Name, m.Signature.Text))))
             {
-                throw Different(draft, definition);
+                throw Different(draft, definition.Name);
             }
 
             return;
@@ -598,6 +641,11 @@ internal sealed unsafe class Linker(Instance instance)
             BuildMethods(found.Draft, found.Index);
         }
 
+        BuildTable(draft, definition, type, parent);
+    }
+
+    private void BuildTable(Draft draft, TypeDefinition definition, TypeDescriptor* type, TypeDescriptor* parent)
+    {
         // Never null, even when empty: that is how to know that it is built.
         type->VTable = _blocks.AllocatePointers<RuntimeFunction>(Math.Max(type->VTableLength, 1));
         int inherited = parent == null ? 0 : parent->VTableLength;
@@ -645,12 +693,13 @@ internal sealed unsafe class Linker(Instance instance)
             implementations.Add(new Implementation((nint)target, own.Methods, draft));
         }
 
-        SetInterfaces(definition, type, implementations);
+        SetInterfaces(definition.Name, type, implementations);
     }
 
     /// <summary>
     /// A type that several modules define has what any of them gives it: one that only tests for a box makes none of
-    /// its methods, and one that boxes a value does. No class derives from such a type with objects of its own.
+    /// its methods, and one that boxes a value does. The same for a generic class of which only some make objects: its
+    /// vtable is that of the first one that does, after those of its parents, which come before it in the module.
     /// </summary>
     private void AddInterfaces(Draft draft, TypeDefinition definition, TypeDescriptor* type)
     {
@@ -658,10 +707,16 @@ internal sealed unsafe class Linker(Instance instance)
         bool isAbstract = type->IsAbstract && definition.Flags.HasFlag(TypeFlags.Abstract);
         if (isAbstract != type->IsAbstract || definition.Interfaces.Length > 0)
         {
-            _changed.Add(((nint)type, type->IsAbstract, (nint)type->Interfaces, before));
+            _changed.Add(((nint)type, type->IsAbstract, (nint)type->VTable, (nint)type->Interfaces, before));
         }
 
-        type->IsAbstract = isAbstract;
+        if (isAbstract != type->IsAbstract)
+        {
+            type->IsAbstract = isAbstract;
+            BuildTable(draft, definition, type, definition.Parent >= 0 ? draft.Context->Types[definition.Parent] : null);
+            return;
+        }
+
         List<Implementation>? implementations = null;
         foreach (InterfaceImplementation own in definition.Interfaces)
         {
@@ -675,7 +730,84 @@ internal sealed unsafe class Linker(Instance instance)
 
         if (implementations is not null)
         {
-            SetInterfaces(definition, type, implementations);
+            SetInterfaces(definition.Name, type, implementations);
+        }
+    }
+
+    /// <summary>
+    /// Gives each class the interfaces to which it converts by variance that some module names: those of the new
+    /// modules to every class, and to the new classes those that were known. The methods are the ones it has already.
+    /// </summary>
+    private void AddConverted(List<Draft> drafts)
+    {
+        foreach (Draft draft in drafts)
+        {
+            for (int i = 0; i < draft.Module.Types.Count; i++)
+            {
+                TypeDefinition definition = draft.Module.Types[i];
+                foreach (string from in definition.ConvertedFrom)
+                {
+                    if (definition.Kind != TypeKind.Interface || !definition.Flags.HasFlag(TypeFlags.Shared))
+                    {
+                        throw Invalid(definition.Name, "conversion");
+                    }
+
+                    nint to = (nint)draft.Context->Types[i];
+                    List<nint> known = CollectionsMarshal.GetValueRefOrAddDefault(instance.Conversions, from, out _) ??= [];
+                    if (!known.Contains(to))
+                    {
+                        known.Add(to);
+                        _madeConversions.Add((from, to));
+                    }
+                }
+            }
+        }
+
+        if (instance.Conversions.Count == 0)
+        {
+            return;
+        }
+
+        var targets = new Dictionary<nint, List<nint>>();
+        foreach ((string from, List<nint> to) in instance.Conversions)
+        {
+            if (to.Count > 0 && instance.SharedTypes.TryGetValue(from, out nint type))
+            {
+                targets.Add(type, to);
+            }
+        }
+
+        foreach ((nint address, Implementation[] before) in instance.Implementations.ToArray())
+        {
+            var type = (TypeDescriptor*)address;
+            List<Implementation>? implementations = null;
+            foreach (Implementation own in before)
+            {
+                Add(own.Interface, own);
+            }
+
+            for (int depth = 0; depth <= type->Depth; depth++)
+            {
+                Add((nint)type->Ancestors[depth], null);
+            }
+
+            if (implementations is not null)
+            {
+                _changed.Add((address, type->IsAbstract, (nint)type->VTable, (nint)type->Interfaces, before));
+                SetInterfaces("a class", type, implementations);
+            }
+
+            // By an interface it runs the methods of that one, and by its class it is only tested.
+            void Add(nint from, Implementation? own)
+            {
+                foreach (nint to in targets.GetValueOrDefault(from) ?? [])
+                {
+                    if (!(implementations?.Exists(i => i.Interface == to) ?? Array.Exists(before, i => i.Interface == to)))
+                    {
+                        (implementations ??= [.. before]).Add(own is null ? new Implementation(to, [], drafts[0]) : own with { Interface = to });
+                    }
+                }
+            }
         }
     }
 
@@ -685,7 +817,7 @@ internal sealed unsafe class Linker(Instance instance)
         return type->Kind == TypeKind.Interface ? type : throw Invalid(definition.Name, "interface");
     }
 
-    private void SetInterfaces(TypeDefinition definition, TypeDescriptor* type, List<Implementation> implementations)
+    private void SetInterfaces(string name, TypeDescriptor* type, List<Implementation> implementations)
     {
         instance.Implementations[(nint)type] = [.. implementations];
         type->InterfaceCount = implementations.Count;
@@ -696,7 +828,7 @@ internal sealed unsafe class Linker(Instance instance)
             InterfaceMethodDefinition[] methods = MethodsOf((TypeDescriptor*)implementation.Interface);
             if (methods.Length != implementation.Methods.Length)
             {
-                throw Invalid(definition.Name, "implementation of an interface");
+                throw Invalid(name, "implementation of an interface");
             }
 
             RuntimeFunction** itable = _blocks.AllocatePointers<RuntimeFunction>(Math.Max(methods.Length, 1));
@@ -706,7 +838,7 @@ internal sealed unsafe class Linker(Instance instance)
                 itable[m] = method < 0 ? type->VTable[~method] : implementation.Draft.Context->Functions[method];
                 if (itable[m] != null && !HasShape(itable[m], methods[m].Signature))
                 {
-                    throw Invalid(definition.Name, $"implementation of '{methods[m].Name}'");
+                    throw Invalid(name, $"implementation of '{methods[m].Name}'");
                 }
             }
 

@@ -59,7 +59,7 @@ internal sealed partial class Binder
     /// </summary>
     private HashSet<string>? CapturedNames(SyntaxNode? body)
     {
-        if (body is null || !_owner.Module.Tree.Root.HasLambdas)
+        if (body is null || !_owner.Names.Tree.Root.HasLambdas)
         {
             return null;
         }

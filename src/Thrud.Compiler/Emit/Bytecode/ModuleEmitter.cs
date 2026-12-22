@@ -23,6 +23,7 @@ internal static class ModuleEmitter
         {
             ModuleSymbol module = modules[i].Module.Module;
             outputs[i] = new Output(module, session);
+            session.Sources.TryAdd(module.Tree.Source, module.Name);
             session.Outputs.TryAdd(module, outputs[i]);
         }
 
@@ -41,13 +42,42 @@ internal static class ModuleEmitter
             output.Publish();
         }
 
+        if (outputs is [{ Module.HasOthers: true }, ..])
+        {
+            AddConversions(outputs);
+        }
+
         return Array.ConvertAll(outputs, o => o.Builder.Build());
+    }
+
+    /// <summary>
+    /// Says, in each module that names an interface with <c>in T</c> or <c>out T</c>, which types of any module convert
+    /// to it: the one that writes a class does not know with which others an object of it will be seen.
+    /// </summary>
+    private static void AddConversions(Output[] outputs)
+    {
+        var instances = new Dictionary<StructSymbol, HashSet<StructSymbol>>();
+        foreach (Output output in outputs)
+        {
+            output.Types.CollectVariant(instances);
+        }
+
+        if (instances.Count > 0)
+        {
+            foreach (Output output in outputs)
+            {
+                output.Types.SetConversions(instances);
+            }
+        }
     }
 
     /// <summary>What the modules written together share.</summary>
     private sealed class Session
     {
         public Dictionary<ModuleSymbol, Output> Outputs { get; } = [];
+
+        /// <summary>The names of the modules, by their files.</summary>
+        public Dictionary<Text.SourceText, string> Sources { get; } = [];
 
         /// <summary>The hashes of the types that some module imports.</summary>
         public Dictionary<TypeSymbol, ulong> Layouts { get; } = [];
@@ -106,8 +136,22 @@ internal static class ModuleEmitter
                 else
                 {
                     var global = (GlobalSymbol)symbol;
-                    index = Builder.ImportGlobal(global.Module!.Name, NameOf(global), ModuleEmitter.KindOf(global));
-                    Use(global.Module, global);
+                    if (global.IsShared)
+                    {
+                        // Of no module: the first one loaded that defines it.
+                        symbol = global.Original ?? global;
+                        if (_imports.TryGetValue(symbol, out index))
+                        {
+                            return index;
+                        }
+
+                        index = Builder.ImportGlobal("", ModuleEmitter.NameOf(global), ModuleEmitter.KindOf(global));
+                    }
+                    else
+                    {
+                        index = Builder.ImportGlobal(global.Module!.Name, ModuleEmitter.NameOf(global), ModuleEmitter.KindOf(global));
+                        Use(global.Module, global);
+                    }
                 }
 
                 _imports.Add(symbol, index);
@@ -130,8 +174,20 @@ internal static class ModuleEmitter
         }
 
         /// <summary>The index of a function in the code of this module.</summary>
-        public int IndexOf(FunctionSymbol function) =>
-            function.Code.Module is { } home && home != Module ? ImportOf(function) : function.Index;
+        public int IndexOf(FunctionSymbol function)
+        {
+            function = Module.Own(function);
+            return function.Code.Module is { } home && home != Module ? ImportOf(function) : function.Index;
+        }
+
+        /// <summary>
+        /// The name of a function in the file: with the module that declares it, for code of a generic of another one,
+        /// whose lines are those of that file.
+        /// </summary>
+        public string NameOf(FunctionSymbol function) =>
+            Module.HasOthers && function.Source is { } source && source != Module.Tree.Source && _session.Sources.TryGetValue(source, out string? name)
+                ? $"{name}::{function.ExportName}"
+                : function.ExportName;
 
         private void Use(ModuleSymbol home, Symbol symbol) => (_session.Outputs[home]._used ??= []).Add(symbol);
 
@@ -187,7 +243,7 @@ internal static class ModuleEmitter
         }
     }
 
-    private static string NameOf(GlobalSymbol global) => global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
+    private static string NameOf(GlobalSymbol global) => global.IsShared ? $"{SharedNames.Of(global.Owner!.Type)}.{global.Name}" : global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
 
     private static void DefineTypes(Output output)
     {
@@ -221,7 +277,7 @@ internal static class ModuleEmitter
         {
             byte[] initial = global.Initializer?.Constant is { } value ? Bytes(value, global.Type.Size) : [];
             int typeIndex = global.Type.IsAggregate ? types.IndexOf(global.Type) : -1;
-            global.Offset = builder.DefineGlobal(NameOf(global), KindOf(global), typeIndex, global.IsPublic, initial, (global.Type.Size, Math.Max(1, global.Type.Alignment)));
+            global.Offset = builder.DefineGlobal(NameOf(global), KindOf(global), typeIndex, global.IsPublic, initial, (global.Type.Size, Math.Max(1, global.Type.Alignment)), global.IsShared);
         }
 
         // A function can release what a caller borrows only through storage that others reach: objects, arrays
@@ -239,7 +295,7 @@ internal static class ModuleEmitter
         {
             FunctionSymbol symbol = function.Function!;
             FunctionCode code = emitter.Emit(function);
-            Assemble(builder, symbol.ExportName, SignatureOf(symbol, signature), (symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None) | (symbol.IsCoroutine ? FunctionFlags.Coroutine : FunctionFlags.None), code);
+            Assemble(builder, output.NameOf(symbol), SignatureOf(symbol, signature), (symbol.IsPublic ? FunctionFlags.Public : FunctionFlags.None) | (symbol.IsCoroutine ? FunctionFlags.Coroutine : FunctionFlags.None), code);
         }
 
         if (initializer is not null)
@@ -364,7 +420,9 @@ internal static class ModuleEmitter
             _tests ??= [];
             if (!_tests.TryGetValue(value, out int index))
             {
-                index = _builder.DefineType(new TypeDefinition { Name = $"{value.Name}.<is>", Kind = TypeKind.Interface });
+                index = _builder.DefineType(output.Module.HasOthers
+                    ? new TypeDefinition { Name = $"{SharedNames.Of(value.Type)}.<is>", Kind = TypeKind.Interface, Flags = TypeFlags.Shared }
+                    : new TypeDefinition { Name = $"{value.Name}.<is>", Kind = TypeKind.Interface });
                 _tests.Add(value, index);
             }
 
@@ -427,6 +485,54 @@ internal static class ModuleEmitter
             }
         }
 
+        /// <summary>Adds the types with <c>in T</c> or <c>out T</c> that the module has, by their definitions: interfaces, classes and boxes.</summary>
+        public void CollectVariant(Dictionary<StructSymbol, HashSet<StructSymbol>> instances)
+        {
+            foreach (TypeSymbol used in _indexes.Keys)
+            {
+                if (used.Struct is { IsClass: true } type && (type.Boxed?.Struct ?? type) is { Generic.HasVariance: true } value)
+                {
+                    (CollectionsMarshal.GetValueRefOrAddDefault(instances, value.Definition, out _) ??= []).Add(type);
+                }
+            }
+        }
+
+        /// <summary>Gives each interface of the module, and each one that it tests for, the names of the types of any module that convert to it.</summary>
+        public void SetConversions(Dictionary<StructSymbol, HashSet<StructSymbol>> instances)
+        {
+            var done = new HashSet<int>();
+            foreach ((TypeSymbol used, int index) in _indexes)
+            {
+                if (used.Struct is { IsInterface: true, Generic.HasVariance: true } contract && done.Add(index))
+                {
+                    Set(index, contract, SharedNames.Of(contract.Type), instances[contract.Definition]);
+                }
+            }
+
+            foreach ((StructSymbol tested, int index) in _tests ?? [])
+            {
+                Set(index, tested, null, instances.GetValueOrDefault(tested.Definition) ?? []);
+            }
+
+            void Set(int index, StructSymbol to, string? own, HashSet<StructSymbol> all)
+            {
+                var names = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (StructSymbol from in all)
+                {
+                    StructSymbol value = from.Boxed?.Struct ?? from;
+                    if ((value == to || VariantTypes.Converts(value, to)) && SharedNames.Of(from.Type) is var name && name != own)
+                    {
+                        names.Add(name);
+                    }
+                }
+
+                if (names.Count > 0)
+                {
+                    _builder.SetConversions(index, [.. names]);
+                }
+            }
+        }
+
         private static bool HasVariance(StructSymbol type)
         {
             for (StructSymbol? around = type; around is not null; around = around.Parent)
@@ -447,7 +553,7 @@ internal static class ModuleEmitter
             int[] behind = new int[required.Count];
             for (int i = 0; i < behind.Length; i++)
             {
-                FunctionSymbol implementation = owner.Implementations.TryGetValue(required[i], out FunctionSymbol? found) ? found : required[i];
+                FunctionSymbol implementation = output.Module.Own(owner.Implementations.TryGetValue(required[i], out FunctionSymbol? found) ? found : required[i]);
                 behind[i] = implementation.Owner is { IsInterface: false } && implementation.IsVirtual ? ~implementation.Slot : output.IndexOf(implementation);
             }
 
@@ -664,7 +770,7 @@ internal static class ModuleEmitter
         /// Whether the class fills its vtable: a generic one of which the module makes no objects has none, and so
         /// gives nothing to the classes that derive from it. The same for a box that is only tested for.
         /// </summary>
-        private static bool HasMethods(StructSymbol type) => type.Boxed is null ? type.Generic is null or { IsLive: true } : type.HasBoxes;
+        private bool HasMethods(StructSymbol type) => type.Boxed is null ? type.Generic is null || output.Module.IsLive(type) : type.HasBoxes;
 
         /// <summary>
         /// A class in a hierarchy: its parent, its own fields, the slots it fills and the methods behind its

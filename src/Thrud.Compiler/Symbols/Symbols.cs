@@ -194,6 +194,25 @@ public sealed class GlobalSymbol(string name, SourceText source, TextSpan locati
 
     /// <summary>Its byte offset in the module's global area, given by the emitter.</summary>
     public int Offset { get; internal set; } = -1;
+
+    /// <summary>
+    /// For a static field of a generic type as a module file defines it, with several scripts: the field. Every module
+    /// that uses the type defines it, and the first one loaded gives the storage to all.
+    /// </summary>
+    internal GlobalSymbol? Original { get; private set; }
+
+    /// <summary>Whether modules share its storage by name.</summary>
+    internal bool IsShared => Original is not null || Owner is { Generic: not null, Definition.Module.HasOthers: true };
+
+    /// <summary>The field as the file of a module defines it, with the initial value that the module binds.</summary>
+    internal GlobalSymbol DefinedIn(ModuleSymbol module)
+    {
+        var copy = (GlobalSymbol)MemberwiseClone();
+        copy.Original = this;
+        copy.Module = module;
+        copy.Initializer = null;
+        return copy;
+    }
 }
 
 /// <summary>A <c>const</c>: a name for a value known while compiling, copied wherever it is used.</summary>
@@ -545,7 +564,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
         public EventSymbol? Event;
         public bool Removes;
         public FunctionSymbol? Default;
-        public SyntaxNode? DefaultFor;
+        public Place? DefaultFor;
     }
 
     private AccessorData? _accessor;
@@ -583,7 +602,22 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     internal FunctionSymbol? Default { get => _accessor?.Default; init => Accessor.Default = value; }
 
     /// <summary>For such a copy, where it was first asked for; null until then.</summary>
-    internal SyntaxNode? DefaultFor { get => _accessor?.DefaultFor; set => Accessor.DefaultFor = value; }
+    internal Place? DefaultFor { get => _accessor?.DefaultFor; set => Accessor.DefaultFor = value; }
+
+    /// <summary>A generic function with its arguments, as another module has it: the same, with its own code.</summary>
+    internal FunctionSymbol Copy(ModuleSymbol home)
+    {
+        // Its signature first, which is completed once.
+        CompleteSignature();
+        var copy = (FunctionSymbol)MemberwiseClone();
+        copy.Generic = Generic!.Copy(home);
+        copy.Module = null;
+        copy.Closure = null;
+        copy.ConstructorThis = null;
+        copy.HasValueBranches = false;
+        copy.WritesReferences = false;
+        return copy;
+    }
 
     /// <summary>The token that names it, for messages: its name, or the name of its property.</summary>
     public SyntaxElement? NameToken => Declaration switch

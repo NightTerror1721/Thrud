@@ -412,30 +412,37 @@ internal sealed partial class Binder
         }
 
         StructSymbol made = _owner.Instantiate(structure.Definition, arguments);
-        made.Generic!.RequestedBy ??= syntax;
+        made.Generic!.RequestedBy ??= new Place(syntax, Source);
 
         // Inside an instance, checked with the definition.
         return IsInstance || made.IsGenericDefinition || _owner.CheckConstraints(made, syntax) ? made : null;
     }
 
     /// <summary>The generic type that a name with type arguments gives, without reporting why it is none.</summary>
-    internal StructSymbol? DeclaredTypeNamed(GenericNameExpressionSyntax syntax) =>
-        !syntax.Name.IsMissing && Lookup(syntax.Name.ValueText) is StructSymbol { Generic: not null } structure
-            ? _owner.Quietly(() => InstanceOf(structure, syntax.TypeArguments, syntax))
-            : null;
+    internal StructSymbol? DeclaredTypeNamed(ExpressionSyntax syntax)
+    {
+        (object? found, TypeArgumentListSyntax? written) = syntax switch
+        {
+            GenericNameExpressionSyntax { Name: { IsMissing: false } name } generic => (Lookup(name.ValueText), generic.TypeArguments),
+            MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: { } arguments, Name: { IsMissing: false } name } member when ModuleNamed(member.Target) is { } module =>
+                (MembersOf(module, name.ValueText, out _) is [StructSymbol inside] ? inside : null, arguments),
+            _ => (null, null),
+        };
+        return found is StructSymbol { Generic: not null } structure ? _owner.Quietly(() => InstanceOf(structure, written!, syntax)) : null;
+    }
 
     /// <summary>The last type before a dot that had an error, reported once although it is looked at again.</summary>
     private SyntaxNode? _rejected;
 
     /// <summary><c>Pool&lt;Bullet&gt;</c> before a dot.</summary>
-    private StructSymbol? StaticInstance(StructSymbol structure, GenericNameExpressionSyntax syntax)
+    private StructSymbol? StaticInstance(StructSymbol structure, TypeArgumentListSyntax written, ExpressionSyntax syntax)
     {
         if (syntax == _rejected)
         {
             return null;
         }
 
-        StructSymbol? made = InstanceOf(structure, syntax.TypeArguments, syntax);
+        StructSymbol? made = InstanceOf(structure, written, syntax);
         if (made is null)
         {
             _rejected = syntax;
@@ -604,21 +611,21 @@ internal sealed partial class Binder
         return Complete(deduction, reportAt);
     }
 
-    /// <summary><c>f&lt;int&gt;</c> as a value.</summary>
-    private BoundExpression BindGenericName(GenericNameExpressionSyntax syntax, TypeSymbol? target)
+    /// <summary><c>f&lt;int&gt;</c> as a value: what the name stands for, written alone or after its module.</summary>
+    private BoundExpression BindGenericName(ExpressionSyntax syntax, SyntaxToken nameToken, TypeArgumentListSyntax typeArguments, object? found, TypeSymbol? target)
     {
-        string name = syntax.Name.ValueText;
-        switch (Lookup(name))
+        string name = nameToken.ValueText;
+        switch (found)
         {
             case IReadOnlyList<Symbol> overloads:
-                return WithTypeArguments(name, overloads, syntax.TypeArguments) is { } candidates
+                return WithTypeArguments(name, overloads, typeArguments) is { } candidates
                     ? BindFunctionValue(syntax, name, candidates, target)
                     : new BoundErrorExpression(syntax);
             case null when TypeSymbol.FromName(name) is null && name is not ("List" or "Array" or "Map" or "Set" or "Span"):
-                Error(Codes.UndefinedName, syntax.Name, name);
+                Error(Codes.UndefinedName, nameToken, name);
                 break;
             case StructSymbol structure when structure.Generic is not null:
-                if (syntax != _rejected && InstanceOf(structure, syntax.TypeArguments, syntax) is not null)
+                if (syntax != _rejected && InstanceOf(structure, typeArguments, syntax) is not null)
                 {
                     Error(Codes.NotSupportedYet, syntax, "types as values");
                 }
@@ -628,7 +635,7 @@ internal sealed partial class Binder
                 Error(Codes.NotSupportedYet, syntax, "types as values");
                 break;
             default:
-                Error(Codes.NotGeneric, syntax.TypeArguments, name);
+                Error(Codes.NotGeneric, typeArguments, name);
                 break;
         }
 

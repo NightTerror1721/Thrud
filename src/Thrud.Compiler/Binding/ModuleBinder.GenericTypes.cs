@@ -1,6 +1,7 @@
 using Thrud.Compiler.Diagnostics;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
+using Thrud.Compiler.Text;
 
 namespace Thrud.Compiler.Binding;
 
@@ -13,9 +14,6 @@ internal sealed partial class ModuleBinder
 {
     /// <summary>The types written in declarations, whose constraints are checked once every type is complete; null from then on.</summary>
     private List<(StructSymbol Type, SyntaxNode Syntax)>? _unchecked = [];
-
-    /// <summary>The errors found while completing instances, which count only when their definition has none.</summary>
-    private List<(StructSymbol Type, DiagnosticBag Found)>? _typeErrors;
 
     /// <summary>The static fields of instances that the module uses, whose values are still to be bound.</summary>
     private readonly Queue<GlobalSymbol> _staticFields = new();
@@ -53,7 +51,7 @@ internal sealed partial class ModuleBinder
 
     private FunctionSymbol NewContext(string name, Text.TextSpan at, TypeSymbol[] arguments, GenericDefinition shared, FunctionSymbol? definition)
     {
-        var context = new FunctionSymbol(name, _module.Tree.Source, at, null, isPublic: false) { FunctionKind = FunctionKind.Static };
+        var context = new FunctionSymbol(name, Source, at, null, isPublic: false) { FunctionKind = FunctionKind.Static };
         context.Generic = new GenericFunction { Definition = definition ?? context, Arguments = arguments, Shared = shared, OwnStart = arguments.Length };
         return context;
     }
@@ -62,6 +60,11 @@ internal sealed partial class ModuleBinder
     public override StructSymbol Instantiate(StructSymbol definition, TypeSymbol[] arguments)
     {
         GenericType generic = definition.Generic!;
+        if (generic.Maker != this)
+        {
+            return generic.Maker.Instantiate(definition, arguments);
+        }
+
         if (arguments.AsSpan().SequenceEqual(generic.Arguments))
         {
             return definition;
@@ -192,6 +195,11 @@ internal sealed partial class ModuleBinder
             return definition;
         }
 
+        if (type.Generic!.Maker != this)
+        {
+            return ((ModuleBinder)type.Generic.Maker).MemberOf(type, definition);
+        }
+
         if (definition.Case is { } enumCase)
         {
             type.NeedFields();
@@ -209,7 +217,7 @@ internal sealed partial class ModuleBinder
         }
 
         _ = type.Members;
-        return type.Generic!.Functions[definition.Generic.Member];
+        return type.Generic.Functions[definition.Generic.Member];
     }
 
     // Completing instances.
@@ -319,8 +327,43 @@ internal sealed partial class ModuleBinder
         StructSymbol type = field.Owner;
         InModule(() => BindFieldInitializers(type.Definition));
         FunctionSymbol context = type.Generic!.Context;
-        InContext(type, context, () => BindFieldInitializer(field, new Binder(this, function: null, type)));
+
+
+        // With several scripts, only to know it: see InitializerOf.
+        InContext(type, context, () => BindFieldInitializer(field, new Binder(this, function: null, type)), isCode: !_module.HasOthers);
     }
+
+    /// <summary>
+    /// The initial value of a field as code of this module: a lambda in it, or a generic function that it calls, is a
+    /// function of each module that makes values of the type.
+    /// </summary>
+    internal BoundExpression? InitializerOf(FieldSymbol field) =>
+        _module.HasOthers && field is { Initializer: { Constant: null } known, Owner: { Generic: not null, IsGenericDefinition: false } type }
+            ? OwnInitializer(field, type, known)
+            : field.Initializer;
+
+    private BoundExpression OwnInitializer(FieldSymbol field, StructSymbol type, BoundExpression known)
+    {
+        _initializers ??= [];
+        if (_initializers.TryGetValue(field, out BoundExpression? own))
+        {
+            return own;
+        }
+
+        // Its errors were given with the other.
+        DiagnosticBag diagnostics = _diagnostics;
+        InContext(type, type.Generic!.Context, () =>
+        {
+            _diagnostics = new DiagnosticBag();
+            own = BindInitialValue(field, new Binder(this, function: null, type));
+            _diagnostics = diagnostics;
+        }, isCode: true);
+        _diagnostics = diagnostics;
+        _initializers.Add(field, own ?? known);
+        return own ?? known;
+    }
+
+    private Dictionary<FieldSymbol, BoundExpression>? _initializers;
 
     /// <summary>Runs a step of a definition that an instance needs before its turn, with the diagnostics of the module.</summary>
     private void InModule(Action step)
@@ -358,7 +401,7 @@ internal sealed partial class ModuleBinder
     {
         if (_diagnostics.Items.Count > 0)
         {
-            (_typeErrors ??= []).Add((type, _diagnostics));
+            _context.TypeErrors.Add((type, _diagnostics));
         }
         else
         {
@@ -378,18 +421,23 @@ internal sealed partial class ModuleBinder
     /// Binds a value written in an instance, outside its functions: as code of the module, or, for an instance made
     /// with the parameters of a definition, only to know its type and its effects there.
     /// </summary>
-    private void InContext(StructSymbol type, FunctionSymbol context, Action step)
+    /// <param name="isCode">Whether it can be code of the module.</param>
+    private void InContext(StructSymbol type, FunctionSymbol context, Action step, bool isCode = true)
     {
-        (FunctionSymbol? definition, FunctionSymbol? instance, int lambdas) = (_checked, _instance, _checkedLambdas.Count);
-        context.Generic!.RequestedBy ??= type.Generic!.RequestedBy ?? type.Declaration;
-        _checked = type.Type.IsOpen() ? NewContext(type.Name, type.Location, type.Generic!.Arguments, new GenericDefinition(type.Generic.Parameters), null) : null;
+        (FunctionSymbol? definition, FunctionSymbol? instance, int lambdas, ModuleBinder names) = (_checked, _instance, _checkedLambdas.Count, _names);
+        context.Generic!.RequestedBy ??= RequestedOf(type);
+        _names = BinderOf(type.Source);
+        _checked = !isCode || type.Type.IsOpen() ? NewContext(type.Name, type.Location, type.Generic!.Arguments, new GenericDefinition(type.Generic.Parameters), null) : null;
         _instance = context;
         (DiagnosticBag around, StructSymbol? outer) = StartApart(type);
         step();
         EndApart(type, around, outer);
         _checkedLambdas.RemoveRange(lambdas, _checkedLambdas.Count - lambdas);
-        (_checked, _instance) = (definition, instance);
+        (_checked, _instance, _names) = (definition, instance, names);
     }
+
+    /// <summary>Where a generic type with its arguments was first named.</summary>
+    private static Place RequestedOf(StructSymbol type) => type.Generic!.RequestedBy ?? new Place(type.Declaration, type.Source!);
 
     /// <summary>
     /// Reports the errors that only the arguments of an instance give, where it was first written. An error inside
@@ -398,19 +446,15 @@ internal sealed partial class ModuleBinder
     private void ReportTypeErrors()
     {
         var reported = new HashSet<StructSymbol>();
-        foreach ((StructSymbol type, DiagnosticBag found) in _typeErrors ?? [])
+        foreach ((StructSymbol type, DiagnosticBag found) in _context.TypeErrors)
         {
-            Text.TextSpan span = type.Declaration.Span;
-            if (reported.Contains(type) || _diagnostics.Items.Any(d => d.Severity == DiagnosticSeverity.Error && d.Span.Start >= span.Start && d.Span.End <= span.End))
-            {
-                continue;
-            }
-
-            if (ReportInstance(type.Name, type.Generic!.RequestedBy ?? type.Declaration, type.Source!, found, _diagnostics))
+            if (!reported.Contains(type) && !HasErrors(type.Declaration, type.Source!) && ReportInstance(type.Name, RequestedOf(type), found))
             {
                 reported.Add(type);
             }
         }
+
+        _context.TypeErrors.Clear();
     }
 
     // Constraints.
@@ -461,9 +505,8 @@ internal sealed partial class ModuleBinder
         if (function.Owner is { Generic: not null } owner)
         {
             UseStatics(owner);
-            if (constructs && function.IsClassConstructor && !owner.Generic.IsLive)
+            if (constructs && function.IsClassConstructor && _module.AddLive(owner))
             {
-                owner.Generic.IsLive = true;
                 _live.Add(owner);
                 UseVirtuals(owner, function.Generic!.RequestedBy);
             }
@@ -479,7 +522,7 @@ internal sealed partial class ModuleBinder
     }
 
     /// <summary>The functions that the vtable and the interfaces of a class need, those of generic types among them.</summary>
-    private void UseVirtuals(StructSymbol type, SyntaxNode? requestedBy)
+    private void UseVirtuals(StructSymbol type, Place? requestedBy)
     {
         foreach (FunctionSymbol method in type.VTable)
         {
@@ -493,10 +536,11 @@ internal sealed partial class ModuleBinder
 
         void UseGeneric(FunctionSymbol method)
         {
-            if (method is { IsAbstract: false, Generic: { } generic })
+            if (method is { IsAbstract: false, Generic: not null })
             {
-                generic.RequestedBy ??= requestedBy ?? type.Declaration;
-                Demand(method, isDispatched: false, constructs: false);
+                FunctionSymbol own = _module.Claim(method);
+                own.Generic!.RequestedBy ??= requestedBy ?? new Place(type.Declaration, type.Source!);
+                Demand(own, isDispatched: false, constructs: false);
             }
         }
     }
@@ -505,7 +549,7 @@ internal sealed partial class ModuleBinder
     internal void UseStatics(StructSymbol type)
     {
         GenericType generic = type.Generic!;
-        if (_checked is not null || generic.HasStatics || generic.HasParameter)
+        if (_checked is not null || generic.HasParameter || !(_module.HasOthers ? (_withStatics ??= []).Add(type) : !generic.HasStatics))
         {
             return;
         }
@@ -521,15 +565,17 @@ internal sealed partial class ModuleBinder
         type.NeedFields();
         foreach (GlobalSymbol global in generic.Globals)
         {
-            global.Module = _module;
-            _module.Globals.Add(global);
-            _staticFields.Enqueue(global);
+            GlobalSymbol defined = _module.HasOthers ? global.DefinedIn(_module) : global;
+            defined.Module = _module;
+            _module.Globals.Add(defined);
+            _staticFields.Enqueue(defined);
         }
 
-        if (type.StaticConstructor is { } constructor)
+        if (type.StaticConstructor is { } declared)
         {
+            FunctionSymbol constructor = _module.Claim(declared);
             _module.StaticConstructors.Add(constructor);
-            constructor.Generic!.RequestedBy ??= generic.RequestedBy ?? type.Declaration;
+            constructor.Generic!.RequestedBy ??= RequestedOf(type);
             if (_requested is { } waiting)
             {
                 waiting.Add((constructor, false, false));
@@ -540,6 +586,9 @@ internal sealed partial class ModuleBinder
             }
         }
     }
+
+    /// <summary>With several scripts, the generic types whose static fields the module defines.</summary>
+    private HashSet<StructSymbol>? _withStatics;
 
     /// <summary>The values of the static fields of the instances used so far.</summary>
     private void BindStaticFields()
@@ -557,6 +606,10 @@ internal sealed partial class ModuleBinder
         {
             Sort(_module.Globals);
             Sort(_module.StaticConstructors);
+            foreach (StructSymbol type in (_withStatics ?? []).OrderBy(t => BinderOf(t.Source)._order).ThenBy(t => t.Location.Start))
+            {
+                InitializeShared(type);
+            }
         }
 
         static void Sort<T>(List<T> symbols)
@@ -565,6 +618,64 @@ internal sealed partial class ModuleBinder
             List<T> ordered = [.. symbols.OrderBy(s => s.Location.Start)];
             symbols.Clear();
             symbols.AddRange(ordered);
+        }
+    }
+
+    /// <summary>
+    /// With several scripts, the static fields of a generic type are of all of them, and the first module loaded that
+    /// uses the type gives them their values: when code has to do it, one more field says that it is done. For a type
+    /// of another module, that code is a function apart, which runs before what this module gives its own.
+    /// </summary>
+    private void InitializeShared(StructSymbol type)
+    {
+        GlobalSymbol[] assigned = [.. _module.Globals.Where(g => g.Owner == type && g.Initializer is { Constant: null })];
+        FunctionSymbol? constructor = _module.StaticConstructors.Find(c => c.Owner == type);
+        if (assigned.Length == 0 && constructor is null)
+        {
+            return;
+        }
+
+        SourceText source = type.Source!;
+        GlobalSymbol ready = new GlobalSymbol("<ready>", source, type.Location, TypeSymbol.Bool, isMutable: true, isPublic: false, null) { Owner = type }.DefinedIn(_module);
+        _module.Globals.Add(ready);
+        if (BinderOf(source) == this)
+        {
+            // Nobody uses the type before the module that declares it is loaded.
+            _module.Ready.Add(ready);
+            return;
+        }
+
+        SyntaxNode syntax = type.Declaration;
+        List<BoundStatement> statements = [new BoundIf(syntax, new BoundVariableExpression(syntax, ready), new BoundReturn(syntax, null), null)];
+        foreach (GlobalSymbol global in assigned)
+        {
+            statements.Add(Assign(global, global.Initializer!));
+            global.Initializer = null;
+        }
+
+        if (constructor is not null)
+        {
+            _module.StaticConstructors.Remove(constructor);
+            statements.Add(new BoundExpressionStatement(constructor.Declaration!, BoundCall.Create(constructor.Declaration!, constructor, [], [], null)));
+        }
+
+        statements.Add(Assign(ready, new BoundLiteral(syntax, new ConstantValue(TypeSymbol.Bool, 1))));
+        var function = new FunctionSymbol("<init>", source, type.Location, null, isPublic: false)
+        {
+            FunctionKind = FunctionKind.Function,
+            ExportName = $"{type.Name}.<init>",
+            ReturnType = TypeSymbol.Void,
+            HasValueBranches = true,
+        };
+        _module.AddMember(function);
+        _module.TypeInitializers.Add(function);
+        _bodies.Add(function, new BoundBlock(syntax, statements));
+        (_instances ??= []).Add(function, type.Generic!.StaticContext);
+
+        static BoundExpressionStatement Assign(GlobalSymbol global, BoundExpression value)
+        {
+            SyntaxNode at = value.Syntax;
+            return new(at, new BoundAssignment(at, global, value, isInitialization: true));
         }
     }
 

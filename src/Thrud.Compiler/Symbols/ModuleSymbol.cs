@@ -150,6 +150,69 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         Functions.Add(function);
     }
 
+    private Dictionary<FunctionSymbol, FunctionSymbol>? _copies;
+
+    /// <summary>
+    /// The function that has in this module the code of a generic one with its arguments: with several scripts, each
+    /// module file has the code it uses, whatever others have. The symbol itself is that of the first one.
+    /// </summary>
+    internal FunctionSymbol Claim(FunctionSymbol function)
+    {
+        GenericFunction generic = function.Generic!;
+        if (!HasOthers || generic.Home == this)
+        {
+            return function;
+        }
+
+        if (generic.Home is null)
+        {
+            generic.Home = this;
+            return function;
+        }
+
+        _copies ??= [];
+        if (!_copies.TryGetValue(function, out FunctionSymbol? copy))
+        {
+            copy = function.Copy(this);
+            _copies.Add(function, copy);
+        }
+
+        return copy;
+    }
+
+    /// <summary>The function that runs in this module for one that types and calls name: its own copy, if it has one.</summary>
+    internal FunctionSymbol Own(FunctionSymbol function) => _copies is null ? function : _copies.GetValueOrDefault(function, function);
+
+    /// <summary>Notes the function of this module for one that a type of several has from another.</summary>
+    internal void AddCopy(FunctionSymbol function, FunctionSymbol own) => (_copies ??= []).TryAdd(function, own);
+
+    private HashSet<StructSymbol>? _live;
+
+    /// <summary>Whether this module makes objects of a generic class, and so has its virtual methods.</summary>
+    internal bool IsLive(StructSymbol type) => HasOthers ? _live?.Contains(type) == true : type.Generic!.IsLive;
+
+    /// <summary>Notes it; false when it was known.</summary>
+    internal bool AddLive(StructSymbol type)
+    {
+        if (HasOthers)
+        {
+            return (_live ??= []).Add(type);
+        }
+
+        bool isNew = !type.Generic!.IsLive;
+        type.Generic.IsLive = true;
+        return isNew;
+    }
+
+    /// <summary>
+    /// The functions that give the static fields of generic types of other modules their values, unless a module loaded
+    /// before did: the initializer calls them first.
+    /// </summary>
+    internal List<FunctionSymbol> TypeInitializers => field ??= [];
+
+    /// <summary>For the generic types of this module, what says that their static fields have their values: the initializer sets them last.</summary>
+    internal List<GlobalSymbol> Ready => field ??= [];
+
     private Dictionary<string, Import>? _imports;
 
     /// <summary>The imports that name something, by the name they give it.</summary>

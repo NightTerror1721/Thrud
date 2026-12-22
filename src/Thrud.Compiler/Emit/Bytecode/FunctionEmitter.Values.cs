@@ -261,7 +261,7 @@ internal sealed partial class FunctionEmitter
     {
         TypeSymbol type = argument.Type;
         bool counted = type.HasReferences
-            && (call.Function.WritesReferences || MayReleaseFrom(call, index)
+            && (Writes(call.Function) || MayReleaseFrom(call, index)
                 || (argument is BoundVariableExpression { Variable: LocalSymbol local } && AssignsFrom(call, index, local)));
         if (!counted)
         {

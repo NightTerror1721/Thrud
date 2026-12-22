@@ -1081,6 +1081,60 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Modules that use the generic code of others: each declares a class with a static field, a struct, a function, an
+    /// interface with a default method and an extension, and its functions use those of two others with several types.
+    /// Every fourth pair is a cycle.
+    /// </summary>
+    public static string[] GenerateModuleGenerics(int lines)
+    {
+        var files = new List<string>();
+        for (int m = 0, written = 0; written < lines || files.Count % 8 == 3; m++)
+        {
+            int before = Math.Max(m - 1, 0), other = m / 2;
+            string part = m > 1 ? $"part{before}." : "", pick = m > 1 ? "choose" : "pick";
+            var text = new StringBuilder($"module game.part{m}\n\n");
+            if (m > 1)
+            {
+                text.Append($"import game.part{before}\nimport game.part{other}.{{pick as choose}}\n");
+            }
+
+            if (m % 8 == 2)
+            {
+                text.Append($"import game.part{m + 1} as next\n");
+            }
+
+            text.Append("\nclass Pool<T> {\n  static var made: int = 0\n  private let free: List<T> = []\n\n")
+                .Append("  fn give(x: T) {\n    free.add(x)\n    made += 1\n  }\n\n")
+                .Append("  virtual fn first(other: T) -> T => free.length > 0 ? free[0] : other\n}\n\n")
+                .Append("struct Pair<A, B> {\n  let a: A\n  let b: B\n}\n\n")
+                .Append("interface Sized {\n  readonly fn size() -> int\n  readonly fn twice() -> int => size() * 2\n}\n\n")
+                .Append($"struct Block: {part}Sized {{\n  let n: int\n\n  readonly fn size() -> int => n\n}}\n\n")
+                .Append("fn pick<T>(xs: List<T>, take: fn(T) -> bool, other: T) -> T {\n  for x in xs { if take(x) { return x } }\n  return other\n}\n\n")
+                .Append("fn total<T: Sized>(x: T, n: int) -> int => x.twice() + n\n\n")
+                .Append($"extend Block {{\n  readonly fn grown{m}(k: int) -> Block => Block(n + k)\n}}\n\n");
+            for (int f = 0; f < 8; f++)
+            {
+                text.Append($"fn run{f}(n: int, name: string) -> int {{\n")
+                    .Append($"  let pool = {part}Pool<int>()\n")
+                    .Append($"  let names = {part}Pool<string>()\n")
+                    .Append("  pool.give(n)\n  names.give(name)\n")
+                    .Append($"  let pair = {part}Pair<int, string>(pool.first({f}), names.first(\"none\"))\n")
+                    .Append($"  let found = {pick}([1, {f}, n], x => x > n, 0) + {pick}([name], x => x == pair.b, \"\").byteLength\n")
+                    .Append($"  let block = {part}Block(n).grown{(m > 1 ? before : m)}({f})\n")
+                    .Append($"  return found + pair.a + block.n + {part}Pool<int>.made{(m > 1 ? "" : " + total(Tile(n), 1)")}")
+                    .Append(m % 8 == 2 ? " + next.Pool<int>.made\n" : "\n")
+                    .Append("}\n\n");
+            }
+
+            text.Append(m > 1 ? $"fn sized(n: int) -> int => {part}total(Block(n), 1)\n" : "struct Tile: Sized {\n  let n: int\n\n  readonly fn size() -> int => n\n}\n");
+            files.Add(text.ToString());
+            written += CountLines(text);
+        }
+
+        return [.. files];
+    }
+
+    /// <summary>
     /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
     /// between sizes, and an expression that is checked alone, inside a try.
     /// </summary>

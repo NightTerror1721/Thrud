@@ -146,23 +146,9 @@ internal sealed partial class ModuleBinder
     {
         if (_checked is null && function.DefaultFor is null)
         {
-            if (IsOfOther(function.Default!))
-            {
-                // Its copy for this type would be bound with the names of the other module.
-                Error(Codes.NotSupportedYet, syntax, $"calling the default '{function.Default!.Name}' of an interface of another module on a struct or an enum");
-                return;
-            }
-
-            function.DefaultFor = syntax;
+            function.DefaultFor = new Place(syntax, Source);
             _module.AddMember(function);
         }
-    }
-
-    /// <summary>Whether the method that a copy comes from has errors, which are then those of the copy too.</summary>
-    private static bool HasErrors(FunctionSymbol method, DiagnosticBag diagnostics)
-    {
-        Text.TextSpan body = method.Declaration!.Span;
-        return diagnostics.Items.Any(d => d.Severity == DiagnosticSeverity.Error && d.Span.Start >= body.Start && d.Span.End <= body.End);
     }
 
     // Boxes.
@@ -224,7 +210,7 @@ internal sealed partial class ModuleBinder
     private FunctionSymbol BoxMethod(StructSymbol box, FunctionSymbol required, FunctionSymbol runs, SyntaxNode syntax)
     {
         StructSymbol structure = box.Boxed!.Struct!;
-        var method = new FunctionSymbol(required.Name, structure.Source!, structure.Location, null, isPublic: false)
+        var method = new FunctionSymbol(required.Name, IsOfOther(structure) ? Source : structure.Source!, structure.Location, null, isPublic: false)
         {
             Owner = box,
             FunctionKind = FunctionKind.Method,

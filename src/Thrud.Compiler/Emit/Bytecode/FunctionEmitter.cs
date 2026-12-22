@@ -78,7 +78,7 @@ internal sealed partial class FunctionEmitter
 
     /// <summary>The regions open at this point of the code.</summary>
     private int _openRegions;
-    private readonly SourceText _source;
+    private SourceText _source;
     private FunctionSymbol? _function;
     private int _virtuals;
     private int _labelCount;
@@ -124,6 +124,12 @@ internal sealed partial class FunctionEmitter
         _keeps.Clear();
         _borrowedLocals.Clear();
         _function = function.Function;
+        if (Module.HasOthers)
+        {
+            // Code of a generic of another module has the lines of the file of that one.
+            _source = _function?.Source ?? Module.Tree.Source;
+        }
+
         if (_function is { } owner)
         {
             // Parameters take consecutive registers: the type handles of shared generic code, this, and then one per
@@ -2046,7 +2052,7 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private int EmitHandles(FunctionSymbol function, int start)
     {
-        TypeParameterSymbol[] handles = function.Handles;
+        TypeParameterSymbol[] handles = Module.Own(function).Handles;
         for (int i = 0; i < handles.Length; i++)
         {
             TypeSymbol argument = function.Generic!.Arguments[handles[i].Ordinal];
@@ -2147,7 +2153,7 @@ internal sealed partial class FunctionEmitter
             {
                 // The place is found once, for the value and for the store after the call; its object, if any,
                 // is borrowed only if nothing can release it before then.
-                Place found = PlaceOf(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0))!.Value;
+                Place found = PlaceOf(receiver, borrow: !Writes(function) && !MayReleaseFrom(call, 0))!.Value;
                 if (found.Index >= 0 && Registers.IsWindow(found.Index))
                 {
                     // An index that another call gave: this one writes the window before the store.
@@ -2171,7 +2177,7 @@ internal sealed partial class FunctionEmitter
             }
             else if (receiver.Type.IsReference)
             {
-                ObjectValue(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0), Registers.Window(start + k));
+                ObjectValue(receiver, borrow: !Writes(function) && !MayReleaseFrom(call, 0), Registers.Window(start + k));
             }
             else
             {
@@ -2189,7 +2195,7 @@ internal sealed partial class FunctionEmitter
             if (parameter.IsByReference)
             {
                 // The object that holds the place keeps a count while anything after it may release it.
-                EmitReference((BoundReference)arguments[i], Registers.Window(start + k), borrow: !function.WritesReferences && !MayReleaseFrom(call, i + 1));
+                EmitReference((BoundReference)arguments[i], Registers.Window(start + k), borrow: !Writes(function) && !MayReleaseFrom(call, i + 1));
                 k++;
             }
             else if (parameter.Type.IsReference)
@@ -2363,7 +2369,7 @@ internal sealed partial class FunctionEmitter
             }
 
             if (!type.IsInterface && (type.IsSealed || function.IsSealed) && type.VTable.Length > function.Slot && function.Slot >= 0
-                && (type.IsSealed ? type.VTable[function.Slot] : function) is { HasCode: true } only)
+                && Module.Own(type.IsSealed ? type.VTable[function.Slot] : function) is { HasCode: true } only)
             {
                 // Only this class, or none that overrides it: the method its objects run.
                 Instruction(OpCode.Call, window, wide: IndexOf(only));

@@ -13,7 +13,7 @@ internal sealed partial class Binder
     /// </summary>
     private ModuleSymbol? ModuleNamed(ExpressionSyntax syntax)
     {
-        ModuleSymbol own = _owner.Module;
+        ModuleSymbol own = _owner.Names;
         switch (syntax)
         {
             case NameExpressionSyntax { Name: { Kind: SyntaxKind.Identifier } name }:
@@ -39,7 +39,7 @@ internal sealed partial class Binder
     /// <summary>The type that an expression names, alone or after its module; null, with no error, for anything else.</summary>
     internal StructSymbol? StructNamed(ExpressionSyntax syntax) => syntax switch
     {
-        NameExpressionSyntax { Name: { IsMissing: false } name } => _owner.Module.Lookup(name.ValueText) is [StructSymbol alone] ? alone : null,
+        NameExpressionSyntax { Name: { IsMissing: false } name } => _owner.Names.Lookup(name.ValueText) is [StructSymbol alone] ? alone : null,
         MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name: { IsMissing: false } name, Target: var target } when ModuleNamed(target) is { } module =>
             MembersOf(module, name.ValueText, out _) is [StructSymbol inside] ? inside : null,
         _ => null,
@@ -49,11 +49,11 @@ internal sealed partial class Binder
     private ModuleSymbol? ModuleNamed(SeparatedList<SyntaxToken> path, int count)
     {
         bool isOwn = path[0].ValueText == "module";
-        ModuleSymbol? module = !isOwn && !_owner.Module.HasModuleNames ? null
+        ModuleSymbol? module = !isOwn && !_owner.Names.HasModuleNames ? null
             : Lookup(path[0].ValueText) switch
             {
                 ModuleNameSymbol named => named.Module,
-                null when isOwn => _owner.Module,
+                null when isOwn => _owner.Names,
                 _ => null,
             };
         for (int i = 1; i < count && module is not null; i++)
@@ -101,7 +101,7 @@ internal sealed partial class Binder
 
     private IReadOnlyList<Symbol> MembersOf(ModuleSymbol module, string name, out bool isHidden)
     {
-        if (module != _owner.Module)
+        if (module != _owner.Names)
         {
             return module.Offered(name, out isHidden);
         }
@@ -129,25 +129,11 @@ internal sealed partial class Binder
             return null;
         }
 
-        foreach (Symbol symbol in found)
-        {
-            if (_owner.NotUsableYet(symbol) is { } what)
-            {
-                Report(Codes.NotSupportedYet, what);
-                return null;
-            }
-
-            if (symbol is StructSymbol type)
-            {
-                _owner.NoteType(name, type);
-            }
-        }
-
-        if (module != _owner.Module)
+        if (module != _owner.Names)
         {
             foreach (Symbol symbol in found)
             {
-                _owner.Module.UseFrom(symbol);
+                _owner.Names.UseFrom(symbol);
             }
         }
 

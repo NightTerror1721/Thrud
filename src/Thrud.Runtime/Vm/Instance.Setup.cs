@@ -25,6 +25,12 @@ public sealed unsafe partial class Instance
     /// <summary>The types that the modules share, by their names.</summary>
     internal Dictionary<string, nint> SharedTypes { get; } = [];
 
+    /// <summary>For the name of a shared type, the shared interfaces to which it converts by variance.</summary>
+    internal Dictionary<string, List<nint>> Conversions { get; } = [];
+
+    /// <summary>The storage of the globals that several modules define, by name: that of the first one, with its kind and its type.</summary>
+    internal Dictionary<string, (nint Address, FieldKind Kind, nint Type)> SharedGlobals { get; } = [];
+
     internal IEnumerable<LinkedModule> LoadedModules => _modules.Values;
 
     internal TypeDescriptor* FindStandardType(string name) => (TypeDescriptor*)_standardTypes.GetValueOrDefault(name);

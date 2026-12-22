@@ -73,6 +73,9 @@ public enum TypeFlags : byte
     /// name, that of the first module loaded, to which the others give the interfaces it lacks.
     /// </summary>
     Shared = 8,
+
+    /// <summary>It has <see cref="TypeDefinition.ConvertedFrom"/>.</summary>
+    Converted = 16,
 }
 
 public sealed record FieldDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset);
@@ -122,6 +125,22 @@ public sealed class TypeDefinition
 
     /// <summary>For <see cref="ModuleBuilder.AddImplementation"/>.</summary>
     internal void Add(InterfaceImplementation implementation) => _interfaces = [.. _interfaces, implementation];
+
+    /// <summary>
+    /// For a shared interface, the names of the shared types that convert to it by variance, as
+    /// <c>Source&lt;a::Orc&gt;</c> to <c>Source&lt;a::Creature&gt;</c>: a class that has one, or that is or derives from
+    /// one, has this interface too, whichever module makes it.
+    /// </summary>
+    public string[] ConvertedFrom { get => _convertedFrom; init => SetConversions(value); }
+
+    private string[] _convertedFrom = [];
+
+    /// <summary>For <see cref="ModuleBuilder.SetConversions"/>.</summary>
+    internal void SetConversions(string[] from)
+    {
+        _convertedFrom = from;
+        _flags = from.Length > 0 ? _flags | TypeFlags.Converted : _flags & ~TypeFlags.Converted;
+    }
 
     /// <summary>For <see cref="ModuleBuilder.Publish(int, bool)"/>.</summary>
     internal void Publish(bool isPublic) => _flags |= isPublic ? TypeFlags.Public : TypeFlags.Internal;
@@ -257,7 +276,7 @@ public readonly record struct FrameLayout(int Shared, int Strong, int Weak, int 
 }
 
 /// <param name="IsInternal">Not public, but the other modules of its mod can import it.</param>
-public sealed record GlobalDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset, bool IsPublic, bool IsInternal = false);
+public sealed record GlobalDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset, bool IsPublic, bool IsInternal = false, bool IsShared = false);
 
 public enum ImportKind : byte
 {

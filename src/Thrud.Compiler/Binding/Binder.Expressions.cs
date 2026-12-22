@@ -116,7 +116,7 @@ internal sealed partial class Binder
             case NameExpressionSyntax name:
                 return BindName(name, target);
             case GenericNameExpressionSyntax generic:
-                return BindGenericName(generic, target);
+                return BindGenericName(generic, generic.Name, generic.TypeArguments, Lookup(generic.Name.ValueText), target);
             case PrefixUnarySyntax { Operator.Kind: SyntaxKind.Minus, Operand: LiteralExpressionSyntax literal } negation:
                 return BindLiteral(negation, literal.Token, target, negative: true);
             case PrefixUnarySyntax { Operator.Kind: SyntaxKind.TryQuestion } tryValue:
@@ -1786,7 +1786,9 @@ internal sealed partial class Binder
     private StructSymbol? StaticTarget(ExpressionSyntax syntax) => Unparenthesize(syntax) switch
     {
         NameExpressionSyntax { Name: { IsMissing: false } name } when Lookup(name.ValueText) is StructSymbol structure => structure,
-        GenericNameExpressionSyntax { Name: { IsMissing: false } name } generic when Lookup(name.ValueText) is StructSymbol structure => StaticInstance(structure, generic),
+        GenericNameExpressionSyntax { Name: { IsMissing: false } name } generic when Lookup(name.ValueText) is StructSymbol structure => StaticInstance(structure, generic.TypeArguments, generic),
+        MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: { } arguments, Name.IsMissing: false } inModule when ModuleNamed(inModule.Target) is { } module =>
+            FindIn(module, inModule.Name) is StructSymbol structure ? StaticInstance(structure, arguments, inModule) : null,
         MemberAccessSyntax { Dot.Kind: SyntaxKind.Dot, TypeArguments: null, Name.IsMissing: false } member when ModuleNamed(member.Target) is { } module => FindIn(module, member.Name) as StructSymbol,
         _ => null,
     };
@@ -1954,8 +1956,9 @@ internal sealed partial class Binder
         var parts = new BoundExpression[structure.Fields.Count];
         foreach (FieldSymbol field in structure.Fields)
         {
-            parts[field.Ordinal] = field.Initializer ?? new BoundErrorExpression(syntax);
-            if (field.Initializer?.HasBranches == true)
+            BoundExpression? initial = _owner.InitializerOf(field);
+            parts[field.Ordinal] = initial ?? new BoundErrorExpression(syntax);
+            if (initial?.HasBranches == true)
             {
                 MarkValueBranches();
             }
@@ -2289,7 +2292,7 @@ internal sealed partial class Binder
                 continue;
             }
 
-            bound[i] ??= parameter.DefaultExpression ?? new BoundLiteral(syntax, parameter.Default!.Value);
+            bound[i] ??= parameter.DefaultExpression is { } initial ? _owner.InitializerOf(parameter.Field!) ?? initial : new BoundLiteral(syntax, parameter.Default!.Value);
             if (function.Parameters[i].RefKind == RefKind.In && bound[i] is not BoundReference)
             {
                 bound[i] = MakeInReference(bound[i], function.Parameters[i]);

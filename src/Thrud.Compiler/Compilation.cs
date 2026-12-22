@@ -137,18 +137,20 @@ public sealed class Compilation
 
     private static List<LoweredFunction> Lower(BoundModule module, DiagnosticBag bag)
     {
-        SourceText source = module.Module.Tree.Source;
+        SourceText own = module.Module.Tree.Source;
         var functions = new List<LoweredFunction>();
         foreach (FunctionSymbol function in module.Module.Functions)
         {
             if (module.Bodies.TryGetValue(function, out BoundBlock? body))
             {
+                // Code of a generic of another module is in the file of that one.
+                SourceText source = module.Module.HasOthers ? function.Source ?? own : own;
                 if (module.Instances?.TryGetValue(function, out FunctionSymbol? instance) == true)
                 {
                     // What it warns of, its definition did.
                     var found = new DiagnosticBag();
                     functions.Add(FlowAnalysis.Analyze(Lowerer.Lower(function, body), found, source));
-                    ModuleBinder.ReportInstance(instance, found, bag);
+                    module.Report(instance, found);
                     continue;
                 }
 

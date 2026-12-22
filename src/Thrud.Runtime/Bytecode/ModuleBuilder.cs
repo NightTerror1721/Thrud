@@ -65,6 +65,9 @@ public sealed class ModuleBuilder
         _types[type].Add(implementation);
     }
 
+    /// <summary>Gives a shared interface already defined its <see cref="TypeDefinition.ConvertedFrom"/>.</summary>
+    public void SetConversions(int type, string[] from) => _types[type].SetConversions(from);
+
     /// <summary>Lets other modules import a type already defined: of any mod, or only those of its own.</summary>
     public void Publish(int type, bool isPublic) => _types[type].Publish(isPublic);
 
@@ -122,7 +125,8 @@ public sealed class ModuleBuilder
     /// <summary>Adds a global and returns its byte offset.</summary>
     /// <param name="initialValue">Its bytes in memory form, or empty for zero.</param>
     /// <param name="layout">The size and the alignment of a struct of another module, which the builder does not know.</param>
-    public int DefineGlobal(string name, FieldKind kind, int typeIndex = -1, bool isPublic = false, ReadOnlySpan<byte> initialValue = default, (int Size, int Alignment)? layout = null)
+    /// <param name="isShared">Every module that defines one with this name uses that of the first one loaded, through an import from no module.</param>
+    public int DefineGlobal(string name, FieldKind kind, int typeIndex = -1, bool isPublic = false, ReadOnlySpan<byte> initialValue = default, (int Size, int Alignment)? layout = null, bool isShared = false)
     {
         (int size, int alignment) = kind == FieldKind.Struct
             ? layout ?? (_types[typeIndex].Size, _types[typeIndex].Alignment)
@@ -130,7 +134,7 @@ public sealed class ModuleBuilder
         ArgumentOutOfRangeException.ThrowIfGreaterThan(initialValue.Length, size);
         int offset = AlignUp(_globalSize, alignment);
         _globalSize = offset + size;
-        _globals.Add(new GlobalDefinition(name, kind, typeIndex, offset, isPublic));
+        _globals.Add(new GlobalDefinition(name, kind, typeIndex, offset, isPublic, IsShared: isShared));
         _globalValues.Add((offset, initialValue.ToArray()));
         return offset;
     }
@@ -369,6 +373,14 @@ public sealed class ModuleBuilder
             w.Int32(FinalType(type.ElementType));
             w.Int32Array(Array.ConvertAll(type.TypeArguments, FinalType));
             w.UInt64(type.ComputeLayoutHash());
+            if (type.Flags.HasFlag(TypeFlags.Converted))
+            {
+                w.Int32(type.ConvertedFrom.Length);
+                foreach (string from in type.ConvertedFrom)
+                {
+                    w.String(from);
+                }
+            }
         }
 
         return w.ToArray();
@@ -430,7 +442,7 @@ public sealed class ModuleBuilder
             w.Byte((byte)global.Kind);
             w.Int32(FinalType(global.TypeIndex));
             w.Int32(global.Offset);
-            w.Byte(global.IsPublic ? (byte)1 : global.IsInternal ? (byte)2 : (byte)0);
+            w.Byte(global.IsShared ? (byte)3 : global.IsPublic ? (byte)1 : global.IsInternal ? (byte)2 : (byte)0);
         }
 
         var data = new byte[_globalSize];

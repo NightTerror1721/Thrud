@@ -477,7 +477,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - **Implemented 22 December 2026 for functions:** a handle is passed only for the parameters that the code tests; `T()` makes a copy for each class instead of using `NewDyn`, and arrays of references need no element type yet, so `NewArrayDyn` is not used. See [compiler.md](compiler.md#phase-8-generics).
 - **Implemented 22 December 2026 for types:** each class with its type arguments has a type descriptor of its own, with its fields, vtable, interfaces and type arguments, those of its parents first; the functions in it are shared. A method takes no hidden parameter: it reads the type with `LdTypeArg`. Structs and enums have no descriptor in their values, so their functions take handles as parameters, like generic functions.
 - Interface constraints on value types are still monomorphized, so calls are static and nothing is boxed.
-- Instantiations are created by the compiler of the module that uses them, from the generic definition published in the defining module's metadata (see [modules.md](modules.md)).
+- Instantiations are created by the compiler of the module that uses them, from the generic definition published in the defining module's metadata (see [modules.md](modules.md)). Each module file has its own copy of the code it uses (**implemented 22 December 2026** for the modules of one compilation).
 
 ## Host calls and batches
 
@@ -558,7 +558,7 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Globals | Name, type and offset of each global, and the initial contents of the global area |
 | Debug | Line table (instruction → line) and source file |
 
-Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)). Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
+Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)); the same for a global with that flag, which is imported from a module without name. An interface with the flag `Converted` is followed by the names of the types that convert to it by variance. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
 
 `ThrudModule.Load` checks every size, offset and index, so a corrupt file gives `InvalidModuleException` and nothing else. Tests load all the truncated versions of a module and 40,000 corrupted ones. The format version stays at 0, with no compatibility between versions, until the language is usable.
 

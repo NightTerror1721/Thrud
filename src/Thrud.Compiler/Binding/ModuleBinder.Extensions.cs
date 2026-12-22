@@ -26,13 +26,142 @@ internal sealed partial class ModuleBinder
     /// <summary>Whether some extension declares conversions.</summary>
     internal bool HasExtensionConversions => IsExtensionName(ConversionName);
 
-    internal bool HasExtensions => _extensionNames is not null;
+    private List<ExtensionDeclarationSyntax>? _extensionSyntaxes;
 
-    /// <summary>Whether some extension has a member of the name.</summary>
-    internal bool IsExtensionName(string name) => _extensionNames?.Contains(name) == true;
+    /// <summary>After every other declaration: the types that they extend may be declared after them, or be of a module of the group.</summary>
+    private void DeclareExtensions()
+    {
+        foreach (ExtensionDeclarationSyntax extension in _extensionSyntaxes ?? [])
+        {
+            DeclareExtension(extension);
+        }
+    }
 
-    /// <summary>The extensions, as declared, of the types with the root that have a member of the name; null for none.</summary>
-    internal List<StructSymbol>? ExtensionsOf(object root, string name) => _extended.GetValueOrDefault((name, root));
+    /// <summary>Whether the code being bound sees some extension: of its module, or of one that it imports.</summary>
+    internal bool HasExtensions => _names._extensionNames is not null || _names._seen is not null;
+
+    /// <summary>Whether some extension that it sees has a member of the name.</summary>
+    internal bool IsExtensionName(string name)
+    {
+        ModuleBinder names = _names;
+        if (names._extensionNames?.Contains(name) == true)
+        {
+            return true;
+        }
+
+        foreach ((ModuleBinder other, _) in names._seen ?? [])
+        {
+            if (other._extensionNames!.Contains(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The extensions, as declared, that it sees of the types with the root that have a member of the name; null for none.</summary>
+    internal List<StructSymbol>? ExtensionsOf(object root, string name)
+    {
+        ModuleBinder names = _names;
+        List<StructSymbol>? own = names._extended.GetValueOrDefault((name, root));
+        if (names._seen is null)
+        {
+            return own;
+        }
+
+        // Most names are of one module: its list, as it is.
+        List<StructSymbol>? found = own;
+        foreach ((ModuleBinder other, _) in names._seen)
+        {
+            if (other._extended.TryGetValue((name, root), out List<StructSymbol>? more) && more.Exists(e => MembersSeen(e, name).Count > 0))
+            {
+                found = found is null ? more : [.. found, .. more];
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The members of the name of an extension: of one of another module, those that are not private.</summary>
+    internal IReadOnlyList<Symbol> MembersSeen(StructSymbol extension, string name)
+    {
+        IReadOnlyList<Symbol> members = extension.LookupOwn(name);
+        return extension.Source == Source || !members.Any(IsPrivate) ? members : [.. members.Where(m => !IsPrivate(m))];
+
+        static bool IsPrivate(Symbol member) => member is FunctionSymbol { IsPrivate: true } or PropertySymbol { IsPrivate: true };
+    }
+
+    /// <summary>
+    /// The modules with extensions that this one imports, also through what they import in public, with the imports that
+    /// bring each; null for none.
+    /// </summary>
+    private List<(ModuleBinder Module, List<Import> Imports)>? _seen;
+
+    /// <summary>
+    /// Finds whose extensions this module sees, once those of every module are known. An import brings those of its
+    /// module whichever names it asks for, since an extension has none.
+    /// </summary>
+    private void SeeExtensions()
+    {
+        foreach (Import import in _module.Imports)
+        {
+            Visit(ModuleOf(import), import, [_module]);
+        }
+
+        void Visit(ModuleSymbol? module, Import import, HashSet<ModuleSymbol> visited)
+        {
+            if (module is null || !visited.Add(module))
+            {
+                return;
+            }
+
+            if (_context.Binders.TryGetValue(module.Tree.Source, out ModuleBinder? binder) && binder._extensionNames is not null)
+            {
+                _seen ??= [];
+                int index = _seen.FindIndex(s => s.Module == binder);
+                if (index < 0)
+                {
+                    _seen.Add((binder, [import]));
+                }
+                else if (!_seen[index].Imports.Contains(import))
+                {
+                    _seen[index].Imports.Add(import);
+                }
+            }
+
+            foreach (Import offered in module.Imports)
+            {
+                if (offered.IsPublic)
+                {
+                    Visit(ModuleOf(offered), import, visited);
+                }
+            }
+        }
+
+        static ModuleSymbol? ModuleOf(Import import) => import.From is { } from ? from.Module : (import.Symbols as IReadOnlyList<Symbol>)?.OfType<ModuleNameSymbol>().FirstOrDefault()?.Module;
+    }
+
+    /// <summary>Notes that the code uses an extension: that of another module makes the import that brings it used, the one of the module itself if there is one.</summary>
+    internal void UseExtension(StructSymbol extension)
+    {
+        if (extension.Source == Source || _names._seen is not { } seen)
+        {
+            return;
+        }
+
+        foreach ((ModuleBinder other, List<Import> imports) in seen)
+        {
+            if (other._module.Tree.Source == extension.Source)
+            {
+                bool hasModule = imports.Exists(i => i.From is null);
+                foreach (Import import in imports)
+                {
+                    import.IsUsed |= !hasModule || import.From is null;
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// What two types share when an extension of one can be of the other, parents and interfaces apart: the definition
@@ -91,7 +220,7 @@ internal sealed partial class ModuleBinder
         (object, string) key = (RootOf(type), type.Name);
         if (generic is not null || !_plainExtensions.TryGetValue(key, out StructSymbol? extension) || !extension.Type.IsSameAs(type))
         {
-            extension = StructSymbol.MakeExtension(type, _module.Tree.Source, syntax.Type.Span, syntax, generic, null);
+            extension = StructSymbol.MakeExtension(type, Source, syntax.Type.Span, syntax, generic, null);
             _extensions.Add(extension);
             if (generic is null)
             {
@@ -120,7 +249,7 @@ internal sealed partial class ModuleBinder
                 if (!isWhole && parameters?.Exists(p => p.Name == text) != true && _module.Lookup(text).Count == 0 && TypeSymbol.FromName(text) is null
                     && text is not ("List" or "Map" or "Set" or "Span" or "Array" or "any" or "void"))
                 {
-                    (parameters ??= []).Add(new TypeParameterSymbol(text, _module.Tree.Source, name.Span, parameters.Count));
+                    (parameters ??= []).Add(new TypeParameterSymbol(text, Source, name.Span, parameters.Count));
                 }
 
                 return;
@@ -268,7 +397,7 @@ internal sealed partial class ModuleBinder
                 if (member is FunctionSymbol { IsConversion: false, Property: null } or PropertySymbol && Binder.HasMember(extension.Type, member.Name))
                 {
                     _diagnostics.Add(new Diagnostic(
-                        Codes.ExtensionHidden, _module.Tree.Source, member.Location, [extension.Name, member.Name == IndexerName ? "[…]" : member.Name], []));
+                        Codes.ExtensionHidden, Source, member.Location, [extension.Name, member.Name == IndexerName ? "[…]" : member.Name], []));
                 }
             }
         }

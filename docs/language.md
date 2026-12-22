@@ -1026,7 +1026,7 @@ Limits, so that overloads stay predictable and costs stay visible:
 
 ### Extensions
 
-Extensions add methods and computed properties to types from other modules. They are used where they are imported:
+Extensions add methods and computed properties to types from other modules. They are used in the module that declares them and in those that import it, by its name or only some of its names; `public import` passes them on:
 
 ```thrud
 extend Creature {
@@ -1055,7 +1055,7 @@ extend List<T> {
 
 - **Type parameters:** a name among the type arguments or the elements of the extended type that names no type is a type parameter of the extension, such as the `T` of `List<T>`. It has the constraints that the type asks of its argument there.
 - **Names alone:** inside an extension, the members of the type and those of the extension can be used without `this`. Those of other extensions need it. Blocks that extend the same type without type parameters count as one.
-- **Which one is used:** a member of the type always wins, also if its overloads do not fit the arguments, and the extension gives a warning. Among extensions, the nearest type wins: that of `Orc` before that of its parent `Creature`, and `List<int>` before `List<T>`. If none is nearer, using the member is an error.
+- **Which one is used:** a member of the type always wins, also if its overloads do not fit the arguments, and the extension gives a warning. Among extensions, the nearest type wins: that of `Orc` before that of its parent `Creature`, and `List<int>` before `List<T>`. If none is nearer, using the member is an error: that an extension is of the own module does not count.
 - **Interfaces:** the extension of an interface serves every type that implements it. A struct is copied to a new object for it, with the usual warning.
 - **`any`:** `extend any` serves every type, and is used when no nearer extension has the member. A value type is copied to a new object for it, with the same warning.
 

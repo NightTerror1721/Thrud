@@ -115,6 +115,11 @@ internal sealed partial class Binder
 
         if (syntax.TypeArguments is { } typeArguments)
         {
+            if (!syntax.Name.IsMissing && ModuleNamed(syntax.Target) is { } inside)
+            {
+                return FindIn(inside, syntax.Name) is { } found ? BindGenericName(syntax, syntax.Name, typeArguments, found, target) : new BoundErrorExpression(syntax);
+            }
+
             Error(Codes.NotSupportedYet, typeArguments, "type arguments");
             return new BoundErrorExpression(syntax);
         }
@@ -944,7 +949,7 @@ internal sealed partial class Binder
         {
             foreach (FieldSymbol field in structure.Fields)
             {
-                if (field.Initializer is { } initial)
+                if (_owner.InitializerOf(field) is { } initial)
                 {
                     if (initial.HasBranches)
                     {

@@ -124,8 +124,24 @@ internal sealed class GenericFunction
     public bool IsValue { get; init; }
 
     /// <summary>Where it was first asked for, to report an error that only these arguments give.</summary>
-    public SyntaxNode? RequestedBy { get; set; }
+    public Place? RequestedBy { get; set; }
+
+    /// <summary>With several scripts, the module that has the code: each other one that uses it has a copy, see <see cref="ModuleSymbol.Claim"/>.</summary>
+    public ModuleSymbol? Home { get; set; }
+
+    /// <summary>The same for the copy of the function in another module, which has its own code.</summary>
+    public GenericFunction Copy(ModuleSymbol home)
+    {
+        var copy = (GenericFunction)MemberwiseClone();
+        copy.Code = null;
+        copy.RequestedBy = null;
+        copy.Home = home;
+        return copy;
+    }
 }
+
+/// <summary>A place in the code of a module.</summary>
+internal sealed record Place(SyntaxNode Syntax, SourceText Source);
 
 /// <summary>A generic definition: its parameters, and what checking its body found, which its instances follow.</summary>
 internal sealed class GenericDefinition(TypeParameterSymbol[] parameters)
@@ -268,14 +284,14 @@ internal sealed class GenericType
     /// <summary>In a definition: its initial values are bound, or being bound.</summary>
     public bool HasInitializers { get; set; }
 
-    /// <summary>A class of which the program makes objects, or a parent of one: its virtual methods are emitted.</summary>
+    /// <summary>A class of which the program makes objects, or a parent of one: its virtual methods are emitted. With several scripts, see <see cref="ModuleSymbol.IsLive"/>.</summary>
     public bool IsLive { get; set; }
 
-    /// <summary>Its static fields and its static constructor are in the initializer of the module.</summary>
+    /// <summary>Its static fields and its static constructor are in the initializer of the module. With several scripts, each module knows its own.</summary>
     public bool HasStatics { get; set; }
 
     /// <summary>Where it was first named, to report an error that only these arguments give.</summary>
-    public SyntaxNode? RequestedBy { get; set; }
+    public Place? RequestedBy { get; set; }
 }
 
 /// <summary>The type arguments of an instance, compared by identity: types are interned.</summary>
