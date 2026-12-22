@@ -9,10 +9,15 @@ internal static class IlBackend
     public static CodeTranslator? Create() => null;
 
     public static CodeTranslator? CreateSequential() => null;
+
+    public static CodeTranslator? CreateBackground() => null;
 #else
-    public static CodeTranslator? Create() => new Jit.IlTranslator();
+    public static CodeTranslator? Create() => new Jit.IlTranslator { CallsBeforeCompiling = 0 };
 
     /// <summary>One that compiles with only one thread.</summary>
-    public static CodeTranslator? CreateSequential() => new Jit.IlTranslator { MaxThreads = 1 };
+    public static CodeTranslator? CreateSequential() => new Jit.IlTranslator { CallsBeforeCompiling = 0, MaxThreads = 1 };
+
+    /// <summary>One that compiles only what runs often, while it runs.</summary>
+    public static CodeTranslator? CreateBackground() => new Jit.IlTranslator();
 #endif
 }

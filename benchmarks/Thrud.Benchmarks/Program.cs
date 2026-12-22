@@ -27,6 +27,13 @@ if (args is ["--stages", ..])
     return;
 }
 
+// "--warmup" measures the first runs of each compiled program, with and without IL.
+if (args is ["--warmup", ..])
+{
+    CompiledQuickRun.WarmUp();
+    return;
+}
+
 // "--compiled" compares the programs compiled from Thrud with their hand-written bytecode, and measures the compiler.
 if (args is ["--compiled", ..])
 {

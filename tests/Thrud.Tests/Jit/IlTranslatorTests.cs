@@ -92,7 +92,7 @@ public sealed unsafe class IlTranslatorTests
     public void CompilesWhenTheModuleIsLoaded()
     {
         // Without this, all the other tests would pass even if everything stayed on the interpreter.
-        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = Backends.Il });
         instance.Load(Assembler.Assemble("module m\npublic fn f() {\n  Ret0\n}\npublic co fn g() {\n  Ret0\n}\n"));
         Assert.Equal(CompiledCode.Reach, instance.GetFunction("m", "f").Function->Reach);
 
@@ -306,7 +306,7 @@ public sealed unsafe class IlTranslatorTests
     [Fact]
     public void VirtualCallsFindClassesThatWereLoadedLater()
     {
-        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = Backends.Il });
         ThrudModule zoo = Assembler.Assemble("""
             module zoo
             public interface Loud {
@@ -385,7 +385,7 @@ public sealed unsafe class IlTranslatorTests
     [InlineData(700)]
     public void ShortFunctionsDoNotMakeTheirCallerTooLongToCompile(int calls)
     {
-        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = new IlTranslator() });
+        using Instance instance = new ThrudRuntime().CreateInstance(new InstanceOptions { Translator = Backends.Il });
         instance.Load(Assembler.Assemble($$"""
             module m
             fn one(n: i32) -> (i32) {
@@ -532,7 +532,7 @@ public sealed unsafe class IlTranslatorTests
     public void CallsThroughTheGameEndTheSame(int n, long budget, Status expected)
     {
         var outcomes = new List<(ulong, TrapInfo, string, long, int)>();
-        foreach (CodeTranslator? translator in (CodeTranslator?[])[null, new IlTranslator()])
+        foreach (CodeTranslator? translator in (CodeTranslator?[])[null, Backends.Il])
         {
             var game = new Game();
             var runtime = new ThrudRuntime();

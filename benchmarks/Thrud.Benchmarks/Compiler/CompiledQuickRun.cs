@@ -59,6 +59,35 @@ internal static class CompiledQuickRun
         {
             ReportLoad("IL", module, translator);
             ReportLoad("IL, 1 thread", module, IlBackend.CreateSequential());
+            ReportLoad("IL when hot", module, IlBackend.CreateBackground());
+        }
+    }
+
+    /// <summary>
+    /// What compiling to IL costs at the beginning and when it pays: milliseconds until each program has been loaded
+    /// and has run once, 10 times and 100 times.
+    /// </summary>
+    public static void WarmUp()
+    {
+        Console.WriteLine($"{"Program",-12}{"Interpreter",30}{"IL at load",30}{"IL when hot",30}");
+        foreach (Workload workload in Workloads.All)
+        {
+            if (workload.Source is null || (Environment.GetEnvironmentVariable("THRUD_ONLY") is { } only && only != workload.ToString()))
+            {
+                continue;
+            }
+
+            string line = $"{workload,-12}";
+            foreach (Func<CodeTranslator?> translator in (Func<CodeTranslator?>[])[() => null, IlBackend.Create, IlBackend.CreateBackground])
+            {
+                double[][] runs = [.. Enumerable.Range(0, 5).Select(_ => workload.WarmUp(translator()))];
+                for (int i = 0; i < 3; i++)
+                {
+                    line += string.Create(CultureInfo.InvariantCulture, $"{runs.Select(r => r[i]).Order().ElementAt(2),10:F2}");
+                }
+            }
+
+            Console.WriteLine(line);
         }
     }
 

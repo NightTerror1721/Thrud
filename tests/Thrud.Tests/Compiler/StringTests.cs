@@ -158,7 +158,7 @@ public sealed class StringTests(ITestOutputHelper output)
     public void TheOutputCanCallTheScriptAndFail()
     {
         // Without a Twin, because the output belongs to one instance.
-        foreach (CodeTranslator? translator in (CodeTranslator?[])[null, new IlTranslator()])
+        foreach (CodeTranslator? translator in (CodeTranslator?[])[null, Backends.Il])
         {
             using ThrudModule module = ThrudModule.Load(CompiledScript.Compile("""
                 public fn other(n: int) -> int {

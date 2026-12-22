@@ -103,8 +103,8 @@ internal unsafe struct RuntimeFunction
     public delegate*<HostContext*, ulong*, Status> Host;
 
     /// <summary>
-    /// How to call it from compiled code, with its record already pushed: its own compiled code, or
-    /// <see cref="CompiledCode.Interpret"/>. Null in an instance without a <see cref="CodeTranslator"/>.
+    /// How to call it from compiled code, with its record already pushed: its own compiled code,
+    /// <see cref="CompiledCode.Interpret"/> or <see cref="CompiledCode.InterpretAndCount"/>. Null in an instance without a <see cref="CodeTranslator"/>.
     /// </summary>
     public delegate*<ExecState*, ulong*, Status> Entry;
 
@@ -114,6 +114,12 @@ internal unsafe struct RuntimeFunction
     /// compiled functions costs nothing to the calls between interpreted ones.
     /// </summary>
     public long Reach;
+
+    /// <summary>
+    /// How many more calls it needs to be worth compiling. While it is not 0, <see cref="Entry"/> counts them, and
+    /// <see cref="Reach"/> makes the interpreter call it as if it were compiled.
+    /// </summary>
+    public int CallsLeft;
 
     /// <summary>In registers.</summary>
     public int FrameSize;

@@ -23,6 +23,9 @@ internal static unsafe class CompiledCode
     /// </summary>
     private const int UsableStack = 64 * 1024;
 
+    /// <summary>An execution counts as one call more for each 1,024 units of budget.</summary>
+    private const int WorkPerCallShift = 10;
+
     /// <summary>The <see cref="ExecState.NativeLimit"/> for what is called from here.</summary>
     public static nuint CurrentLimit()
     {
@@ -51,6 +54,43 @@ internal static unsafe class CompiledCode
         }
 
         return Interpreter.Run(s);
+    }
+
+    /// <summary>
+    /// <see cref="Interpret"/> for a function that may be compiled later. The work that it does counts too, because one
+    /// that the game calls once per frame can take most of the time.
+    /// </summary>
+    public static Status InterpretAndCount(ExecState* s, ulong* frame)
+    {
+        RuntimeFunction* f = s->CallTop->Function;
+
+        // Before running it, so that recursion does not use the .NET stack for more calls than these.
+        Count(s, f, 1);
+        long budget = s->Budget;
+        Status status = Interpret(s, frame);
+        if (f->CallsLeft > 0)
+        {
+            Count(s, f, (budget - s->Budget) >> WorkPerCallShift);
+        }
+
+        return status;
+    }
+
+    /// <summary>Counts calls to a function, and asks for its compiled code when there are enough.</summary>
+    private static void Count(ExecState* s, RuntimeFunction* f, long calls)
+    {
+        if (f->CallsLeft > calls)
+        {
+            f->CallsLeft -= (int)calls;
+            return;
+        }
+
+        // From here on it is like any other function of the interpreter, until another thread changes both.
+        f->CallsLeft = 0;
+        f->Entry = &Interpret;
+        f->Reach = f->FrameSize;
+        Instance instance = s->Host.Instance;
+        instance.Options.Translator!.Request(instance, f);
     }
 
     /// <summary>What a compiled function does instead of starting if the .NET stack is below the limit.</summary>
