@@ -73,7 +73,25 @@ internal sealed partial class ModuleBinder
             return known;
         }
 
-        string name = $"{definition.Name}<{string.Join(", ", arguments.Select(a => a.Name))}>";
+        TypeSymbol? extended = definition.IsExtension ? definition.Type.Substitute(generic.Parameters, arguments, _module)! : null;
+        string name = extended?.Name ?? $"{definition.Name}<{string.Join(", ", arguments.Select(a => a.Name))}>";
+        var given = new GenericType
+        {
+            Definition = definition,
+            Arguments = arguments,
+            Parameters = generic.Parameters,
+            Maker = this,
+            HasParameter = Array.Exists(arguments, a => a.HasParameter()),
+            Context = NewContext(name, definition.Location, arguments, generic.Context.Generic!.Shared, generic.Context),
+            StaticContext = NewContext(name, definition.Location, arguments, generic.StaticContext.Generic!.Shared, generic.StaticContext),
+        };
+        if (extended is not null)
+        {
+            StructSymbol extension = StructSymbol.MakeExtension(extended, definition.Source!, definition.Location, definition.Declaration, given, this);
+            generic.Instances.Add(key, extension);
+            return extension;
+        }
+
         var made = new StructSymbol(name, definition.Source!, definition.Location, definition.Declaration, isPublic: false)
         {
             IsReadonly = definition.IsReadonly,
@@ -86,16 +104,7 @@ internal sealed partial class ModuleBinder
             HasData = definition.HasData,
             IsFlags = definition.IsFlags,
             Completer = this,
-            Generic = new GenericType
-            {
-                Definition = definition,
-                Arguments = arguments,
-                Parameters = generic.Parameters,
-                Maker = this,
-                HasParameter = Array.Exists(arguments, a => a.HasParameter()),
-                Context = NewContext(name, definition.Location, arguments, generic.Context.Generic!.Shared, generic.Context),
-                StaticContext = NewContext(name, definition.Location, arguments, generic.StaticContext.Generic!.Shared, generic.StaticContext),
-            },
+            Generic = given,
         };
         generic.Instances.Add(key, made);
         return made;
@@ -211,6 +220,11 @@ internal sealed partial class ModuleBinder
         (DiagnosticBag around, StructSymbol? outer) = StartApart(type);
         switch (part)
         {
+            case TypeParts.Members when type.IsExtension:
+                DeclareMembers(type, (ExtensionDeclarationSyntax)type.Declaration);
+                break;
+            case not TypeParts.Fields when type.IsExtension:
+                break;
             case TypeParts.Members when type.IsEnum:
                 DeclareMembers(type, (EnumDeclarationSyntax)type.Declaration);
                 break;

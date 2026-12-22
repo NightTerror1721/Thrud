@@ -229,6 +229,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor InvalidConversion = E(2168, "The conversion from {0} to {1} cannot be declared: {2}.");
     public static readonly DiagnosticDescriptor InvalidEquality = E(2169, "The '{0}' of '{1}' must {2}.");
     public static readonly DiagnosticDescriptor EqualsWithoutHash = E(2170, "'{0}' has its own 'equals' and needs its own 'hash() -> int': two equal values must have the same hash, or maps and sets do not find them.");
+    public static readonly DiagnosticDescriptor CannotExtend = E(2171, "'{0}' cannot be extended: {1}.");
+    public static readonly DiagnosticDescriptor ExtensionMember = E(2172, "An extension cannot have {0}: it adds methods, computed properties, static functions and explicit conversions.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -252,6 +254,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor ImplicitThrows = W(9008, "An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'.");
     public static readonly DiagnosticDescriptor ImplicitCreates = W(9009, "This implicit conversion creates a {0}, a cost that nothing shows where it is used.");
     public static readonly DiagnosticDescriptor EqualityOverload = W(9010, "This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it.");
+    public static readonly DiagnosticDescriptor ExtensionHidden = W(9011, "'{0}' has its own member '{1}', which is used instead of this one.");
     public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant.");
     public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
@@ -288,9 +291,9 @@ public static class Codes
         ProtectedMember, WeakNeedsNullableClass, PropertyWithoutGet, PropertyWithoutSet, IndexerNeedsBodies,
         PropertyValueNeedsStorage, NoIndexer, IndexCount, StaticConstructorTwice, StaticConstructorShape, NullInTuple, WeakByReference, SuperAlone, ArrayNeedsZero, BadArrayPosition, ArrayElementType, ListElementType, ListElementTypes, MapTypes, MapEntryTypes, RepeatedKey, LiteralShape, StackOnlyPlace, SpanEscapes, SpanReturn, ForRefCollection, FixedArrayLength, FixedArrayTooLarge, FixedIndexOutOfRange, FixedLiteralCount, ParamsParameter, ExternOutsideHost, ExternWithBody, UnknownModule, NotImportable, ImportedTwice, DuplicateModule, OverloadNeedsType,
         LambdaParameterCount, LambdaNeedsTypes, CannotCapture, AssignCaptured, EventInStruct, EventParameter, RaiseOutside, CatchUnreachable, RethrowOutsideCatch, LeaveCleanup, NotCloseable,
-        ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash,
+        ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden,
     ];
 }

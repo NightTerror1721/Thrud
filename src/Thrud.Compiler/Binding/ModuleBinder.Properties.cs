@@ -19,9 +19,9 @@ internal sealed partial class ModuleBinder
     private void DeclareProperty(StructSymbol structure, PropertyDeclarationSyntax syntax)
     {
         Modifiers allowed = structure.IsInterface ? Modifiers.None
-            : structure.IsClass ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed
+            : structure is { IsClass: true, IsExtension: false } ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed
             : Modifiers.Static;
-        Modifiers modifiers = CheckModifiers(syntax, allowed, structure.IsClass);
+        Modifiers modifiers = CheckModifiers(syntax, allowed, structure is { IsClass: true, IsExtension: false });
         bool isIndexer = syntax.Name.Kind == SyntaxKind.ThisKeyword;
         bool isStatic = modifiers.Has(Modifiers.Static);
         if (isStatic && (isIndexer || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed)) != 0))
@@ -90,6 +90,12 @@ internal sealed partial class ModuleBinder
             needsStorage = false;
         }
 
+        if (needsStorage && structure.IsExtension)
+        {
+            Error(Codes.ExtensionMember, syntax.Name, "properties with storage");
+            return;
+        }
+
         if (needsStorage && structure.IsEnum && !isStatic)
         {
             Error(Codes.EnumMember, syntax.Name, "properties with storage: its data goes in its cases");
@@ -142,7 +148,7 @@ internal sealed partial class ModuleBinder
                 {
                     isPrivate = true;
                 }
-                else if (modifier.Kind == SyntaxKind.ProtectedKeyword && structure.IsClass && !structure.IsInterface)
+                else if (modifier.Kind == SyntaxKind.ProtectedKeyword && structure is { IsClass: true, IsInterface: false, IsExtension: false })
                 {
                     isProtected = true;
                 }
@@ -182,7 +188,7 @@ internal sealed partial class ModuleBinder
                 IsOverride = modifiers.Has(Modifiers.Override),
                 IsSealed = modifiers.Has(Modifiers.Sealed),
                 IsVirtual = isVirtual,
-                ExportName = $"{structure.Name}.{name}.{(isSetter ? "set" : "get")}",
+                ExportName = $"{structure.ExportPrefix}.{name}.{(isSetter ? "set" : "get")}",
             };
             if (body is null && !accessorAbstract)
             {

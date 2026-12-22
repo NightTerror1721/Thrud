@@ -321,7 +321,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `++` and `--`: the step `operator ++(a: T) -> T`, and the forms `operator prefix ++(ref x: T)` and `operator postfix ++(ref x: T)`, each optional. A `readonly` type cannot have them, except the step.
 - Extensions can have methods, `co fn`, computed properties, and static members without storage. They see what any code of their module sees: `public` members, and `internal` ones if the type is of the same mod; never `private` or `protected` ones.
 - They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<int>`).
-- They exist where their module is imported. A member of the type wins over an extension, with a warning. If two imported extensions offer the same, using it is an error.
+- They can also extend the types of the language, interfaces, enums, tuples and function types; not a type that can be null, a view, or a type parameter alone. The names in the extended type that name no type are the type parameters of the extension.
+- They exist where their module is imported. A member of the type wins over an extension, with a warning. Among extensions wins that of the nearest type: a class before its parents and interfaces, and given arguments before a type parameter. If two imported extensions offer the same and none is nearer, using it is an error.
 
 ## Generics
 

@@ -334,14 +334,16 @@ internal sealed partial class Binder
     private static FunctionSymbol? DeclaredConversion(BoundExpression value, TypeSymbol to, bool isExplicit, out FunctionSymbol? other)
     {
         other = null;
-        if (!HasConversions(value.Type) && !HasConversions(to.NonNull))
-        {
-            return null;
-        }
+        return !HasConversions(value.Type) && !HasConversions(to.NonNull) ? null
+            : BestConversion(ConversionsFrom(value.Type).Concat(DefinerOf(to.NonNull)?.LookupOwn(ModuleBinder.ConversionName) ?? []), value, to, isExplicit, out other);
+    }
 
+    private static FunctionSymbol? BestConversion(IEnumerable<Symbol> candidates, BoundExpression value, TypeSymbol to, bool isExplicit, out FunctionSymbol? other)
+    {
+        other = null;
         FunctionSymbol? best = null;
         int bestFit = 0;
-        foreach (Symbol member in ConversionsFrom(value.Type).Concat(DefinerOf(to.NonNull)?.LookupOwn(ModuleBinder.ConversionName) ?? []))
+        foreach (Symbol member in candidates)
         {
             var function = (FunctionSymbol)member;
             if (function == best || (!isExplicit && !function.IsImplicit) || function.Parameters is not [var parameter])
@@ -374,7 +376,7 @@ internal sealed partial class Binder
     /// <summary>The value converted by what a type declares, once no conversion of the language applies; null when none does.</summary>
     private BoundExpression? ConvertDeclared(BoundExpression value, TypeSymbol type, SyntaxNode syntax, bool isExplicit)
     {
-        if (!_owner.HasOperators || (!HasConversions(value.Type) && !HasConversions(type.NonNull)) || Conversions.Classify(value.Type, type) != ConversionKind.None)
+        if (!_owner.HasOperators || (!(isExplicit && _owner.HasExtensionConversions) && !HasConversions(value.Type) && !HasConversions(type.NonNull)) || Conversions.Classify(value.Type, type) != ConversionKind.None)
         {
             return null;
         }
@@ -384,6 +386,12 @@ internal sealed partial class Binder
         if (chosen is null || FitOf(value, chosen.Parameters[0].Type) == 0)
         {
             chosen = DeclaredConversion(value, type, isExplicit, out FunctionSymbol? other);
+            if (chosen is null && isExplicit && _owner.HasExtensionConversions)
+            {
+                // Those of extensions, once the types have none.
+                chosen = BestConversion(ExtensionConversions(value.Type, type.NonNull), value, type, isExplicit, out other);
+            }
+
             if (chosen is null)
             {
                 return null;
@@ -403,7 +411,7 @@ internal sealed partial class Binder
     /// For <c>T(x)</c>, with <c>x</c> bound, the conversions to <c>T</c> that the type of <c>x</c> or <c>T</c> declare
     /// and that take it as it is. The constructors of <c>T</c> are candidates with them.
     /// </summary>
-    private static List<Symbol> ConversionsTo(StructSymbol type, BoundExpression value, bool deduces)
+    private List<Symbol> ConversionsTo(StructSymbol type, BoundExpression value, bool deduces)
     {
         var found = new List<Symbol>();
         foreach (Symbol member in type.LookupOwn(ModuleBinder.ConversionName))
@@ -422,6 +430,20 @@ internal sealed partial class Binder
             if ((deduces ? made?.Definition == type : made == type) && FitOf(value, function.Parameters[0].Type) > 0 && !found.Contains(function))
             {
                 found.Add(function);
+            }
+        }
+
+        if (found.Count == 0 && _owner.HasExtensionConversions)
+        {
+            // Those of extensions, once the types have none.
+            foreach (Symbol member in ExtensionConversions(value.Type, type.Type))
+            {
+                var function = (FunctionSymbol)member;
+                StructSymbol? made = function.ReturnType.Struct ?? function.ReturnType.Class;
+                if ((deduces ? made?.Definition == type : made == type) && FitOf(value, function.Parameters[0].Type) > 0)
+                {
+                    found.Add(function);
+                }
             }
         }
 

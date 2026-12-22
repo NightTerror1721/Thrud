@@ -551,8 +551,17 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        switch (Lookup(name.ValueText))
+        object? found = Lookup(name.ValueText);
+        if (ReferenceEquals(found, s_languageMember))
         {
+            return BindMemberAccess(ThisMember(syntax), target);
+        }
+
+        switch (found)
+        {
+            case GlobalSymbol { IsPrivate: true, Owner: { } owner } hidden when !IsAround(owner):
+                Error(Codes.PrivateMember, syntax, hidden.Name, owner.Name);
+                return new BoundErrorExpression(syntax);
             case VariableSymbol variable:
                 return ReadVariable(syntax, variable);
             case ConstantSymbol constant:
@@ -1303,6 +1312,11 @@ internal sealed partial class Binder
         return BindNullConditional(syntax, member.Target, value =>
         {
             value = Constrained(value, name);
+            if (_owner.HasExtensions && ExtensionMembers(value.Type, name) is { } added)
+            {
+                return BindExtensionCall(syntax, member, value, name, added);
+            }
+
             return MethodsOf(value, member) is { Count: > 0 } methods
                 ? BindCall(syntax, name, methods, Inputs(arguments), value)
                 : new BoundErrorExpression(syntax);
@@ -1313,6 +1327,11 @@ internal sealed partial class Binder
     {
         ExpressionSyntax callee = Unparenthesize(syntax.Target);
         IReadOnlyList<ArgumentSyntax> arguments = syntax.Arguments.Arguments.Items;
+        if (_owner.HasExtensions && callee is NameExpressionSyntax alone && ReferenceEquals(Lookup(alone.Name.ValueText), s_languageMember))
+        {
+            callee = ThisMember(alone);
+        }
+
         switch (callee)
         {
             case NameExpressionSyntax { Name: var name } when !name.IsMissing:
@@ -1414,6 +1433,11 @@ internal sealed partial class Binder
                         return BindCall(syntax, name, functions, Inputs(arguments), receiver: null, deducesOwner: deduces);
                     }
 
+                    if (_owner.HasExtensions && (deduces ? OpenExtensionMembers(structure, name) : ExtensionMembers(structure.Type, name)) is { } given)
+                    {
+                        return BindStaticExtensionCall(syntax, member, name, given, deduces);
+                    }
+
                     Error(structure.Lookup(name).Count == 0 ? Codes.NoMember : Codes.NotAFunction, member.Name, structure.Lookup(name).Count == 0 ? structure.Name : $"{structure.Name}.{name}", name);
                     break;
                 }
@@ -1421,6 +1445,11 @@ internal sealed partial class Binder
                 if (member.Target is KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression } super)
                 {
                     return BindSuperCall(syntax, super, member, arguments);
+                }
+
+                if (_owner.HasExtensions && LanguageTarget(member.Target, name) is { } language && ExtensionMembers(language, name) is { } ofLanguage)
+                {
+                    return BindStaticExtensionCall(syntax, member, name, ofLanguage, deduces: false);
                 }
 
                 BoundExpression receiver = BindReceiver(member.Target);
@@ -1436,6 +1465,11 @@ internal sealed partial class Binder
                 }
 
                 receiver = Constrained(receiver, name);
+                if (_owner.HasExtensions && ExtensionMembers(receiver.Type, name) is { } added)
+                {
+                    return BindExtensionCall(syntax, member, receiver, name, added);
+                }
+
                 if (name is "equals" or "hash" or "toString" or "compareTo" && BindAutomaticMember(syntax, name, receiver, arguments) is { } automatic)
                 {
                     return automatic;
@@ -2097,7 +2131,15 @@ internal sealed partial class Binder
 
         // The receiver: a method needs one, a static function or a constructor has none.
         FunctionSymbol declared = function;
-        if (ValueBehind(receiver) is { } behind)
+        if (receiver is not null && function is { FunctionKind: FunctionKind.Method, Owner: { IsExtension: true } extension })
+        {
+            receiver = AsExtended(receiver, extension, syntax);
+            if (receiver.Type.IsError)
+            {
+                return receiver;
+            }
+        }
+        else if (ValueBehind(receiver) is { } behind)
         {
             // A struct in generic code: its own method, called without boxing it.
             if (_owner.ImplementationOf(behind.Type.Struct!, function) is not { } own)

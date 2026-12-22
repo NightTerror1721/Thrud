@@ -695,6 +695,11 @@ internal sealed partial class Binder
         }
 
         IReadOnlyList<Symbol> found = owner?.Lookup(name) ?? [];
+        if (_owner.HasExtensions && ExtensionMembers(receiver?.Type ?? owner!.Type, name) is { } added)
+        {
+            found = added;
+        }
+
         if (found.Count == 0 || found[0] is not FunctionSymbol)
         {
             Error(found.Count == 0 ? Codes.NoMember : Codes.NotAFunction, member.Name, found.Count == 0 ? owner?.Name ?? receiver!.Type.Name : $"{owner!.Name}.{name}", name);

@@ -193,6 +193,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2168", "struct A { operator int(a: int) => a }")]
     [InlineData("TH2169", "class A { fn hash() -> int => 1 }")]
     [InlineData("TH2170", "class A { override fn equals(other: A) -> bool => true }")]
+    [InlineData("TH2171", "class C { }\nextend C? { }")]
+    [InlineData("TH2172", "class C { }\nextend C { var x = 1 }")]
     [InlineData("TH2151", "class A { fn close() { } }\nfn f() { using a = A() }")]
     [InlineData("TH2151", "fn f() { using a = 1 }")]
     [InlineData("TH2151", "interface Closeable { fn close() }\nclass A: Closeable { fn close() { } }\nfn f() { using a = A() }")]
@@ -220,6 +222,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9008", "struct A { implicit operator int(a: A) { throw Exception(\"x\") } }")]
     [InlineData("TH9009", "class A { }\nstruct B { implicit operator A(b: B) => A() }")]
     [InlineData("TH9010", "class A { override fn equals(other: A) -> bool => true\n override fn hash() -> int => 1 }\nclass B: A { fn equals(other: B) -> bool => true }")]
+    [InlineData("TH9011", "class C { fn v() { } }\nextend C { fn v() { } }")]
     [InlineData("TH9006", "class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }")]
     public void MistakeGivesItsCode(string code, string source)
     {
