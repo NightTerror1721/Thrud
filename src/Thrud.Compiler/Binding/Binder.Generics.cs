@@ -833,8 +833,8 @@ internal sealed partial class Binder
     }
 
     /// <summary>
-    /// <c>==</c> and <c>===</c> on values of a type parameter. In shared code a <c>T</c> may be a string, which is
-    /// compared by its text; one known to be a class is compared by identity.
+    /// <c>==</c> and <c>===</c> on values of a type parameter. In shared code the class of a <c>T</c> is that of the
+    /// object: a string is compared by its text, and one with its own <c>equals</c> with it.
     /// </summary>
     private BoundExpression BindParameterEquality(SyntaxNode syntax, BinaryOperator op, SyntaxToken operatorToken, BoundExpression left, BoundExpression right, TypeSymbol common)
     {
@@ -851,12 +851,8 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (!common.IsReference || isIdentity || Conversions.IsObject(common) || left.Constant is not null || right.Constant is not null)
-        {
-            return new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, null);
-        }
-
-        BoundExpression equal = CallOf(syntax, IntrinsicFunctions.ObjectEquals, left, right);
-        return op == BinaryOperator.Equal ? equal : new BoundUnary(syntax, UnaryOperator.LogicalNot, equal, null);
+        return !common.IsReference || isIdentity || left.Constant is not null || right.Constant is not null
+            ? new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, null)
+            : BindEquality(syntax, op, left, right);
     }
 }

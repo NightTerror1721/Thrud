@@ -228,6 +228,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2166 | error | '{0}' has both '{1}' and '{2}', and one converts to the other. |
 | TH2167 | error | The operator '{0}' of '{1}' {2}. |
 | TH2168 | error | The conversion from {0} to {1} cannot be declared: {2}. |
+| TH2169 | error | The '{0}' of '{1}' must {2}. |
+| TH2170 | error | '{0}' has its own 'equals' and needs its own 'hash() -> int': two equal values must have the same hash, or maps and sets do not find them. |
 
 ## Flow
 
@@ -261,3 +263,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9007 | warning | This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant. |
 | TH9008 | warning | An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'. |
 | TH9009 | warning | This implicit conversion creates a {0}, a cost that nothing shows where it is used. |
+| TH9010 | warning | This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it. |

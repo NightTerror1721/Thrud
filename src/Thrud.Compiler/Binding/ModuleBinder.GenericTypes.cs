@@ -450,6 +450,7 @@ internal sealed partial class ModuleBinder
             if (constructs && function.IsClassConstructor && !owner.Generic.IsLive)
             {
                 owner.Generic.IsLive = true;
+                _live.Add(owner);
                 UseVirtuals(owner, function.Generic!.RequestedBy);
             }
 

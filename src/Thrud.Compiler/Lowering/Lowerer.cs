@@ -921,6 +921,16 @@ public sealed partial class Lowerer
     /// </summary>
     private BoundExpression LowerCall(BoundCall call)
     {
+        if (call.Function.Replacement is { } intrinsic)
+        {
+            // Without strings, the identity of the two objects: one instruction.
+            return LowerExpression(
+                intrinsic == IntrinsicFunctions.ObjectEquals && Conversions.IsObject(call.Arguments[0].Type) && Conversions.IsObject(call.Arguments[1].Type)
+                    ? new BoundBinary(call.Syntax, BinaryOperator.Equal, call.Arguments[0], call.Arguments[1], TypeSymbol.Bool, null)
+                    : new BoundCall(call.Syntax, intrinsic, call.Arguments, []),
+                used: true);
+        }
+
         BoundExpression? receiver = call.Receiver;
         if (receiver is not null && call.Function.ChangesThis)
         {

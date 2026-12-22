@@ -15,7 +15,8 @@ namespace Thrud.Runtime;
 // writes the fields itself can make a map wrong but never reach memory outside its arrays.
 //
 // Keys are numbers, bool, char, enums and references. Numbers compare by their bits, with 0.0 and -0.0 one
-// key, and every NaN another; strings compare by their bytes; other references by identity. The work of a
+// key, and every NaN another; strings compare by their bytes; other references by identity. For any other key
+// the script has the hash and the comparison, and uses first, next and append. The work of a
 // call is taken from the instruction budget, chains included, so keys chosen to collide only make a script
 // slower to itself.
 public static unsafe partial class Intrinsics
@@ -123,7 +124,7 @@ public static unsafe partial class Intrinsics
             FieldKind.F32 => MapShape.KeyF32,
             FieldKind.F64 => MapShape.KeyF64,
             FieldKind.Ref => MapShape.KeyRef,
-            < FieldKind.Bool or > FieldKind.Handle => MapShape.None,
+            < FieldKind.Bool or > FieldKind.Handle => MapShape.KeyOther,
             _ => FieldKinds.SizeOf(key) switch
             {
                 1 => MapShape.Key1,
@@ -389,6 +390,22 @@ public static unsafe partial class Intrinsics
     /// <summary>Adds an entry for a key that the map does not have, with a zero value, and gives its index.</summary>
     private static Status Add(ExecState* s, ref MapParts map, in MapKey key, out int index)
     {
+        Status status = Append(s, ref map, key.Hash, out index);
+        if (status == Status.Ok)
+        {
+            WriteKey(map.At(index) + 8, map.Keys, key.Bits);
+            if (map.Keys == MapShape.KeyRef)
+            {
+                Heap.Retain(key.Bits);
+            }
+        }
+
+        return status;
+    }
+
+    /// <summary>An entry with this hash at the end of the array, with its key and value zero.</summary>
+    private static Status Append(ExecState* s, ref MapParts map, int hash, out int index)
+    {
         index = -1;
         if (map.Buckets == null || map.Used == map.Capacity)
         {
@@ -403,15 +420,9 @@ public static unsafe partial class Intrinsics
 
         index = map.Used;
         byte* entry = map.At(index);
-        ref int bucket = ref map.Buckets[key.Hash & map.Mask];
+        ref int bucket = ref map.Buckets[hash & map.Mask];
         *(int*)entry = bucket;
-        *(int*)(entry + 4) = key.Hash;
-        WriteKey(entry + 8, map.Keys, key.Bits);
-        if (map.Keys == MapShape.KeyRef)
-        {
-            Heap.Retain(key.Bits);
-        }
-
+        *(int*)(entry + 4) = hash;
         bucket = index + 1;
         SetSizes(ref map, map.Count + 1, map.Used + 1);
         return Status.Ok;
@@ -546,6 +557,11 @@ public static unsafe partial class Intrinsics
     private static Status OpenWithKey(ExecState* s, ulong* w, out MapParts map, out MapKey key)
     {
         Status status = OpenMap(s, w[0], out map);
+        if (status == Status.Ok && map.Keys == MapShape.KeyOther)
+        {
+            status = Status.InvalidCast;
+        }
+
         key = status == Status.Ok ? KeyOf(s, map, w[1]) : default;
         return status;
     }
@@ -689,6 +705,76 @@ public static unsafe partial class Intrinsics
         }
 
         return (uint)index >= (uint)map.Used || *(int*)map.At(index) == Removed ? Status.IndexOutOfRange : RemoveEntry(s, ref map, index);
+    }
+
+    // Keys that the script compares: structs, tuples, and objects whose class says when two are equal. The script
+    // computes the hash and walks the entries that have it, and what is kept in the map stays native.
+
+    /// <summary>The first entry with this hash, or -1.</summary>
+    private static Status MapFirst(ExecState* s, ulong* w)
+    {
+        Status status = OpenMap(s, w[0], out MapParts map);
+        int hash = (int)w[1];
+        return status != Status.Ok ? status
+            : map.Buckets == null ? Return(w, -1)
+            : WithHash(s, w, map, map.Buckets[hash & map.Mask], hash);
+    }
+
+    /// <summary>The next entry after this one with its same hash, or -1.</summary>
+    private static Status MapNext(ExecState* s, ulong* w)
+    {
+        Status status = OpenMap(s, w[0], out MapParts map);
+        int index = (int)w[1];
+        if (status != Status.Ok)
+        {
+            return status;
+        }
+
+        if ((uint)index >= (uint)map.Used)
+        {
+            // The comparison of the keys changed the map.
+            return Status.InvalidOperation;
+        }
+
+        byte* entry = map.At(index);
+        return WithHash(s, w, map, *(int*)entry, *(int*)(entry + 4));
+    }
+
+    /// <param name="next">The entry to start from, plus one.</param>
+    private static Status WithHash(ExecState* s, ulong* w, in MapParts map, int next, int hash)
+    {
+        int steps = 0;
+        while (next > 0)
+        {
+            if (next > map.Used || ++steps > map.Used)
+            {
+                Charge(s, (long)steps << 4);
+                return Status.IndexOutOfRange;
+            }
+
+            byte* entry = map.At(next - 1);
+            if (*(int*)(entry + 4) == hash)
+            {
+                break;
+            }
+
+            next = *(int*)entry;
+        }
+
+        Charge(s, (long)steps << 4);
+        return Return(w, next > 0 ? next - 1 : -1);
+    }
+
+    /// <summary>A new entry with this hash, whose key and value the script then stores: its index.</summary>
+    private static Status MapAppend(ExecState* s, ulong* w)
+    {
+        Status status = OpenMap(s, w[0], out MapParts map);
+        if (status != Status.Ok || (status = Append(s, ref map, (int)w[1], out int index)) != Status.Ok)
+        {
+            return status;
+        }
+
+        return Return(w, index);
     }
 
     /// <summary><c>clear</c>: releases every entry and keeps the arrays.</summary>

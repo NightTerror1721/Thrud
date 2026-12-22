@@ -63,6 +63,9 @@ internal enum MapShape : byte
     KeyF32,
     KeyF64,
     KeyRef,
+
+    /// <summary>A key that only the script can read, such as one that starts with a function value.</summary>
+    KeyOther,
 }
 
 internal unsafe struct TypeDescriptor

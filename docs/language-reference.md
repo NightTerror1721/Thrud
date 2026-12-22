@@ -257,7 +257,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - Changing a field works through a path that can be modified: `points[2].y = 0`. On a temporary it is an error. Through a property with `get` and `set`, `enemy.position.x += 1` reads, changes and assigns it: with a property of the host, two crossings.
 - A method that is not `readonly` can replace the whole value: `this = …`.
 - **`with`** evaluates in the order written, on visible fields. It can change `let` fields only if the struct uses the automatic constructor, so as not to skip the checks of a written one.
-- `equals(other: T)`, `equals(other: any)` (both used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. Replacing an `equals` requires replacing `hash()`.
+- `equals(other: T)`, `equals(other: any)` (both used by `==`), `hash()` and `toString()` (`Vector2(x: 3, y: 4)`) are automatic. Replacing an `equals` requires replacing `hash()`; both are `readonly` without saying so, and `other` is read-only.
 
 ## Classes
 
@@ -273,7 +273,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
 - `this` cannot be assigned in a class. `super` is not a value.
-- By default `equals`, and so `==`, is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. The parameter of the typed `equals` has the type of the class that first declares it; `equals(other: any)` is also virtual. `equals` never receives null: `==` handles it before.
+- By default `equals`, and so `==`, is identity, `hash()` agrees with it and `toString()` gives the class name; the three are `virtual`, as if an invisible root declared them, and are replaced with `override`. The parameter of the typed `equals` has the type of the class that first declares it; `equals(other: any)` is also virtual. A replaced `equals` or `hash()` is `readonly`, as in structs. `equals` never receives null: `==` handles it before.
 
 ## Properties and indexers
 

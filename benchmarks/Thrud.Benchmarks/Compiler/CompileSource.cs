@@ -1165,6 +1165,29 @@ internal static class CompileSource
         string Name(string op, string function) => asFunctions ? "static fn " + function : "operator " + op;
     }
 
+    /// <summary>
+    /// Equality: for each part a struct, an enum with data and a class with its own <c>equals</c>, and functions that
+    /// compare them, hash them and use them as keys.
+    /// </summary>
+    public static string GenerateEquality(int lines)
+    {
+        var text = new StringBuilder("module generated\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            string cell = $"Cell{f}", order = $"Order{f}", item = $"Item{f}";
+            text.Append($"struct {cell} {{\n  let x: int\n  let y: int\n}}\n\n")
+                .Append($"enum {order} {{\n  Wait\n  Go(to: {cell})\n  Say(text: string, times: int)\n}}\n\n")
+                .Append($"class {item} {{\n  let id: int\n  let at: {cell}\n\n  constructor(id: int, at: {cell}) {{\n    this.id = id\n    this.at = at\n  }}\n\n")
+                .Append($"  override fn equals(other: {item}) -> bool => id == other.id && at == other.at\n  override fn hash() -> int => id * 31 + at.hash()\n}}\n\n")
+                .Append($"fn same{f}(a: {order}, b: {order}, c: {item}?, d: {item}?) -> bool {{\n  if a == b {{\n    return true\n  }}\n\n  return c != d\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let seen: Map<{cell}, int> = Map()\n  let items: Set<{item}> = Set()\n")
+                .Append($"  for i in 0..n {{\n    let at = {cell}(i % {f % 7 + 2}, i % 3)\n    seen[at] = (seen.get(at) ?? 0) + 1\n    items.add({item}(i % 5, at))\n  }}\n\n")
+                .Append($"  let last = {cell}(1, 2)\n  if same{f}(.Go(last), .Go({cell}(n, 2)), null, {item}(n, last)) {{\n    return seen.length\n  }}\n\n  return items.length + (n, last).hash()\n}}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

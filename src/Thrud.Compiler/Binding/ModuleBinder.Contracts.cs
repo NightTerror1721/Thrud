@@ -171,6 +171,7 @@ internal sealed partial class ModuleBinder
         }
 
         box.HasBoxes = true;
+        _live.Add(box);
         structure.NeedVirtuals();
         var made = new Dictionary<FunctionSymbol, FunctionSymbol>();
         foreach (StructSymbol contract in structure.AllInterfaces)

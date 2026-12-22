@@ -22,6 +22,16 @@ internal static class IntrinsicFunctions
     /// <summary><c>==</c> of two references whose class shared code does not know: strings by their text, others by identity.</summary>
     public static FunctionSymbol ObjectEquals { get; } = Make("object.equals", TypeSymbol.Bool, TypeSymbol.Environment, TypeSymbol.Environment);
 
+    /// <summary>The hash of a reference that agrees with it: a string's from its text, another object's from its identity; 0 for null.</summary>
+    public static FunctionSymbol ObjectHash { get; } = Make("object.hash", TypeSymbol.I32, TypeSymbol.Environment);
+
+    public static FunctionSymbol HashF32 { get; } = Make("math.hash_f32", TypeSymbol.I32, TypeSymbol.F32);
+
+    /// <summary>The hash of the function of a function value, without its environment.</summary>
+    public static FunctionSymbol HashFunction { get; } = Make("fn.hash", TypeSymbol.I32, TypeSymbol.FunctionPointer);
+
+    public static FunctionSymbol HashF64 { get; } = Make("math.hash_f64", TypeSymbol.I32, TypeSymbol.F64);
+
     public static FunctionSymbol Compare { get; } = Make("string.compare", TypeSymbol.I32, TypeSymbol.String, TypeSymbol.String);
 
     public static FunctionSymbol Hash { get; } = Make("string.hash", TypeSymbol.I32, TypeSymbol.String);
@@ -69,10 +79,10 @@ internal static class IntrinsicFunctions
 
     private static readonly FunctionSymbol s_find = Make("map.find", TypeSymbol.I32, s_map, TypeSymbol.U64);
     private static readonly FunctionSymbol s_findRef = Make("map.find_ref", TypeSymbol.I32, s_map, TypeSymbol.String);
-    private static readonly FunctionSymbol s_at = Make("map.at", TypeSymbol.I32, s_map, TypeSymbol.U64);
-    private static readonly FunctionSymbol s_atRef = Make("map.at_ref", TypeSymbol.I32, s_map, TypeSymbol.String);
     private static readonly FunctionSymbol s_insert = Writing(Make("map.insert", TypeSymbol.I32, s_map, TypeSymbol.U64));
     private static readonly FunctionSymbol s_insertRef = Writing(Make("map.insert_ref", TypeSymbol.I32, s_map, TypeSymbol.String));
+    private static readonly FunctionSymbol s_at = At(Make("map.at", TypeSymbol.I32, s_map, TypeSymbol.U64), s_insert);
+    private static readonly FunctionSymbol s_atRef = At(Make("map.at_ref", TypeSymbol.I32, s_map, TypeSymbol.String), s_insertRef);
     private static readonly FunctionSymbol s_add = Writing(Make("map.add", TypeSymbol.I32, s_map, TypeSymbol.U64));
     private static readonly FunctionSymbol s_addRef = Writing(Make("map.add_ref", TypeSymbol.I32, s_map, TypeSymbol.String));
     private static readonly FunctionSymbol s_remove = Writing(Make("map.remove", TypeSymbol.Bool, s_map, TypeSymbol.U64));
@@ -92,6 +102,16 @@ internal static class IntrinsicFunctions
 
     /// <summary>Removes the entry of a key: whether there was one.</summary>
     public static FunctionSymbol MapRemove(TypeSymbol key) => key.IsReference ? s_removeRef : s_remove;
+
+    // For keys that the script compares: it walks the entries with a hash, from the first to -1, and adds new ones.
+
+    public static FunctionSymbol MapFirst { get; } = Make("map.first", TypeSymbol.I32, s_map, TypeSymbol.I32);
+
+    public static FunctionSymbol MapNext { get; } = Make("map.next", TypeSymbol.I32, s_map, TypeSymbol.I32);
+
+    public static FunctionSymbol MapAppend { get; } = Writing(Make("map.append", TypeSymbol.I32, s_map, TypeSymbol.I32));
+
+    public static FunctionSymbol KeyNotFound { get; } = Make("std.key_not_found", TypeSymbol.Void);
 
     public static FunctionSymbol MapRemoveAt { get; } = Writing(Make("map.remove_at", TypeSymbol.Void, s_map, TypeSymbol.I32));
 
@@ -165,6 +185,12 @@ internal static class IntrinsicFunctions
     private static FunctionSymbol Inline(FunctionSymbol function)
     {
         function.FunctionKind = FunctionKind.Inline;
+        return function;
+    }
+
+    private static FunctionSymbol At(FunctionSymbol function, FunctionSymbol insertion)
+    {
+        function.MapInsertion = insertion;
         return function;
     }
 

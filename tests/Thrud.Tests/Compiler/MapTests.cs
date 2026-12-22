@@ -176,8 +176,7 @@ public sealed class MapTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("fn f() { let m: Map<(int, int), int> = [:] }", "keys of type (int, int)")]
-    [InlineData("fn f() { let m: Map<int?, int> = [:] }", "keys of type int?")]
+    [InlineData("struct Z { }\nfn f() { let s: Set<Z> = Set(); s.add(Z()) }", "keys of type Z, which has no fields")]
     [InlineData("fn f() { let m = [1: 2]; let k = m.keys }", "Map.keys")]
     [InlineData("fn f() { let s: Set<int> = [1]; let t = s.union(s) }", "Set.union")]
     [InlineData("fn f() { let m = [1: 2]; let n = [..m] }", "spreads")]

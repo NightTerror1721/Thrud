@@ -181,7 +181,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2156", "fn f(x: int) { }\nfn g() { f<int>(1) }")]
     [InlineData("TH2157", "fn f<T>(x: T) { f((x, x)) }")]
     [InlineData("TH2158", "class A { virtual fn f<T>(x: T) { } }")]
-    [InlineData("TH2159", "struct S { var x: int }\nfn f<T>(a: T) -> bool => a == a\nfn g(s: S) { _ = f(s) }")]
+    [InlineData("TH2159", "struct Z { }\nfn f<T>(a: T) { let s: Set<T> = Set(); _ = s.add(a) }\nfn g() { f(Z()) }")]
     [InlineData("TH2160", "fn f<T>(x: T) where U: class { }")]
     [InlineData("TH2161", "fn f<T: int>(x: T) { }")]
     [InlineData("TH2162", "fn f<T>() -> T => T()")]
@@ -191,6 +191,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2166", "interface A<out T> { }\nclass B { }\nclass C: B { }\nclass D: A<B>, A<C> { }")]
     [InlineData("TH2167", "struct A { operator +(a: A) -> A => a }")]
     [InlineData("TH2168", "struct A { operator int(a: int) => a }")]
+    [InlineData("TH2169", "class A { fn hash() -> int => 1 }")]
+    [InlineData("TH2170", "class A { override fn equals(other: A) -> bool => true }")]
     [InlineData("TH2151", "class A { fn close() { } }\nfn f() { using a = A() }")]
     [InlineData("TH2151", "fn f() { using a = 1 }")]
     [InlineData("TH2151", "interface Closeable { fn close() }\nclass A: Closeable { fn close() { } }\nfn f() { using a = A() }")]
@@ -217,6 +219,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9007", "interface A { }\nstruct S: A { }\nfn f(s: S) -> A => s")]
     [InlineData("TH9008", "struct A { implicit operator int(a: A) { throw Exception(\"x\") } }")]
     [InlineData("TH9009", "class A { }\nstruct B { implicit operator A(b: B) => A() }")]
+    [InlineData("TH9010", "class A { override fn equals(other: A) -> bool => true\n override fn hash() -> int => 1 }\nclass B: A { fn equals(other: B) -> bool => true }")]
     [InlineData("TH9006", "class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }")]
     public void MistakeGivesItsCode(string code, string source)
     {

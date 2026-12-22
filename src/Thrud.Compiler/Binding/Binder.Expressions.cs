@@ -942,9 +942,15 @@ internal sealed partial class Binder
 
             if (common.IsAggregate)
             {
-                if (op is BinaryOperator.Equal or BinaryOperator.NotEqual)
+                bool isIdentity = operatorToken.Kind is SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals;
+                if (op is BinaryOperator.Equal or BinaryOperator.NotEqual && !isIdentity && !HoldsSpan(common))
                 {
-                    Error(Codes.NotSupportedYet, syntax, "'==' and '!=' on structs, tuples and enums with data");
+                    return BindEquality(syntax, op, left, right);
+                }
+
+                if (isIdentity)
+                {
+                    Error(Codes.IdentityOfValues, syntax, opText(), common.Name);
                 }
                 else
                 {
@@ -952,6 +958,12 @@ internal sealed partial class Binder
                 }
 
                 return new BoundErrorExpression(syntax);
+            }
+
+            if (common.IsSimpleEnum && op is BinaryOperator.Equal or BinaryOperator.NotEqual && OwnEquality(common) is not null
+                && operatorToken.Kind is not (SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals))
+            {
+                return BindEquality(syntax, op, left, right);
             }
 
             if (common.IsSimpleEnum)
@@ -967,11 +979,18 @@ internal sealed partial class Binder
 
             if (common.IsReference)
             {
-                // Until classes can replace equals, == is identity, like ===.
                 if (op is not (BinaryOperator.Equal or BinaryOperator.NotEqual))
                 {
                     Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
                     return new BoundErrorExpression(syntax);
+                }
+
+                if (operatorToken.Kind is not (SyntaxKind.EqualsEqualsEquals or SyntaxKind.BangEqualsEquals))
+                {
+                    if (left.Constant is null && right.Constant is null)
+                    {
+                        return BindEquality(syntax, op, left, right);
+                    }
                 }
 
                 ConstantValue? same = left.Constant is not null && right.Constant is not null ? ConstantValue.Boolean(op == BinaryOperator.Equal) : null;
@@ -1405,6 +1424,11 @@ internal sealed partial class Binder
                 }
 
                 receiver = Constrained(receiver, name);
+                if (name is "equals" or "hash" && BindAutomaticMember(syntax, name, receiver, arguments) is { } automatic)
+                {
+                    return automatic;
+                }
+
                 if (receiver.Type.IsList)
                 {
                     return BindListCall(syntax, receiver, member, arguments);
@@ -1551,6 +1575,18 @@ internal sealed partial class Binder
         List<FunctionSymbol> methods = [.. parent.Lookup(name).OfType<FunctionSymbol>().Where(f => f.FunctionKind == FunctionKind.Method)];
         if (methods.Count == 0)
         {
+            if (name == "hash" && arguments.Count == 0)
+            {
+                return CallOf(syntax, IntrinsicFunctions.ObjectHash, ThisRead(super, self));
+            }
+
+            if (name == "equals" && PlainArguments(arguments, 1))
+            {
+                // No parent has its own: the same object.
+                BoundExpression other = BindSoughtKey((ExpressionSyntax)arguments[0].Value, parent.Type);
+                return other.Type.IsError ? other : Same(syntax, ThisRead(super, self), other);
+            }
+
             Error(Codes.NoMember, member.Name, parent.Name, name);
             BindArgumentsForErrors(syntax.Arguments);
             return new BoundErrorExpression(syntax);
