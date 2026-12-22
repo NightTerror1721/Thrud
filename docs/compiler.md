@@ -1297,7 +1297,7 @@ On the file of phase 2 every stage allocates what it did. On those of lists and 
 - **Finding a member:** extensions are indexed by the name of the member and the definition of the extended type. A member that the type does not have is looked for in its own extensions, those of its parents and those of its interfaces, so the cost does not grow with the extensions of other types. A module without extensions pays one comparison with null.
 - **Members of the language that are not built yet**, such as `List.sum`, count as members of the type (decided 22 Dec 2026): an extension with that name gets the warning today, and does not change meaning when the member arrives.
 - **Diagnostics:** TH2171, a type that cannot be extended; TH2172, a member that an extension cannot have; and the warning TH9011, a member that the type already has.
-- **Not built yet:** extensions of a type of another Thrud module, which come with the types of other modules ([phase 11](#phase-11-modules)), and `co fn`, which came with coroutines (phase 10).
+- **Not built yet:** using the extensions that another Thrud module declares, which come in [phase 11](#phase-11-modules), and `co fn`, which came with coroutines (phase 10).
 
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs. The same member in the type and in an extension:
 
@@ -1482,7 +1482,7 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 
 1. Imports of functions, global variables and constants between scripts.
 2. Types of other modules.
-3. Generic types and functions of other modules, and extensions: code that is compiled in the module that uses it.
+3. Generic types and functions of other modules, and the extensions that they declare: code that is compiled in the module that uses it.
 4. The order of the initial values, by what each one reads.
 5. Metadata, and modules compiled apart.
 6. Attributes and reflection.
@@ -1521,8 +1521,9 @@ The 38 generated files of one module of earlier phases give the same module, byt
 - **Boxes.** With several scripts, every box has the methods to compare its value and to turn it into text, since another module can be the one that asks.
 - **Counting.** A virtual call whose method another module could override counts as one that writes references, as a call to another module does.
 - **Visibility.** What a declaration mentions must be seen by all who see the declaration (TH2190). An `override`, and a member that implements one of an interface, takes the visibility of the other when it writes none, and cannot write a narrower one, or for an `override` a different one (TH2191).
+- **Extensions** of a type of another module work in the module that declares them, and only there.
 - **A load that fails** takes its shared types out of the instance, and gives back to the others the methods that they had. The host can load the modules again once they are right.
-- **Not built yet (TH2001):** generic types and functions of other modules, types that have one in a member that others see, and a default method of an interface of another module called on a struct or an enum. Their code has to be compiled in the module that uses them, which is for the third pull request.
+- **Not built yet:** the extensions that another module declares, which are not seen; and, with TH2001, generic types and functions of other modules, types that have one in a member that others see, and a default method of an interface of another module called on a struct or an enum. They are for the third pull request, since most of that code has to be compiled in the module that uses it.
 
 Compile cost. On a program of many files that use each other's types (`--stages moduletypes`: 10,194 lines and 361 KiB in all, some files in cycles; each declares a struct, an enum, an interface and a class that derives from that of another file, and makes, compares, matches and keeps in lists those of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run on a machine in use, so only the memory is exact:
 

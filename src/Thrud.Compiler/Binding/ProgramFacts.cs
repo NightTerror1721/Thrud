@@ -23,7 +23,6 @@ internal static class ProgramFacts
         bool hasEquality = false, hasAny = false, hasText = false;
         foreach (SyntaxTree tree in trees)
         {
-            Dictionary<string, string>? aliases = null;
             foreach (SyntaxElement item in tree.Root.Items.Items)
             {
                 switch (item)
@@ -33,16 +32,17 @@ internal static class ProgramFacts
                         {
                             if (name.Alias is { } alias)
                             {
-                                (aliases ??= new(StringComparer.Ordinal))[alias.ValueText] = name.Name.ValueText;
+                                // Another module can take it by this name, with a public import: as if one derived from the other.
+                                Derives(alias.ValueText, name.Name.ValueText);
                             }
                         }
 
                         break;
                     case TypeDeclarationSyntax type:
-                        Read(type.Name.ValueText, type.Bases, type.Members, aliases);
+                        Read(type.Name.ValueText, type.Bases, type.Members);
                         break;
                     case EnumDeclarationSyntax enumeration:
-                        Read(enumeration.Name.ValueText, null, enumeration.Members, aliases);
+                        Read(enumeration.Name.ValueText, null, enumeration.Members);
                         break;
                 }
             }
@@ -58,19 +58,23 @@ internal static class ProgramFacts
             TextBelow = Above(text),
         };
 
-        void Read(string name, BaseListSyntax? bases, SyntaxList<SyntaxElement> members, Dictionary<string, string>? aliases)
+        void Derives(string name, string parent)
+        {
+            if (!parents.TryGetValue(name, out List<string>? known))
+            {
+                parents.Add(name, known = new List<string>(1));
+            }
+
+            known.Add(parent);
+        }
+
+        void Read(string name, BaseListSyntax? bases, SyntaxList<SyntaxElement> members)
         {
             foreach (TypeSyntax written in bases?.Types.Items ?? [])
             {
                 if (written is NamedTypeSyntax { Path.Names: { Count: > 0 } path })
                 {
-                    string parent = path[^1].ValueText;
-                    if (!parents.TryGetValue(name, out List<string>? known))
-                    {
-                        parents.Add(name, known = new List<string>(1));
-                    }
-
-                    known.Add(path.Count == 1 && aliases?.TryGetValue(parent, out string? original) == true ? original : parent);
+                    Derives(name, path[^1].ValueText);
                 }
             }
 

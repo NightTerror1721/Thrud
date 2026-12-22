@@ -148,7 +148,7 @@ internal static class ModuleEmitter
             }
 
             string name = function.ExportName;
-            for (int i = 2; !function.IsPublic && _names.ContainsValue(name); i++)
+            for (int i = 2; !_taken.Add(name) && !function.IsPublic; i++)
             {
                 name = $"{function.ExportName}#{i}";
             }
@@ -158,6 +158,8 @@ internal static class ModuleEmitter
         }
 
         private Dictionary<FunctionSymbol, string>? _names;
+
+        private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
 
         /// <summary>Lets the modules that use something of this one import it.</summary>
         public void Publish()

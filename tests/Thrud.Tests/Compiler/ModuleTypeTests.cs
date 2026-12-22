@@ -61,6 +61,9 @@ public sealed class ModuleTypeTests
     [InlineData("class S { var n: int = 0; co fn up(k: int) yields int { for i in 0..k { n += i; yield n } } }", "{ let s = other.S(); var t = 0; for x in start s.up(4) { t = t * 10 + x }; return t + s.n }", 142)]
     [InlineData("abstract class S { abstract co fn go() -> int }\nfn begin(s: S) { start s.go() }", "{ let m = M(); other.begin(m); return m.n }\nclass M: other.S { var n: int = 1; override co fn go() -> int { n = 6; return n } }", 6)]
     [InlineData("class Box { var item: Item? = Item() }\nclass Item { var n: int = 3 }\nclass S { virtual fn change(b: Box) { } }\nfn read(s: S, b: Box) -> int { let i = b.item; s.change(b); return i?.n ?? 0 }", "other.read(T(), other.Box())\nclass T: other.S { override fn change(b: other.Box) { b.item = null; let x = other.Item(); x.n = 9 } }", 3)]
+    [InlineData("class Box { var item: Item? = Item() }\nclass Item { var n: int = 3 }\ninterface S { fn change(b: Box) }\nfn read(s: S, b: Box) -> int { let i = b.item; s.change(b); return i?.n ?? 0 }", "other.read(T(), other.Box())\nclass T: other.S { fn change(b: other.Box) { b.item = null; let x = other.Item(); x.n = 9 } }", 3)]
+    // Extensions of this module.
+    [InlineData("class S { var n: int = 4 }\nstruct P { var x: int = 2 }\nenum E { A, B }", "{ var p = other.P(); p.grow(); return other.S().twice() * 100 + p.x * 10 + (other.E.B.isLast() ? 1 : 0) }\nextend other.S { fn twice() -> int => n * 2 }\nextend other.P { fn grow() { x += 1 } }\nextend other.E { readonly fn isLast() -> bool => this == other.E.B }", 831)]
     // Exceptions.
     [InlineData("class Bad: Exception { let code: int; constructor(c: int): super(\"bad\") { code = c } }\nfn fail(n: int) { throw Bad(n) }", "{ var t = 0; try { other.fail(4) } catch e: other.Bad { t = e.code * 10 + e.message.byteLength }; try { throw Worse() } catch e: other.Bad { t += e.code * 100 }; try { other.fail(1) } catch e: Exception { t += 1000 }; return t }\nclass Worse: other.Bad { constructor(): super(7) { } }", 1743)]
     // The types of the language that hold them.
@@ -225,6 +228,33 @@ public sealed class ModuleTypeTests
         Assert.True(first.Success && second.Success, string.Join("\n", first.Diagnostics.Concat(second.Diagnostics)));
         using Instance instance = Backends.CreateInstance();
         Assert.Throws<ModuleLoadException>(() => instance.Load(ThrudModule.Load(second.Modules[0].File), ThrudModule.Load(first.Modules[1].File)));
+    }
+
+    [Fact]
+    public void AnExtensionIsOnlyOfTheModulesThatHaveIt()
+    {
+        CompileResult result = Compilation.Create(
+            [
+                SourceText.From("module a\nclass S { }", "a.thrud"),
+                SourceText.From("module b\nimport a.{S}\nextend S { fn f() -> int => 1 }\nfn g() -> int => S().f()", "b.thrud"),
+                SourceText.From("module c\nimport a.{S}\nimport b as _b\nfn g() -> int => S().f()", "c.thrud"),
+            ]).Emit();
+        Assert.Equal(["TH2042"], result.Diagnostics.Select(d => d.Code));
+    }
+
+    [Fact]
+    public void ATypeWithAnotherNameIsTheSame()
+    {
+        // The module of A sees nothing of the class that derives from it by a name that a third one gives.
+        CompileResult result = Compilation.Create(
+            [
+                SourceText.From("module a\nclass A { var n: int = 1 }\nfn same(x: A, y: A) -> bool => x == y\nfn text(x: A) -> string => $\"{x}\"", "a.thrud"),
+                SourceText.From("module b\npublic import a.{A as Other}", "b.thrud"),
+                SourceText.From("module test\nimport a\nimport b.{Other}\nclass B: Other { override fn equals(o: B) -> bool => o.n == n; override fn hash() -> int => n; override fn toString() -> string => \"four\" }\npublic fn run() -> int => (a.same(B(), B()) ? 10 : 0) + a.text(B()).byteLength", "test.thrud"),
+            ]).Emit();
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        using var script = new CompiledScript(result);
+        Assert.Equal(14u, script.Call("run"));
     }
 
     [Fact]
