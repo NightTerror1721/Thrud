@@ -15,9 +15,15 @@ internal sealed partial class Binder
 
     private const int MaxYieldedParts = 16;
 
-    /// <summary><c>start f(x)</c>.</summary>
+    /// <summary><c>start f(x)</c>, and <c>start co () =&gt; { … }</c>, which calls the lambda.</summary>
     private BoundExpression BindStart(PrefixUnarySyntax syntax, TypeSymbol? target)
     {
+        if (syntax.Operand is LambdaExpressionSyntax { CoKeyword: not null, Parameters: LambdaParameterListSyntax { Parameters.Items.Count: 0 } } lambda)
+        {
+            BoundExpression value = BindLambda(lambda, target: null);
+            return value.Type.IsError ? value : Start(syntax, new BoundValueCall(syntax, value.Type.Invoker, [], [], value), yielded: null, direct: false);
+        }
+
         if (Unparenthesize(syntax.Operand) is not InvocationSyntax call)
         {
             BindExpression(syntax.Operand, target: null, allowVoid: true);
@@ -61,7 +67,7 @@ internal sealed partial class Binder
 
         if (_function is not { IsCoroutine: true } caller)
         {
-            Error(Codes.CoroutineCalled, syntax, function.Name);
+            Error(Codes.CoroutineCalled, syntax, function.FunctionKind == FunctionKind.Value && syntax is InvocationSyntax { Target: var target } ? TextOf(target) : function.Name);
             return new BoundErrorExpression(syntax);
         }
 

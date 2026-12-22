@@ -200,6 +200,11 @@ internal sealed partial class Binder
             return BindFunctionType(function);
         }
 
+        if (syntax is EventTypeSyntax eventType)
+        {
+            return BindEventType(eventType);
+        }
+
         if (syntax is ArrayTypeSyntax { Length: null } array)
         {
             TypeSymbol element = BindValueType(array.ElementType);
@@ -221,17 +226,11 @@ internal sealed partial class Binder
     }
 
     /// <summary>
-    /// <c>fn(int, ref Vec2) -&gt; bool</c>: the parameters, each with how it is passed, and the result. Names do
+    /// <c>[co] fn(int, ref Vec2) -&gt; bool</c>: the parameters, each with how it is passed, and the result. Names do
     /// not belong to the type.
     /// </summary>
     private TypeSymbol BindFunctionType(FunctionTypeSyntax syntax)
     {
-        if (syntax.CoKeyword is { } co)
-        {
-            Error(Codes.NotSupportedYet, co, "coroutine function types");
-            return TypeSymbol.Error;
-        }
-
         IReadOnlyList<TupleTypeElementSyntax> parameters = syntax.Parameters.Items;
         var types = new TypeSymbol[parameters.Count];
         var kinds = new RefKind[parameters.Count];
@@ -251,7 +250,8 @@ internal sealed partial class Binder
             }
 
             types[i] = BindValueType(type, allowStackOnly: kinds[i] == RefKind.None);
-            failed |= types[i].IsError;
+            failed |= types[i].IsError
+                || (syntax.CoKeyword is not null && !CanGoToCoroutine(parameters[i], TextOf(syntax), parameters[i].Name?.ValueText ?? types[i].Name, kinds[i] != RefKind.None, types[i]));
         }
 
         TypeSymbol result = syntax.ReturnType is { } returned ? BindReturnType(returned.Type) : TypeSymbol.Void;
@@ -261,7 +261,51 @@ internal sealed partial class Binder
             return TypeSymbol.Error;
         }
 
-        return failed || result.IsError ? TypeSymbol.Error : _owner.Module.FunctionType(types, kinds, result);
+        return failed || result.IsError ? TypeSymbol.Error
+            : _owner.Module.FunctionType(types, kinds, result, syntax.CoKeyword is null ? FunctionSort.Function : FunctionSort.Coroutine);
+    }
+
+    /// <summary><c>event(amount: int, Creature?)</c>. The names are for what waiting for one gives.</summary>
+    private TypeSymbol BindEventType(EventTypeSyntax syntax)
+    {
+        IReadOnlyList<TupleTypeElementSyntax> parameters = syntax.Parameters.Items;
+        var types = new TypeSymbol[parameters.Count];
+        var names = new string?[parameters.Count];
+        bool failed = false;
+        for (int i = 0; i < types.Length; i++)
+        {
+            types[i] = BindValueType(parameters[i].Type);
+            failed |= types[i].IsError;
+            if (parameters[i].Name is { } name)
+            {
+                if (Array.IndexOf(names, name.ValueText) >= 0)
+                {
+                    Error(Codes.DuplicateParameter, name, name.ValueText);
+                    failed = true;
+                }
+
+                names[i] = name.ValueText;
+            }
+        }
+
+        return failed ? TypeSymbol.Error
+            : _owner.Module.EventType(_owner.Module.FunctionType(types, new RefKind[types.Length], TypeSymbol.Void), names);
+    }
+
+    /// <summary>
+    /// Whether a <c>co fn</c> can take a parameter: its frame outlives the call that starts it, so nothing in it may
+    /// point into the frame of the caller.
+    /// </summary>
+    internal bool CanGoToCoroutine(SyntaxNode syntax, string function, string name, bool isByReference, TypeSymbol type)
+    {
+        if (!isByReference && !type.IsStackOnly)
+        {
+            return true;
+        }
+
+        Error(Codes.CoroutineShape, syntax, function,
+            isByReference ? $"take '{name}' by reference: its caller may go on before it ends" : $"take a span, '{name}': its caller may go on before it ends");
+        return false;
     }
 
     private TypeSymbol BindTupleType(TupleTypeSyntax syntax)

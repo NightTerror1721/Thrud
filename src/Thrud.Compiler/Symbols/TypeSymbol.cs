@@ -105,13 +105,35 @@ public enum ViewKind : byte
     Readonly,
 }
 
-/// <summary>What a function type takes and gives: its parameters, each with how it is passed, and its result.</summary>
-public sealed record FunctionSignature(IReadOnlyList<TypeSymbol> Parameters, IReadOnlyList<RefKind> Kinds, TypeSymbol Result)
+/// <summary>What a value of a function type is.</summary>
+public enum FunctionSort : byte
 {
-    /// <summary>The same parameters, passed the same way, and the same result.</summary>
+    /// <summary><c>fn(…)</c>.</summary>
+    Function,
+
+    /// <summary><c>co fn(…)</c>: called with <c>start</c>, or by another <c>co fn</c>.</summary>
+    Coroutine,
+
+    /// <summary>
+    /// <c>event(…)</c>: a function that takes a subscriber and whether it leaves, whose environment is the object of
+    /// the event. The parameters of the signature are those of the event.
+    /// </summary>
+    Event,
+}
+
+/// <summary>What a function type takes and gives: its parameters, each with how it is passed, and its result.</summary>
+public sealed record FunctionSignature(IReadOnlyList<TypeSymbol> Parameters, IReadOnlyList<RefKind> Kinds, TypeSymbol Result, FunctionSort Sort = FunctionSort.Function)
+{
+    /// <summary>Of an event type, the type of its subscribers; null for others.</summary>
+    public TypeSymbol? Handler { get; init; }
+
+    /// <summary>Of an event type, the names of its parameters, which are not part of it; null for others.</summary>
+    public IReadOnlyList<string?>? Names { get; init; }
+
+    /// <summary>The same sort, parameters, passed the same way, and result.</summary>
     public bool IsSameAs(FunctionSignature other)
     {
-        if (Parameters.Count != other.Parameters.Count || !Result.IsSameAs(other.Result))
+        if (Sort != other.Sort || Parameters.Count != other.Parameters.Count || !Result.IsSameAs(other.Result))
         {
             return false;
         }
@@ -502,15 +524,25 @@ public sealed class TypeSymbol
     /// <summary>What a function type takes and gives; null for other types.</summary>
     public FunctionSignature? Signature { get; }
 
+    /// <summary>A function type of any sort: they all have the same representation.</summary>
     public bool IsFunction => Special == SpecialType.Function;
+
+    public bool IsEvent => Signature is { Sort: FunctionSort.Event };
 
     /// <summary>The signature of a function type as a function without a body, for binding the calls of its values.</summary>
     internal FunctionSymbol Invoker => field ??= MakeInvoker();
 
     private FunctionSymbol MakeInvoker()
     {
-        var invoker = new FunctionSymbol(Name, null!, default, null, isPublic: true) { FunctionKind = FunctionKind.Value, ReturnType = Signature!.Result };
-        invoker.Parameters = [.. Signature.Parameters.Select((p, i) => new ParameterSymbol($"#{i + 1}", null!, default, p, i, Signature.Kinds[i]))];
+        var invoker = new FunctionSymbol(Name, null!, default, null, isPublic: true)
+        {
+            FunctionKind = FunctionKind.Value,
+            ReturnType = Signature!.Result,
+            IsCoroutine = Signature.Sort == FunctionSort.Coroutine,
+        };
+        invoker.Parameters = Signature.Handler is { } handler
+            ? [new ParameterSymbol("handler", null!, default, handler, 0), new ParameterSymbol("leaves", null!, default, Bool, 1)]
+            : [.. Signature.Parameters.Select((p, i) => new ParameterSymbol($"#{i + 1}", null!, default, p, i, Signature.Kinds[i]))];
 
         // What it calls is not known, so it may write any reference.
         invoker.WritesReferences = true;
@@ -820,7 +852,8 @@ public sealed class TypeSymbol
         SpecialType.FixedArray => ElementName + "[" + FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]",
         SpecialType.Pointer => "ptr",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
-        SpecialType.Function => "fn(" + string.Join(", ", Signature!.Parameters.Select((p, i) => Signature.Kinds[i] == RefKind.None ? p.Name : $"{Signature.Kinds[i].ToString().ToLowerInvariant()} {p.Name}")) + ")"
+        SpecialType.Function when Signature!.Names is { } names => "event(" + string.Join(", ", Signature.Parameters.Select((p, i) => names[i] is { } n ? $"{n}: {p.Name}" : p.Name)) + ")",
+        SpecialType.Function => (Signature!.Sort == FunctionSort.Coroutine ? "co fn(" : "fn(") + string.Join(", ", Signature!.Parameters.Select((p, i) => Signature.Kinds[i] == RefKind.None ? p.Name : $"{Signature.Kinds[i].ToString().ToLowerInvariant()} {p.Name}")) + ")"
             + (Signature.Result.IsVoid ? "" : " -> " + Signature.Result.Name),
         SpecialType.FunctionPointer => "fn",
         SpecialType.Environment => "environment",

@@ -282,13 +282,7 @@ internal sealed partial class Binder
     /// </summary>
     private BoundExpression BindLambda(LambdaExpressionSyntax syntax, TypeSymbol? target, TypeSymbol?[]? givenParameters = null)
     {
-        if (syntax.CoKeyword is { } co)
-        {
-            Error(Codes.NotSupportedYet, co, "coroutine lambdas");
-            return new BoundErrorExpression(syntax);
-        }
-
-        FunctionSignature? expected = target?.NonNull is { IsFunction: true } function ? function.Signature : null;
+        FunctionSignature? expected = target?.NonNull is { IsFunction: true, IsEvent: false } function ? function.Signature : null;
         IReadOnlyList<LambdaParameterSyntax> parameters = syntax.Parameters is LambdaParameterListSyntax list ? list.Parameters.Items : [(LambdaParameterSyntax)syntax.Parameters];
         int expectedCount = expected?.Parameters.Count ?? givenParameters?.Length ?? parameters.Count;
         if (expectedCount != parameters.Count)
@@ -303,6 +297,7 @@ internal sealed partial class Binder
         {
             FunctionKind = FunctionKind.Function,
             IsLambda = true,
+            IsCoroutine = syntax.CoKeyword is not null,
             ExportName = $"{RootFunction?.ExportName ?? "<init>"}.<lambda {number}>",
         };
         var symbols = new ParameterSymbol[parameters.Count];
@@ -325,7 +320,7 @@ internal sealed partial class Binder
                 type = TypeSymbol.Error;
             }
 
-            failed |= type.IsError;
+            failed |= type.IsError || (lambda.IsCoroutine && !CanGoToCoroutine(parameter, $"co {TextOf(syntax.Parameters)}", parameter.Name.ValueText, kind != RefKind.None, type));
             symbols[i] = new ParameterSymbol(parameter.Name.ValueText, Source, parameter.Name.Span, type, i, kind);
         }
 
@@ -340,7 +335,7 @@ internal sealed partial class Binder
         BoundBlock body = binder.BindLambdaBody(syntax, expected?.Result);
         _owner.AddLambda(lambda, body);
 
-        TypeSymbol valueType = module.FunctionType([.. symbols.Select(p => p.Type)], [.. symbols.Select(p => p.RefKind)], lambda.ReturnType);
+        TypeSymbol valueType = module.FunctionType([.. symbols.Select(p => p.Type)], [.. symbols.Select(p => p.RefKind)], lambda.ReturnType, lambda.IsCoroutine ? FunctionSort.Coroutine : FunctionSort.Function);
         BoundExpression value = MakeClosure(syntax, lambda, valueType, binder._sources);
         if (lambda.Closure is { } closure && closure.Slots.Exists(s => s.Variable == This && !s.IsWeak && s.Type.IsReference))
         {
@@ -472,7 +467,7 @@ internal sealed partial class Binder
         {
             // A readonly method, whose results are as writable as the value.
             TypeSymbol result = method.ReturnType.As(receiver.Type.View).Named;
-            type = result == method.ReturnType ? type : _owner.Module.FunctionType([.. type.Signature!.Parameters], [.. type.Signature.Kinds], result);
+            type = result == method.ReturnType ? type : _owner.Module.FunctionType([.. type.Signature!.Parameters], [.. type.Signature.Kinds], result, type.Signature.Sort);
             receiver = new BoundConversion(syntax, receiver, receiver.Type.Writable, isExplicit: false, null);
         }
 

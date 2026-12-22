@@ -193,10 +193,10 @@ internal sealed partial class Binder
                     }
 
                     break;
-                case SpecialType.Function when actual.NonNull is { IsFunction: true, Signature: { } given } && given.Parameters.Count == pattern.Signature!.Parameters.Count:
+                case SpecialType.Function when actual.NonNull is { IsFunction: true, Signature: { } given } && given.Sort == pattern.Signature!.Sort && given.Parameters.Count == pattern.Signature.Parameters.Count:
                     for (int i = 0; i < given.Parameters.Count; i++)
                     {
-                        Add(pattern.Signature.Parameters[i], given.Parameters[i], receives: !receives);
+                        Add(pattern.Signature.Parameters[i], given.Parameters[i], receives: pattern.IsEvent ? receives : !receives);
                     }
 
                     Add(pattern.Signature.Result, given.Result, receives: receives);

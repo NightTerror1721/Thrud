@@ -264,8 +264,10 @@ internal sealed partial class Binder
                 case FunctionSymbol:
                     Error(Codes.StaticThroughValue, nameToken, name, owner.Name);
                     return new BoundErrorExpression(syntax);
+                case EventSymbol { IsStatic: false } raised:
+                    return BindEventValue(syntax, raised, receiver);
                 case EventSymbol:
-                    Error(Codes.NotSupportedYet, nameToken, "events as values");
+                    Error(Codes.StaticThroughValue, nameToken, name, owner.Name);
                     return new BoundErrorExpression(syntax);
                 case null when name == "trace" && owner.DerivesFrom(_owner.Module.ExceptionClass):
                     // The trace as text comes with the library of strings.
@@ -407,6 +409,8 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
+            case EventSymbol { IsStatic: true } raised:
+                return BindEventValue(syntax, raised, null);
             case FunctionSymbol { FunctionKind: FunctionKind.Static } function:
                 if (!CanSee(function, structure, function.IsPrivate, function.IsProtected, syntax.Name))
                 {
@@ -414,7 +418,7 @@ internal sealed partial class Binder
                 }
 
                 return ChooseFunction(syntax, name, found, _memberTarget) is { } chosen ? PlainFunctionValue(syntax, chosen) : new BoundErrorExpression(syntax);
-            case FunctionSymbol:
+            case FunctionSymbol or EventSymbol:
                 Error(Codes.InstanceThroughType, syntax.Name, name, structure.Name);
                 return new BoundErrorExpression(syntax);
             default:

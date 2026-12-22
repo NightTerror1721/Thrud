@@ -226,7 +226,7 @@ Each phase is one pull request or a few, and ends when its cases compile, pass t
 | 10 | **Coroutines** | `co fn`, `yield`, generators, `wait…`, `Coroutine<R>`, cancellation | The coroutine benchmark matches its bytecode version |
 | 11 | **Modules** | Several modules and files, imports, visibility, cycle groups, initialization order, metadata section, attributes, reflection, exported constants and generic definitions | Modules compiled apart link and run; changing a public layout forces recompiling dependents |
 | 12 | **Compile time and immutable values** | `const T`, `freeze` and the `const` types, with the constants of reference types; `const fn`, `const(…)`, constant parameters and generic parameters, `const if`, `const match`, `const for`, compile-time reflection, `Build` and `Host` constants | Constant functions run in the VM with limits, and their errors are diagnostics |
-| 13 | **Host** | `extern` declarations, `.d.thrud` files, host modules, `on` and `extern event`, `extern co fn`, `[Cost]`, permissions | A host module declared in `.d.thrud` and implemented in C# is called from a script |
+| 13 | **Host** | `extern` declarations, `.d.thrud` files, host modules, `bindTo` of a coroutine and the end of the waits for an event whose object is gone, `on` and `extern event`, `extern co fn`, `[Cost]`, permissions | A host module declared in `.d.thrud` and implemented in C# is called from a script |
 | 14 | **Optimizer** | Inlining, removing bounds checks that are proven, propagating constants and copies, removing dead code, more counting removal | Each optimization has a benchmark that justifies it |
 | 15 | **C# backend** | C# generation from lowered trees | Every end-to-end case gives the same result on the VM, IL and C# |
 | 16 | **Tools** | Formatter, editor service, debug information for the debugger, `serialize` and `deserialize` | – |
@@ -860,7 +860,7 @@ Decided while building it (20 Dec 2026):
 - **A raise is code at the place it is written**: its arguments are evaluated first, even without subscribers, then `let s = storage; if s != null { for i in 0..s.length { s[i](args) } }`. The local keeps the array alive while it runs, and since no one writes an array of subscribers, each call borrows the environment of its element instead of counting it.
 - **Only the declaring type raises**, in its methods and the lambdas inside them, not its subclasses (TH2147); an event of the module is raised by its module. An instance event in a struct is TH2145, since a copy of the struct would copy its subscribers. The parameters of an event cannot be `ref`, `in` or `out` or have defaults (TH2146). A subscriber must have exactly the event's function type, without a result.
 - **Subscribing to an event of `this` a closure that keeps `this` strongly** is the warning TH9006, as storing it in a field is.
-- **Not built yet** gives TH2001: an event as a value, and so event types `event(…)` and their covariance, which come with coroutines in phase 10 (its third pull request; waiting for an event does not need them); events of host modules, which come with phase 13.
+- **Not built yet** gives TH2001: events of host modules, which come with phase 13. Events as values came with coroutines, in phase 10.
 
 **Measured (20 Dec 2026)**, CoreCLR 10, `--compiled`, seven runs with Unity open on the machine:
 
@@ -1388,7 +1388,7 @@ Three pull requests (decided 22 Dec 2026):
 
 1. `co fn` and calls between them, `yields`, `yield` and generators, with the cancellation in the VM that leaving a `for` needs.
 2. The scheduler, `start` of any `co fn`, the waits and `Coroutine<R>`, with events as something to wait for.
-3. Cancelling a coroutine, `bindTo`, coroutine lambdas and function types, and events as values, with their types `event(…)` and their covariance.
+3. Cancelling a coroutine, coroutine lambdas and function types, and events as values, with their types `event(…)` and their covariance.
 
 **First pull request, done (22 Dec 2026):** `co fn`, and generators.
 
@@ -1402,7 +1402,7 @@ Three pull requests (decided 22 Dec 2026):
 - **Spans, stack structs and references** cannot be used after a `yield` or a call to a `co fn` (TH2181). It is checked with liveness on the flow graph, so one that is no longer used does not matter, and only in a `co fn` that has such locals: the rest pay nothing. For the same reason a `co fn` cannot be a method of a stack struct or of an extension of a span (TH2173).
 - **A call of a method of the language whose result is not used**, such as `g.next()` or `set.add(x)`, no longer gives TH9003, as calls of the program's own functions never did.
 - **In IL,** a `co fn` and a function that resumes one stay in the interpreter, as their stacks cannot be saved; one that only creates generators is translated.
-- **Not built yet (TH2001):** a `co fn` as a value (third pull request), and the operations of collections on a generator, such as `map`, with those of the other collections.
+- **Not built yet (TH2001):** the function of a generator as a value, for which there is no type to write, and the operations of collections on a generator, such as `map`, with those of the other collections.
 
 Speed: the program `generators` ([benchmarks.md](benchmarks.md#the-programs-of-phases-5-to-7)) goes through 1,000 generators of 100 values each. Three runs with the machine quiet, µs, CoreCLR:
 
@@ -1433,7 +1433,7 @@ The 35 generated files without coroutines give the same module, byte for byte. I
 - **`waitFor(event)`** subscribes a hidden function, one per type of event, waits in a `try` whose `finally` unsubscribes it, and then copies the data from the coroutine. Each wait makes two arrays of subscribers, as any `+=` and `-=`.
 - **With a limit and nothing to give,** `waitFor` gives a `bool`: null would say nothing (decided 22 Dec 2026).
 - **`waitAll` and `waitAny`** take coroutines as separate arguments; one list of them is left for later.
-- **Not built yet (TH2001):** `cancel` and `bindTo` of a `Coroutine<R>`.
+- **Not built yet (TH2001):** `bindTo` of a `Coroutine<R>`, which moves to phase 13 (22 Dec 2026): it takes an object of the host, and `extern class` and the validity of its handles come then.
 
 Speed: the program `waits` runs 1,000 coroutines for 100 frames, and each adds a number and calls `waitFrame()`. In Lua and C# the list of coroutines and the loop over it are part of the program. Three runs with the machine in normal use, µs, CoreCLR:
 
@@ -1454,6 +1454,27 @@ Compile cost. On a generated file (`--stages waits`: 10,025 lines, 228 KiB; per 
 | Emit | 30.9 ms | 1,497 bytes |
 
 It is in the order of the file of events, since every wait for one is a subscription, a `try` and its cleanup. The 35 generated files without coroutines, and that of generators, give the same module, byte for byte.
+
+**Third pull request, done (22 Dec 2026):** cancelling, `co fn` as values, coroutine lambdas, and events as values. With it, phase 10 is done.
+
+- **`cancel()`** is `coroutine.cancel`, as for a generator. What the scheduler does with one that waits, and with one that is running, is in [vm.md](vm.md#the-scheduler).
+- **`co fn(…)` is a function type of another sort,** with the representation of any function value. The sort is part of the signature, so it does not convert to `fn(…)`. `start` of a value gives its two registers to `CoCreate` in place of the function's own; a call from another `co fn` is a `CallFunc`.
+- **`start co () => { … }`** (decided 22 Dec 2026) launches a lambda where it is written. `start (…)` could not be used for it: it is a call of a function named `start`, which is an ordinary name.
+- **An event as a value is a function value too,** of the third sort: its function takes a subscriber and whether it leaves, and calls `<add e>` or `<remove e>` on its environment, the object. There is one such function for each event used as a value. So a value of an event has no new representation in the VM or in the back ends, can be null, compared, stored and passed as any function value, and allocates nothing.
+- **Covariance is free:** an `event(Orc)` used as an `event(Creature)` gets subscribers that take a `Creature`, which are already valid for an `Orc`. It holds for the conversions that change nothing in the registers, as in function types.
+- **`+=` on a value** is found when the module uses some event type and the target is a variable, a field, a property or an element of one. `waitFor` of a value subscribes through it, and takes the names of its result from the type.
+
+Compile cost. On a generated file (`--stages coroutinevalues`: 10,015 lines, 238 KiB; per group a class with an event and a `co fn`, a function that subscribes through a value, a `co fn` that waits for one, and others that start, cancel and pass functions and lambdas), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 4.8 ms | 1,916 bytes |
+| Bind | 5.9 ms | 1,560 bytes |
+| Lower | 4.1 ms | 1,099 bytes |
+| Flow analysis | 5.4 ms | 447 bytes |
+| Emit | 16.2 ms | 1,415 bytes |
+
+The 35 generated files of earlier phases, and those of generators and waits, give the same module, byte for byte. In the three whose stages were compared (waits, events and lambdas), binding allocates at most 0.5% more and lowering at most 0.8%. The program `waits` takes what it took.
 
 ### Where the rest of the roadmap fits
 

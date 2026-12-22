@@ -1410,10 +1410,10 @@ orc.damaged -= onOrcDamaged
 - To leave, use the same function value: a lambda must be kept in a variable.
 - **The type of an event** has its own signature, like a function type with `event` instead of `fn`: `event(amount: int, source: Creature?)`, or `event()` without parameters. Names are optional, as in function types: `event(int, Creature?)` is the same type. It is what is passed to `waitFor(orc.died)`, which gives the event's data: nothing, the single value, or a tuple with the parameters' names.
   - It is covariant in its parameters: an `event(Orc)` fits where an `event(Creature)` is expected, because it only offers subscribing, and every handler of a `Creature` accepts the `Orc` it will receive. The reverse does not fit.
-  - A value of this type only allows `+=`, `-=` and waiting; raising stays with the declaring type.
+  - A value of this type only allows `+=`, `-=` and waiting; raising stays with the declaring type. Neither changes the value, so it can be a `let` or a parameter.
 - Events declared by the host in its modules look and work the same.
 
-**In the VM:** a list of function values and a loop with `CallFunc`. Without subscribers there is no list. A tuple and separate parameters use the same registers, so no adapter is needed.
+**In the VM:** a list of function values and a loop with `CallFunc`. Without subscribers there is no list. An event as a value is a function value that adds or removes a subscriber, with the object of the event as its environment: it allocates nothing. A tuple and separate parameters use the same registers, so no adapter is needed.
 
 ## Coroutines
 
@@ -1447,6 +1447,7 @@ task.cancel()
 - With `timeout: seconds`, `waitFor` gives null if the time passes first. When there is no data or result to give, it gives a `bool`: true if it happened in time.
 - `task.isRunning`, `task.isFinished`, `task.result`, `task.cancel()`. An exception that it does not catch goes to whoever waits for it, or is reported to the host when nobody does.
 - `cancel()` runs the pending `finally` and `defer` blocks. These blocks cannot wait.
+- A `co fn` is a value of a type `co fn(…)`, which is not a `fn(…)`: it is run with `start f(x)` or called from another `co fn`. A lambda is one with `co` before its parameters, and `start co () => { … }` runs it without giving it a name.
 - `co on` answers an event with a new coroutine each time ([answering events](#answering-events-on)).
 - `ref`, `in`, `out` and `Span` cannot be alive across a wait.
 
@@ -2343,7 +2344,6 @@ Found while designing the language. Nothing invalidates the bytecode.
 
 | Need | Reason | Proposal |
 |---|---|---|
-| Cancelling a coroutine | Running its `finally` blocks | Intrinsic that resumes it by throwing a special exception where it waits. `catch` does not catch it, only `finally` handlers do |
 | Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
 | String format and builder | Interpolation with a format | Intrinsics |
 | Metadata | Attributes, default values, constants, generics between modules | Section planned in [modules.md](modules.md) |
@@ -2457,7 +2457,7 @@ conditional   = binary [ "?" expression ":" expression ] ;
 binary        = unary { binaryOp unary | ( "as" | "as!" ) type
                       | "is" ( type [ name ] | single )
                       | "with" "{" name ":" expression { "," name ":" expression } "}" } ;
-unary         = ( "-" | "!" | "~" | "++" | "--" | "start" | "try?" ) unary | postfix ;
+unary         = ( "-" | "!" | "~" | "++" | "--" | "start" | "try?" ) unary | "start" lambda | postfix ;
 postfix       = primary { [ "?" ] "." ( name | integer ) [ typeArgs ] | "." "(" expression ")"
                         | [ "?" ] "[" index { "," index } "]" | arguments | "!" | "++" | "--" } ;
 index         = expression | [ expression ] ( ".." | "..=" ) [ expression ] ;

@@ -353,6 +353,12 @@ internal sealed partial class Binder
         return CanChangeThrough(receiver, place.Syntax, action) && (receiver.Type.IsClass || CanChange(receiver, wholeVariable: false, action));
     }
 
+    /// <summary>The value of a place that was bound to be assigned; null if it cannot be read.</summary>
+    private BoundExpression? ReadPlace(BoundExpression place) =>
+        !CanRead(place) ? null
+        : place is BoundPropertyAccess property ? Get(property.Syntax, property.Receiver, property.Property.Getter!, property.Arguments, property.Direct)
+        : place;
+
     /// <summary>A compound assignment or an increment also reads the property.</summary>
     private bool CanRead(BoundExpression place)
     {

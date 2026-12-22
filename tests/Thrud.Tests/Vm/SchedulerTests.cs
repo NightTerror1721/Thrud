@@ -295,6 +295,141 @@ public sealed unsafe class SchedulerTests
         }
     }
 
+    /// <summary>
+    /// <c>job</c> waits as it is told, inside a <c>finally</c> that logs 9 and then fails if it is told to, and
+    /// <c>watch</c> waits for it and logs how it ended.
+    /// </summary>
+    private const string Jobs = Log + """
+        co fn job(n: i32) {
+          strong c
+          strong e
+          var v
+          window 1
+        start:
+          CallIntrinsic w0, coroutine.current
+          RefMove c, w0
+          StGlobRef c, task
+          JmpEqK32 n, 0, next
+          JmpEqK32 n, 1, time
+          JmpEqK32 n, 3, own
+          LoadK32 w0, 5
+          CallIntrinsic w0, coroutine.wait_frames
+          Jmp next
+        time:
+          LoadK32 v, 2
+          ConvS32ToF64 w0, v
+          CallIntrinsic w0, coroutine.wait_time
+          Jmp next
+        own:
+          LdGlobRef c, task
+          Mov w0, c
+          CallIntrinsic w0, coroutine.cancel
+          LoadK32 w0, 4
+          Call w0, log
+        next:
+          Yield w0, 0, 0
+        end:
+          LoadK32 w0, 7
+          Call w0, log
+          Ret0
+        cleanup:
+          LoadK32 w0, 9
+          Call w0, log
+          LoadK32 v, 0
+          JmpNeK32 n, 2, done
+          DivS32 v, n, v
+        done:
+          Rethrow e
+          try start..end catch any -> cleanup, e
+        }
+        co fn watch(n: i32) {
+          strong c
+          window 1
+          LdGlobRef c, task
+          Mov w0, c
+          CallIntrinsic w0, coroutine.await
+          LoadK32 w0, 0
+          CallIntrinsic w0, coroutine.wait_ends
+          JmpEqK32 w0, 0, ended
+          Yield w0, 0, 0
+        ended:
+          LdGlobRef c, task
+          Mov w0, c
+          CallIntrinsic w0, coroutine.outcome
+          Call w0, log
+          Ret0
+        }
+        public fn cancel() {
+          strong c
+          window 1
+          LdGlobRef c, task
+          Mov w0, c
+          CallIntrinsic w0, coroutine.cancel
+          LoadK32 w0, 1
+          Call w0, log
+          Ret0
+        }
+        public fn clear() {
+          var zero
+          ZeroN zero, 1
+          StGlobRef zero, task
+          Ret0
+        }
+
+        """;
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void CancellingOneThatWaitsRunsItsCleanupAndWakesWhoWaitsForIt(int wait)
+    {
+        using var script = new Script(Jobs + Starts("job") + Starts("watch"));
+        script.Call("start_job", (ulong)wait);
+        script.Call("start_watch", 0);
+        script.Call("cancel");
+
+        // Its cleanup, what follows the cancellation, and then the one that waited: it was cancelled.
+        Assert.Equal(913ul, script.Call("read"));
+        script.Call("cancel");
+        for (int i = 0; i < 6; i++)
+        {
+            script.Frame();
+        }
+
+        Assert.Equal(1ul, script.Call("read"));
+        script.Call("clear");
+        Assert.Empty(script.Failures);
+        script.AssertNoLeaks();
+    }
+
+    [Fact]
+    public void OneThatCancelsItselfGoesOnUntilItsNextWait()
+    {
+        using var script = new Script(Jobs + Starts("job") + Starts("watch"));
+        script.Call("start_job", 3);
+        script.Call("start_watch", 0);
+        Assert.Equal(493ul, script.Call("read"));
+        script.Frame();
+        Assert.Equal(0ul, script.Call("read"));
+        script.Call("clear");
+        Assert.Empty(script.Failures);
+        script.AssertNoLeaks();
+    }
+
+    [Fact]
+    public void WhatTheCleanupThrowsIsForWhoeverCancels()
+    {
+        using var script = new Script(Jobs + Starts("job") + Starts("watch"));
+        script.Call("start_job", 2);
+        script.Call("start_watch", 0);
+        script.Fails("DivideByZeroException", "cancel");
+        Assert.Equal(93ul, script.Call("read"));
+        script.Call("clear");
+        Assert.Empty(script.Failures);
+        script.AssertNoLeaks();
+    }
+
     [Fact]
     public void RunningAFrameDoesNotAllocateManagedMemory()
     {

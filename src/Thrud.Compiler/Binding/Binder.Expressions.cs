@@ -586,9 +586,8 @@ internal sealed partial class Binder
             case StructSymbol or TypeParameterSymbol:
                 Error(Codes.NotSupportedYet, syntax, "types as values");
                 return new BoundErrorExpression(syntax);
-            case EventSymbol:
-                Error(Codes.NotSupportedYet, syntax, "events as values");
-                return new BoundErrorExpression(syntax);
+            case EventSymbol symbol:
+                return BindEventValue(syntax, symbol, symbol.IsStatic ? null : ImplicitEventReceiver(syntax, symbol));
             default:
                 if (TypeSymbol.FromName(name.ValueText) is not null)
                 {
@@ -1067,7 +1066,8 @@ internal sealed partial class Binder
     // Assignments.
 
     /// <summary>A place that can be assigned, after reporting why it cannot be; null on error.</summary>
-    private BoundExpression? BindAssignablePlace(ExpressionSyntax target, bool isIncrement)
+    /// <param name="subscribes">For <c>+=</c> and <c>-=</c>: a value of an event type is given as it is, since they do not change it.</param>
+    private BoundExpression? BindAssignablePlace(ExpressionSyntax target, bool isIncrement, bool subscribes = false)
     {
         target = Unparenthesize(target);
         if (_owner.HasExtensions && target is NameExpressionSyntax alone && ReferenceEquals(Lookup(alone.Name.ValueText), s_languageMember))
@@ -1084,6 +1084,8 @@ internal sealed partial class Binder
 
             switch (Lookup(name.ValueText))
             {
+                case VariableSymbol { Type.NonNull.IsEvent: true } or FieldSymbol { Type.NonNull.IsEvent: true } or PropertySymbol { Type.NonNull.IsEvent: true } when subscribes:
+                    return BindValue(target, null);
                 case ParameterSymbol { IsMutable: false } parameter:
                     Error(Codes.AssignToParameter, target, parameter.Name);
                     return null;
@@ -1136,7 +1138,9 @@ internal sealed partial class Binder
             _placeSyntax = target;
             BoundExpression place = BindExpression(target, null);
             _placeSyntax = saved;
-            return place.Type.IsError ? null : CheckMutablePlace(place, isIncrement);
+            return place.Type.IsError ? null
+                : subscribes && place.Type.NonNull.IsEvent ? ReadPlace(place)
+                : CheckMutablePlace(place, isIncrement);
         }
 
         if (target is not MissingExpressionSyntax)
@@ -1238,7 +1242,8 @@ internal sealed partial class Binder
             return BindSubscription(syntax, subscribed.Symbol, subscribed.Receiver);
         }
 
-        BoundExpression? place = BindAssignablePlace(syntax.Target, isIncrement: false);
+        BoundExpression? place = BindAssignablePlace(syntax.Target, isIncrement: false,
+            subscribes: syntax.Operator.Kind is SyntaxKind.PlusEquals or SyntaxKind.MinusEquals && _owner.Module.HasEventTypes);
         if (syntax.Operator.Kind == SyntaxKind.Equals)
         {
             BoundExpression value = place is null ? BindValue(syntax.Value, null) : BindConverted(syntax.Value, place.Type);
@@ -1268,6 +1273,11 @@ internal sealed partial class Binder
         }
 
         BinaryOperator op = BinaryOperatorOf(syntax.Operator.Kind)!.Value;
+        if (place is { Type.NonNull.IsEvent: true } && op is BinaryOperator.Add or BinaryOperator.Subtract)
+        {
+            return BindSubscription(syntax, null, place);
+        }
+
         if (place is null || !CanRead(place))
         {
             BindValue(syntax.Value, null);

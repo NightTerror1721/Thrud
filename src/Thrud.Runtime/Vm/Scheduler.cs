@@ -92,6 +92,9 @@ internal unsafe struct WaitState
     public bool CanResume;
     public bool IsCancelled;
 
+    /// <summary>It was cancelled while it was running: it ends at its next wait.</summary>
+    public bool IsCancelRequested;
+
     /// <summary>It waits for the end of all those it awaits, not of any.</summary>
     public bool WaitsForAll;
 
@@ -357,6 +360,13 @@ internal static unsafe class Scheduler
                 Insert(scheduler, WaitQueue.RealTime, o, scheduler->RealTime);
                 break;
         }
+    }
+
+    /// <summary>Before ending one that waits: it is in no queue and waits for nothing any more.</summary>
+    public static void Withdraw(ExecState* s, ObjectHeader* o)
+    {
+        Remove(&s->Scheduler, o);
+        ForgetAwaited(s, StateOf(o));
     }
 
     /// <summary>After it has ended: keeps how, and wakes those that wait for it.</summary>

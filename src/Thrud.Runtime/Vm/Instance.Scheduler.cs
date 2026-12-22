@@ -163,18 +163,27 @@ public sealed unsafe partial class Instance
         StackContext* context = Coroutines.ContextOf(o);
         if (context->State == CoroutineState.Suspended)
         {
-            if (status == Status.Ok)
+            if (status == Status.Ok && !wait->IsCancelRequested)
             {
                 Scheduler.Suspended(s, o);
                 return Status.Ok;
             }
 
-            // There was no room for the call, so it has not run.
-            Coroutines.Dispose(s, context);
+            if (status == Status.Ok)
+            {
+                status = Coroutines.CleanUp(s, o);
+                status = status == Status.Ok ? Status.Cancelled : status;
+            }
+
+            if (context->State == CoroutineState.Suspended)
+            {
+                // There was no room for the call, so it has not run.
+                Coroutines.Dispose(s, context);
+            }
         }
 
         Scheduler.Ended(s, o, status);
-        return status == Status.Exception ? Status.Ok : status;
+        return status is Status.Exception or Status.Cancelled ? Status.Ok : status;
     }
 
     /// <summary>

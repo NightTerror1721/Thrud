@@ -665,6 +665,9 @@ public sealed class EventSymbol(string name, SourceText source, TextSpan locatio
     /// <summary><c>-=</c>: removes the last subscriber equal to the one given.</summary>
     public FunctionSymbol Unsubscribe { get; internal set; } = null!;
 
+    /// <summary>The function that a value of the event calls, once it is needed.</summary>
+    internal FunctionSymbol? ValueFunction { get; set; }
+
     public string Display => Owner is null ? Name : $"{Owner.Name}.{Name}";
 }
 

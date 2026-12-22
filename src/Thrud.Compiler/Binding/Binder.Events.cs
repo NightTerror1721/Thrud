@@ -193,40 +193,94 @@ internal sealed partial class Binder
         return ThisRead(syntax, self, implicitUse: true);
     }
 
-    /// <summary><c>e += f</c> and <c>e -= f</c>: the subscriber, of exactly the type of the event, given to its function.</summary>
-    private BoundExpression BindSubscription(AssignmentExpressionSyntax syntax, EventSymbol symbol, BoundExpression? receiver)
+    /// <summary>
+    /// <c>e += f</c> and <c>e -= f</c>: the subscriber, of exactly the type of the event, given to its function.
+    /// </summary>
+    /// <param name="symbol">The event, or null for a value of an event type.</param>
+    /// <param name="receiver">The object of the event, null for a static one; or the value.</param>
+    private BoundExpression BindSubscription(AssignmentExpressionSyntax syntax, EventSymbol? symbol, BoundExpression? receiver)
     {
-        BoundExpression handler = BindConverted(syntax.Value, symbol.Handler);
-        if (handler.Type.IsError || symbol.Handler.IsError)
+        TypeSymbol type = symbol?.Handler ?? receiver!.Type.NonNull.Signature!.Handler!;
+        BoundExpression handler = BindConverted(syntax.Value, type);
+        if (handler.Type.IsError || type.IsError || !CanReachEvent(syntax.Target, symbol, receiver))
         {
             return new BoundErrorExpression(syntax);
         }
 
-        if (symbol is { IsPrivate: true, Owner: { } owner } && !IsAround(owner))
-        {
-            Error(Codes.PrivateMember, syntax.Target, symbol.Name, owner.Name);
-            return new BoundErrorExpression(syntax);
-        }
-
-        if (receiver is { Type.IsError: true })
-        {
-            return receiver;
-        }
-
-        if (receiver is { Type.IsNullable: true })
-        {
-            Error(Codes.MaybeNull, syntax.Target, receiver.Type.Name);
-            return new BoundErrorExpression(syntax);
-        }
-
-        if (syntax.Operator.Kind == SyntaxKind.PlusEquals && receiver is not null && symbol.Field is not null)
+        bool joins = syntax.Operator.Kind == SyntaxKind.PlusEquals;
+        if (joins && receiver is not null && symbol?.Field is not null)
         {
             // The object would keep alive a subscriber that keeps it alive.
             WarnIfCycle(EventStorage(syntax, symbol, receiver), handler);
         }
 
-        FunctionSymbol function = syntax.Operator.Kind == SyntaxKind.PlusEquals ? symbol.Subscribe : symbol.Unsubscribe;
+        return Subscription(syntax, symbol, receiver, handler, joins);
+    }
+
+    /// <summary>Whether an event, or a value of an event type, can be used here; if not, reports why.</summary>
+    private bool CanReachEvent(SyntaxNode syntax, EventSymbol? symbol, BoundExpression? receiver)
+    {
+        if (symbol is { IsPrivate: true, Owner: { } owner } && !IsAround(owner))
+        {
+            Error(Codes.PrivateMember, syntax, symbol.Name, owner.Name);
+            return false;
+        }
+
+        if (receiver is { Type: { IsError: false, IsNullable: true } type })
+        {
+            Error(Codes.MaybeNull, syntax, type.Name);
+            return false;
+        }
+
+        return receiver is not { Type.IsError: true };
+    }
+
+    /// <summary>The call that adds or removes a subscriber.</summary>
+    private BoundExpression Subscription(SyntaxNode syntax, EventSymbol? symbol, BoundExpression? receiver, BoundExpression handler, bool joins)
+    {
+        if (symbol is null)
+        {
+            return new BoundValueCall(syntax, receiver!.Type.Invoker, [handler, new BoundLiteral(syntax, ConstantValue.Boolean(!joins))], [], receiver);
+        }
+
+        FunctionSymbol function = joins ? symbol.Subscribe : symbol.Unsubscribe;
         UseAccessor(syntax, function, direct: false);
         return BoundCall.Create(syntax, function, [handler], [], receiver);
     }
+
+    /// <summary>
+    /// <c>orc.died</c> as a value, of type <c>event(…)</c>: a function that subscribes and unsubscribes, with the object
+    /// as its environment, so it allocates nothing.
+    /// </summary>
+    private BoundExpression BindEventValue(SyntaxNode syntax, EventSymbol symbol, BoundExpression? receiver)
+    {
+        if (symbol.Handler.IsError || !CanReachEvent(syntax, symbol, receiver))
+        {
+            return new BoundErrorExpression(syntax);
+        }
+
+        if (symbol.Global is { } storage)
+        {
+            NeedsActualStorage(storage);
+        }
+
+        NeedsActualContract(symbol.Subscribe);
+        FunctionSymbol function = _owner.ValueFunctionOf(symbol, syntax);
+        TypeSymbol type = _owner.Module.EventType(symbol.Handler, NamesOf(symbol));
+        if (receiver is null)
+        {
+            return MakeClosure(syntax, function, type, null);
+        }
+
+        if (receiver.Type.IsView)
+        {
+            // Who subscribes is not part of what a read-only object protects.
+            receiver = new BoundConversion(syntax, receiver, receiver.Type.Writable, isExplicit: false, null);
+        }
+
+        return MakeClosure(syntax, function, type, [Convert(receiver, function.Closure!.Slots[0].Type, syntax, isExplicit: false)]);
+    }
+
+    private static string?[] NamesOf(EventSymbol symbol) =>
+        [.. symbol.Declaration.Parameters.Parameters.Items.Select(p => (string?)p.Name.ValueText)];
 }

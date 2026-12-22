@@ -936,6 +936,51 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Values of coroutines and events: per function of the file, a class with an event and a method that is a co fn, a
+    /// function that subscribes to an event it is given and a co fn that waits for one, and one that starts co lambdas
+    /// and functions it is given, and cancels them.
+    /// </summary>
+    public static string GenerateCoroutineValues(int lines)
+    {
+        var text = new StringBuilder("module generated\n\nvar total: int = 0\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Bell{f} {{\n")
+                .Append("  public event rung(by: string, times: int)\n")
+                .Append("  public fn ring(n: int) { rung(\"me\", n) }\n")
+                .Append("  public co fn rest(n: int) -> int { waitFrames(n); return n }\n")
+                .Append("}\n\n")
+                .Append($"fn follow{f}(source: event(string, int), f: fn(string, int)) {{\n")
+                .Append("  source += f\n")
+                .Append("  let same = source\n")
+                .Append("  same -= f\n")
+                .Append("}\n\n")
+                .Append($"co fn hear{f}(source: event(by: string, times: int)) -> int {{\n")
+                .Append("  let r = waitFor(source)\n")
+                .Append($"  return r.times * {f % 7 + 2}\n")
+                .Append("}\n\n")
+                .Append($"co fn run{f}(job: co fn(int) -> int, n: int) -> int {{\n")
+                .Append("  let task = start job(n)\n")
+                .Append($"  let other = start co () => {{ waitFrame(); total += n; return n * {f % 5} }}\n")
+                .Append("  let first = job(n) + waitFor(other)\n")
+                .Append("  task.cancel()\n")
+                .Append("  return first\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn all{f}() {{\n")
+                .Append($"  let bell = Bell{f}()\n")
+                .Append($"  follow{f}(bell.rung, (by, times) => {{ total += times }})\n")
+                .Append($"  let heard = start hear{f}(bell.rung)\n")
+                .Append($"  start run{f}(bell.rest, {f % 9})\n")
+                .Append($"  start run{f}(co (x: int) => x + {f % 6}, 2)\n")
+                .Append("  bell.ring(3)\n")
+                .Append("  heard.cancel()\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
     /// Checked arithmetic: per function, a block with a loop of compound assignments, increments and conversions
     /// between sizes, and an expression that is checked alone, inside a try.
     /// </summary>

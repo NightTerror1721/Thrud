@@ -28,7 +28,7 @@ internal sealed partial class Binder
             kinds[i] = parameters[i].RefKind;
         }
 
-        TypeSymbol type = module.FunctionType(types, kinds, function.ReturnType);
+        TypeSymbol type = module.FunctionType(types, kinds, function.ReturnType, function.IsCoroutine ? FunctionSort.Coroutine : FunctionSort.Function);
         function.ValueType = (module, type);
         return type;
     }
@@ -104,9 +104,9 @@ internal sealed partial class Binder
             chosen = fitting[0];
         }
 
-        if (chosen.IsCoroutine)
+        if (chosen.YieldType is not null)
         {
-            Error(Codes.NotSupportedYet, syntax, "a co fn as a value");
+            Error(Codes.NotSupportedYet, syntax, "a generator's function as a value");
             return null;
         }
 
@@ -123,12 +123,13 @@ internal sealed partial class Binder
     /// <summary>
     /// Whether a function value of one type can stand for one of another with nothing run: the same way of
     /// passing each parameter, parameters that accept more and a result that gives less, through the
-    /// conversions that keep the representation. <c>ref</c> and <c>out</c> parameters must be the same type.
+    /// conversions that keep the representation. <c>ref</c> and <c>out</c> parameters must be the same type. An event
+    /// is the reverse: its parameters are what it gives to its subscribers.
     /// </summary>
     internal static bool ConvertsAsFunction(TypeSymbol from, TypeSymbol to)
     {
         FunctionSignature a = from.Signature!, b = to.Signature!;
-        if (a.Parameters.Count != b.Parameters.Count || !KeepsRepresentation(a.Result, b.Result))
+        if (a.Sort != b.Sort || a.Parameters.Count != b.Parameters.Count || !KeepsRepresentation(a.Result, b.Result))
         {
             return false;
         }
@@ -142,6 +143,7 @@ internal sealed partial class Binder
 
             bool fits = a.Kinds[i] is RefKind.Ref or RefKind.Out
                 ? a.Parameters[i].IsSameAs(b.Parameters[i])
+                : from.IsEvent ? KeepsRepresentation(a.Parameters[i], b.Parameters[i])
                 : KeepsRepresentation(b.Parameters[i], a.Parameters[i]);
             if (!fits)
             {
@@ -194,6 +196,13 @@ internal sealed partial class Binder
         {
             // curve(0.5): the caller of its type, fn this, a method like any other.
             return BindCall(syntax, "this", callers, Inputs(syntax.Arguments.Arguments.Items), callee);
+        }
+
+        if (callee.Type.IsEvent)
+        {
+            Error(Codes.RaiseOutside, syntax.Target, "the type that declares it", TextOf(syntax.Target));
+            BindArgumentsForErrors(syntax.Arguments);
+            return new BoundErrorExpression(syntax);
         }
 
         if (!callee.Type.IsFunction)
