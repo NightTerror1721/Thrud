@@ -45,20 +45,36 @@ internal sealed partial class Binder
     private bool CanSee(Symbol member, StructSymbol owner, bool isPrivate, bool isProtected, SyntaxElement at)
     {
         string name = member is FunctionSymbol { FunctionKind: FunctionKind.Constructor } ? $"{owner.Name}.constructor" : member.Name;
-        if (isPrivate && owner != _struct)
+        if (isPrivate && !IsAround(owner))
         {
             Error(Codes.PrivateMember, at, name, owner.Name);
             return false;
         }
 
-        if (isProtected && (_struct is null || !_struct.DerivesFrom(owner)))
+        if (isProtected && !DerivesFromAny(_struct, owner))
         {
             Error(Codes.ProtectedMember, at, name, owner.Name);
             return false;
         }
 
         return true;
+
+        static bool DerivesFromAny(StructSymbol? type, StructSymbol owner)
+        {
+            for (; type is not null; type = type.Parent)
+            {
+                if (type.Definition == owner.Definition)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
+
+    /// <summary>Whether the code being bound is inside the type, with these or other type arguments.</summary>
+    private bool IsAround(StructSymbol type) => _struct is { } around && around.Definition == type.Definition;
 
     /// <summary><c>a?.b</c>. Apart, so that the lambda allocates only here, not on every member bound.</summary>
     private BoundExpression BindNullConditionalMember(MemberAccessSyntax syntax)
@@ -113,6 +129,12 @@ internal sealed partial class Binder
         string name = nameToken.Kind == SyntaxKind.IntegerLiteral ? nameToken.Text : nameToken.ValueText;
         if (StaticTarget(syntax.Target) is { } structure)
         {
+            if (LacksArguments(syntax.Target, structure))
+            {
+                Error(Codes.TypeArgumentCount, syntax.Target, structure.Name, structure.Generic!.Parameters.Length, 0);
+                return new BoundErrorExpression(syntax);
+            }
+
             _memberTarget = target;
             return BindStaticMember(syntax, structure, name);
         }
@@ -347,11 +369,13 @@ internal sealed partial class Binder
         switch (found.Count > 0 ? found[0] : null)
         {
             case GlobalSymbol global:
-                if (global.IsPrivate && structure != _struct)
+                if (global.IsPrivate && !IsAround(structure))
                 {
                     Error(Codes.PrivateMember, syntax.Name, global.Name, structure.Name);
                     return new BoundErrorExpression(syntax);
                 }
+
+                NeedsActualStorage(global);
 
                 return new BoundVariableExpression(syntax, global);
             case PropertySymbol { IsStatic: true } property:
@@ -514,7 +538,7 @@ internal sealed partial class Binder
                 if (structure.Lookup(name) is [FieldSymbol field, ..])
                 {
                     part = field.Ordinal;
-                    if (field.IsPrivate && structure != _struct)
+                    if (field.IsPrivate && !IsAround(structure))
                     {
                         Error(Codes.PrivateMember, change.Name, name, structure.Name);
                         failed = true;
@@ -1004,6 +1028,10 @@ internal sealed partial class Binder
 
         // Kept when the parent's does nothing, so that flow analysis sees its fields assigned; the emitter drops it.
         BoundExpression call = BindCall(where, "super", candidates, Inputs([]), new BoundVariableExpression(where, self));
+        if (call is not BoundCall)
+        {
+            return null;
+        }
         return new BoundExpressionStatement(where, call);
     }
 

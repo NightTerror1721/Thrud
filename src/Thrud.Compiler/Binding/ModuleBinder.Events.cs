@@ -32,7 +32,7 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        bool isStatic = structure is null || modifiers.HasFlag(Modifiers.Static);
+        bool isStatic = structure is null || modifiers.Has(Modifiers.Static);
         if (structure is { IsClass: false } && !isStatic)
         {
             // A copy of a struct would have copies of its subscribers.
@@ -40,12 +40,12 @@ internal sealed partial class ModuleBinder
             isStatic = true;
         }
 
-        bool isPublic = (modifiers.HasFlag(Modifiers.Public) || structure?.IsInterface == true) && (structure?.IsPublic ?? true);
+        bool isPublic = (modifiers.Has(Modifiers.Public) || structure?.IsInterface == true) && (structure?.IsPublic ?? true);
         var symbol = new EventSymbol(name, _module.Tree.Source, syntax.Name.Span, syntax, isPublic)
         {
             Owner = structure,
             IsStatic = isStatic,
-            IsPrivate = modifiers.HasFlag(Modifiers.Private),
+            IsPrivate = modifiers.Has(Modifiers.Private),
         };
         if (structure is null ? !CheckUnique(symbol, syntax.Name) : !AddMember(structure, symbol, syntax.Name))
         {
@@ -63,9 +63,14 @@ internal sealed partial class ModuleBinder
 
         symbol.Subscribe = EventFunction(symbol, removes: false);
         symbol.Unsubscribe = EventFunction(symbol, removes: true);
-        if (structure?.IsInterface == true)
+        structure?.Generic?.Events.Add(symbol);
+        if (structure?.Completer is null)
         {
             _events.Add(symbol);
+        }
+
+        if (structure?.IsInterface == true)
+        {
             return;
         }
 
@@ -78,7 +83,14 @@ internal sealed partial class ModuleBinder
                 Event = symbol,
             };
             symbol.Global = global;
-            _module.Globals.Add(global);
+            if (structure is null)
+            {
+                _module.Globals.Add(global);
+            }
+            else
+            {
+                AddStatic(structure, global);
+            }
         }
         else
         {
@@ -91,8 +103,6 @@ internal sealed partial class ModuleBinder
             structure.Fields.Add(field);
             symbol.Field = field;
         }
-
-        _events.Add(symbol);
     }
 
     /// <summary><c>&lt;add damaged&gt;</c> or <c>&lt;remove damaged&gt;</c>: abstract in an interface, made from the storage elsewhere.</summary>
@@ -109,12 +119,21 @@ internal sealed partial class ModuleBinder
             Removes = removes,
             ExportName = owner is null ? name : $"{owner.Name}.{name}",
         };
+        if (owner is not null)
+        {
+            Link(owner, function, []);
+        }
+
         if (owner?.IsInterface == true)
         {
             function.IsAbstract = true;
             function.IsVirtual = true;
             AddMember(owner, function, symbol.Declaration.Name);
-            _abstract.Add(function);
+            if (owner.Completer is null)
+            {
+                _abstract.Add(function);
+            }
+
             return function;
         }
 
@@ -124,7 +143,7 @@ internal sealed partial class ModuleBinder
             AddMember(owner, function, symbol.Declaration.Name);
         }
 
-        _module.AddMember(function);
+        Register(function);
         return function;
     }
 
@@ -170,6 +189,7 @@ internal sealed partial class ModuleBinder
 
         foreach (FunctionSymbol function in (ReadOnlySpan<FunctionSymbol>)[symbol.Subscribe, symbol.Unsubscribe])
         {
+            function.Pending = null;
             function.Parameters = [new ParameterSymbol("handler", _module.Tree.Source, symbol.Location, handler, 0)];
             if (function.FunctionKind == FunctionKind.Method)
             {

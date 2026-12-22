@@ -20,7 +20,8 @@ if (args is ["--parse", ..])
 // on one of calls to a host module, "--stages functions" on one of functions as values, "--stages lambdas" on
 // one of lambdas and closures, "--stages events" on one of callers and events and "--stages exceptions" on one of
 // exceptions and "--stages cleanup" on one of defer and using, and
-// "--stages checked" on one of checked arithmetic and conversions, and "--stages generics" on one of generics.
+// "--stages checked" on one of checked arithmetic and conversions, "--stages generics"
+// on one of generic functions and "--stages generictypes" on one of generic types.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

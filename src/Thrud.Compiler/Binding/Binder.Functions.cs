@@ -76,7 +76,7 @@ internal sealed partial class Binder
     {
         FunctionSymbol? chosen = Recorded(syntax, name) ?? (overloads.Count == 1 ? (FunctionSymbol)overloads[0] : null);
         TypeSymbol? expected = target is { IsFunctionValue: true } ? target.NonNull : null;
-        if (chosen is { IsGenericDefinition: true })
+        if (chosen is { TakesTypeArguments: true })
         {
             chosen = DeducedFrom(chosen, expected, syntax);
             if (chosen is null)
@@ -88,11 +88,11 @@ internal sealed partial class Binder
         if (chosen is null)
         {
             IEnumerable<FunctionSymbol> candidates = overloads.OfType<FunctionSymbol>()
-                .Select(f => f.IsGenericDefinition ? DeducedFrom(f, expected, reportAt: null) : f).OfType<FunctionSymbol>();
+                .Select(f => f.TakesTypeArguments ? DeducedFrom(f, expected, reportAt: null) : f).OfType<FunctionSymbol>();
             List<FunctionSymbol> fitting = expected is null ? [] : [.. candidates.Where(f => ConvertsAsFunction(FunctionTypeOf(f), expected))];
-            if (fitting.Count > 1 && fitting.Count(f => f.Generic is null) == 1)
+            if (fitting.Count > 1 && fitting.Count(f => !f.HasTypeArguments) == 1)
             {
-                fitting = [fitting.Find(f => f.Generic is null)!];
+                fitting = [fitting.Find(f => !f.HasTypeArguments)!];
             }
 
             if (fitting.Count != 1)

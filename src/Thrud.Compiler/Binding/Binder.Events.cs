@@ -31,6 +31,11 @@ internal sealed partial class Binder
         TypeSymbol stored = array.Nullable;
         var handler = new BoundVariableExpression(syntax, function.Parameters[0]);
         var statements = new List<BoundStatement>();
+        if (symbol.Global is { } storage)
+        {
+            NeedsActualStorage(storage);
+        }
+
         BoundExpression old = Held(statements, EventStorage(syntax, symbol, receiver), "<old>");
         if (!function.Removes)
         {
@@ -86,7 +91,7 @@ internal sealed partial class Binder
             return receiver;
         }
 
-        bool inside = symbol.Owner is { } owner ? owner == _struct : symbol.Source == Source;
+        bool inside = symbol.Owner is { } owner ? IsAround(owner) : symbol.Source == Source;
         if (!inside)
         {
             Error(Codes.RaiseOutside, syntax.Target, symbol.Owner?.Name ?? "its module", symbol.Name);
@@ -123,6 +128,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (symbol.Global is { } storage)
+        {
+            NeedsActualStorage(storage);
+        }
+
         BoundExpression subscribers = Held(statements, EventStorage(syntax, symbol, receiver), "<subscribers>");
         BoundExpression items = Narrow(subscribers);
         var index = new LocalSymbol("<i>", Source, syntax.Span, TypeSymbol.I32, isMutable: false);
@@ -148,7 +158,7 @@ internal sealed partial class Binder
                 string name = member.Name.ValueText;
                 if (StaticTarget(member.Target) is { } structure)
                 {
-                    return structure.Lookup(name) is [EventSymbol { IsStatic: true } found, ..] ? (found, null) : null;
+                    return LacksArguments(member.Target, structure) ? null : structure.Lookup(name) is [EventSymbol { IsStatic: true } found, ..] ? (found, null) : null;
                 }
 
                 if (member.Target is KeywordExpressionSyntax { Kind: SyntaxKind.SuperExpression })
@@ -192,7 +202,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (symbol is { IsPrivate: true, Owner: { } owner } && owner != _struct)
+        if (symbol is { IsPrivate: true, Owner: { } owner } && !IsAround(owner))
         {
             Error(Codes.PrivateMember, syntax.Target, symbol.Name, owner.Name);
             return new BoundErrorExpression(syntax);
@@ -216,6 +226,7 @@ internal sealed partial class Binder
         }
 
         FunctionSymbol function = syntax.Operator.Kind == SyntaxKind.PlusEquals ? symbol.Subscribe : symbol.Unsubscribe;
+        UseAccessor(syntax, function, direct: false);
         return BoundCall.Create(syntax, function, [handler], [], receiver);
     }
 }

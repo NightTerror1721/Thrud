@@ -959,7 +959,7 @@ internal sealed partial class Binder
                 case LocalSymbol { IsMutable: false } local when isIncrement:
                     Error(Codes.IncrementLet, target, local.Name);
                     return null;
-                case GlobalSymbol { IsPrivate: true, Owner: { } owner } global when owner != _struct:
+                case GlobalSymbol { IsPrivate: true, Owner: { } owner } global when !IsAround(owner):
                     Error(Codes.PrivateMember, target, global.Name, owner.Name);
                     return null;
                 case VariableSymbol variable when _enclosing is not null && IsOuter(variable):
@@ -967,6 +967,11 @@ internal sealed partial class Binder
                 case LocalSymbol { Box: { } box }:
                     return BoxValue(target, new BoundVariableExpression(target, box));
                 case VariableSymbol variable:
+                    if (variable is GlobalSymbol stored)
+                    {
+                        NeedsActualStorage(stored);
+                    }
+
                     return new BoundVariableExpression(target, variable);
                 case FieldSymbol field:
                     return CheckMutablePlace(BindImplicitThisField((NameExpressionSyntax)target, field), isIncrement);
@@ -1231,7 +1236,7 @@ internal sealed partial class Binder
                 switch (found)
                 {
                     case StructSymbol structure:
-                        return BindConstruction(syntax, structure, Inputs(arguments));
+                        return BindConstruction(syntax, structure, Inputs(arguments), deduces: structure.IsGenericDefinition);
                     case TypeParameterSymbol parameter:
                         return BindCreation(syntax, parameter);
                     case EventSymbol raised:
@@ -1276,12 +1281,13 @@ internal sealed partial class Binder
                 string name = member.Name.ValueText;
                 if (StaticTarget(member.Target) is { } structure)
                 {
+                    bool deduces = LacksArguments(member.Target, structure);
                     if (structure.Lookup(name) is [EnumCaseSymbol enumCase])
                     {
-                        return BindCaseCall(syntax, enumCase, arguments);
+                        return BindCaseCall(syntax, enumCase, arguments, deduces);
                     }
 
-                    if (structure.Lookup(name) is [EventSymbol { IsStatic: true } raisedStatic, ..])
+                    if (!deduces && structure.Lookup(name) is [EventSymbol { IsStatic: true } raisedStatic, ..])
                     {
                         return BindRaise(syntax, raisedStatic, null);
                     }
@@ -1289,7 +1295,7 @@ internal sealed partial class Binder
                     List<FunctionSymbol> functions = [.. structure.Lookup(name).OfType<FunctionSymbol>()];
                     if (functions.Count > 0)
                     {
-                        return BindCall(syntax, name, functions, Inputs(arguments), receiver: null);
+                        return BindCall(syntax, name, functions, Inputs(arguments), receiver: null, deducesOwner: deduces);
                     }
 
                     Error(structure.Lookup(name).Count == 0 ? Codes.NoMember : Codes.NotAFunction, member.Name, structure.Lookup(name).Count == 0 ? structure.Name : $"{structure.Name}.{name}", name);
@@ -1454,7 +1460,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression bound = BindCall(syntax, name, methods, Inputs(arguments), ThisRead(super, self));
+        BoundExpression bound = BindCall(syntax, name, methods, Inputs(arguments), ThisRead(super, self), direct: true);
         if (bound is not BoundCall call)
         {
             return bound;
@@ -1502,11 +1508,16 @@ internal sealed partial class Binder
         }
     }
 
-    /// <summary>The struct that an expression names, when it is the name of a struct and not of a value.</summary>
-    private StructSymbol? StaticTarget(ExpressionSyntax syntax) =>
-        Unparenthesize(syntax) is NameExpressionSyntax { Name: { IsMissing: false } name } && Lookup(name.ValueText) is StructSymbol structure
-            ? structure
-            : null;
+    /// <summary>
+    /// The struct that an expression names, when it is the name of a struct and not of a value. A generic one
+    /// named without type arguments is its definition: see <see cref="LacksArguments"/>.
+    /// </summary>
+    private StructSymbol? StaticTarget(ExpressionSyntax syntax) => Unparenthesize(syntax) switch
+    {
+        NameExpressionSyntax { Name: { IsMissing: false } name } when Lookup(name.ValueText) is StructSymbol structure => structure,
+        GenericNameExpressionSyntax { Name: { IsMissing: false } name } generic when Lookup(name.ValueText) is StructSymbol structure => StaticInstance(structure, generic),
+        _ => null,
+    };
 
     private void BindArgumentsForErrors(ArgumentListSyntax arguments)
     {
@@ -1589,8 +1600,11 @@ internal sealed partial class Binder
     /// <c>Vec2(1, 2)</c>: a written constructor, or the automatic one, which is no call: the fields' values,
     /// as an aggregate.
     /// </summary>
-    private BoundExpression BindConstruction(SyntaxNode syntax, StructSymbol structure, ArgumentInputs arguments)
+    /// <param name="deduces">The type is generic and named without type arguments: the arguments give them.</param>
+    private BoundExpression BindConstruction(SyntaxNode syntax, StructSymbol structure, ArgumentInputs arguments, bool deduces = false)
     {
+        // The same name in the definition and in its instances, for the constructor recorded.
+        string name = structure.Definition.Name;
         _codeCalls++;
         if (structure.IsEnum)
         {
@@ -1606,7 +1620,7 @@ internal sealed partial class Binder
 
         if (structure.Constructors.Count > 0)
         {
-            return BindCall(syntax, structure.Name, structure.Constructors, arguments, receiver: null);
+            return BindCall(syntax, name, structure.Constructors, arguments, receiver: null, deducesOwner: deduces);
         }
 
         if (structure.AutomaticConstructor is not { } automatic)
@@ -1614,11 +1628,14 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression bound = BindCall(syntax, structure.Name, [automatic], arguments, receiver: null);
+        BoundExpression bound = BindCall(syntax, name, [automatic], arguments, receiver: null, deducesOwner: deduces);
         if (bound is not BoundCall call)
         {
             return bound;
         }
+
+        automatic = call.Function;
+        structure = automatic.Owner!;
 
         // One part per field: the arguments in their order, then the initial values of the fields left out.
         var parts = new BoundExpression[structure.Fields.Count];
@@ -1651,13 +1668,17 @@ internal sealed partial class Binder
         return new BoundAggregate(syntax, structure.Type, parts, InOrder(order) ? [] : order);
     }
 
+    /// <param name="deducesOwner">The generic type of the candidates is named without type arguments: they are deduced too.</param>
+    /// <param name="direct">Called without the vtable: <c>super.m(…)</c>.</param>
     private BoundExpression BindCall(
-        SyntaxNode syntax, string name, IReadOnlyList<Symbol> candidates, ArgumentInputs inputs, BoundExpression? receiver, bool implicitReceiver = false)
+        SyntaxNode syntax, string name, IReadOnlyList<Symbol> candidates, ArgumentInputs inputs, BoundExpression? receiver,
+        bool implicitReceiver = false, bool deducesOwner = false, bool direct = false)
     {
         if (Recorded(syntax, name) is { } recorded)
         {
             // An instance of a generic function: its definition chose already.
             candidates = [recorded];
+            deducesOwner = false;
             if (receiver is { Type.Class.IsInterface: false } && recorded.IsInterfaceMethod)
             {
                 receiver = new BoundConversion(receiver.Syntax, receiver, recorded.Owner!.Type, isExplicit: false, null);
@@ -1666,8 +1687,8 @@ internal sealed partial class Binder
 
         // With a single candidate, the parameters give the arguments their expected types.
         FunctionSymbol? single = candidates.Count == 1 ? (FunctionSymbol)candidates[0] : null;
-        Deduction? deduction = single is { IsGenericDefinition: true } ? new Deduction(single) : null;
-        bool deduces = deduction is not null || (single is null && candidates.Any(c => c is FunctionSymbol { IsGenericDefinition: true }));
+        Deduction? deduction = single is not null && (deducesOwner || single.TakesTypeArguments) ? new Deduction(single, deducesOwner) : null;
+        bool deduces = deduction is not null || (single is null && (deducesOwner || candidates.Any(c => c is FunctionSymbol { TakesTypeArguments: true })));
         List<(int Argument, LambdaExpressionSyntax Lambda, TypeSymbol Pattern)>? waiting = null;
         var arguments = new List<Argument>(inputs.Count);
         bool named = false, failed = false;
@@ -1792,7 +1813,7 @@ internal sealed partial class Binder
         }
         else if (deduces)
         {
-            candidates = Deduced(candidates, arguments, syntax);
+            candidates = Deduced(candidates, arguments, syntax, deducesOwner);
         }
 
         var applicable = new List<(FunctionSymbol Function, int[] Map)>();
@@ -1945,7 +1966,18 @@ internal sealed partial class Binder
 
         _codeCalls++;
         Record(syntax, name, function);
-        _owner.Use(function, syntax, noHandles: _enclosing is not null);
+        if (function.Generic is not null)
+        {
+            // A constructor called on this, from the header of another, makes no object.
+            bool constructs = function.IsClassConstructor && receiver is null;
+            if (constructs)
+            {
+                NeedsActual(function.Owner!);
+            }
+
+            NeedsActualContract(function);
+            _owner.Use(function, syntax, noHandles: _enclosing is not null, isDispatched: !direct && function.NeedsDispatch, constructs);
+        }
         return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
     }
 
@@ -2287,7 +2319,7 @@ internal sealed partial class Binder
 
         // With the same fit, a function that does not spread values into params is better.
         // Then, one that is not generic.
-        return better || (((!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0)) || (a.Function.Generic is null && b.Function.Generic is not null)) && SameTargets(a, b, arguments.Count));
+        return better || (((!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0)) || (!a.Function.HasTypeArguments && b.Function.HasTypeArguments)) && SameTargets(a, b, arguments.Count));
     }
 
     /// <summary>The type an argument converts to: its parameter's, or its elements' for a value of params.</summary>

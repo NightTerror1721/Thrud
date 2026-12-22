@@ -7,7 +7,7 @@ namespace Thrud.Tests.Compiler;
 public sealed class SemanticDiagnosticTests
 {
     [Theory]
-    [InlineData("TH2001", "struct S<T> { }")]
+    [InlineData("TH2001", "struct S<out T> { }")]
     [InlineData("TH2002", "let a = 1\na + 1")]
     [InlineData("TH2003", "fn f() -> int => b")]
     [InlineData("TH2004", "let a = 1\nlet a = 2")]
@@ -48,6 +48,9 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2039", "fn f(a: void) { }")]
     [InlineData("TH2040", "fn f() { let a = 1; a++ }")]
     [InlineData("TH2041", "struct A { var b: B }\nstruct B { var a: A }")]
+    [InlineData("TH2041", "struct S { var x: S? }")]
+    [InlineData("TH2041", "struct S { var x: S[2] }")]
+    [InlineData("TH2041", "enum E { None, One(x: E?) }")]
     [InlineData("TH2042", "struct S { var x: int }\nfn f(s: S) -> int => s.y")]
     [InlineData("TH2043", "struct S { var x: int; private var y: int = 0 }\nfn f(s: S) -> int => s.y")]
     [InlineData("TH2044", "struct S { let x: int }\nfn f() { var s = S(1); s.x = 2 }")]

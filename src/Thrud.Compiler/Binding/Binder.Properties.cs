@@ -51,7 +51,27 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        UseAccessor(syntax, getter, direct);
         return Get(syntax, receiver, getter, arguments, direct);
+    }
+
+    /// <summary>Notes the call of an accessor, or of a function of an event, of a generic type.</summary>
+    private void UseAccessor(SyntaxNode syntax, FunctionSymbol accessor, bool direct)
+    {
+        if (accessor.Generic is null)
+        {
+            return;
+        }
+
+        if (accessor.AccessorGlobal is { } global)
+        {
+            NeedsActualStorage(global);
+        }
+        else if (accessor.AccessorField is null || (accessor.IsVirtual && !direct))
+        {
+            NeedsActualContract(accessor);
+            _owner.Use(accessor, syntax, noHandles: _enclosing is not null, isDispatched: !direct && accessor.NeedsDispatch);
+        }
     }
 
     /// <summary>
@@ -237,6 +257,11 @@ internal sealed partial class Binder
             }
         }
 
+        if (Recorded(syntax, ModuleBinder.IndexerName)?.Property is { } recorded)
+        {
+            indexers = [recorded];
+        }
+
         List<PropertySymbol> fitting = [.. indexers.Where(x => IndexesOf(x) is var p && p.Count == values.Length && values.Select((v, i) => ConvertsImplicitly(v, p[i].Type)).All(ok => ok))];
         if (fitting.Count > 1)
         {
@@ -260,6 +285,7 @@ internal sealed partial class Binder
         }
 
         PropertySymbol indexer = fitting[0];
+        Record(syntax, ModuleBinder.IndexerName, (indexer.Getter ?? indexer.Setter)!);
         IReadOnlyList<ParameterSymbol> parameters = IndexesOf(indexer);
         var arguments = new BoundExpression[values.Length];
         for (int i = 0; i < arguments.Length; i++)
@@ -290,6 +316,7 @@ internal sealed partial class Binder
             return false;
         }
 
+        UseAccessor(place.Syntax, setter, place.Direct);
         return place.Receiver is not { } receiver || receiver.Type.IsClass || setter.IsReadonly || CanChange(receiver, wholeVariable: false, action);
     }
 
@@ -300,6 +327,11 @@ internal sealed partial class Binder
         {
             Error(Codes.PropertyWithoutGet, place.Syntax, Display(property));
             return false;
+        }
+
+        if (place is BoundPropertyAccess { Property.Getter: { } getter } read)
+        {
+            UseAccessor(read.Syntax, getter, read.Direct);
         }
 
         return true;
@@ -313,6 +345,11 @@ internal sealed partial class Binder
     {
         SyntaxNode syntax = (SyntaxNode?)function.Declaration ?? ModuleBinder.Where(function.AccessorField!);
         BoundExpression? receiver = function.This is { } self ? new BoundVariableExpression(syntax, self) : null;
+        if (function.AccessorGlobal is { } stored)
+        {
+            NeedsActualStorage(stored);
+        }
+
         BoundExpression storage = function.AccessorGlobal is { } global
             ? new BoundVariableExpression(syntax, global)
             : new BoundFieldAccess(syntax, receiver!, function.AccessorField!.Member, function.AccessorField, function.AccessorField.Name);

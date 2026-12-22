@@ -23,7 +23,7 @@ internal sealed partial class ModuleBinder
             : Modifiers.Static;
         Modifiers modifiers = CheckModifiers(syntax, allowed, structure.IsClass);
         bool isIndexer = syntax.Name.Kind == SyntaxKind.ThisKeyword;
-        bool isStatic = modifiers.HasFlag(Modifiers.Static);
+        bool isStatic = modifiers.Has(Modifiers.Static);
         if (isStatic && (isIndexer || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed)) != 0))
         {
             Error(Codes.ModifierNotValid, syntax.Modifiers.Items.First(m => m.Kind == SyntaxKind.StaticKeyword), "static");
@@ -36,7 +36,7 @@ internal sealed partial class ModuleBinder
         }
 
         string name = isIndexer ? IndexerName : syntax.Name.ValueText;
-        bool isAbstract = modifiers.HasFlag(Modifiers.Abstract);
+        bool isAbstract = modifiers.Has(Modifiers.Abstract);
         bool isVirtual = !isStatic && (structure.IsInterface || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override)) != 0);
         if (isAbstract && !structure.IsAbstract)
         {
@@ -47,8 +47,8 @@ internal sealed partial class ModuleBinder
         {
             IsStatic = isStatic,
             IsIndexer = isIndexer,
-            IsPrivate = modifiers.HasFlag(Modifiers.Private),
-            IsProtected = modifiers.HasFlag(Modifiers.Protected),
+            IsPrivate = modifiers.Has(Modifiers.Private),
+            IsProtected = modifiers.Has(Modifiers.Protected),
         };
         if (!AddMember(structure, property, syntax.Name))
         {
@@ -110,7 +110,7 @@ internal sealed partial class ModuleBinder
                 Property = property,
             };
             property.Global = global;
-            _module.Globals.Add(global);
+            AddStatic(structure, global);
         }
         else if (needsStorage)
         {
@@ -124,7 +124,7 @@ internal sealed partial class ModuleBinder
             property.Field = field;
         }
 
-        bool isPublic = (modifiers.HasFlag(Modifiers.Public) || structure.IsInterface) && structure.IsPublic;
+        bool isPublic = (modifiers.Has(Modifiers.Public) || structure.IsInterface) && structure.IsPublic;
         foreach ((AccessorSyntax? accessorSyntax, bool isSetter, SyntaxNode? written) in accessors)
         {
             // get => field and set => field = value are automatic ones, written out.
@@ -168,8 +168,8 @@ internal sealed partial class ModuleBinder
                 FunctionKind = isStatic ? FunctionKind.Static : FunctionKind.Method,
                 IsReadonly = !isStatic && !structure.IsClass && (!isSetter || structure.IsReadonly),
                 IsAbstract = accessorAbstract,
-                IsOverride = modifiers.HasFlag(Modifiers.Override),
-                IsSealed = modifiers.HasFlag(Modifiers.Sealed),
+                IsOverride = modifiers.Has(Modifiers.Override),
+                IsSealed = modifiers.Has(Modifiers.Sealed),
                 IsVirtual = isVirtual,
                 ExportName = $"{structure.Name}.{name}.{(isSetter ? "set" : "get")}",
             };
@@ -178,6 +178,8 @@ internal sealed partial class ModuleBinder
                 function.AccessorField = property.Field;
                 function.AccessorGlobal = property.Global;
             }
+
+            Link(structure, function, []);
 
             if (isSetter)
             {
@@ -193,7 +195,11 @@ internal sealed partial class ModuleBinder
                 continue;
             }
 
-            if (function.IsAbstract)
+            if (structure.Completer is not null)
+            {
+                // It joins the module with the code that uses it.
+            }
+            else if (function.IsAbstract)
             {
                 _abstract.Add(function);
             }
@@ -298,14 +304,15 @@ internal sealed partial class ModuleBinder
             return null;
         }
 
+        wanted.Owner.NeedFields();
         for (StructSymbol? type = structure; type is not null; type = type.Parent)
         {
             foreach (Symbol member in type.LookupOwn(wanted.Name))
             {
                 if (member is PropertySymbol own && (required.IsSetter ? own.Setter : own.Getter) is { } accessor
-                    && _direct.Remove(accessor))
+                    && _direct.Remove(accessor.Generic?.Definition ?? accessor))
                 {
-                    _module.AddMember(accessor);
+                    _module.AddMember(accessor.Generic?.Definition ?? accessor);
                     return accessor;
                 }
 
@@ -345,7 +352,18 @@ internal sealed partial class ModuleBinder
             function.Parameters = [new ParameterSymbol("value", _module.Tree.Source, field.Location, field.Type, 0)];
         }
 
-        _module.AddMember(function);
+        if (type.Generic is { } generic)
+        {
+            // Its body is the field: there is nothing to check, and one of an instance joins with its uses.
+            function.Generic = type.IsGenericDefinition
+                ? new GenericFunction { Definition = function, Arguments = generic.Arguments, Shared = new GenericDefinition(generic.Parameters), OwnStart = generic.Arguments.Length }
+                : InstanceOf(FieldAccessor(type.Definition.Fields[field.Ordinal], required), generic);
+        }
+        else
+        {
+            _module.AddMember(function);
+        }
+
         _fieldAccessors.Add(key, function);
         return function;
     }
@@ -394,8 +412,18 @@ internal sealed partial class ModuleBinder
             IsPrivate = true,
             ExportName = $"{structure.Name}.static constructor",
         };
+        Link(structure, function, []);
         structure.StaticConstructor = function;
-        _module.StaticConstructors.Add(function);
-        _module.AddMember(function);
+        if (structure.Generic is null)
+        {
+            _module.StaticConstructors.Add(function);
+        }
+        else if (structure.IsGenericDefinition)
+        {
+            // Each type made from it runs its own.
+            function.Generic!.Shared.IsExact = true;
+        }
+
+        Register(function);
     }
 }

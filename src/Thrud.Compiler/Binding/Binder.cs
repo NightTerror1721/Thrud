@@ -14,8 +14,8 @@ internal sealed partial class Binder
 {
     private readonly ModuleBinder _owner;
     private readonly FunctionSymbol? _function;
-    private readonly StructSymbol? _struct;
-    private readonly List<LoopContext> _loops = [];
+    private StructSymbol? _struct;
+    private List<LoopContext> Loops => field ??= [];
     private Scope? _scope;
 
     /// <summary>Whether the code being bound is written inside <c>checked</c>.</summary>
@@ -27,7 +27,15 @@ internal sealed partial class Binder
         _owner = owner;
         _function = function;
         _struct = structure ?? function?.Owner;
-        GenericAround = function?.Generic is null ? null : function;
+        GenericAround = function is null ? structure?.Generic?.Context : function.Generic is null ? null : function;
+    }
+
+    /// <summary>Makes a binder of signatures ready for another function: there is one signature for each function, and a binder is large.</summary>
+    internal void TurnTo(FunctionSymbol function)
+    {
+        _struct = function.Owner;
+        GenericAround = function.Generic is null ? null : function;
+        _rejected = null;
     }
 
     /// <summary><c>this</c> where there is one: the receiver of a method, or the value a constructor builds.</summary>
@@ -104,6 +112,11 @@ internal sealed partial class Binder
             return collection;
         }
 
+        if (syntax is NamedTypeSyntax { TypeArguments: { } written, Path.Names: [{ IsMissing: false } genericName] })
+        {
+            return BindGenericType(syntax, genericName, written);
+        }
+
         if (syntax is NamedTypeSyntax { TypeArguments: null } named && named.Path.Names.Count == 1)
         {
             SyntaxToken name = named.Path.Names[0];
@@ -119,6 +132,9 @@ internal sealed partial class Binder
 
             switch (Lookup(name.ValueText))
             {
+                case StructSymbol { Generic: { } generics } structure:
+                    Error(Codes.TypeArgumentCount, name, structure.Name, generics.Parameters.Length, 0);
+                    break;
                 case StructSymbol structure:
                     return structure.Type;
                 case TypeParameterSymbol parameter:
@@ -784,17 +800,17 @@ internal sealed partial class Binder
     private LoopContext EnterLoop(LabelSyntax? label)
     {
         string? name = label is { Name.IsMissing: false } ? label.Name.ValueText : null;
-        if (name is not null && _loops.Any(l => l.Label == name))
+        if (name is not null && Loops.Any(l => l.Label == name))
         {
             Error(Codes.DuplicateLoopLabel, label!.Name, name);
         }
 
-        var context = new LoopContext(name, new LabelSymbol("break", _loops.Count), new LabelSymbol("continue", _loops.Count), _cleanups);
-        _loops.Add(context);
+        var context = new LoopContext(name, new LabelSymbol("break", Loops.Count), new LabelSymbol("continue", Loops.Count), _cleanups);
+        Loops.Add(context);
         return context;
     }
 
-    private void LeaveLoop() => _loops.RemoveAt(_loops.Count - 1);
+    private void LeaveLoop() => Loops.RemoveAt(Loops.Count - 1);
 
     private BoundStatement BindWhile(WhileStatementSyntax syntax)
     {
@@ -1030,23 +1046,23 @@ internal sealed partial class Binder
     private BoundStatement BindLoopJump(LoopJumpStatementSyntax syntax)
     {
         bool isBreak = syntax.Kind == SyntaxKind.BreakStatement;
-        if (_loops.Count == 0)
+        if (Loops.Count == 0)
         {
             Error(Codes.JumpOutsideLoop, syntax.Keyword, syntax.Keyword.Text);
             return new BoundBlock(syntax, []);
         }
 
-        LoopContext loop = _loops[^1];
+        LoopContext loop = Loops[^1];
         if (syntax.Label is { IsMissing: false } label)
         {
-            int index = _loops.FindLastIndex(l => l.Label == label.ValueText);
+            int index = Loops.FindLastIndex(l => l.Label == label.ValueText);
             if (index < 0)
             {
                 Error(Codes.UnknownLoopLabel, label, label.ValueText);
                 return new BoundBlock(syntax, []);
             }
 
-            loop = _loops[index];
+            loop = Loops[index];
         }
 
         if (loop.Cleanups < _cleanups)

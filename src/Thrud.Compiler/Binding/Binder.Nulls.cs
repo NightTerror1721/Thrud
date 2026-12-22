@@ -155,6 +155,12 @@ internal sealed partial class Binder
         {
             return BoxValue(syntax, new BoundVariableExpression(syntax, box));
         }
+
+        if (variable is GlobalSymbol global)
+        {
+            NeedsActualStorage(global);
+        }
+
         var read = new BoundVariableExpression(syntax, variable);
         if (_typed is not null && _typed.TryGetValue(variable, out TypeSymbol? type))
         {

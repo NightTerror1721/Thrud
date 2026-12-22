@@ -996,7 +996,7 @@ Decided while building it (22 Dec 2026):
 - **`==` on a `T`** means that of the actual type. In shared code it is the intrinsic `object.equals`: strings by their text, other objects by identity. With a class constraint it is identity, with no call.
 - **Deduction** goes over the arguments from left to right, and an argument that converts to the type already found, or the reverse, does not conflict. A number literal takes the type of the other arguments when it can: `1` with a `float` is a `float`, and an `int` with `2.5` gives `float`. A lambda whose parameter types are not known yet waits for the other arguments, and its result can give the types still missing. A literal such as `[1, 2]` for a `Span<T>` stays in the frame, as when the type is written. With overloads, a function that is not generic wins over a generic one that fits the same.
 - **Errors:** an argument that does not meet a constraint is TH2152; a type that cannot be deduced, TH2153, or that gets two types, TH2154; the wrong number of type arguments, TH2155, or some for a function that is not generic, TH2156; types that grow without end, TH2157; a generic method that is virtual or of an interface, TH2158; a mistake in `where`, TH2160 and TH2161; `T()` without its constraint, TH2162. An error that only some types give, such as `==` on a struct until phase 9, is TH2159 at the call that asks for them.
-- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `hash()`, `toString()` and interpolation of a `T`, and a `T` as the key of a map, which are phase 9; `extern` generic functions; and constant parameters, which are phase 12. Until the second pull request a `List`, `Map` or `Set` does not meet `T: class`. Until the third, no struct or enum meets an interface constraint.
+- **Not built yet** gives TH2001: `is` and `as` on a `T` that may be a value, which need boxing; `hash()`, `toString()` and interpolation of a `T`, and a `T` as the key of a map, which are phase 9; `extern` generic functions; and constant parameters, which are phase 12. A `List`, `Map` or `Set` does not meet `T: class`. Until the third pull request, no struct or enum meets an interface constraint.
 
 Building it found an error of earlier phases: in `f(4) + g("abc").byteLength`, the call on the right overwrote the result of the one on the left, and the sum was wrong. It happened when the right side was a call inside `length`, `byteLength` or an index. An expression that the emitter does not know is now taken as one that may call.
 
@@ -1013,6 +1013,36 @@ Compile cost. On a generated file of generics (`--stages generics`: 10,024 lines
 | Emit | 14 to 22 ms | 1,111 bytes |
 
 Binding is the largest stage here because it includes the check of each definition, with its lowering and flow analysis, and binds the body again for each instance. With the default background collector, collections of gen2 land in it, and it took 77 to 87 ms in two runs, made before the last improvements to the binder.
+
+**Second pull request, done (22 Dec 2026):** generic classes, structs, interfaces and enums, with inheritance, virtual and abstract members, properties, indexers, events, static fields and constructors, lambdas and generic methods inside them; constraints with type arguments, such as `T: Comparable<T>`; and `T` as an argument of other generic types. The programs run on the VM and as IL with the same results.
+
+Decided while building it (22 Dec 2026):
+
+- **An instance is the same syntax declared again** with the actual types. `Pair<int, string>` is a type symbol of its own, made once for each list of arguments. Its members, bases, field types, vtable and automatic constructor are filled apart and only when something reads them, so a type that is only named costs little, and types that name each other need no order. A function of an instance is linked by its position to that of the definition.
+- **The definition is a type with its own parameters as arguments**, and goes through every check as another type does. `Pool<T>` inside `Pool<T>` is the definition itself. It writes nothing in the module.
+- **Classes have a descriptor for each instance and share the functions.** `Bag<Enemy>` and `Bag<Item>` are two types in the module, with their name, layout and type arguments, whose vtables point to the same functions. A function that makes an object with the parameters, such as `Node(value)` in `Stack<T>`, has one copy for each class, because the object must know its actual type.
+- **Handles.** A method of a class reads them from the object with `LdTypeArg`. The arguments of the parents come first, so an inherited method finds its own at the same place in every child. The functions of structs and enums, and the static ones, take them as hidden parameters, like generic functions.
+- **Only what is used is compiled.** A function of an instance joins the module when code calls it. The virtual methods of a class join when the program creates an object of it or of a child; a class of which none is created is written as abstract and without methods. Static fields join, with their initial values and the static constructor, when a function that can read them is used.
+- **The name alone always deduces**, also inside the type. `Node<T>` is written when it is the type around. The error for a name without arguments where they cannot be deduced is TH2155.
+- **An error that only some arguments give** is TH2159 where the type was first written with them. Errors of the definition are reported once.
+- **Endless types** are found with the graph that already served functions, now with the types as nodes too: a type that needs itself with a larger argument, in a field, in a parent or in a body, is TH2157.
+- **Not built yet** gives TH2001: variance; generic types in host modules; and what the first pull request left out.
+
+Building it found an error of earlier phases: `struct S { var x: S? }` and `struct S { var x: S[2] }` have no size, but only a field of type `S` was reported, and these overflowed the stack of the compiler. They are TH2041 now.
+
+**Measured (22 Dec 2026).** On the 23 files of earlier parts, generic functions included, the output is byte for byte the same as before this pull request. Signatures now share one binder and generic definitions make their tables when first used, which more than pays for the new fields of each symbol: on the file of phase 2, binding allocates 466 bytes per line against 478. On the file of generic functions it allocates 3,302 against 3,206.
+
+Compile cost. On a generated file of generic types (`--stages generictypes`: 10,050 lines, 202 KiB; per group of about 58 lines, an interface, a struct, an enum, a class with a virtual method, a child of it with constraints, and a function that uses them with numbers, structs and two classes), CoreCLR, with `DOTNET_gcConcurrent=0`, two runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 5.3 to 5.9 ms | 1,721 bytes |
+| Bind | 25 to 29 ms | 4,549 to 4,555 bytes |
+| Lower | 4.2 to 4.7 ms | 457 bytes |
+| Flow analysis | 4.1 to 4.3 ms | 234 bytes |
+| Emit | 15 to 29 ms | 1,417 bytes |
+
+Binding is again the largest stage: it checks each definition and then binds, for each instance, what the program uses of it. With the default background collector it took 77 ms in one run.
 
 ### Where the rest of the roadmap fits
 

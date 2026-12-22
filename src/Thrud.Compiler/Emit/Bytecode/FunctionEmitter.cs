@@ -2020,7 +2020,7 @@ internal sealed partial class FunctionEmitter
             TypeSymbol argument = function.Generic!.Arguments[handles[i].Ordinal];
             if (argument.Parameter is { } parameter)
             {
-                Instruction(OpCode.Mov, Registers.Window(start + i), _handles[parameter]);
+                EmitHandle(Registers.Window(start + i), parameter);
             }
             else
             {
@@ -2029,6 +2029,42 @@ internal sealed partial class FunctionEmitter
         }
 
         return handles.Length;
+    }
+
+    /// <summary>The type that a parameter stands for in shared code: received as a handle, or kept by the class of this.</summary>
+    private void EmitHandle(int target, TypeParameterSymbol parameter)
+    {
+        if (_handles.TryGetValue(parameter, out int handle))
+        {
+            Instruction(OpCode.Mov, target, handle);
+            return;
+        }
+
+        StructSymbol owner = _function!.Owner!;
+        int index = Binding.ModuleBinder.StoredCount(owner.Parent);
+        foreach (TypeParameterSymbol other in owner.Generic!.Parameters)
+        {
+            if (other == parameter)
+            {
+                break;
+            }
+
+            index += other.IsStored ? 1 : 0;
+        }
+
+        Instruction(OpCode.LdTypeArg, target, _parameters[_function.This!], index);
+    }
+
+    private int HandleOf(TypeParameterSymbol parameter)
+    {
+        if (_handles.TryGetValue(parameter, out int handle))
+        {
+            return handle;
+        }
+
+        int register = NewVirtual();
+        EmitHandle(register, parameter);
+        return register;
     }
 
     /// <summary>
@@ -2252,10 +2288,11 @@ internal sealed partial class FunctionEmitter
                 return;
             }
 
-            if (!type.IsInterface && (type.IsSealed || function.IsSealed) && type.VTable.Length > function.Slot && function.Slot >= 0)
+            if (!type.IsInterface && (type.IsSealed || function.IsSealed) && type.VTable.Length > function.Slot && function.Slot >= 0
+                && (type.IsSealed ? type.VTable[function.Slot] : function) is { HasCode: true } only)
             {
                 // Only this class, or none that overrides it: the method its objects run.
-                Instruction(OpCode.Call, window, wide: (type.IsSealed ? type.VTable[function.Slot] : function).Index);
+                Instruction(OpCode.Call, window, wide: only.Index);
                 return;
             }
 

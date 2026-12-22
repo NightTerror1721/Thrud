@@ -106,6 +106,7 @@ internal sealed partial class Binder
             if (written.Class is { IsInterface: false } caught && caught.DerivesFrom(ExceptionClass))
             {
                 type = caught;
+                NeedsTypeOf(written);
             }
             else if (!written.IsError)
             {

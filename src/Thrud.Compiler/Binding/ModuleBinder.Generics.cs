@@ -22,7 +22,7 @@ internal sealed partial class ModuleBinder
     private readonly List<(FunctionSymbol Function, BoundBlock Body)> _checkedLambdas = [];
 
     /// <summary>The instances asked for before the definitions are checked, which decides who shares code.</summary>
-    private List<FunctionSymbol>? _requested = [];
+    private List<(FunctionSymbol Function, bool IsDispatched, bool Constructs)>? _requested = [];
 
     /// <summary>The instance being bound; null for other functions.</summary>
     private FunctionSymbol? _instance;
@@ -32,8 +32,9 @@ internal sealed partial class ModuleBinder
 
     // Declarations.
 
-    /// <summary>The type parameters written after the name of a function, still without their constraints.</summary>
-    private TypeParameterSymbol[] DeclareTypeParameters(TypeParameterListSyntax syntax)
+    /// <summary>The type parameters written after the name of a function or a type, still without their constraints.</summary>
+    /// <param name="around">Those of the type around, which come first.</param>
+    private TypeParameterSymbol[] DeclareTypeParameters(TypeParameterListSyntax syntax, TypeParameterSymbol[] around, bool ofType)
     {
         var parameters = new List<TypeParameterSymbol>();
         foreach (TypeParameterSyntax parameter in syntax.Parameters.Items)
@@ -46,8 +47,15 @@ internal sealed partial class ModuleBinder
                     continue;
                 }
 
-                // Variance is of types, not of functions.
-                Error(Codes.ModifierNotValid, modifier, modifier.Text);
+                if (ofType)
+                {
+                    Error(Codes.NotSupportedYet, modifier, "variance");
+                }
+                else
+                {
+                    // Variance is of types, not of functions.
+                    Error(Codes.ModifierNotValid, modifier, modifier.Text);
+                }
             }
 
             if (!TryName(parameter.Name, out string name))
@@ -55,13 +63,13 @@ internal sealed partial class ModuleBinder
                 continue;
             }
 
-            if (parameters.Exists(p => p.Name == name))
+            if (parameters.Exists(p => p.Name == name) || Array.Exists(around, p => p.Name == name))
             {
                 Error(Codes.DuplicateParameter, parameter.Name, name);
                 continue;
             }
 
-            parameters.Add(new TypeParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, parameters.Count));
+            parameters.Add(new TypeParameterSymbol(name, _module.Tree.Source, parameter.Name.Span, around.Length + parameters.Count));
         }
 
         return [.. parameters];
@@ -71,8 +79,28 @@ internal sealed partial class ModuleBinder
     private void CompleteConstraints(FunctionSymbol function, Binder binder)
     {
         var syntax = (FunctionDeclarationSyntax)function.Declaration!;
-        TypeParameterSymbol[] parameters = function.Generic!.Shared.Parameters;
-        foreach (TypeParameterSyntax written in syntax.TypeParameters!.Parameters.Items)
+        GenericFunction generic = function.Generic!;
+        CompleteConstraints(function.Name, generic.Shared.Parameters[generic.OwnStart..], syntax.TypeParameters!, syntax.WhereClauses.Items, binder);
+    }
+
+    /// <summary>The constraints of a generic type.</summary>
+    private void CompleteConstraints(StructSymbol type)
+    {
+        GenericType generic = type.Generic!;
+        var binder = new Binder(this, function: null) { GenericAround = generic.Context };
+        if (type.Declaration is TypeDeclarationSyntax syntax)
+        {
+            CompleteConstraints(type.Name, generic.Parameters, syntax.TypeParameters!, syntax.WhereClauses.Items, binder);
+        }
+        else
+        {
+            CompleteConstraints(type.Name, generic.Parameters, ((EnumDeclarationSyntax)type.Declaration).TypeParameters!, [], binder);
+        }
+    }
+
+    private void CompleteConstraints(string owner, TypeParameterSymbol[] parameters, TypeParameterListSyntax list, IReadOnlyList<WhereClauseSyntax> clauses, Binder binder)
+    {
+        foreach (TypeParameterSyntax written in list.Parameters.Items)
         {
             if (written.Constraint is { } constraint && Array.Find(parameters, p => p.Name == written.Name.ValueText) is { } parameter)
             {
@@ -80,7 +108,7 @@ internal sealed partial class ModuleBinder
             }
         }
 
-        foreach (WhereClauseSyntax clause in syntax.WhereClauses.Items)
+        foreach (WhereClauseSyntax clause in clauses)
         {
             if (clause.Name is not { } name || clause.Constraints is not { } constraints)
             {
@@ -90,7 +118,7 @@ internal sealed partial class ModuleBinder
 
             if (Array.Find(parameters, p => p.Name == name.ValueText) is not { } parameter)
             {
-                Error(Codes.UnknownTypeParameter, name, name.ValueText, function.Name);
+                Error(Codes.UnknownTypeParameter, name, name.ValueText, owner);
                 continue;
             }
 
@@ -171,51 +199,63 @@ internal sealed partial class ModuleBinder
     internal FunctionSymbol Construct(FunctionSymbol definition, TypeSymbol[] arguments, bool isValue = false)
     {
         GenericDefinition shared = definition.Generic!.Shared;
+        int start = definition.Generic.OwnStart;
+        FunctionSymbol from = definition;
+        if (start > 0)
+        {
+            // A function of a type: that of the type with its arguments, and then its own.
+            from = MemberOf(Instantiate(definition.Owner!.Definition, arguments[..start]), definition);
+            if (!isValue && !from.Generic!.TakesTypes)
+            {
+                return from;
+            }
+        }
+
         var key = new GenericKey(arguments, isValue);
         if (shared.Instances.TryGetValue(key, out FunctionSymbol? known))
         {
             return known;
         }
 
-        var generic = new GenericFunction { Definition = definition, Arguments = arguments, Shared = shared, IsValue = isValue };
+        var generic = new GenericFunction { Definition = definition, Arguments = arguments, Shared = shared, IsValue = isValue, OwnStart = start };
         var made = new FunctionSymbol(definition.Name, definition.Source!, definition.Location, definition.Declaration, isPublic: false)
         {
             Generic = generic,
             FunctionKind = definition.FunctionKind,
-            Owner = definition.Owner,
+            Owner = from.Owner,
             IsPrivate = definition.IsPrivate,
             IsProtected = definition.IsProtected,
             IsReadonly = definition.IsReadonly,
         };
-        made.ExportName = $"{definition.ExportName}{made.TypeArgumentList}";
+        made.ExportName = $"{from.ExportName}{made.TypeArgumentList}";
         shared.Instances.Add(key, made);
-        if (definition.This is { } self)
+        if (from.This is { } self)
         {
             made.This = new ParameterSymbol("this", self.Source!, self.Location, self.Type, -1, isMutable: self.IsMutable);
         }
 
-        var parameters = new ParameterSymbol[definition.Parameters.Count];
+        var parameters = new ParameterSymbol[from.Parameters.Count];
         for (int i = 0; i < parameters.Length; i++)
         {
-            ParameterSymbol from = definition.Parameters[i];
-            TypeSymbol type = Substitute(from.Type);
-            parameters[i] = new ParameterSymbol(from.Name, from.Source!, from.Location, type, i, from.RefKind)
+            ParameterSymbol given = from.Parameters[i];
+            TypeSymbol type = Substitute(given.Type);
+            parameters[i] = new ParameterSymbol(given.Name, given.Source!, given.Location, type, i, given.RefKind)
             {
-                IsParams = from.IsParams,
-                Default = from.Default is { } value && value.Type.HasParameter() ? new ConstantValue(Substitute(value.Type), value.Bits) : from.Default,
+                IsParams = given.IsParams,
+                Default = given.Default is { } value && value.Type.HasParameter() ? new ConstantValue(Substitute(value.Type), value.Bits) : given.Default,
             };
         }
 
         made.Parameters = parameters;
-        made.ReturnType = Substitute(definition.ReturnType);
+        made.ReturnType = Substitute(from.ReturnType);
         return made;
 
-        TypeSymbol Substitute(TypeSymbol type) => type.Substitute(shared.Parameters, arguments, _module)!;
+        TypeSymbol Substitute(TypeSymbol type) => type.Substitute(shared.Parameters, arguments, _module, start)!;
     }
 
     /// <summary>A generic function that a body names, by a call or as a value: its code becomes a function of the module.</summary>
-    /// <param name="noHandles">See <see cref="GenericUse"/>.</param>
-    internal void Use(FunctionSymbol function, SyntaxNode syntax, bool noHandles)
+    /// <remarks>For the other parameters, see <see cref="GenericUse"/>.</remarks>
+    internal void Use(FunctionSymbol function, SyntaxNode syntax, bool noHandles, bool isDispatched = false, bool constructs = false)
     {
         if (function.Generic is not { } generic)
         {
@@ -224,18 +264,18 @@ internal sealed partial class ModuleBinder
 
         if (_checked is { } definition)
         {
-            definition.Generic!.Shared.Uses.Add(new GenericUse(function, syntax, noHandles));
+            definition.Generic!.Shared.Uses.Add(new GenericUse(function, syntax, noHandles, isDispatched, constructs));
             return;
         }
 
         generic.RequestedBy ??= syntax;
         if (_requested is { } waiting)
         {
-            waiting.Add(function);
+            waiting.Add((function, isDispatched, constructs));
         }
         else
         {
-            Request(function);
+            Demand(function, isDispatched, constructs);
         }
     }
 
@@ -301,22 +341,29 @@ internal sealed partial class ModuleBinder
         return body;
     }
 
+    internal static void ReportInstance(FunctionSymbol instance, DiagnosticBag found, DiagnosticBag diagnostics) =>
+        ReportInstance(
+            (instance.Generic!.OwnStart > 0 && instance.Owner is { } owner ? owner.Name + "." : "") + instance.Name + instance.TypeArgumentList,
+            instance.Generic.RequestedBy!, instance.Source!, found, diagnostics);
+
     /// <summary>
     /// Reports, where an instance was asked for, the first error that its types give and those of the definition
     /// do not; its warnings are those of the definition, already given.
     /// </summary>
-    internal static void ReportInstance(FunctionSymbol instance, DiagnosticBag found, DiagnosticBag diagnostics)
+    private static bool ReportInstance(string name, SyntaxNode requestedBy, Text.SourceText source, DiagnosticBag found, DiagnosticBag diagnostics)
     {
         foreach (Diagnostic diagnostic in found.Items)
         {
             if (diagnostic.Severity == DiagnosticSeverity.Error)
             {
                 diagnostics.Add(new Diagnostic(
-                    Codes.InstanceError, instance.Source!, instance.Generic!.RequestedBy!.Span, [instance.Name + instance.TypeArgumentList, diagnostic.Message],
+                    Codes.InstanceError, source, requestedBy.Span, [name, diagnostic.Message],
                     [new RelatedLocation(diagnostic.Source, diagnostic.Span, "needed here")]));
-                return;
+                return true;
             }
         }
+
+        return false;
     }
 
     /// <summary>A lambda becomes a function of the module, unless it is in a definition, which is only checked.</summary>
@@ -355,36 +402,108 @@ internal sealed partial class ModuleBinder
     {
         foreach (FunctionSymbol definition in _module.Generics)
         {
-            if (definition.Body is not { } syntax)
+            if (!definition.Generic!.Shared.IsChecked)
             {
-                definition.Generic!.Shared.HasErrors = true;
-                continue;
-            }
-
-            int before = _diagnostics.Items.Count;
-            _checked = definition;
-            _checkedLambdas.Clear();
-            BoundBlock body = new Binder(this, definition).BindBody(syntax);
-            _checked = null;
-            FlowAnalysis.Analyze(Lowerer.Lower(definition, body), _diagnostics, _module.Tree.Source);
-            foreach ((FunctionSymbol lambda, BoundBlock lambdaBody) in _checkedLambdas)
-            {
-                FlowAnalysis.Analyze(Lowerer.Lower(lambda, lambdaBody), _diagnostics, _module.Tree.Source);
-            }
-
-            for (int i = before; i < _diagnostics.Items.Count; i++)
-            {
-                definition.Generic!.Shared.HasErrors |= _diagnostics.Items[i].Severity == DiagnosticSeverity.Error;
+                CheckDefinition(definition);
             }
         }
 
         PropagateNeeds();
         CheckExpansion();
-        List<FunctionSymbol> requested = _requested!;
+        List<(FunctionSymbol Function, bool IsDispatched, bool Constructs)> requested = _requested!;
         _requested = null;
-        foreach (FunctionSymbol function in requested)
+        foreach ((FunctionSymbol function, bool isDispatched, bool constructs) in requested)
         {
-            Request(function);
+            Demand(function, isDispatched, constructs);
+        }
+
+        foreach (StructSymbol structure in _module.Structs)
+        {
+            if (structure is { Generic: null, IsClass: true, IsInterface: false })
+            {
+                // Its parent or its interfaces may be generic, and their methods its own.
+                UseVirtuals(structure, null);
+            }
+        }
+    }
+
+    /// <summary>Binds and analyses the body of a definition, with its parameters as types.</summary>
+    private BoundBlock CheckDefinition(FunctionSymbol definition)
+    {
+        GenericDefinition shared = definition.Generic!.Shared;
+        shared.IsChecked = true;
+        if (definition is { Body: null, IsClassConstructor: false, AccessorField: null, AccessorGlobal: null, Event: null })
+        {
+            // Reported with the declaration.
+            shared.HasErrors = true;
+            return new BoundBlock(definition.Declaration!, []);
+        }
+
+        if (definition.IsClassConstructor || definition is { FunctionKind: FunctionKind.Constructor })
+        {
+            // It gives the fields their initial values.
+            shared.Uses.Add(new GenericUse(definition.Owner!.Generic!.Context, definition.Declaration ?? (SyntaxNode)definition.Owner.Declaration, NoHandles: false));
+        }
+
+        BoundBlock? body = null;
+        CheckContext(definition, () =>
+        {
+            body = new Binder(this, definition).BindBody(definition.Body);
+            return Lowerer.Lower(definition, body);
+        });
+        return body!;
+    }
+
+    private void CheckContext(FunctionSymbol context, Action bind) => CheckContext(context, () =>
+    {
+        bind();
+        return null;
+    });
+
+    /// <summary>
+    /// Binds code of a definition, whose uses of generic functions are noted in it, and then analyses it with its
+    /// lambdas.
+    /// </summary>
+    private void CheckContext(FunctionSymbol definition, Func<LoweredFunction?> bind)
+    {
+        int before = _diagnostics.Items.Count;
+        (FunctionSymbol? around, int lambdas) = (_checked, _checkedLambdas.Count);
+        _checked = definition;
+        LoweredFunction? lowered = bind();
+        _checked = around;
+        if (lowered is not null)
+        {
+            FlowAnalysis.Analyze(lowered, _diagnostics, _module.Tree.Source);
+        }
+
+        for (int i = lambdas; i < _checkedLambdas.Count; i++)
+        {
+            (FunctionSymbol lambda, BoundBlock body) = _checkedLambdas[i];
+            FlowAnalysis.Analyze(Lowerer.Lower(lambda, body), _diagnostics, _module.Tree.Source);
+        }
+
+        _checkedLambdas.RemoveRange(lambdas, _checkedLambdas.Count - lambdas);
+        for (int i = before; i < _diagnostics.Items.Count; i++)
+        {
+            definition.Generic!.Shared.HasErrors |= _diagnostics.Items[i].Severity == DiagnosticSeverity.Error;
+        }
+    }
+
+    /// <summary>Everything that notes its uses: the generic functions, and the values written in generic types.</summary>
+    private IEnumerable<FunctionSymbol> Definitions()
+    {
+        foreach (FunctionSymbol function in _module.Generics)
+        {
+            yield return function;
+        }
+
+        foreach (StructSymbol structure in _module.Structs)
+        {
+            if (structure.IsGenericDefinition)
+            {
+                yield return structure.Generic!.Context;
+                yield return structure.Generic.StaticContext;
+            }
         }
     }
 
@@ -394,13 +513,20 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private void PropagateNeeds()
     {
+        FunctionSymbol[] definitions = [.. Definitions()];
         bool changed = true;
         while (changed)
         {
             changed = false;
-            foreach (FunctionSymbol function in _module.Generics)
+            foreach (FunctionSymbol function in definitions)
             {
                 GenericDefinition definition = function.Generic!.Shared;
+                if (!definition.IsExact && function.Owner is { IsInterface: true } && Array.IndexOf(definition.NeedsHandle, true) >= 0)
+                {
+                    // The default method of an interface: neither its caller nor its object has the types.
+                    definition.IsExact = true;
+                    changed = true;
+                }
                 foreach (GenericUse use in definition.Uses)
                 {
                     if (definition.IsExact)
@@ -408,8 +534,15 @@ internal sealed partial class ModuleBinder
                         break;
                     }
 
+                    if (use.IsDispatched)
+                    {
+                        continue;
+                    }
+
+                    // What a class keeps in its objects, its methods read there.
                     GenericFunction used = use.Function.Generic!;
-                    for (int i = 0; i < used.Arguments.Length && !definition.IsExact; i++)
+                    int first = used.ReadsFromObject && !used.Shared.IsExact ? used.OwnStart : 0;
+                    for (int i = first; i < used.Arguments.Length && !definition.IsExact; i++)
                     {
                         TypeSymbol argument = used.Arguments[i];
                         if (!argument.HasParameter())
@@ -431,6 +564,15 @@ internal sealed partial class ModuleBinder
                 }
             }
         }
+
+        foreach (FunctionSymbol function in definitions)
+        {
+            GenericFunction generic = function.Generic!;
+            for (int i = 0; i < generic.OwnStart && generic.ReadsFromObject && !generic.Shared.IsExact; i++)
+            {
+                generic.Shared.Parameters[i].IsStored |= generic.Shared.NeedsHandle[i];
+            }
+        }
     }
 
     /// <summary>
@@ -439,55 +581,149 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private void CheckExpansion()
     {
-        // An edge goes from each parameter to those that receive it, alone or inside a larger type.
-        var edges = new Dictionary<TypeParameterSymbol, List<(TypeParameterSymbol To, bool Grows, GenericUse Use)>>();
-        foreach (FunctionSymbol function in _module.Generics)
+        var expansion = new Expansion();
+        foreach (FunctionSymbol function in Definitions())
         {
             foreach (GenericUse use in function.Generic!.Shared.Uses)
             {
-                GenericFunction used = use.Function.Generic!;
-                for (int i = 0; i < used.Arguments.Length; i++)
-                {
-                    TypeSymbol argument = used.Arguments[i];
-                    TypeParameterSymbol to = used.Shared.Parameters[i];
-
-                    // T? is no larger than T: its own nullable is itself.
-                    bool grows = argument.NonNull.Parameter is null;
-                    GenericTypes.Any(argument, from =>
-                    {
-                        if (!edges.TryGetValue(from, out var list))
-                        {
-                            edges.Add(from, list = []);
-                        }
-
-                        list.Add((to, grows, use));
-                        return false;
-                    });
-                }
+                expansion.Add(function, use.Function.Generic!.Definition, use.Function.Generic.Arguments, use.Syntax);
             }
-        }
 
-        var reported = new HashSet<SyntaxNode>();
-        foreach ((TypeParameterSymbol from, var list) in edges)
-        {
-            foreach ((TypeParameterSymbol to, bool grows, GenericUse use) in list)
+            if (function.IsClassConstructor)
             {
-                if (grows && Reaches(to, from, []) && reported.Add(use.Syntax))
+                // A new object brings its virtual methods and those of its interfaces.
+                StructSymbol type = function.Owner!;
+                foreach (FunctionSymbol method in type.VTable.Concat(type.Implementations.Values))
                 {
-                    Error(Codes.EndlessGeneric, use.Syntax, use.Function.Name);
-                    use.Function.Generic!.Shared.HasErrors = true;
+                    if (method.Generic is { } generic)
+                    {
+                        expansion.Add(function, generic.Definition, generic.Arguments, type.Declaration);
+                    }
                 }
             }
         }
 
-        bool Reaches(TypeParameterSymbol from, TypeParameterSymbol target, HashSet<TypeParameterSymbol> seen) =>
-            from == target || (seen.Add(from) && edges.TryGetValue(from, out var next) && next.Exists(e => Reaches(e.To, target, seen)));
+        foreach ((Symbol used, SyntaxNode syntax) in expansion.Endless())
+        {
+            Error(Codes.EndlessGeneric, syntax, used is FunctionSymbol { FunctionKind: FunctionKind.Constructor, Owner: { } owner } ? owner.Name : used.Name);
+            ((FunctionSymbol)used).Generic!.Shared.HasErrors = true;
+        }
+    }
+
+    /// <summary>The same for a type whose bases, fields or cases have it with larger arguments: <c>class Node&lt;T&gt; { var next: Node&lt;(T, T)&gt;? }</c>.</summary>
+    private void CheckTypeExpansion()
+    {
+        var expansion = new Expansion();
+        foreach (StructSymbol type in _module.Structs)
+        {
+            if (!type.IsGenericDefinition)
+            {
+                continue;
+            }
+
+            if (type.Parent is { } parent)
+            {
+                AddTypes(type, parent.Type, type.Declaration);
+            }
+
+            foreach (StructSymbol contract in type.Interfaces)
+            {
+                AddTypes(type, contract.Type, type.Declaration);
+            }
+
+            foreach (FieldSymbol field in type.Fields)
+            {
+                AddTypes(type, field.Type, Where(field));
+            }
+
+            foreach ((_, TypeSymbol part) in type.EnumParts)
+            {
+                AddTypes(type, part, type.Declaration);
+            }
+        }
+
+        foreach ((Symbol used, SyntaxNode syntax) in expansion.Endless())
+        {
+            Error(Codes.EndlessGeneric, syntax, used.Name);
+        }
+
+        // Every generic type inside a type, those in its arguments too.
+        void AddTypes(StructSymbol around, TypeSymbol type, SyntaxNode syntax)
+        {
+            if (type.Declared() is { } generic)
+            {
+                expansion.Add(around, generic.Definition, generic.Arguments, syntax);
+                foreach (TypeSymbol argument in generic.Arguments)
+                {
+                    AddTypes(around, argument, syntax);
+                }
+
+                return;
+            }
+
+            foreach (TypeSymbol? part in (TypeSymbol?[])[type.Underlying, type.ElementType, type.ListElement, type.MapKey, type.Class?.MapValue, type.Signature?.Result, .. type.Elements, .. type.Signature?.Parameters ?? []])
+            {
+                if (part is not null)
+                {
+                    AddTypes(around, part, syntax);
+                }
+            }
+        }
+    }
+
+    /// <summary>Which parameters of a generic function or type reach which, alone or inside a larger type.</summary>
+    private sealed class Expansion
+    {
+        private readonly Dictionary<(Symbol, int), List<((Symbol, int) To, bool Grows, SyntaxNode Syntax)>> _edges = [];
+
+        public void Add(Symbol around, Symbol used, TypeSymbol[] arguments, SyntaxNode syntax)
+        {
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                TypeSymbol argument = arguments[i];
+                (Symbol, int) to = (used, i);
+
+                // T? is no larger than T: its own nullable is itself.
+                bool grows = argument.NonNull.Parameter is null;
+                GenericTypes.Any(argument, part =>
+                {
+                    (Symbol, int) from = (around, part.Parameter!.Ordinal);
+                    if (!_edges.TryGetValue(from, out var list))
+                    {
+                        _edges.Add(from, list = []);
+                    }
+
+                    list.Add((to, grows, syntax));
+                    return false;
+                });
+            }
+        }
+
+        /// <summary>The uses that make a larger type each time around, once for each place.</summary>
+        public IEnumerable<(Symbol Used, SyntaxNode Syntax)> Endless()
+        {
+            var reported = new HashSet<SyntaxNode>();
+            foreach (((Symbol, int) from, var list) in _edges)
+            {
+                foreach (((Symbol, int) to, bool grows, SyntaxNode syntax) in list)
+                {
+                    if (grows && Reaches(to, from, []) && reported.Add(syntax))
+                    {
+                        yield return (to.Item1, syntax);
+                    }
+                }
+            }
+        }
+
+        private bool Reaches((Symbol, int) from, (Symbol, int) target, HashSet<(Symbol, int)> seen) =>
+            from == target || (seen.Add(from) && _edges.TryGetValue(from, out var next) && next.Exists(e => Reaches(e.To, target, seen)));
     }
 
     // Constraints.
 
     /// <summary>What a type lacks to be the argument of a parameter, in words; null when it meets every constraint.</summary>
-    internal static string? Unmet(TypeParameterSymbol parameter, TypeSymbol argument)
+    /// <param name="parameters">All the parameters, which its constraints may name, and with them their arguments.</param>
+    internal string? Unmet(TypeParameterSymbol parameter, TypeSymbol argument, TypeParameterSymbol[] parameters, TypeSymbol[] arguments)
     {
         TypeParameterSymbol? given = argument.Parameter;
         if (argument.IsStackOnly)
@@ -495,7 +731,7 @@ internal sealed partial class ModuleBinder
             return "a type that can live outside the stack";
         }
 
-        // Lists, maps and sets have no type of their own at run time until generic classes do.
+        // Lists, maps and sets have no type of their own at run time.
         if (parameter.IsClass && !(argument.Class is { ListElement: null, MapKey: null } || given is { IsObject: true }))
         {
             return "a class or an interface that a module declares";
@@ -511,13 +747,14 @@ internal sealed partial class ModuleBinder
             return "an enum without data";
         }
 
-        if (parameter.Base is { } parent && !Is(parent))
+        if (parameter.Base is { } parent && WithArguments(parent) is var needed && !Is(needed))
         {
-            return $"{parent.Name} or a class that derives from it";
+            return $"{needed.Name} or a class that derives from it";
         }
 
-        foreach (StructSymbol contract in parameter.Interfaces)
+        foreach (StructSymbol written in parameter.Interfaces)
         {
+            StructSymbol contract = WithArguments(written);
             if (!Is(contract))
             {
                 return $"a type that implements {contract.Name}";
@@ -525,6 +762,8 @@ internal sealed partial class ModuleBinder
         }
 
         return parameter.HasConstructor && !(given is { HasConstructor: true } || HasPlainConstructor(argument)) ? "a public constructor without parameters" : null;
+
+        StructSymbol WithArguments(StructSymbol type) => type.Type.Substitute(parameters, arguments, _module)!.Class!;
 
         bool Is(StructSymbol type) => argument.Class?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false;
     }

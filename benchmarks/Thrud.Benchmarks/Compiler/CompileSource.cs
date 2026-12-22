@@ -930,6 +930,67 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Generic types: for each part a class with a constraint, a child of it, a struct, an enum and an interface, and a
+    /// function that uses them with numbers, structs and classes.
+    /// </summary>
+    public static string GenerateGenericTypes(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            struct Vec {
+              var x: int
+              var y: int
+            }
+
+            class Item {
+              var power = 1
+            }
+
+            class Sword: Item {
+              var edge = 2
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"interface Source{f}<T> {{\n  fn next() -> T\n}}\n\n")
+                .Append($"struct Pair{f}<A, B> {{\n  var first: A\n  var second: B\n}}\n\n")
+                .Append($"enum Option{f}<T> {{\n  None, Some(value: T)\n")
+                .Append("  readonly fn or(other: T) -> T => match this {\n    case .Some(v) => v\n    case .None => other\n  }\n}\n\n")
+                .Append($"class Bag{f}<T>: Source{f}<T> {{\n")
+                .Append("  let items: List<T> = []\n")
+                .Append("  var last: T\n")
+                .Append("  constructor(first: T) { last = first }\n")
+                .Append("  virtual fn add(x: T) {\n    items.add(x)\n    last = x\n  }\n")
+                .Append("  fn next() -> T => last\n")
+                .Append($"  fn at(i: int) -> Option{f}<T> {{\n    if i < items.length {{ return .Some(items[i]) }}\n    return .None\n  }}\n")
+                .Append("}\n\n")
+                .Append($"class Pool{f}<T>: Bag{f}<T> where T: Item, constructor() {{\n")
+                .Append("  var made = 0\n")
+                .Append("  constructor(): super(T()) { }\n")
+                .Append("  override fn add(x: T) {\n    if x.power > made { made += 1 }\n    super.add(x)\n  }\n")
+                .Append("  fn make() -> T {\n    made += 1\n    return T()\n  }\n")
+                .Append("}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n")
+                .Append($"  let numbers = Bag{f}(n)\n")
+                .Append($"  numbers.add({f % 9})\n")
+                .Append($"  let points = Bag{f}<Vec>(Vec(n, 1))\n")
+                .Append($"  let items = Pool{f}<Item>()\n")
+                .Append($"  let swords = Pool{f}<Sword>()\n")
+                .Append("  items.add(items.make())\n")
+                .Append("  swords.add(swords.make())\n")
+                .Append($"  let source: Source{f}<int> = numbers\n")
+                .Append($"  let pair = Pair{f}(swords.next(), numbers.at(0).or(3))\n")
+                .Append("  return pair.first.edge + pair.second + source.next() + points.last.x + items.made\n")
+                .Append("}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""
