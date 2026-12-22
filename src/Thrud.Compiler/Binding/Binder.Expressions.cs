@@ -1334,10 +1334,36 @@ internal sealed partial class Binder
                 return BindExtensionCall(syntax, member, value, name, added);
             }
 
+            if (BindLanguageCall(syntax, member, value, name, arguments) is { } language)
+            {
+                return language;
+            }
+
+            if (value.Type.IsString)
+            {
+                return BindStringCall(syntax, value, member, arguments);
+            }
+
             return MethodsOf(value, member) is { Count: > 0 } methods
                 ? BindCall(syntax, name, methods, Inputs(arguments), value)
                 : new BoundErrorExpression(syntax);
         });
+    }
+
+    /// <summary>A method that every type has, or one of an array, a collection or a span. Null for any other.</summary>
+    private BoundExpression? BindLanguageCall(InvocationSyntax syntax, MemberAccessSyntax member, BoundExpression receiver, string name, IReadOnlyList<ArgumentSyntax> arguments)
+    {
+        if (name is "equals" or "hash" or "toString" or "compareTo" && BindAutomaticMember(syntax, name, receiver, arguments) is { } automatic)
+        {
+            return automatic;
+        }
+
+        TypeSymbol type = receiver.Type;
+        return name == "contentEquals" && IsCollection(type) ? BindContentEquals(syntax, receiver, arguments)
+            : type.IsList ? BindListCall(syntax, receiver, member, arguments)
+            : type.IsSpan ? BindSpanCall(syntax, receiver, member, arguments)
+            : type.IsMap || type.IsSet ? BindMapCall(syntax, receiver, member, arguments)
+            : null;
     }
 
     private BoundExpression BindInvocation(InvocationSyntax syntax, TypeSymbol? target)
@@ -1487,29 +1513,9 @@ internal sealed partial class Binder
                     return BindExtensionCall(syntax, member, receiver, name, added);
                 }
 
-                if (name is "equals" or "hash" or "toString" or "compareTo" && BindAutomaticMember(syntax, name, receiver, arguments) is { } automatic)
+                if (BindLanguageCall(syntax, member, receiver, name, arguments) is { } ofLanguageType)
                 {
-                    return automatic;
-                }
-
-                if (name == "contentEquals" && IsCollection(receiver.Type))
-                {
-                    return BindContentEquals(syntax, receiver, arguments);
-                }
-
-                if (receiver.Type.IsList)
-                {
-                    return BindListCall(syntax, receiver, member, arguments);
-                }
-
-                if (receiver.Type.IsSpan)
-                {
-                    return BindSpanCall(syntax, receiver, member, arguments);
-                }
-
-                if (receiver.Type.IsMap || receiver.Type.IsSet)
-                {
-                    return BindMapCall(syntax, receiver, member, arguments);
+                    return ofLanguageType;
                 }
 
                 if (member.Name.Kind == SyntaxKind.IntegerLiteral)

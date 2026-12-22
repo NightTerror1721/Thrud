@@ -643,7 +643,7 @@ internal sealed partial class Binder
         }
 
         var argument = (ExpressionSyntax)arguments[0].Value;
-        BoundExpression right = BindValue(argument, type.IsSpan ? span : type.Writable);
+        BoundExpression right = BindValue(argument, type.IsSpan || type.IsFixedArray ? span : type.Writable);
         if (right.Type.IsError)
         {
             return right;
@@ -668,7 +668,7 @@ internal sealed partial class Binder
         if (isTable)
         {
             right = Convert(right, type.As(right.Type.View), argument, isExplicit: false);
-            return right.Type.IsError ? right : CompilerCall(syntax, _owner.SynthesizedFunction(type, SynthesizedKind.Contents, syntax), left, right);
+            return right.Type.IsError ? right : Compared(type);
         }
 
         TypeSymbol element = span.ElementType!;
@@ -701,7 +701,12 @@ internal sealed partial class Binder
 
         left = AsSpan(left);
         right = AsSpan(right);
-        return right.Type.IsError ? right : Block(syntax, before, CompilerCall(syntax, _owner.SynthesizedFunction(span, SynthesizedKind.Contents, syntax), left, right));
+        return right.Type.IsError ? right : Block(syntax, before, Compared(span));
+
+        // A generic definition is only checked: its instances have the functions.
+        BoundExpression Compared(TypeSymbol compared) => _owner.IsChecking
+            ? CallOf(syntax, IntrinsicFunctions.ObjectEquals, left, right)
+            : CompilerCall(syntax, _owner.SynthesizedFunction(compared, SynthesizedKind.Contents, syntax), left, right);
 
         // Nothing changes through it.
         BoundExpression AsSpan(BoundExpression value) => Convert(value, span.As(ViewKind.Readonly), value.Syntax, isExplicit: false);

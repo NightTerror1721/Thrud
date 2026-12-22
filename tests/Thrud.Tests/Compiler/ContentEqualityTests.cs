@@ -224,6 +224,45 @@ public sealed class ContentEqualityTests
         """));
 
     [Fact]
+    public void AnEqualsThatChangesTheListAndReadOnlyLists() => Assert.Equal("true 50 true 50 true null false true true true", Run("""
+        var gl: List<C>? = null
+        class C { var id: int
+         constructor(id: int) { this.id = id }
+         public override fn equals(other: any) -> bool { if gl != null { gl!.clear(); gl!.add(C(50)) }; let z = C(77); return other is C c && c.id == id }
+         public override fn hash() -> int => id }
+        class Z { var a: int
+         constructor(a: int) { this.a = a } }
+        fn ro(a: readonly List<Z>, b: List<Z>) -> bool => a.contentEquals(b) && b.contentEquals(a)
+        fn opt(a: List<int>?, b: List<int>) -> bool? => a?.contentEquals(b)
+        public fn run() -> int {
+            let a = [C(1)]; let b = [C(1)]
+            gl = a
+            print($"{a.contentEquals(b)} {a[0].id}")
+            gl = b
+            print($"{[C(2)].contentEquals([C(2)])} {b[0].id}")
+            gl = null
+            let z = Z(1)
+            print($"{ro([z], [z])} {opt(null, [1])} {opt([1], [2])} {opt([1], [1])}")
+            let fx: int[3] = [1, 2, 3]
+            print($"{fx.contentEquals([1, 2, 3])}")
+            var v = [1]
+            print($"{v.contentEquals([v[0]])}")
+            return 0
+        }
+        """));
+
+    [Fact]
+    public void OnNullableReceivers() => Assert.Equal("false a none 0 2 false true true", Run("""
+        fn f(x: int[3]) -> bool => x.contentEquals([1, 2])
+        public fn run() -> int { let x: int[3] = [1, 2, 3]; print($"{f(x)}"); k(); return 0 }
+        fn len(s: string?) -> string => s?.toString() ?? "none"
+        fn g(l: List<int>?) -> int { l?.add(4); return l?.length ?? 0 }
+        fn h(m: Map<int, int>?) -> bool => m?.containsKey(1) ?? false
+        fn sm<K, V>(a: Map<K, V>?, b: Map<K, V>) -> bool => a?.contentEquals(b) ?? false
+        fn k() { print($"{len("a")} {len(null)} {g(null)} {g([1])} {h(null)} {h([1: 1])} {sm<int, string>([1: "a"], [1: "a"])}") }
+        """));
+
+    [Fact]
     public void TheArrayOfASpanLivesUntilItsBlockEndsWithAReturn() => Assert.Equal("true false", Run("""
         interface I { }
         class D: I { constructor() { } }
@@ -291,4 +330,9 @@ public sealed class ContentEqualityTests
     [InlineData("int?", false)]
     public void NumbersAreComparedAtOnce(string element, bool atOnce) => Assert.Equal(atOnce,
         CompiledScript.Disassemble($"fn f(a: List<{element}>, b: List<{element}>) -> bool => a.contentEquals(b)").Contains("array.equals", StringComparison.Ordinal));
+
+    /// <summary>A generic function that nothing uses leaves nothing in the module.</summary>
+    [Fact]
+    public void AGenericDefinitionMakesNoFunction() =>
+        Assert.DoesNotContain("<contents", CompiledScript.Disassemble("fn f<T>(a: List<T>) -> bool => a.contentEquals(a)\nfn g() { }"), StringComparison.Ordinal);
 }
