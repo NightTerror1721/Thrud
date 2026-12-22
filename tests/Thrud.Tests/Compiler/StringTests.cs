@@ -201,7 +201,7 @@ public sealed class StringTests(ITestOutputHelper output)
 
     [Theory]
     [InlineData("""public fn run() -> string { let x = 1.5; return $"{x:.1}" }""", "formats in interpolation")]
-    [InlineData("struct P { var x: int }\npublic fn run() -> string { let p = P(1); return $\"{p}\" }", "interpolating P")]
+    [InlineData("fn f(s: Span<int>) -> string => $\"{s}\"", "interpolating Span<int>")]
     [InlineData("""public fn run() -> string => "a b".split(" ")""", "string.split")]
     [InlineData("""public fn run() -> int { let x = 1; let y = x > 0 ? 1 : panic("no"); return y }""", "panic inside an expression")]
     [InlineData("""public fn run() -> int { let s = "a"; assert(s == "a", s); return 0 }""", "messages that are not literals")]

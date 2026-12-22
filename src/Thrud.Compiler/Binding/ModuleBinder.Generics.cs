@@ -310,7 +310,8 @@ internal sealed partial class ModuleBinder
         {
             for (int i = 0; i < canonical.Length; i++)
             {
-                if (canonical[i].IsReference)
+                // Strings are compared by the runtime: no code shared with objects can do it.
+                if (canonical[i].IsReference && !(canonical[i].IsString && generic.Shared.Parameters[i].Interfaces.Exists(c => c.Definition == _module.Comparable)))
                 {
                     canonical[i] = generic.Shared.Parameters[i].SharedType;
                 }
@@ -825,7 +826,7 @@ internal sealed partial class ModuleBinder
         foreach (StructSymbol written in parameter.Interfaces)
         {
             StructSymbol contract = WithArguments(written);
-            if (!Is(contract))
+            if (!Is(contract) && !(contract.Definition == _module.Comparable && Binder.IsOrdered(argument) && contract.Generic!.Arguments[0].Writable == argument))
             {
                 return $"a type that implements {contract.Name}";
             }

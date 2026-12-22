@@ -9,6 +9,7 @@ internal enum SynthesizedKind : byte
 {
     Equals,
     Hash,
+    Text,
     KeyHash,
     KeyFind,
     KeyAt,
@@ -26,15 +27,24 @@ internal sealed partial class ModuleBinder
     private Dictionary<(TypeSymbol Type, SynthesizedKind Kind), FunctionSymbol>? _synthesized;
 
     /// <summary>
-    /// The interface of the classes that say themselves when two objects are equal, and of the boxes, for the code
-    /// that does not know the class of an object: <c>equals(other)</c> and <c>hash()</c>. Null while nothing needs it.
+    /// An interface of the compiler, for the code that does not know the class of an object: the classes that
+    /// declare its methods and the boxes have it.
     /// </summary>
-    private StructSymbol? _equalityContract;
+    private sealed class HiddenContract(StructSymbol type)
+    {
+        public StructSymbol Type { get; } = type;
 
-    /// <summary>The functions that use the interface: they join the module when the first class gets it, and until then the runtime does the same.</summary>
-    private readonly List<(FunctionSymbol Function, Action Bind)> _waiting = [];
+        /// <summary>The functions that use it: they join the module when the first class gets it, and until then the runtime does the same.</summary>
+        public List<(FunctionSymbol Function, Action Bind)> Waiting { get; } = [];
 
-    private readonly HashSet<StructSymbol> _withContract = [];
+        public HashSet<StructSymbol> Implementers { get; } = [];
+    }
+
+    /// <summary><c>equals(other)</c> and <c>hash()</c> of an object. Null while nothing needs them.</summary>
+    private HiddenContract? _equalityContract;
+
+    /// <summary><c>toString()</c> of an object. Null while nothing needs it.</summary>
+    private HiddenContract? _textContract;
 
     /// <summary>The generic classes of which the module makes objects, and the boxes it makes.</summary>
     private readonly List<StructSymbol> _live = [];
@@ -42,31 +52,43 @@ internal sealed partial class ModuleBinder
     /// <summary>Whether a type of the module has its own <c>equals</c> or <c>hash()</c>, so that comparing values can run code of the program.</summary>
     internal bool HasEquality { get; private set; }
 
+    /// <summary>Whether a type of the module has its own <c>toString()</c>.</summary>
+    internal bool HasText { get; private set; }
+
     /// <summary>Whether a generic definition is being checked, whose code no one runs.</summary>
     internal bool IsChecking => _checked is not null;
 
     // Declarations.
 
     /// <summary>
-    /// Makes a method the <c>equals(other: T)</c> or the <c>hash()</c> of its type when it is: neither changes the
-    /// value, or the other one, so both work through read-only views.
+    /// Makes a method the <c>equals(other: T)</c>, the <c>hash()</c> or the <c>toString()</c> of its type when it is:
+    /// none changes the value, or the other one, so they work through read-only views.
     /// </summary>
     private void CompleteEquality(FunctionSymbol function, List<ParameterSymbol> parameters)
     {
         StructSymbol owner = function.Owner!;
-        if (owner.IsInterface || function.HasTypeArguments || function.TakesTypeArguments || function.Name is not ("equals" or "hash"))
+        if (function.Name == "compareTo" && _module.Comparable is { } comparable && parameters is [{ RefKind: RefKind.None, IsParams: false } compared]
+            && Compares(owner, compared.Type.Writable, comparable))
+        {
+            // The one of Comparable<T>, which changes nothing either.
+            parameters[0] = ReadonlyOf(compared);
+            function.IsReadonly = true;
+            return;
+        }
+
+        if (owner.IsInterface || function.HasTypeArguments || function.TakesTypeArguments || function.Name is not ("equals" or "hash" or "toString"))
         {
             return;
         }
 
         SyntaxToken name = (SyntaxToken)function.NameToken!;
-        bool isHash = function.Name == "hash";
-        if (isHash ? parameters.Count != 0 : parameters is not [{ RefKind: RefKind.None or RefKind.In, IsParams: false }])
+        bool isEquals = function.Name == "equals", isText = function.Name == "toString";
+        if (!isEquals ? parameters.Count != 0 : parameters is not [{ RefKind: RefKind.None or RefKind.In, IsParams: false }])
         {
             return;
         }
 
-        if (!isHash)
+        if (isEquals)
         {
             ParameterSymbol other = parameters[0];
             StructSymbol? taken = other.Type.NonNull.Struct ?? other.Type.NonNull.Class;
@@ -82,7 +104,7 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
-            parameters[0] = new ParameterSymbol(other.Name, other.Source!, other.Location, other.Type.As(ViewKind.Readonly), 0, other.RefKind) { Default = other.Default };
+            parameters[0] = ReadonlyOf(other);
         }
 
         if (function.ReturnType.IsError)
@@ -90,7 +112,7 @@ internal sealed partial class ModuleBinder
             return;
         }
 
-        TypeSymbol result = isHash ? TypeSymbol.I32 : TypeSymbol.Bool;
+        TypeSymbol result = isText ? TypeSymbol.String : isEquals ? TypeSymbol.Bool : TypeSymbol.I32;
         if (function.ReturnType != result)
         {
             Error(Codes.InvalidEquality, name, function.Name, owner.Name, $"give '{result.Name}'");
@@ -100,21 +122,43 @@ internal sealed partial class ModuleBinder
 
         function.IsEquality = true;
         function.IsReadonly = true;
-        HasEquality = true;
+        HasEquality |= !isText;
+        HasText |= isText;
         if (owner.Completer is null)
         {
             for (StructSymbol? parent = owner.Parent; parent is not null; parent = parent.Parent)
             {
-                parent.Definition.HasEqualityBelow = true;
+                parent.Definition.HasEqualityBelow |= !isText;
+                parent.Definition.HasTextBelow |= isText;
             }
         }
 
         // Its error is one: what it overrides does not matter.
         void NoOverride() => function.IsOverride = function.IsVirtual = false;
+
+        static ParameterSymbol ReadonlyOf(ParameterSymbol other) =>
+            new(other.Name, other.Source!, other.Location, other.Type.As(ViewKind.Readonly), 0, other.RefKind) { Default = other.Default };
+    }
+
+    /// <summary>Whether a type, a parent or an interface of either says that it implements <c>Comparable</c> of another.</summary>
+    private static bool Compares(StructSymbol type, TypeSymbol other, StructSymbol comparable)
+    {
+        for (StructSymbol? around = type; around is not null; around = around.Parent)
+        {
+            foreach (StructSymbol contract in around.Interfaces)
+            {
+                if ((contract.Definition == comparable && contract.Generic!.Arguments[0].Writable.IsSameAs(other)) || Compares(contract, other, comparable))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
-    /// The slot of an <c>equals</c> or a <c>hash()</c> that no parent declares: a new one, as if a class above every
+    /// The slot of an <c>equals</c>, a <c>hash()</c> or a <c>toString()</c> that no parent declares: a new one, as if a class above every
     /// other had them. False when it is another overload, as any other method.
     /// </summary>
     private bool StartsEquality(StructSymbol structure, FunctionSymbol method, List<FunctionSymbol> vtable)
@@ -191,6 +235,7 @@ internal sealed partial class ModuleBinder
         {
             SynthesizedKind.Equals => NewSynthesized($"<equals {type.Name}>", TypeSymbol.Bool, ("a", type), ("b", type)),
             SynthesizedKind.Hash => NewSynthesized($"<hash {type.Name}>", TypeSymbol.I32, ("a", type)),
+            SynthesizedKind.Text => NewSynthesized($"<text {type.Name}>", TypeSymbol.String, ("a", type)),
             SynthesizedKind.KeyFind => NewSynthesized($"<find {type.Name}>", TypeSymbol.I32, ("map", type), ("key", type.Class!.MapKey!)),
             SynthesizedKind.KeyAt => NewSynthesized($"<at {type.Name}>", TypeSymbol.I32, ("map", type), ("key", type.Class!.MapKey!)),
             SynthesizedKind.KeyInsert => NewSynthesized($"<insert {type.Name}>", TypeSymbol.I32, ("map", type), ("key", type.Class!.MapKey!)),
@@ -202,7 +247,7 @@ internal sealed partial class ModuleBinder
         if (kind >= SynthesizedKind.KeyFind && IsAnyObject(type.Class!.MapKey!))
         {
             function.Replacement = PlainKeyFunction(kind, type.Class.MapKey!);
-            Wait(function, Bind);
+            (_equalityContract ??= EqualityContract()).Waiting.Add((function, Bind));
         }
         else
         {
@@ -219,12 +264,13 @@ internal sealed partial class ModuleBinder
             {
                 SynthesizedKind.Equals => binder.BindEqualsBody(syntax, function),
                 SynthesizedKind.Hash => binder.BindHashBody(syntax, function),
+                SynthesizedKind.Text => binder.BindTextBody(syntax, function),
                 _ => binder.BindKeyBody(syntax, function, kind),
             });
         }
     }
 
-    /// <summary>The function that compares or hashes references whose class is not known: those of an interface, or of code that references share.</summary>
+    /// <summary>The function that compares or hashes, or gives the text of, references whose class is not known: those of an interface, or of code that references share.</summary>
     internal FunctionSymbol ObjectFunction(SynthesizedKind kind)
     {
         _synthesized ??= [];
@@ -233,25 +279,20 @@ internal sealed partial class ModuleBinder
             return known;
         }
 
-        StructSymbol contract = _equalityContract ??= MakeContract();
+        HiddenContract hidden = kind == SynthesizedKind.Text ? _textContract ??= TextContract() : _equalityContract ??= EqualityContract();
+        StructSymbol contract = hidden.Type;
         SyntaxNode syntax = _module.Tree.Root;
         var methods = (List<Symbol>)contract.Members;
         FunctionSymbol function = kind == SynthesizedKind.Equals
             ? NewSynthesized("<equals>", TypeSymbol.Bool, ("a", TypeSymbol.Environment), ("b", TypeSymbol.Environment))
+            : kind == SynthesizedKind.Text ? NewSynthesized("<text>", TypeSymbol.String, ("a", TypeSymbol.Environment))
             : NewSynthesized(kind == SynthesizedKind.Hash ? "<hash>" : "<key hash>", TypeSymbol.I32, ("a", TypeSymbol.Environment));
-        var method = (FunctionSymbol)methods[kind == SynthesizedKind.Equals ? 0 : 1];
-        function.Replacement = kind == SynthesizedKind.Equals ? IntrinsicFunctions.ObjectEquals : IntrinsicFunctions.ObjectHash;
+        var method = (FunctionSymbol)methods[kind is SynthesizedKind.Equals or SynthesizedKind.Text ? 0 : 1];
+        function.Replacement = kind == SynthesizedKind.Equals ? IntrinsicFunctions.ObjectEquals : kind == SynthesizedKind.Text ? IntrinsicFunctions.ObjectText : IntrinsicFunctions.ObjectHash;
         _synthesized.Add((TypeSymbol.Environment, kind), function);
         FunctionSymbol otherwise = function.Replacement;
-        Wait(function, () => LambdaBodies.Add(function, new Binder(this, function).BindObjectBody(syntax, function, kind, contract, method, otherwise)));
+        hidden.Waiting.Add((function, () => LambdaBodies.Add(function, new Binder(this, function).BindObjectBody(syntax, function, kind, contract, method, otherwise))));
         return function;
-    }
-
-    private void Wait(FunctionSymbol function, Action bind)
-    {
-        // The interface is what decides whether it is needed.
-        _equalityContract ??= MakeContract();
-        _waiting.Add((function, bind));
     }
 
     private FunctionSymbol NewSynthesized(string name, TypeSymbol result, params (string Name, TypeSymbol Type)[] parameters)
@@ -266,15 +307,23 @@ internal sealed partial class ModuleBinder
         };
     }
 
-    private StructSymbol MakeContract()
-    {
-        StructSymbol contract = StructSymbol.MakeHidden("<equality>", []);
-        contract.IsInterface = true;
-        contract.Members.Add(Method("equals", 0, TypeSymbol.Bool, TypeSymbol.Environment));
-        contract.Members.Add(Method("hash", 1, TypeSymbol.I32));
-        return contract;
+    private HiddenContract EqualityContract() =>
+        MakeContract("<equality>", ("equals", TypeSymbol.Bool, [TypeSymbol.Environment]), ("hash", TypeSymbol.I32, []));
 
-        FunctionSymbol Method(string name, int slot, TypeSymbol result, params TypeSymbol[] parameters)
+    private HiddenContract TextContract() => MakeContract("<text>", ("toString", TypeSymbol.String, []));
+
+    private HiddenContract MakeContract(string contractName, params (string Name, TypeSymbol Result, TypeSymbol[] Parameters)[] methods)
+    {
+        StructSymbol contract = StructSymbol.MakeHidden(contractName, []);
+        contract.IsInterface = true;
+        for (int i = 0; i < methods.Length; i++)
+        {
+            contract.Members.Add(Method(methods[i].Name, i, methods[i].Result, methods[i].Parameters));
+        }
+
+        return new HiddenContract(contract);
+
+        FunctionSymbol Method(string name, int slot, TypeSymbol result, TypeSymbol[] parameters)
         {
             FunctionSymbol method = NewSynthesized(name, result, [.. parameters.Select(p => ("other", p))]);
             method.Owner = contract;
@@ -287,13 +336,24 @@ internal sealed partial class ModuleBinder
     }
 
     /// <summary>
-    /// When every function of the module is bound: gives the interface to the classes with their own equality and to
-    /// the boxes, if some function uses it. Whether there are functions to bind after <paramref name="bound"/>.
+    /// When every function of the module is bound: gives the interfaces of the compiler to the classes that declare
+    /// their methods and to the boxes, if some function uses them. Whether there are functions to bind after <paramref name="bound"/>.
     /// </summary>
     private bool CompleteContract(int bound)
     {
-        if (_equalityContract is { } contract)
+        // What the functions of one need can use the other: the loop that binds them comes back here.
+        Complete(_equalityContract, type => type.Equality is not null || type.Hashing is not null);
+        Complete(_textContract, type => type.Texting is not null);
+        return _module.Functions.Count > bound;
+
+        void Complete(HiddenContract? hidden, Func<StructSymbol, bool> declares)
         {
+            if (hidden is null)
+            {
+                return;
+            }
+
+            StructSymbol contract = hidden.Type;
             foreach (StructSymbol structure in _module.Structs)
             {
                 if (structure is { IsClass: true, IsInterface: false, Generic: null })
@@ -308,22 +368,22 @@ internal sealed partial class ModuleBinder
                 Give(_live[i]);
             }
 
-            if (_withContract.Count > 0)
+            if (hidden.Implementers.Count > 0)
             {
-                for (int i = 0; i < _waiting.Count; i++)
+                for (int i = 0; i < hidden.Waiting.Count; i++)
                 {
-                    (FunctionSymbol function, Action bind) = _waiting[i];
+                    (FunctionSymbol function, Action bind) = hidden.Waiting[i];
                     function.Replacement = null;
                     _module.AddMember(function);
                     bind();
                 }
 
-                _waiting.Clear();
+                hidden.Waiting.Clear();
             }
 
             void Give(StructSymbol type)
             {
-                if ((type.Boxed is null && type.Equality is null && type.Hashing is null) || !_withContract.Add(type))
+                if ((type.Boxed is null && !declares(type)) || !hidden.Implementers.Add(type))
                 {
                     return;
                 }
@@ -338,8 +398,6 @@ internal sealed partial class ModuleBinder
                 }
             }
         }
-
-        return _module.Functions.Count > bound;
     }
 
     private Dictionary<(StructSymbol, FunctionSymbol), FunctionSymbol>? _contractMethods;
@@ -347,9 +405,9 @@ internal sealed partial class ModuleBinder
     /// <summary>The method of a class for one of the interface: that of the highest parent with the same one, which calls the virtual method.</summary>
     private FunctionSymbol ContractMethod(StructSymbol type, FunctionSymbol required)
     {
-        bool isHash = required.Name == "hash";
         while (type.Boxed is null && type.Parent is { } parent
-            && (isHash ? parent.Hashing is not null : parent.Equality is { } above && above.Parameters[0].Type.IsSameAs(type.Equality!.Parameters[0].Type)))
+            && (required.Name == "hash" ? parent.Hashing is not null : required.Name == "toString" ? parent.Texting is not null
+                : parent.Equality is { } above && above.Parameters[0].Type.IsSameAs(type.Equality!.Parameters[0].Type)))
         {
             type = parent;
         }
@@ -368,7 +426,7 @@ internal sealed partial class ModuleBinder
         method.This = new ParameterSymbol("this", _module.Tree.Source, default, type.Type, -1);
         _contractMethods.Add((type, required), method);
         _module.AddMember(method);
-        LambdaBodies.Add(method, new Binder(this, method).BindContractBody(_module.Tree.Root, method, isHash));
+        LambdaBodies.Add(method, new Binder(this, method).BindContractBody(_module.Tree.Root, method));
         return method;
     }
 

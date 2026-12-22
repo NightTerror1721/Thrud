@@ -88,6 +88,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        // BindCall marked the function if the order needs temporaries.
         return DataCase(syntax, call.Function.Case!, call.Arguments, call.EvaluationOrder);
     }
 
@@ -131,7 +132,7 @@ internal sealed partial class Binder
             }
         }
 
-        return new BoundAggregate(syntax, type, parts, order);
+        return new BoundAggregate(syntax, type, parts, InOrder(order) ? [] : order);
     }
 
     /// <summary>A value with every bit zero, of any type.</summary>

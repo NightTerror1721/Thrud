@@ -149,7 +149,7 @@ internal sealed partial class ModuleBinder
         for (int i = 0; i < a.Parameters.Count; i++)
         {
             ParameterSymbol x = a.Parameters[i], y = b.Parameters[i];
-            if (!x.Type.IsSameAs(y.Type) || (x.RefKind is RefKind.Ref or RefKind.Out) != (y.RefKind is RefKind.Ref or RefKind.Out))
+            if (!x.Type.Settled.IsSameAs(y.Type.Settled) || (x.RefKind is RefKind.Ref or RefKind.Out) != (y.RefKind is RefKind.Ref or RefKind.Out))
             {
                 return false;
             }
@@ -342,7 +342,7 @@ internal sealed partial class ModuleBinder
     {
         foreach (Symbol member in structure.Members)
         {
-            if (member is FunctionSymbol { IsVirtual: true } or FunctionSymbol { Name: "equals" or "hash", IsEquality: true })
+            if (member is FunctionSymbol { IsVirtual: true } or FunctionSymbol { Name: "equals" or "hash" or "toString", IsEquality: true })
             {
                 return true;
             }

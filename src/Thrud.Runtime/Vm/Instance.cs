@@ -288,6 +288,20 @@ public sealed unsafe partial class Instance : IDisposable
     /// <summary>Name of an object's class.</summary>
     public string TypeNameOf(ulong reference) => _typeNames[State->Types[((ObjectHeader*)reference)->Type]->Id];
 
+    /// <summary>The name of a type without its module, in UTF-8, made once: <c>toString()</c> of an object gives it.</summary>
+    internal byte[] Utf8NameOf(int type)
+    {
+        int id = State->Types[type]->Id;
+        if (id >= _utf8Names.Length)
+        {
+            Array.Resize(ref _utf8Names, _typeNames.Count);
+        }
+
+        return _utf8Names[id] ??= System.Text.Encoding.UTF8.GetBytes(_simpleNames[id]);
+    }
+
+    private byte[][] _utf8Names = [];
+
     /// <summary>Creates a script string, with one count for the caller.</summary>
     /// <returns>The string, or 0 if the instance has no memory left.</returns>
     public ulong CreateString(ReadOnlySpan<char> text)

@@ -11,6 +11,9 @@ public sealed unsafe partial class Instance
 
     private readonly Dictionary<string, nint> _standardTypes = [];
     private readonly List<string> _typeNames = [];
+
+    /// <summary>The names of the types without their module, which <c>toString()</c> gives.</summary>
+    private readonly List<string> _simpleNames = [];
     private readonly ulong[] _messages = new ulong[(int)Status.BudgetExhausted];
     private readonly RuntimeFunction* _resumeStubs;
     private int _typeCapacity;
@@ -27,7 +30,9 @@ public sealed unsafe partial class Instance
 
     internal int TypeCount => _typeNames.Count;
 
-    internal TypeDescriptor* AddType(string name)
+    /// <param name="name">With its module, for the host.</param>
+    /// <param name="simpleName">Without it, for the script; null for the same.</param>
+    internal TypeDescriptor* AddType(string name, string? simpleName = null)
     {
         ExecState* s = _state;
         int count = _typeNames.Count;
@@ -43,6 +48,7 @@ public sealed unsafe partial class Instance
         type->Id = count;
         s->Types[count] = type;
         _typeNames.Add(name);
+        _simpleNames.Add(simpleName ?? name);
         return type;
     }
 
@@ -54,7 +60,7 @@ public sealed unsafe partial class Instance
             return element->ArrayOf;
         }
 
-        TypeDescriptor* array = AddType(_typeNames[element->Id] + "[]");
+        TypeDescriptor* array = AddType(_typeNames[element->Id] + "[]", _simpleNames[element->Id] + "[]");
         array->Kind = TypeKind.Array;
         array->Element = element;
         SetAncestors(array, null);

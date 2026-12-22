@@ -265,7 +265,7 @@ internal sealed unsafe class Linker(Instance instance)
         }
 
         CheckOverlaps(definition, fields);
-        TypeDescriptor* type = instance.AddType($"{draft.Module.Name}.{definition.Name}");
+        TypeDescriptor* type = instance.AddType($"{draft.Module.Name}.{definition.Name}", definition.Name);
         type->Kind = definition.Kind;
         type->IsAbstract = definition.Flags.HasFlag(TypeFlags.Abstract) || definition.Kind == TypeKind.Interface;
         type->Size = definition.Size;

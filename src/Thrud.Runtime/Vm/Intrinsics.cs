@@ -91,6 +91,7 @@ public static unsafe partial class Intrinsics
         new("map.next", "(ref, i32) -> (i32)", &MapNext),
         new("map.append", "(ref, i32) -> (i32)", &MapAppend),
         new("std.key_not_found", "() -> ()", &KeyNotFound),
+        new("object.to_string", "(ref) -> (ref)", &ObjectToString),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -317,6 +318,25 @@ public static unsafe partial class Intrinsics
 
     /// <summary>The hash that agrees with <see cref="ObjectEquals"/>, and with the keys of maps: a string's from its text, another object's from its identity.</summary>
     private static Status ObjectHash(ExecState* s, ulong* w) => Return(w, ReferenceKeyOf(s, w[0]).Hash);
+
+    /// <summary>A string itself, <c>null</c> for null, and for another object the name of its class.</summary>
+    private static Status ObjectToString(ExecState* s, ulong* w)
+    {
+        if (w[0] == 0)
+        {
+            return Return(w, Strings.Create(s, "null"u8));
+        }
+
+        if (IsString(w[0]))
+        {
+            Heap.Retain(w[0]);
+            return Return(w, (ObjectHeader*)w[0]);
+        }
+
+        byte[] name = s->Host.Instance.Utf8NameOf(((ObjectHeader*)w[0])->Type);
+        Charge(s, name.Length);
+        return Return(w, Strings.Create(s, name));
+    }
 
     /// <summary>From the bits of the number, with 0.0 and -0.0 as one and every NaN as another.</summary>
     private static Status HashF32(ExecState* s, ulong* w) => Return(w, Mix(SmallOrFloatKey(MapShape.KeyF32, w[0])));

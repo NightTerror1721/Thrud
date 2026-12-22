@@ -199,6 +199,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     /// </summary>
     internal StructSymbol? Closeable { get; set; }
 
+    /// <summary><c>Comparable&lt;T&gt;</c>, the interface of <c>&lt;</c> and <c>&gt;</c>, when the module names it, as <see cref="Closeable"/>.</summary>
+    internal StructSymbol? Comparable { get; set; }
+
     /// <summary><c>Exception</c>, the class of everything that can be thrown.</summary>
     internal StructSymbol ExceptionClass => Standard("Exception")!;
 

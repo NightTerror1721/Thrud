@@ -406,7 +406,7 @@ internal sealed partial class FunctionEmitter
     };
 
     /// <summary>
-    /// An element: the array, then the index. A scalar is reached by its index; a value with parts, by its
+    /// An element: the array, then the index; for a list or a map, the index first. A scalar is reached by its index; a value with parts, by its
     /// address, which ElemPtr checks once.
     /// </summary>
     private Place PlaceOfElement(BoundElementAccess element, bool borrow)
@@ -426,8 +426,9 @@ internal sealed partial class FunctionEmitter
             return new Place(PlaceKind.Memory, pointer, 0);
         }
 
+        int index = element.IndexFirst ? EmitExpression(element.Index, null) : -1;
         int array = ObjectValue(element.Array, borrow);
-        int index = EmitExpression(element.Index, null);
+        index = index < 0 ? EmitExpression(element.Index, null) : index;
         TypeSymbol type = element.Type;
         if (!type.IsAggregate)
         {

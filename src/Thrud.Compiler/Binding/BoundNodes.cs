@@ -28,6 +28,26 @@ public abstract class BoundExpression(SyntaxNode syntax, TypeSymbol type) : Boun
     protected virtual bool ComputeHasBranches() => false;
 
     /// <summary>Whether any of the expressions has branches; a loop, so that nothing is allocated.</summary>
+    /// <summary>
+    /// Whether operands that the source evaluates in <paramref name="order"/>, which is not theirs, need temporaries
+    /// to keep it: lowering computes them in statements.
+    /// </summary>
+    internal static bool Reorders(IReadOnlyList<BoundExpression> operands, IReadOnlyList<int> order)
+    {
+        if (order.Count > 0)
+        {
+            for (int i = 0; i < operands.Count; i++)
+            {
+                if (operands[i].HasSideEffects)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     protected static bool AnyHasBranches(IReadOnlyList<BoundExpression> expressions)
     {
         for (int i = 0; i < expressions.Count; i++)
@@ -156,7 +176,11 @@ public sealed class BoundBinary(SyntaxNode syntax, BinaryOperator op, BoundExpre
     public override bool HasSideEffects => Left.HasSideEffects || Right.HasSideEffects || IsChecked
         || (Operator is BinaryOperator.Divide or BinaryOperator.Remainder && Left.Type.IsInteger);
 
-    protected override bool ComputeHasBranches() => Left.HasBranches || Right.HasBranches;
+    /// <summary>Two function values: each is compared in two parts, so both go to temporaries first. Not a test against null.</summary>
+    internal bool ComparesFunctions => Operator is BinaryOperator.Equal or BinaryOperator.NotEqual && Left.Type.IsFunctionValue
+        && Left is not BoundLiteral { Constant.Bits: 0 } && Right is not BoundLiteral { Constant.Bits: 0 };
+
+    protected override bool ComputeHasBranches() => Left.HasBranches || Right.HasBranches || ComparesFunctions;
 }
 
 /// <summary>A conversion between numeric types, or between char and integers; written or implicit.</summary>
@@ -302,6 +326,12 @@ public sealed class BoundElementAccess(SyntaxNode syntax, BoundExpression array,
 
     public BoundExpression Index { get; } = index;
 
+    /// <summary>
+    /// Whether the index comes first: the array of a list or a map is a field that changes when it grows, which
+    /// the index may make it do, and the check of the index reads the count of the list.
+    /// </summary>
+    internal bool IndexFirst => Index.HasSideEffects && Array is BoundFieldAccess { Field.Owner: { } owner } && (owner.ListElement is not null || owner.MapKey is not null);
+
     /// <summary>An index out of range throws.</summary>
     public override bool HasSideEffects => true;
 
@@ -407,7 +437,7 @@ public sealed class BoundAggregate(SyntaxNode syntax, TypeSymbol type, IReadOnly
 
     public override bool HasSideEffects => Parts.Any(p => p.HasSideEffects);
 
-    protected override bool ComputeHasBranches() => AnyHasBranches(Parts);
+    protected override bool ComputeHasBranches() => AnyHasBranches(Parts) || Reorders(Parts, EvaluationOrder);
 }
 
 /// <summary><c>value with { x: 1 }</c>: a copy with some parts replaced, before lowering.</summary>
@@ -520,7 +550,7 @@ public class BoundCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList
         : function.FunctionKind == FunctionKind.Value ? new BoundValueCall(syntax, function, arguments, order, receiver)
         : new BoundMethodCall(syntax, function, arguments, order, receiver);
 
-    protected override bool ComputeHasBranches() => Receiver?.HasBranches == true || AnyHasBranches(Arguments);
+    protected override bool ComputeHasBranches() => Receiver?.HasBranches == true || AnyHasBranches(Arguments) || Reorders(Arguments, EvaluationOrder);
 }
 
 /// <summary>
