@@ -1568,7 +1568,7 @@ The 39 generated files of earlier phases give the same modules, byte for byte. B
 - **What a value needs** is read from the lowered code that it reaches: the globals that it reads or assigns, itself and in the functions it calls, also of other modules. Assigning counts because the initial value, given later, would overwrite it; a value may assign its own global while it is made, as a constructor that notes the last object does.
 - **A static field needs the static constructor of its type too**, for whoever is not of that type: `let a: int = Table.size` sees what the constructor of `Table` left. The values of the type itself go before its constructor.
 - **The order is made as it will run.** When a value is looked at, all that goes before it is known. So a call of a function value counts only the functions, of a signature that fits, of values made by then or by the value itself, and a virtual call only the overrides of classes that have had an object. `let list = [start, stop]` does not need what `start` reads; the first value that calls through a function of that type does. Counting every function and every override of the program would be simpler, and would reject correct programs with cycles that never happen. A generator runs where it is resumed.
-- **A value that needs itself is TH4005**, with the whole chain, `a → load() → b → a`, and the place of each use.
+- **A value that needs itself is TH4005**, with the whole chain, `a → load() → b → a`, and the place of each use; the middle of a very long one is left out. The order is made without recursion, so a file with a chain of thousands of values cannot exhaust the stack.
 - **Modules that import each other** are ordered together. The first with something to run has the `<init>` of the group, which calls parts of the others, `<init 1>` and on, published as `Internal`. So the order does not depend on the one in which the host gives the modules.
 - **Static fields of a generic type** of another module get their values together, in an order of their own. When that module is in the same cycle, it gives them, and the others only use them.
 - **What is not followed:** a function of the host can call the function values that it receives, and that counts; if it calls a method of an object, it does not.
@@ -1578,12 +1578,12 @@ Compile cost. Nothing where every value is a constant. Code is gone through when
 
 | Stage | Time | Allocated per line |
 |---|---|---|
-| Parse | 8.1 ms | 2,132 bytes |
-| Bind, with the order of the modules | 9.9 ms | 1,167 bytes |
-| Lower | 2.3 ms | 372 bytes |
-| Flow analysis | 3.3 ms | 233 bytes |
-| Order, with the lowering of the values | 5.1 ms | 630 bytes |
-| Emit | 17.6 ms | 1,160 bytes |
+| Parse | 7.7 ms | 2,132 bytes |
+| Bind, with the order of the modules | 9.0 ms | 1,167 bytes |
+| Lower | 1.8 ms | 372 bytes |
+| Flow analysis | 2.8 ms | 233 bytes |
+| Order, with the lowering of the values | 4.1 ms | 614 bytes |
+| Emit | 11.9 ms | 1,153 bytes |
 
 The 41 generated files of earlier phases give the same modules, byte for byte.
 

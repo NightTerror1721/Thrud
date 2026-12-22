@@ -89,6 +89,22 @@ public sealed class InitialValueTests
             result.Diagnostics.Select(d => (string)d.Arguments[0]).OrderBy(c => c.Length).ThenBy(c => c, StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void ALongChain()
+    {
+        const int Count = 20_000;
+        string values = string.Concat(Enumerable.Range(0, Count).Select(i => $"let v{i}: int = v{i + 1} + 1\n"));
+        CompileResult result = Compile(values + $"let v{Count}: int = one()\nfn one() -> int => 1\npublic fn run() -> int => v0");
+        Assert.True(result.Success);
+        using var script = new CompiledScript(result);
+        Assert.Equal(Count + 1, (int)script.Call("run"));
+
+        Diagnostic error = Assert.Single(Compile(values + $"let v{Count}: int = v0").Diagnostics);
+        Assert.StartsWith("An initial value depends on itself: v0 → v1 → ", error.Message, StringComparison.Ordinal);
+        Assert.EndsWith(" → v19999 → v20000 → v0.", error.Message, StringComparison.Ordinal);
+        Assert.InRange(error.Message.Length, 100, 400);
+    }
+
     [Theory]
     // Each module has values that need those of the other.
     [InlineData("let a: int = b.y + 1\nlet c: int = b.z + 1\nfn two() -> int => 2\npublic fn run() -> int => a * 10 + c", "let y: int = test.two()\nlet z: int = test.a * 2", 37)]
@@ -134,6 +150,10 @@ public sealed class InitialValueTests
         Diagnostic error = Assert.Single(result.Diagnostics);
         Assert.Equal("An initial value depends on itself: P<int>.x → P<int>.y → P<int>.x.", error.Message);
         Assert.Equal("other.thrud", error.Source.Path);
+
+        // Two modules that use it order it twice.
+        const string Use = "import other.{P}\npublic fn run() -> int => P<int>.x";
+        Assert.Single(Compile(Use, ("second", Use), ("other", "class P<T> { static let x: int = P<T>.y; static let y: int = P<T>.x }")).Diagnostics);
     }
 
     [Fact]

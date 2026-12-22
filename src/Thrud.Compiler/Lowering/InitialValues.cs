@@ -50,6 +50,14 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         public bool IsActive { get; set; }
 
+        /// <summary>While active: what was found to go before it, and how many of those were seen to.</summary>
+        public Item[] Before { get; set; } = [];
+
+        public int Seen { get; set; }
+
+        /// <summary>The last pass that needed it.</summary>
+        public int NeededIn { get; set; }
+
         /// <summary>It depends on itself, which was reported: nothing more waits for it.</summary>
         public bool IsBroken { get; set; }
 
@@ -90,6 +98,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         /// <summary>From where that pass did.</summary>
         public Code? From { get; set; }
+
+        /// <summary>The last code read that calls it.</summary>
+        public Code? Caller { get; set; }
 
         /// <summary>Whether it can reach a call that can run one function or another.</summary>
         public bool ReachesOpen { get; set; }
@@ -142,8 +153,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
     /// <summary>What the item being looked at makes, which counts for the others once it is placed.</summary>
     private readonly List<(Code Function, TypeSymbol Type)> _newTaken = [];
+    private readonly HashSet<(Code, TypeSymbol)> _newTakenOnce = [];
     private readonly HashSet<StructSymbol> _newMade = [];
-    private readonly List<Code> _newStarted = [];
+    private readonly HashSet<Code> _newStarted = [];
 
     private readonly Dictionary<GlobalSymbol, Item> _providers = [];
     private readonly Dictionary<StructSymbol, Item> _constructors = [];
@@ -153,6 +165,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
     private readonly List<OpenCall> _reachedCalls = [];
     private readonly List<(Item Item, Code Code, GlobalSymbol Global, SyntaxNode Syntax)> _needed = [];
     private readonly List<Item> _active = [];
+
+    /// <summary>The errors given, since two modules can order the same static fields.</summary>
+    private readonly HashSet<string> _reported = [];
     private int _pass;
     private int _version;
 
@@ -372,37 +387,46 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
         return ordered;
     }
 
-    private void Place(Item item, List<Item> ordered)
+    /// <summary>Places an item after all that must go before it. Without recursion: each can need the next, as many as there are.</summary>
+    private void Place(Item first, List<Item> ordered)
     {
-        if (item.IsPlaced)
+        Begin(first);
+        while (_active.Count > 0)
         {
-            return;
-        }
-
-        if (item.IsActive)
-        {
-            Report(item);
-            item.IsBroken = true;
-            return;
-        }
-
-        item.IsActive = true;
-        _active.Add(item);
-        while (!Look(item))
-        {
-            // Placing one changes what is known, so the item is looked at again after them.
-            Item[] needed = [.. _needed.Select(n => n.Item).OrderBy(i => i.Position)];
-            foreach (Item other in needed)
+            Item item = _active[^1];
+            if (item.Seen < item.Before.Length)
             {
-                Place(other, ordered);
+                Begin(item.Before[item.Seen++]);
+            }
+            else if (Look(item))
+            {
+                Keep();
+                _active.RemoveAt(_active.Count - 1);
+                item.IsActive = false;
+                item.IsPlaced = true;
+                ordered.Add(item);
+            }
+            else
+            {
+                // Placing one changes what is known, so the item is looked at again after them.
+                item.Before = [.. _needed.Select(n => n.Item).OrderBy(i => i.Position)];
+                item.Seen = 0;
             }
         }
 
-        Keep();
-        _active.RemoveAt(_active.Count - 1);
-        item.IsActive = false;
-        item.IsPlaced = true;
-        ordered.Add(item);
+        void Begin(Item item)
+        {
+            if (item.IsActive)
+            {
+                Report(item);
+                item.IsBroken = true;
+            }
+            else if (!item.IsPlaced)
+            {
+                item.IsActive = true;
+                _active.Add(item);
+            }
+        }
     }
 
     /// <summary>
@@ -476,6 +500,7 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
         _reachedCalls.Clear();
         _needed.Clear();
         _newTaken.Clear();
+        _newTakenOnce.Clear();
         _newMade.Clear();
         _newStarted.Clear();
         bool isExempt = false;
@@ -533,7 +558,7 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
             foreach ((Code function, TypeSymbol type) in CollectionsMarshal.AsSpan(code.Taken))
             {
-                if (!function.IsDone && !_takenOnce.Contains((function, type)) && !_newTaken.Contains((function, type)))
+                if (!function.IsDone && !_takenOnce.Contains((function, type)) && _newTakenOnce.Add((function, type)))
                 {
                     _newTaken.Add((function, type));
                 }
@@ -548,7 +573,7 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
             foreach (Code started in CollectionsMarshal.AsSpan(code.Started))
             {
-                if (!started.IsDone && !_started.Contains(started) && !_newStarted.Contains(started))
+                if (!started.IsDone && !_started.Contains(started))
                 {
                     _newStarted.Add(started);
                 }
@@ -618,8 +643,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         void Need(Item other, Code code, GlobalSymbol global, SyntaxNode syntax)
         {
-            if (!other.IsPlaced && (_isReporting || !other.IsBroken) && !_needed.Exists(n => n.Item == other))
+            if (!other.IsPlaced && (_isReporting || !other.IsBroken) && other.NeededIn != _pass)
             {
+                other.NeededIn = _pass;
                 _needed.Add((other, code, global, syntax));
             }
         }
@@ -631,7 +657,7 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
         for (; call.Signature is not null && call.Compared < _taken.Count; call.Compared++)
         {
             (Code function, TypeSymbol type) = _taken[call.Compared];
-            if (Fits(type, call.Signature) && !call.Known.Contains(function))
+            if (Fits(type, call.Signature))
             {
                 call.Known.Add(function);
             }
@@ -648,7 +674,7 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
     private bool Changes(Predicate<OpenCall> counts)
     {
-        if (_resumed is { } resumed && counts(resumed) && _newStarted.Exists(s => !s.IsDone))
+        if (_resumed is { } resumed && counts(resumed) && _newStarted.Any(s => !s.IsDone))
         {
             return true;
         }
@@ -704,6 +730,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
     // The error.
 
+    /// <summary>How much of a chain an error says; the middle of a longer one is left out.</summary>
+    private const int LongestChain = 24;
+
     /// <summary>Says how an item that is being placed needs itself: through those placed for it, and the functions in between.</summary>
     private void Report(Item item)
     {
@@ -736,10 +765,24 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
         }
 
         _isReporting = false;
+        if (chain.Count > LongestChain)
+        {
+            int left = LongestChain / 2;
+            chain.RemoveRange(left, chain.Count - LongestChain);
+            chain.Insert(left, "…");
+            related.RemoveRange(Math.Min(related.Count, LongestChain), Math.Max(0, related.Count - LongestChain));
+        }
+
+        string text = string.Join(" → ", chain);
+        if (!_reported.Add(text))
+        {
+            return;
+        }
+
         (SourceText source, TextSpan span) = item.Global is { } own ? (own.Source!, own.Location)
             : item.Constructor is { } constructor ? (constructor.Source!, constructor.Location)
             : (item.Shared!.Type.Source!, item.Shared.Type.Location);
-        diagnostics.Add(new Diagnostic(Codes.InitialValueCycle, source, span, [string.Join(" → ", chain)], [.. related]));
+        diagnostics.Add(new Diagnostic(Codes.InitialValueCycle, source, span, [text], [.. related]));
     }
 
     private static string NameOf(GlobalSymbol global) => global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;
@@ -985,9 +1028,11 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
         {
             code.Globals ??= [];
             global = KeyOf(global);
-            foreach ((GlobalSymbol known, _, bool wasRead) in code.Globals)
+
+            // Only the last ones: one that is there twice is only looked at twice.
+            for (int i = code.Globals.Count - 1; i >= Math.Max(0, code.Globals.Count - 16); i--)
             {
-                if (known == global && (wasRead || !isRead))
+                if (code.Globals[i].Global == global && (code.Globals[i].IsRead || !isRead))
                 {
                     return;
                 }
@@ -1033,8 +1078,9 @@ internal sealed class InitialValues(List<Diagnostic> diagnostics)
 
         private void AddCall(FunctionSymbol function)
         {
-            if (owner.CodeOf(function) is { } called && code.Calls?.Contains(called) != true)
+            if (owner.CodeOf(function) is { } called && called.Caller != code)
             {
+                called.Caller = code;
                 (code.Calls ??= []).Add(called);
             }
         }
