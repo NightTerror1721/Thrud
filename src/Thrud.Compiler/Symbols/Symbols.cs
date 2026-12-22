@@ -718,8 +718,17 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>For the class of a box: the type of the value it holds; null for others.</summary>
     internal TypeSymbol? Boxed { get; private set; }
 
-    /// <summary>What <see cref="TypeSymbol.Any"/> is made of. No module changes it, so all share it.</summary>
-    internal static StructSymbol MakeAny() => new("any", null!, default, null!, isPublic: true) { IsClass = true, IsInterface = true, IsAny = true };
+    /// <summary>
+    /// What <see cref="TypeSymbol.Any"/> is made of. No module changes it, so all share it, and the types that it makes
+    /// when first asked are made here: two compilations could ask at the same time.
+    /// </summary>
+    internal static StructSymbol MakeAny()
+    {
+        var any = new StructSymbol("any", null!, default, null!, isPublic: true) { IsClass = true, IsInterface = true, IsAny = true };
+        _ = any.Body;
+        _ = any.Type.Nullable;
+        return any;
+    }
 
     internal bool IsAny { get; private init; }
 
