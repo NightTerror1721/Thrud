@@ -353,6 +353,7 @@ internal sealed partial class Binder
     private static bool Steady(BoundExpression expression) => expression switch
     {
         BoundLiteral or BoundStringLiteral => true,
+        BoundConversion { IsSameReference: true } seen => Steady(seen.Operand),
         BoundVariableExpression { Variable: ParameterSymbol { IsByReference: false, IsMutable: false } or LocalSymbol { IsMutable: false }, Variable.IsWeak: false } => true,
         _ => false,
     };

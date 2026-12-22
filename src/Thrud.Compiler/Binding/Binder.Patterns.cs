@@ -77,7 +77,7 @@ internal sealed partial class Binder
 
         // A struct is tested by its box, and the name holds what is in it.
         BoundBindingPattern? binding = null;
-        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class?.Boxed?.Type ?? target, names) is BoundBindingPattern named)
+        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class?.Boxed?.Type.As(target.View) ?? target, names) is BoundBindingPattern named)
         {
             binding = named;
         }
@@ -113,7 +113,7 @@ internal sealed partial class Binder
                 return null;
             }
 
-            return value.Box.Type;
+            return value.Box.Type.As(from.View);
         }
 
         if (to.IsNullable || !Conversions.IsObject(to))
@@ -122,7 +122,9 @@ internal sealed partial class Binder
             return null;
         }
 
+        // What is read-only stays so.
         NeedsTypeOf(to);
+        to = to.As(from.View);
         if (Conversions.ClassOf(from) is not { } source || to.Class is not { } target || IsInstance)
         {
             // A type parameter can be any class, also one with which the test of an instance never succeeds.
@@ -155,6 +157,7 @@ internal sealed partial class Binder
         }
 
         string text = name.ValueText;
+        type = type.ForLocal;
         if (names.Bound.ContainsKey(text))
         {
             Error(Codes.PatternNameTwice, name, text);
@@ -298,7 +301,7 @@ internal sealed partial class Binder
                 return new BoundDiscardPattern(syntax, type);
             }
 
-            if (!written.IsSameAs(type))
+            if (!written.Writable.IsSameAs(type.Writable))
             {
                 Error(Codes.PatternType, syntax, type.Name);
                 return new BoundDiscardPattern(syntax, type);
@@ -376,7 +379,7 @@ internal sealed partial class Binder
                 continue;
             }
 
-            parts[index] = BindPattern(field.Pattern, enumCase.Fields[index].Type, names);
+            parts[index] = BindPattern(field.Pattern, enumCase.Fields[index].Type.As(type.View), names);
         }
 
         return new BoundCasePattern(syntax, type, enumCase, parts);
@@ -485,7 +488,7 @@ internal sealed partial class Binder
                 continue;
             }
 
-            parts[index] = BindPattern(field.Pattern, type.Members[index].Type, names);
+            parts[index] = BindPattern(field.Pattern, type.Members[index].Type.As(type.View), names);
         }
 
         return new BoundPartsPattern(syntax, type, parts);

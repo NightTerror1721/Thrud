@@ -1056,7 +1056,7 @@ Decided while building it (22 Dec 2026):
 - **Boxing gives a warning**, TH9007, except when it is written: `barrel as! Damageable`. In generic code the warning is where the instance is used, since only there the type is known.
 - **`x is Barrel` does not narrow `x`.** What it holds is a copy, so it needs a name: `x is Barrel b`.
 - **Two defaults for the same member** are an error in the type that gets both (TH2164), in classes too, where it was not checked. An ordinary method that implements a `readonly fn` is TH2163.
-- **A `readonly fn` of a class cannot assign the fields of `this`, its properties, or call its methods that are not `readonly`** (TH2045). What `this` refers to is not read-only yet: that comes with `readonly T`.
+- **A `readonly fn` of a class cannot assign the fields of `this`, its properties, or call its methods that are not `readonly`** (TH2045). What `this` refers to is read-only too since [phase 9](#phase-9-read-only-types-and-type-operators).
 - **Not built yet** gives TH2001: interfaces of the structs of a host module. A member whose result is more specific than the interface asks comes with variance, and until then is TH2092.
 
 Building it found an error of earlier phases: a call that skips an optional parameter with a named argument, such as `f(b: 1)` with `a` and `b` optional, made the compiler fail.
@@ -1124,6 +1124,31 @@ Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; p
 `const T`, `freeze` and the `const` types ([language.md](language.md#immutable-const)), which had no phase either, go to phase 12.
 
 **Decided (22 Dec 2026, Marc):** the result of a `readonly fn` or a getter is as writable as the value it is called on ([language.md](language.md#read-only-readonly)). The alternative, writing `-> readonly T`, would give a read-only result also to who can change the object, and each container would need two methods.
+
+**First pull request, done (22 Dec 2026):** `readonly T` as a type, and the read-only `this` of a `readonly fn` and of getters. The second one brings `readonly class` and `readonly enum`, and the variance of classes, structs, enums and collections through `readonly`.
+
+- **A view is another type symbol of the same type**, made once for each type. It has the class, the struct or the elements of the type, and what is read through it is computed from it as a view: the element of a `readonly List<Item>` is a `readonly Item` because the list is a view. So nothing that reads a list, a map or a field knows about `readonly`.
+- **Tuples and fixed arrays have views as elements** instead of a view of their own, because they are copied. `readonly (T?)` is `(readonly T)?`, and `readonly List<readonly Item>` is `readonly List<Item>`. Numbers, `string`, enums without data and function types have no view. A view of a struct without references converts back to the struct, since reading it copies it.
+- **There are two kinds of view.** What a `readonly fn` or a getter reaches from `this` is read-only, and can also be returned as its own type. The compiler keeps it apart with a kind of view that programs cannot write, and that passes on through locals, conditions and tuples. As an argument of a generic function, in a collection held by a local or as the result of a lambda, it becomes an ordinary `readonly T`.
+- **Nothing reaches the module.** Views are dropped before emitting, and an array or a list of `readonly Item` has the same type at run time as one of `Item`. A program with `readonly` gives the same module, byte for byte, as without it, except for instances such as `Box<readonly Item>`, which are types apart so that `is` can tell them from `Box<Item>`.
+- **A `readonly fn` that calls a function with what it reaches** needs that function to take `readonly T`: `readonly fn map<U>(f: fn(readonly T) -> U)`. With `fn(T) -> U` it would hand out something that can change.
+- **`as`, `as!`, `is` and `match` keep the view**: none of them can remove it.
+- **A key only looked for can be a view**: `contains`, `containsKey`, `get` and `m[k]` accept a `readonly Item` in a map whose keys are `Item`. To add it, it must be an `Item`.
+- **A `readonly Span<T>` of a fixed array points to it**, also when the array is a `let` or a parameter, which an ordinary span copies.
+- **Getters of classes are now `readonly`** as the design says, so one that assigns a field is TH2045.
+- **Not built yet:** constraints such as `T: readonly Damageable` (TH2001), and recording `readonly` in the signatures of the module, which comes with imports between modules.
+
+Compile cost. On a generated file (`--stages readonly`: 10,013 lines; per group, a class with a list, an array and a map, its `readonly fn` and getters, and functions that take it as `readonly`), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs, next to the same file without the word (`--stages readonly-off`):
+
+| Stage | With `readonly` | Without | Allocated per line, with and without |
+|---|---|---|---|
+| Parse | 5.0 to 5.7 ms | 4.7 to 5.2 ms | 1,983 and 1,950 bytes |
+| Bind | 5.7 to 6.9 ms | 5.2 to 5.8 ms | 1,364 and 1,304 bytes |
+| Lower | 2.5 to 3.2 ms | 2.4 to 2.7 ms | 732 and 718 bytes |
+| Flow analysis | 3.9 to 4.9 ms | 3.8 to 4.5 ms | 314 bytes both |
+| Emit | 10.4 to 14.4 ms | 10.3 to 10.8 ms | 895 to 897 and 888 to 889 bytes |
+
+In files without `readonly`, binding allocates the same (classes), 8 bytes more per line (maps) or about 50 more (generic types, 1%), and the times do not change beyond the noise.
 
 ### Where the rest of the roadmap fits
 

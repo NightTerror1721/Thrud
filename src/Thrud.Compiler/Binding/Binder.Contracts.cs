@@ -28,33 +28,17 @@ internal sealed partial class Binder
     {
         BoundExpression value = _enclosing is null ? new BoundVariableExpression(syntax, self) : CaptureRead(syntax, self);
         return value.Type.IsError ? value
-            : isReceiver ? new BoundConversion(syntax, value, contract.Type, isExplicit: false, null)
-            : Convert(value, contract.Type, syntax, isExplicit: false);
+            : isReceiver ? new BoundConversion(syntax, value, contract.Type.As(value.Type.View), isExplicit: false, null)
+            : Convert(value, contract.Type.As(value.Type.View), syntax, isExplicit: false);
     }
 
     /// <summary>
-    /// Whether an object can change through this reference to it: through any but the <c>this</c> of a
-    /// <c>readonly fn</c>. If not, reports it.
+    /// Whether what a value holds can change through it: through any but a <c>readonly T</c>, as the <c>this</c> of
+    /// a <c>readonly fn</c>. If not, reports it.
     /// </summary>
-    private bool CanChangeThis(BoundExpression receiver, SyntaxNode at, string action)
+    private bool CanChangeThrough(BoundExpression value, SyntaxNode at, string action)
     {
-        if (RootFunction is not { IsReadonly: true, Owner.IsClass: true } function)
-        {
-            return true;
-        }
-
-        while (receiver is BoundConversion conversion)
-        {
-            receiver = conversion.Operand;
-        }
-
-        VariableSymbol? read = receiver switch
-        {
-            BoundVariableExpression variable => variable.Variable,
-            BoundCapture capture => capture.Lambda.Closure!.Slots[capture.Slot].Variable,
-            _ => null,
-        };
-        if (read is null || read != function.This)
+        if (!value.Type.IsView)
         {
             return true;
         }
@@ -103,7 +87,7 @@ internal sealed partial class Binder
     /// <summary><c>x as Barrel</c> and <c>x as! Barrel</c>: a copy of what the box holds, when it holds one.</summary>
     private BoundExpression Unbox(SyntaxNode syntax, BoundExpression value, TypeSymbol box, bool traps)
     {
-        TypeSymbol content = box.Class!.Boxed!.Type;
+        TypeSymbol content = box.Class!.Boxed!.Type.As(box.View);
         if (traps && !value.Type.IsNullable)
         {
             return Unboxed(syntax, new BoundConversion(syntax, value, box, isExplicit: true, null, TypeCheck.Trap));

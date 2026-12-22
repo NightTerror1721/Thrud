@@ -172,7 +172,7 @@ internal sealed partial class ModuleBinder
                 IsPrivate = isPrivate,
                 IsProtected = isProtected,
                 FunctionKind = isStatic ? FunctionKind.Static : FunctionKind.Method,
-                IsReadonly = !isStatic && (!structure.IsClass || structure.IsInterface) && (!isSetter || structure.IsReadonly),
+                IsReadonly = !isStatic && (!isSetter || structure.IsReadonly),
                 IsAbstract = accessorAbstract,
                 IsOverride = modifiers.Has(Modifiers.Override),
                 IsSealed = modifiers.Has(Modifiers.Sealed),
@@ -349,7 +349,7 @@ internal sealed partial class ModuleBinder
             FunctionKind = FunctionKind.Method,
             IsSetter = required.IsSetter,
             AccessorField = field,
-            IsReadonly = !type.IsClass && !required.IsSetter,
+            IsReadonly = !required.IsSetter,
             ReturnType = required.IsSetter ? TypeSymbol.Void : field.Type,
             ExportName = $"{type.Name}.{field.Name}.{kind}",
         };

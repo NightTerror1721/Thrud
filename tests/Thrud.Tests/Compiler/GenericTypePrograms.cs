@@ -54,7 +54,7 @@ public class GenericTypePrograms
         struct Vec<T> { var x: T; var y: T; constructor(x: T, y: T) { this.x = x; this.y = y }; constructor(v: T): this(v, v) { }
           prop first: T { get => x; set { x = value } }
           static fn of(v: T) -> Vec<T> => Vec(v)
-          readonly fn map<U>(f: fn(T) -> U) -> Vec<U> => Vec(f(x), f(y)) }
+          readonly fn map<U>(f: fn(readonly T) -> U) -> Vec<U> => Vec(f(x), f(y)) }
         struct Big<T> { var v: Vec<T>[2]; var t: (T, Vec<T>); var o: Vec<T>? = null }
         enum Shape<T> { Dot(at: Vec<T>), Line(a: Vec<T>, b: Vec<T>), Empty
           fn clear() { this = .Empty }

@@ -164,7 +164,8 @@ internal sealed partial class Binder
             return new BoundErrorExpression(super);
         }
 
-        return new BoundConversion(super, ThisRead(super, self), parent.Type, isExplicit: false, null);
+        BoundExpression value = ThisRead(super, self);
+        return new BoundConversion(super, value, parent.Type.As(value.Type.View), isExplicit: false, null);
     }
 
     /// <summary>A member of a value: a field of a struct or of an object, or an element of a tuple.</summary>
@@ -850,7 +851,7 @@ internal sealed partial class Binder
         var targets = new BoundExpression?[elements.Count];
         for (int i = 0; i < elements.Count; i++)
         {
-            TypeSymbol elementType = type.Elements[i];
+            TypeSymbol elementType = type.Elements[i].ForLocal;
             switch (elements[i])
             {
                 case NameBindingSyntax name:

@@ -164,6 +164,12 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
+            if (type.IsView)
+            {
+                Error(Codes.NotSupportedYet, typeSyntax, "read-only constraints");
+                return;
+            }
+
             if (type.Class is not { ListElement: null, MapKey: null } constraint)
             {
                 Error(Codes.ConstraintInvalid, typeSyntax, type.Name, parameter.Name, "it must be a class, an interface, class, struct, enum or constructor()");
@@ -821,7 +827,8 @@ internal sealed partial class ModuleBinder
 
         StructSymbol WithArguments(StructSymbol type) => type.Type.Substitute(parameters, arguments, _module)!.Class!;
 
-        bool Is(StructSymbol type) => (argument.Class ?? argument.Struct)?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false;
+        // What the constraints give can change it.
+        bool Is(StructSymbol type) => !argument.IsView && ((argument.Class ?? argument.Struct)?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false);
     }
 
     /// <summary>Whether <c>S()</c> is valid anywhere: a public constructor that takes nothing, or the automatic one when every field has a value.</summary>

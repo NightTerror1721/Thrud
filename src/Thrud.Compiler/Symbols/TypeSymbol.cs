@@ -89,6 +89,22 @@ public enum SpecialType : byte
     TypeParameter,
 }
 
+/// <summary>What the holder of a value can do with what it refers to. Each kind converts to those after it.</summary>
+public enum ViewKind : byte
+{
+    /// <summary><c>T</c>: change it.</summary>
+    Writable,
+
+    /// <summary>
+    /// What a <c>readonly fn</c> or a getter reaches from <c>this</c>: as <c>readonly T</c>, but it can return it as
+    /// <c>T</c>, since a caller with a read-only view gets the result as read-only. Programs cannot name it.
+    /// </summary>
+    Reached,
+
+    /// <summary><c>readonly T</c>: only read it.</summary>
+    Readonly,
+}
+
 /// <summary>What a function type takes and gives: its parameters, each with how it is passed, and its result.</summary>
 public sealed record FunctionSignature(IReadOnlyList<TypeSymbol> Parameters, IReadOnlyList<RefKind> Kinds, TypeSymbol Result)
 {
@@ -174,6 +190,18 @@ public sealed class TypeSymbol
     {
         Special = SpecialType.Nullable;
         Underlying = underlying;
+        View = underlying.View;
+    }
+
+    private TypeSymbol(TypeSymbol writable, ViewKind view)
+    {
+        _writable = writable;
+        View = view;
+        Special = writable.Special;
+        Struct = writable.Struct;
+        Class = writable.Class;
+        Parameter = writable.Parameter;
+        IsShared = writable.IsShared;
     }
 
     private TypeSymbol(TypeSymbol element, SpecialType special)
@@ -252,6 +280,203 @@ public sealed class TypeSymbol
 
     /// <summary>The environment of a function value.</summary>
     public static TypeSymbol Environment => s_special[(int)SpecialType.Environment];
+
+    private readonly TypeSymbol? _writable;
+    private TypeSymbol? _reached;
+    private TypeSymbol? _readonly;
+
+    /// <summary>
+    /// Whether this is a view through which the value cannot change. A view has the class, the struct or the elements
+    /// of the type it is of, and what is read through it is a view too. Tuples and fixed arrays, which are copied,
+    /// have views as elements instead.
+    /// </summary>
+    public ViewKind View { get; }
+
+    /// <summary>Whether it is <c>readonly T</c>, or what a <c>readonly fn</c> reaches from <c>this</c>.</summary>
+    public bool IsView => View != ViewKind.Writable;
+
+    /// <summary>The type without the view, or itself.</summary>
+    public TypeSymbol Writable => _writable ?? (IsView ? Underlying!.Writable.Nullable : this);
+
+    /// <summary>
+    /// The type seen through a view of the kind: itself when it already is one as strict, or when it holds no
+    /// reference, since then it is a copy. The fields of structs must have their types.
+    /// </summary>
+    public TypeSymbol As(ViewKind view) => view <= View || !MayHaveReferences ? this : MakeView(view);
+
+    /// <summary><c>readonly T</c> as written, when the fields of structs may not have their types yet: see <see cref="Settled"/>.</summary>
+    internal TypeSymbol AsWritten => MakeView(ViewKind.Readonly);
+
+    /// <summary>The type of a value read from a place of this type: a view of a struct without references is the struct.</summary>
+    internal TypeSymbol Settled => IsView && !MayHaveReferences ? Writable : this;
+
+    /// <summary>Whether a value can refer to something that others hold: also when an argument of its type may.</summary>
+    private bool MayHaveReferences => Special switch
+    {
+        // Seen through a view, a span and an array do not let their elements change either.
+        SpecialType.Class or SpecialType.Array or SpecialType.Span or SpecialType.TypeParameter => true,
+        SpecialType.Struct or SpecialType.DataEnum => HasReferences || IsStackOnly || this.HasParameter(),
+        SpecialType.Nullable => Underlying!.MayHaveReferences,
+        SpecialType.FixedArray => ElementType!.MayHaveReferences,
+        SpecialType.Tuple => Elements.Any(e => e.MayHaveReferences),
+        _ => false,
+    };
+
+    /// <summary>Whether a holder of a value of this type may give it as the other: never as one that can change it when it cannot.</summary>
+    internal bool CanLendTo(TypeSymbol to) => View <= to.View || !MayHaveReferences;
+
+    private TypeSymbol MakeView(ViewKind view)
+    {
+        if (view <= View)
+        {
+            return this;
+        }
+
+        switch (Special)
+        {
+            case SpecialType.Nullable:
+                return Underlying!.MakeView(view).Nullable;
+            case SpecialType.FixedArray:
+                return ElementType!.MakeView(view).FixedArrayOf(FixedLength);
+            case SpecialType.Tuple:
+                return new TypeSymbol([.. Elements.Select(e => e.MakeView(view))], [.. ElementNames]);
+            case SpecialType.Class or SpecialType.Array or SpecialType.Span or SpecialType.Struct or SpecialType.DataEnum or SpecialType.TypeParameter:
+                break;
+            default:
+                return this;
+        }
+
+        TypeSymbol writable = Writable;
+        if (view == ViewKind.Readonly && writable.WithWritableParts() is var plain && plain != writable)
+        {
+            // What is read through it is read-only already: readonly List<readonly Item> is readonly List<Item>.
+            return plain.MakeView(view);
+        }
+
+        ref TypeSymbol? made = ref view == ViewKind.Readonly ? ref writable._readonly : ref writable._reached;
+        if (made is null)
+        {
+            Interlocked.CompareExchange(ref made, new TypeSymbol(writable, view), null);
+        }
+
+        return made;
+    }
+
+    /// <summary>The type that values of this one have at run time, where arrays and collections of views are of what they are views of.</summary>
+    internal TypeSymbol WithoutViews => Writable.WithWritableParts();
+
+    /// <summary>A collection of views as one of what they are views of; any other type as it is.</summary>
+    private TypeSymbol WithWritableParts() => this switch
+    {
+        { IsArray: true, ElementType.IsView: true } => ElementType!.Writable.ArrayOf,
+        { IsSpan: true, ElementType.IsView: true } => ElementType!.Writable.SpanOf,
+        { IsList: true, ListElement.IsView: true } => ListElement!.Writable.ListOf,
+        { IsSet: true, MapKey.IsView: true } => MapKey!.Writable.SetOf,
+        { IsMap: true } when MapKey!.IsView || MapValue!.IsView => MapKey!.Writable.MapOf(MapValue!.Writable),
+        _ => this,
+    };
+
+    /// <summary>
+    /// The type for a variable or a type argument, which programs could name: what is reached from <c>this</c>, also
+    /// inside a tuple or a new collection, is read-only.
+    /// </summary>
+    internal TypeSymbol Named => WithReached(ViewKind.Readonly);
+
+    /// <summary>
+    /// The type for a local of a value whose type is deduced: it keeps that it was reached from <c>this</c>, except in
+    /// a collection, where others could put what was not.
+    /// </summary>
+    internal TypeSymbol ForLocal => !HasReached || IsView ? this : Special switch
+    {
+        SpecialType.Tuple => new TypeSymbol([.. Elements.Select(e => e.ForLocal)], [.. ElementNames]),
+        SpecialType.FixedArray => ElementType!.ForLocal.FixedArrayOf(FixedLength),
+        SpecialType.Nullable => Underlying!.ForLocal.Nullable,
+        _ => Named,
+    };
+
+    /// <summary>The type of what a <c>readonly fn</c> returns: what it reached from <c>this</c>, as its own type.</summary>
+    internal TypeSymbol Released => WithReached(ViewKind.Writable);
+
+    private TypeSymbol WithReached(ViewKind view)
+    {
+        if (!HasReached)
+        {
+            return this;
+        }
+
+        if (View == ViewKind.Reached)
+        {
+            return view == ViewKind.Writable ? Writable.WithReached(view) : As(view);
+        }
+
+        return Special switch
+        {
+            SpecialType.Nullable => Underlying!.WithReached(view).Nullable,
+            SpecialType.Array => ElementType!.WithReached(view).ArrayOf,
+            SpecialType.Span => ElementType!.WithReached(view).SpanOf,
+            SpecialType.FixedArray => ElementType!.WithReached(view).FixedArrayOf(FixedLength),
+            SpecialType.Tuple => new TypeSymbol([.. Elements.Select(e => e.WithReached(view))], [.. ElementNames]),
+            _ when IsList => ListElement!.WithReached(view).ListOf,
+            _ when IsSet => MapKey!.WithReached(view).SetOf,
+            _ => MapKey!.WithReached(view).MapOf(MapValue!.WithReached(view)),
+        };
+    }
+
+    private bool HasReached => View switch
+    {
+        ViewKind.Reached => true,
+        ViewKind.Readonly => false,
+        _ => Special switch
+        {
+            SpecialType.Nullable => Underlying!.HasReached,
+            SpecialType.Array or SpecialType.Span or SpecialType.FixedArray => ElementType!.HasReached,
+            SpecialType.Tuple => Elements.Any(e => e.HasReached),
+            SpecialType.Class => Class!.ListElement?.HasReached == true || Class.MapKey?.HasReached == true || Class.MapValue?.HasReached == true,
+            _ => false,
+        },
+    };
+
+    /// <summary>
+    /// Whether a value of this type is one of the other with only its views changed, for stricter ones: the same
+    /// registers. A value without references is a copy, so its view can go too.
+    /// </summary>
+    internal bool Widens(TypeSymbol to)
+    {
+        if (IsSameAs(to))
+        {
+            return true;
+        }
+
+        if (HasReached && Named is var named && !named.IsSameAs(this))
+        {
+            return named.Widens(to);
+        }
+
+        switch (Special)
+        {
+            case SpecialType.Tuple:
+                if (!to.IsTuple || Elements.Count != to.Elements.Count)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < Elements.Count; i++)
+                {
+                    if (!Elements[i].Widens(to.Elements[i]))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            case SpecialType.FixedArray:
+                return to.IsFixedArray && FixedLength == to.FixedLength && ElementType!.Widens(to.ElementType!);
+            case SpecialType.Nullable when to.IsNullable:
+                return Underlying!.Widens(to.Underlying!);
+            default:
+                return View <= to.View ? to.IsView && MakeView(to.View).IsSameAs(to) : !MayHaveReferences && Writable.IsSameAs(to.Writable);
+        }
+    }
 
     /// <summary>The type parameter that this type is; null for other types.</summary>
     public TypeParameterSymbol? Parameter { get; }
@@ -432,16 +657,19 @@ public sealed class TypeSymbol
     public bool IsSet => Class is { IsSet: true };
 
     /// <summary>The type of the keys of a map, or of the elements of a set.</summary>
-    public TypeSymbol? MapKey => Class?.MapKey;
+    public TypeSymbol? MapKey => IsView ? Class?.MapKey?.As(View) : Class?.MapKey;
+
+    /// <summary>The type of the values of a map.</summary>
+    public TypeSymbol? MapValue => IsView ? Class?.MapValue?.As(View) : Class?.MapValue;
 
     /// <summary><c>List&lt;T&gt;</c>: a class of the compiler.</summary>
     public bool IsList => Class?.ListElement is not null;
 
     /// <summary>The type of the items of a list.</summary>
-    public TypeSymbol? ListElement => Class?.ListElement;
+    public TypeSymbol? ListElement => IsView ? Class?.ListElement?.As(View) : Class?.ListElement;
 
     /// <summary>The type of the elements of an array.</summary>
-    public TypeSymbol? ElementType { get; }
+    public TypeSymbol? ElementType { get => _writable is { } writable ? writable.ElementType?.As(View) : field; }
 
     public bool IsArray => Special == SpecialType.Array;
 
@@ -502,7 +730,7 @@ public sealed class TypeSymbol
     private bool _hasReferences;
 
     /// <summary>The name used in messages: <c>int</c> and <c>float</c>, never <c>i32</c> and <c>f32</c>.</summary>
-    public string Name => Special switch
+    public string Name => _writable is not null ? "readonly " + _writable.Name : Special switch
     {
         SpecialType.Error => "?",
         SpecialType.I32 => "int",
@@ -512,9 +740,9 @@ public sealed class TypeSymbol
         SpecialType.TypeParameter => Parameter!.Name,
         SpecialType.Nullable when Underlying!.IsFunction => "(" + Underlying.Name + ")?",
         SpecialType.Nullable => Underlying!.Name + "?",
-        SpecialType.Array => ElementType!.Name + "[]",
+        SpecialType.Array => ElementName + "[]",
         SpecialType.Span => "Span<" + ElementType!.Name + ">",
-        SpecialType.FixedArray => ElementType!.Name + "[" + FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]",
+        SpecialType.FixedArray => ElementName + "[" + FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture) + "]",
         SpecialType.Pointer => "ptr",
         SpecialType.Tuple => "(" + string.Join(", ", Elements.Select((e, i) => ElementNames[i] is { } n ? $"{n}: {e.Name}" : e.Name)) + ")",
         SpecialType.Function => "fn(" + string.Join(", ", Signature!.Parameters.Select((p, i) => Signature.Kinds[i] == RefKind.None ? p.Name : $"{Signature.Kinds[i].ToString().ToLowerInvariant()} {p.Name}")) + ")"
@@ -523,6 +751,8 @@ public sealed class TypeSymbol
         SpecialType.Environment => "environment",
         _ => Special.ToString().ToLowerInvariant(),
     };
+
+    private string ElementName => ElementType!.IsView ? "(" + ElementType.Name + ")" : ElementType.Name;
 
     /// <summary>The same type, or tuples whose elements are the same types in order, whatever their names.</summary>
     public bool IsSameAs(TypeSymbol other)
@@ -618,6 +848,15 @@ public sealed class TypeSymbol
     /// </summary>
     private void ComputeLayout()
     {
+        if (_writable is { } same)
+        {
+            _size = same.Size;
+            _alignment = same.Alignment;
+            _members = [.. same.Members];
+            _leaves = [.. same.Leaves];
+            _hasReferences = same.HasReferences;
+            return;
+        }
         if (!IsAggregate)
         {
             int scalar = HasValue ? ScalarSize : 0;

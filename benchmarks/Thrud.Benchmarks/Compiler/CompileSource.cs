@@ -1063,6 +1063,41 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Read-only types: for each part a class with a list, an array and a map, whose readonly methods and getters read
+    /// them, and functions that take it, a list of them and one of its parts as <c>readonly</c>.
+    /// </summary>
+    public static string GenerateReadonly(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Item {
+              var power = 1
+              var next: Item? = null
+              readonly fn total() -> int => power + (next?.power ?? 0)
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Bag{f} {{\n  var items: List<Item> = []\n  var costs: int[] = [{f % 9}, 2]\n  var byName: Map<string, Item> = [:]\n  var held = Item()\n")
+                .Append("  prop best: Item => held\n  prop size: int => items.length\n")
+                .Append("  readonly fn first() -> Item? => items.first\n")
+                .Append("  readonly fn weight() -> int {\n    var sum = costs[0]\n    for i in items { sum += i.total() }\n    return sum\n  }\n")
+                .Append("  readonly fn find(name: string) -> Item {\n    if let found = byName.get(name) { return found }\n    return held\n  }\n")
+                .Append("  fn add(item: Item) { items.add(item) }\n}\n\n")
+                .Append($"fn show{f}(b: readonly Bag{f}, extra: readonly Item?) -> int {{\n  let best = b.best\n  var sum = best.power + b.size + b.weight()\n")
+                .Append("  if let e = extra { sum += e.total() }\n  for c in b.costs { sum += c }\n  return sum + (b.first() ?? best).power + b.find(\"a\").total()\n}\n\n")
+                .Append($"fn all{f}(bags: readonly List<Bag{f}>, costs: readonly Span<int>) -> int {{\n  var sum = costs.length\n  for b in bags {{ sum += show{f}(b, b.held) }}\n  return sum\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let bag = Bag{f}()\n  bag.add(Item())\n  let seen: readonly Bag{f} = bag\n")
+                .Append($"  return all{f}([bag], bag.costs) + show{f}(seen, null) + n\n}}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

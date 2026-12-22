@@ -472,7 +472,7 @@ internal sealed partial class Binder
     private bool IsChangeable(BoundExpression place) => place switch
     {
         BoundVariableExpression { Variable: var variable } => variable.IsMutable,
-        BoundFieldAccess { Receiver.Type.IsSpan: true } => false,
+        BoundFieldAccess { Receiver.Type: { IsSpan: true } or { IsView: true } } or BoundElementAccess { Array.Type.IsView: true } => false,
         BoundFieldAccess access => (access.Field is not { IsMutable: false } || IsConstructorThis(access.Receiver))
             && (access.Receiver.Type.IsClass || IsChangeable(access.Receiver)),
         BoundElementAccess element when _fixedViews is { } views && views.TryGetValue(element.Array, out BoundExpression? array) => IsChangeable(array),

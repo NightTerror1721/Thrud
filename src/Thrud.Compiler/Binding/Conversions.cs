@@ -33,7 +33,7 @@ public static class Conversions
     /// 32 bits to <c>float</c> or <c>f64</c>.
     /// </summary>
     public static bool IsImplicit(TypeSymbol from, TypeSymbol to) =>
-        (to.IsNullable && to.IsReference && (from == to.Underlying || from.Special == SpecialType.Null))
+        (to.IsNullable && to.IsReference && (from == to.Underlying || from.Special == SpecialType.Null || (to.IsView && !from.IsNullable && from.Widens(to.Underlying!))))
         || from.FitsIn(to)
         || (from == TypeSymbol.F32 && to == TypeSymbol.F64)
         || (from.IsInteger && from.Bits <= 32 && to.IsFloat)
@@ -45,6 +45,12 @@ public static class Conversions
     /// </summary>
     public static bool IsUpcast(TypeSymbol from, TypeSymbol to)
     {
+        if (from.View > to.View)
+        {
+            // Never out of a view.
+            return false;
+        }
+
         StructSymbol? source = from.Class ?? (from.IsNullable ? from.Underlying!.Class : null);
         StructSymbol? target = to.Class ?? (to.IsNullable ? to.Underlying!.Class : null);
         if (target is not null && from.NonNull.Parameter is { } parameter)
@@ -62,14 +68,14 @@ public static class Conversions
     /// </summary>
     public static bool IsBoxing(TypeSymbol from, TypeSymbol to) =>
         from.NonNull.Struct is { Interfaces.Count: > 0 } value && ClassOf(to) is { IsInterface: true } contract
-        && (to.IsNullable || !from.IsNullable) && value.IsSubtypeOf(contract);
+        && (to.IsNullable || !from.IsNullable) && value.IsSubtypeOf(contract) && from.CanLendTo(to);
 
     /// <summary>Whether its values are objects of classes, or null: a class or an interface, or a type parameter that is one.</summary>
     public static bool IsObject(TypeSymbol type) => type.NonNull is { IsClass: true } or { Parameter.IsObject: true };
 
     /// <summary>Whether every object of the first type is of the second, a class or a type parameter.</summary>
     public static bool IsAlways(TypeSymbol from, TypeSymbol to) =>
-        from.NonNull == to.NonNull || (to.NonNull.Class is { } target && (from.NonNull.Class?.IsSubtypeOf(target) ?? from.NonNull.Parameter?.IsSubtypeOf(target) ?? false));
+        from.NonNull.Writable == to.NonNull.Writable || (to.NonNull.Class is { } target && (from.NonNull.Class?.IsSubtypeOf(target) ?? from.NonNull.Parameter?.IsSubtypeOf(target) ?? false));
 
     /// <summary>The class of a reference type or of its nullable form; null for other types.</summary>
     public static StructSymbol? ClassOf(TypeSymbol type) => type.Class ?? (type.IsNullable ? type.Underlying!.Class : null);

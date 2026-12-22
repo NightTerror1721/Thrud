@@ -68,10 +68,12 @@ internal static class VariantTypes
     }
 
     /// <summary>
-    /// Whether a value converts to another instance of its <c>readonly struct</c>, both nullable or neither: the
-    /// same registers.
+    /// Whether a value converts to a stricter view of its type, or to another instance of its <c>readonly struct</c>,
+    /// both nullable or neither: the same registers.
     /// </summary>
-    public static bool ValueConverts(TypeSymbol from, TypeSymbol to) =>
-        to.NonNull.Struct is { IsReadonly: true, Generic: not null } target && from.IsNullable == to.IsNullable
+    public static bool ValueConverts(TypeSymbol from, TypeSymbol to) => from.Widens(to) || InstanceConverts(from, to);
+
+    private static bool InstanceConverts(TypeSymbol from, TypeSymbol to) =>
+        from.CanLendTo(to) && to.NonNull.Struct is { IsReadonly: true, Generic: not null } target && from.IsNullable == to.IsNullable
         && from.NonNull.Struct is { } source && source != target && Converts(source, target);
 }
