@@ -63,8 +63,11 @@ public sealed class TypeParameterSymbol : Symbol
     /// <summary>Whether every argument it accepts is an object of a class.</summary>
     public bool IsObject => IsClass || Base is not null;
 
+    /// <summary>Whether an argument can be a nullable type: no constraint excludes it.</summary>
+    internal bool MayBeNull => !IsClass && !IsStruct && !IsEnum && Base is null && Interfaces.Count == 0;
+
     /// <summary>Whether every argument it accepts is of the class or implements the interface.</summary>
-    public bool IsSubtypeOf(StructSymbol other) => Base?.IsSubtypeOf(other) == true || Interfaces.Exists(i => i.IsSubtypeOf(other));
+    public bool IsSubtypeOf(StructSymbol other) => (other.IsAny && !MayBeNull) || Base?.IsSubtypeOf(other) == true || Interfaces.Exists(i => i.IsSubtypeOf(other));
 
     /// <summary>The constraint that gives a member of this name; null when none does.</summary>
     public StructSymbol? OwnerOf(string member) =>

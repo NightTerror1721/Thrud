@@ -35,7 +35,11 @@ internal sealed partial class ModuleBinder
             }
 
             string? wrong = null;
-            if (type.Class is not { } other)
+            if (type.IsAny)
+            {
+                wrong = "a value of any type is already one";
+            }
+            else if (type.Class is not { } other)
             {
                 wrong = structure.IsClass ? $"{type.Name} is not a class or an interface"
                     : structure.IsEnum && type.IsInteger ? "the type of its numbers goes first" : $"{type.Name} is not an interface";

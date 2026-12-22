@@ -47,7 +47,7 @@ internal sealed partial class Binder
 
         if ((type.Struct ?? type.Class) is { } structure)
         {
-            if ((kind == SynthesizedKind.Hash ? structure.Hashing : kind == SynthesizedKind.Text ? structure.Texting : structure.Equality) is { } own)
+            if ((kind == SynthesizedKind.Hash ? structure.Hashing : kind == SynthesizedKind.Text ? structure.Texting : ClassEquality(structure) ?? structure.Equality) is { } own)
             {
                 _owner.Use(own, syntax, noHandles: true, isDispatched: own.NeedsDispatch);
                 return;
@@ -70,6 +70,95 @@ internal sealed partial class Binder
         }
     }
 
+    /// <summary>
+    /// <c>==</c> and <c>!=</c> on values of which neither converts to the type of the other without a new object: as
+    /// <c>a.equals(b)</c> with the <c>equals(other: any)</c> of the left one. Null where it is a mistake, such as for two
+    /// types of numbers.
+    /// </summary>
+    private BoundExpression? BindUnlikeEquality(SyntaxNode syntax, BinaryOperator op, BoundExpression left, BoundExpression right) =>
+        UnlikeEqual(syntax, left, right) is not { } equal ? null
+            : op == BinaryOperator.Equal ? equal
+            : new BoundUnary(syntax, UnaryOperator.LogicalNot, equal, null);
+
+    private BoundExpression? UnlikeEqual(SyntaxNode syntax, BoundExpression left, BoundExpression right)
+    {
+        TypeSymbol l = left.Type.NonNull, r = right.Type.NonNull;
+        if (!l.HasValue || !r.HasValue || l.Special == SpecialType.Null || r.Special == SpecialType.Null || HoldsSpan(l) || HoldsSpan(r))
+        {
+            return null;
+        }
+
+        if (l.Parameter is not null || r.Parameter is not null)
+        {
+            // A T with any: what it is, only each instance knows.
+            return !l.IsAny && !r.IsAny ? null : BindEquality(syntax, BinaryOperator.Equal, AsAny(left), AsAny(right));
+
+            BoundExpression AsAny(BoundExpression value) => Convert(value, TypeSymbol.Any.Nullable.As(value.Type.View), value.Syntax, isExplicit: false);
+        }
+
+        FunctionSymbol? own = (l.Struct ?? l.Class)?.AnyEquality;
+
+        // An object of a class that is not known here, which may say itself what it is equal to.
+        bool mayHaveOwn = _owner.HasAnyEquality && l.Class is { IsSealed: false, ListElement: null, MapKey: null };
+        BoundExpression? never = null;
+        if (own is null && !mayHaveOwn && !(r.IsHeldInBox && Holds(l, r)) && !(l.IsHeldInBox && Holds(r, l)) && !MayBeSame(l, r))
+        {
+            if (Conversions.IsExplicit(l, r) || Conversions.IsExplicit(r, l) || (l.IsNumeric && r.IsNumeric)
+                || ((DeclaredOwner(l) is null || DeclaredOwner(r) is null) && Equals(ModuleBinder.RootOf(l), ModuleBinder.RootOf(r))))
+            {
+                return null;
+            }
+
+            _owner.Diagnostics.Add(Codes.NeverEqual, Source, syntax.Span, l.Writable.Name, r.Writable.Name, left.Type.IsNullable && right.Type.IsNullable ? ", unless both are null" : "");
+            never = False(syntax);
+        }
+
+        if (_owner.IsChecking)
+        {
+            NoteMethods(syntax, l, SynthesizedKind.Equals);
+            NoteMethods(syntax, r, SynthesizedKind.Equals);
+            NeedsTypeOf(l);
+            NeedsTypeOf(r);
+            return new BoundBinary(syntax, BinaryOperator.Equal, left, right, TypeSymbol.Bool, null);
+        }
+
+        (BoundExpression a, BoundExpression? leftStore) = IsStable(left) && !right.HasSideEffects ? (left, null) : Once(left);
+        (BoundExpression b, BoundExpression? rightStore) = IsStable(right) ? (right, null) : Once(right);
+        BoundExpression x = left.Type.IsNullable ? Narrow(a) : a, y = right.Type.IsNullable ? Narrow(b) : b;
+        BoundExpression equal = never
+            ?? (own is not null ? EqualsCall(syntax, own, x, y)
+            : mayHaveOwn ? CompilerCall(syntax, _owner.ObjectFunction(SynthesizedKind.Equals), x, Convert(y, TypeSymbol.Any.As(y.Type.View), y.Syntax, isExplicit: false))
+            : r.IsHeldInBox ? HeldEqual(syntax, x, y, valueFirst: false)
+            : l.IsHeldInBox ? HeldEqual(syntax, y, x, valueFirst: true)
+            : CompilerCall(syntax, _owner.ObjectFunction(SynthesizedKind.Equals), x, y));
+        if (left.Type.IsNullable && right.Type.IsNullable)
+        {
+            equal = And(syntax, Same(syntax, NotNull(syntax, a), NotNull(syntax, b)), Or(syntax, IsNull(syntax, a), equal));
+        }
+        else if (never is null && (left.Type.IsNullable || right.Type.IsNullable))
+        {
+            equal = And(syntax, NotNull(syntax, left.Type.IsNullable ? a : b), equal);
+        }
+
+        BoundExpression[] stores = [.. new[] { leftStore, rightStore }.OfType<BoundExpression>()];
+        return stores.Length == 0 ? equal : new BoundSequence(syntax, stores, equal);
+
+        static bool Holds(TypeSymbol holder, TypeSymbol value) => holder.IsAny || (holder.Class is { IsInterface: true } contract && value.Struct?.IsSubtypeOf(contract) == true);
+
+        // A class that does not implement an interface may have one below that does.
+        static bool MayBeSame(TypeSymbol a, TypeSymbol b) =>
+            a.Class is { ListElement: null, MapKey: null } first && b.Class is { ListElement: null, MapKey: null } second
+            && ((first.IsInterface && (second.IsInterface || !second.IsSealed)) || (second.IsInterface && !first.IsSealed));
+    }
+
+    /// <summary><c>held is T t &amp;&amp; t == value</c>: the object is not made that <c>equals(other: any)</c> would get.</summary>
+    private BoundExpression HeldEqual(SyntaxNode syntax, BoundExpression held, BoundExpression value, bool valueFirst)
+    {
+        TypeSymbol box = _owner.Module.BoxFor(value.Type).Type;
+        BoundExpression content = Unboxed(syntax, new BoundConversion(syntax, held, box.As(held.Type.View), isExplicit: false, null));
+        return And(syntax, new BoundTypeTest(syntax, held, box), valueFirst ? Equal(syntax, value, content) : Equal(syntax, content, value));
+    }
+
     /// <summary>Whether two values are equal, as <c>a.equals(b)</c>; each one runs once, the left one first.</summary>
     private BoundExpression EqualsOf(SyntaxNode syntax, BoundExpression left, BoundExpression right)
     {
@@ -88,6 +177,12 @@ internal sealed partial class Binder
     /// <summary>Whether the parts of its values are compared one by one where the comparison is written.</summary>
     private static bool ComparesInPlace(TypeSymbol type) =>
         type.IsAggregate && !type.IsFunctionValue && type.Leaves.Count <= MaxComparedInPlace && OwnEquality(type) is null;
+
+    /// <summary>
+    /// The method that compares two values of a class: its <c>equals(other: T)</c>, or its <c>equals(other: any)</c> when
+    /// it only has that one, so that the result does not depend on whether the types are known. Null for a struct.
+    /// </summary>
+    private static FunctionSymbol? ClassEquality(StructSymbol type) => type.IsClass ? type.Equality ?? type.AnyEquality : null;
 
     /// <summary>The method that says when two values of a struct or an enum are equal; null when it is the automatic one.</summary>
     private static FunctionSymbol? OwnEquality(TypeSymbol type) => type.IsValueNullable ? null : type.Struct?.Equality;
@@ -215,7 +310,7 @@ internal sealed partial class Binder
 
         if (a.Type.NonNull is { Parameter: null, Class: { IsInterface: false } type })
         {
-            if (type.Equality is { } own)
+            if (ClassEquality(type) is { } own)
             {
                 return a.Type.IsNullable || b.Type.IsNullable
                     ? CompilerCall(syntax, _owner.SynthesizedFunction(type.Type.Nullable, SynthesizedKind.Equals, syntax), a, b)
@@ -373,8 +468,7 @@ internal sealed partial class Binder
     // Calls written in the program.
 
     /// <summary>
-    /// <c>a.equals(b)</c>, <c>a.hash()</c>, <c>a.toString()</c> and <c>a.compareTo(b)</c> on a type that does not declare them; null for any other call. The
-    /// arguments are of the type of <c>a</c>, so <c>equals</c> never gets null.
+    /// <c>a.equals(b)</c>, and <c>a.hash()</c>, <c>a.toString()</c> and <c>a.compareTo(b)</c> on a type that does not declare them; null for any other call.
     /// </summary>
     private BoundExpression? BindAutomaticMember(InvocationSyntax syntax, string name, BoundExpression receiver, IReadOnlyList<ArgumentSyntax> arguments)
     {
@@ -384,8 +478,12 @@ internal sealed partial class Binder
             return IsOrdered(type) && PlainArguments(arguments, 1) ? BindOrder(syntax, receiver, (ExpressionSyntax)arguments[0].Value) : null;
         }
 
-        if (!(name is "hash" or "toString" ? arguments.Count == 0 : name == "equals" && !type.IsSet && PlainArguments(arguments, 1))
-            || !type.HasValue || HoldsSpan(type) || Declares((type.Struct ?? type.Class)?.Lookup(name), arguments.Count))
+        if (name == "equals")
+        {
+            return type.IsSet || !PlainArguments(arguments, 1) || !type.HasValue || HoldsSpan(type) ? null : BindEqualsCall(syntax, receiver, (ExpressionSyntax)arguments[0].Value);
+        }
+
+        if (arguments.Count != 0 || !type.HasValue || HoldsSpan(type) || Declares((type.Struct ?? type.Class)?.Lookup(name)))
         {
             return null;
         }
@@ -395,32 +493,71 @@ internal sealed partial class Binder
             return TextOf(syntax, receiver);
         }
 
-        if (name == "hash")
+        if (!_owner.IsChecking)
         {
-            if (!_owner.IsChecking)
-            {
-                return HashOf(syntax, receiver);
-            }
-
-            NoteMethods(syntax, type, SynthesizedKind.Hash);
-            return CallOf(syntax, IntrinsicFunctions.ObjectHash, receiver);
+            return HashOf(syntax, receiver);
         }
 
-        BoundExpression other = BindSoughtKey((ExpressionSyntax)arguments[0].Value, type);
+        NoteMethods(syntax, type, SynthesizedKind.Hash);
+        return CallOf(syntax, IntrinsicFunctions.ObjectHash, receiver);
+    }
+
+    /// <summary>
+    /// <c>a.equals(b)</c>: the version for the type of <c>b</c> when it is one that <c>a</c> declares or that of <c>a</c>
+    /// without a new object, and otherwise the one that takes <c>any</c>. Null when the type has another <c>equals</c>, of
+    /// its own.
+    /// </summary>
+    private BoundExpression? BindEqualsCall(InvocationSyntax syntax, BoundExpression receiver, ExpressionSyntax argument)
+    {
+        TypeSymbol type = receiver.Type;
+        IReadOnlyList<Symbol> declared = (type.Struct ?? type.Class)?.Lookup("equals") ?? [];
+        for (int i = 0; i < declared.Count; i++)
+        {
+            if (declared[i] is not FunctionSymbol { IsEquality: true })
+            {
+                return null;
+            }
+        }
+
+        BoundExpression other = BindValue(argument, type);
         if (other.Type.IsError)
         {
             return other;
         }
 
-        return BindEquality(syntax, BinaryOperator.Equal, receiver, other);
+        FunctionSymbol? typed = null;
+        for (int i = 0; i < declared.Count; i++)
+        {
+            var equals = (FunctionSymbol)declared[i];
+            if (!equals.TakesAny && ConvertsImplicitly(other, equals.Parameters[0].Type)
+                && (typed is null || Conversions.IsUpcast(equals.Parameters[0].Type, typed.Parameters[0].Type)))
+            {
+                typed = equals;
+            }
+        }
+
+        if (typed is not null)
+        {
+            return EqualsCall(syntax, typed, receiver, other);
+        }
+
+        TypeSymbol same = type.As(other.Type.View);
+        if (!other.Type.IsNullable && other.Type.Special != SpecialType.Null && (!ConvertsImplicitly(other, same) || Conversions.IsBoxing(other.Type, same))
+            && UnlikeEqual(syntax, receiver, other) is { } unlike)
+        {
+            return unlike;
+        }
+
+        other = Convert(other, same, argument, isExplicit: false);
+        return other.Type.IsError ? other : BindEquality(syntax, BinaryOperator.Equal, receiver, other);
     }
 
-    /// <summary>Whether some member of the name may take that many arguments, so that the automatic one is not meant.</summary>
-    private static bool Declares(IReadOnlyList<Symbol>? members, int count)
+    /// <summary>Whether some member of the name may take no arguments, so that the automatic one is not meant.</summary>
+    private static bool Declares(IReadOnlyList<Symbol>? members)
     {
         for (int i = 0; i < (members?.Count ?? 0); i++)
         {
-            if (count > 0 || members![i] is not FunctionSymbol function || function.Parameters.All(p => p.HasDefault || p.IsParams))
+            if (members![i] is not FunctionSymbol function || function.Parameters.All(p => p.HasDefault || p.IsParams))
             {
                 return true;
             }
@@ -445,7 +582,7 @@ internal sealed partial class Binder
             // Of a class with its own: null only equals null.
             BoundExpression bothNull = And(syntax, IsNull(syntax, a), IsNull(syntax, b));
             BoundExpression noneNull = And(syntax, NotNull(syntax, a), NotNull(syntax, b));
-            BoundExpression call = EqualsCall(syntax, type.NonNull.Class!.Equality!, Narrow(a), Narrow(b));
+            BoundExpression call = EqualsCall(syntax, ClassEquality(type.NonNull.Class!)!, Narrow(a), Narrow(b));
             return Body(Or(syntax, bothNull, And(syntax, noneNull, call)));
         }
 
@@ -574,6 +711,17 @@ internal sealed partial class Binder
         }
 
         BoundExpression other = new BoundVariableExpression(syntax, method.Parameters[0]);
+        if ((type.Boxed is { } value ? value.Struct : type)?.AnyEquality is { } any)
+        {
+            // It never gets null.
+            BoundExpression call = EqualsCall(syntax, any, type.Boxed is null ? self : Unboxed(syntax, self), new BoundConversion(syntax, other, TypeSymbol.Any, isExplicit: false, null));
+            return new BoundBlock(syntax,
+            [
+                new BoundIf(syntax, IsNull(syntax, other), new BoundReturn(syntax, False(syntax)), null),
+                new BoundReturn(syntax, call),
+            ]);
+        }
+
         TypeSymbol taken = type.Boxed is not null ? type.Type : type.Equality is { } own ? own.Parameters[0].Type.Writable : null!;
         if (taken is null)
         {

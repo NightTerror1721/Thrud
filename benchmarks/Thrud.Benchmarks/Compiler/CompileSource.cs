@@ -1249,6 +1249,27 @@ internal static class CompileSource
         string Added(string type, string members) => asMembers ? $"\n{members}}}\n\n" : $"}}\n\nextend {type} {{\n{members}}}\n\n";
     }
 
+    /// <summary>
+    /// The type <c>any</c>: values of many types stored in it, found again with <c>is</c>, <c>as</c> and <c>match</c>, and
+    /// compared, also with an <c>equals(other: any)</c> of a struct.
+    /// </summary>
+    public static string GenerateAny(int lines)
+    {
+        var text = new StringBuilder("module generated\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"struct Meters{f} {{\n  public var v: int\n\n  public fn equals(other: any) -> bool {{\n    if other is int n {{ return n == v }}\n    return other is Meters{f} m && m.v == v\n  }}\n\n  public fn hash() -> int => v\n}}\n\n")
+                .Append($"class Unit{f} {{\n  public var tag: any = {f} as! any\n  public var extra: any? = null\n}}\n\n")
+                .Append($"fn kind{f}(x: any) -> int => match x {{\n  case is int n => n\n  case is string s => s.byteLength\n  case is Meters{f} m => m.v\n  case is Unit{f} => {f % 9}\n  case _ => -1\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let u = Unit{f}()\n  u.extra = u\n  u.tag = Meters{f}(n) as! any\n")
+                .Append($"  var sum = kind{f}(n as! any) + kind{f}(\"k{f % 11}\") + kind{f}(u.tag) + kind{f}(u)\n")
+                .Append($"  if u.tag == n {{ sum += 1 }}\n  if Meters{f}(n) == {f % 5} {{ sum += 2 }}\n  if let m = u.tag as Meters{f} {{ sum += m.v }}\n")
+                .Append("  return sum + (u.extra == u ? 1 : 0)\n}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

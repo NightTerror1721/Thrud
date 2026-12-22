@@ -150,6 +150,12 @@ public sealed class TypeSymbol
 
     private static readonly TypeSymbol[] s_special = [.. Enum.GetValues<SpecialType>().Select(t => new TypeSymbol(t))];
 
+    /// <summary>
+    /// <c>any</c>: a reference to an object that holds a value of any type. To the compiler it is an interface without
+    /// members that every type has.
+    /// </summary>
+    public static TypeSymbol Any { get; } = StructSymbol.MakeAny().Type;
+
     private static readonly FrozenDictionary<string, TypeSymbol> s_byName = new Dictionary<string, TypeSymbol>
     {
         ["bool"] = Bool,
@@ -169,6 +175,7 @@ public sealed class TypeSymbol
         ["f64"] = F64,
         ["void"] = Void,
         ["never"] = Never,
+        ["any"] = Any,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     private TypeSymbol(SpecialType special) => Special = special;
@@ -696,6 +703,12 @@ public sealed class TypeSymbol
     public bool IsNullableFunction => Special == SpecialType.Nullable && Underlying!.IsFunction;
 
     public bool IsClass => Special == SpecialType.Class;
+
+    /// <summary><c>any</c>, or a view of it.</summary>
+    public bool IsAny => Class is { IsAny: true };
+
+    /// <summary>Whether <c>any</c> holds its values in an object made for them: a value that can leave the stack, and is neither null nor a type parameter.</summary>
+    internal bool IsHeldInBox => HasValue && !IsNullable && !IsReference && Parameter is null && !IsStackOnly && Special is not (SpecialType.Pointer or SpecialType.FunctionPointer);
 
     /// <summary>A pointer to an object: a class, its nullable form, or <c>null</c>. One register, counted.</summary>
     public bool IsReference => Special switch

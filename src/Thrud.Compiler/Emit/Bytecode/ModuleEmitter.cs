@@ -178,7 +178,13 @@ internal static class ModuleEmitter
         /// </summary>
         public (int Index, bool IsInterface) TestOf(TypeSymbol type)
         {
-            StructSymbol tested = type.Class!, value = tested.Boxed ?? tested;
+            if (type.Class is not { } tested)
+            {
+                // Of any: a string or an array.
+                return (IndexOf(type), false);
+            }
+
+            StructSymbol value = tested.Boxed?.Struct ?? tested;
             if (tested.IsInterface || value.Generic is not { HasVariance: true } || !(value.IsReadonly || type.IsView))
             {
                 return (IndexOf(tested.Body), tested.IsInterface);
@@ -238,7 +244,7 @@ internal static class ModuleEmitter
 
                 if (_tests is not null)
                 {
-                    StructSymbol value = type.Boxed ?? type;
+                    StructSymbol value = type.Boxed?.Struct ?? type;
                     foreach ((StructSymbol tested, int test) in _tests)
                     {
                         if (value.DerivesFrom(tested) || VariantTypes.AncestorSeenAs(value, tested) is not null)
@@ -324,6 +330,13 @@ internal static class ModuleEmitter
                 {
                     // A class of std: the runtime has it, with its layout.
                     index = builder.ImportType(Thrud.Runtime.StandardTypes.ModuleName, standard);
+                    _indexes.Add(type, index);
+                    return index;
+                }
+
+                if (type.IsString)
+                {
+                    index = builder.ImportType(Thrud.Runtime.StandardTypes.ModuleName, "string");
                     _indexes.Add(type, index);
                     return index;
                 }
@@ -442,7 +455,7 @@ internal static class ModuleEmitter
                 interfaces.Add(new InterfaceImplementation(IndexOf(contract.Body), MethodsBehind(owner, contract)));
             }
 
-            if (hasObjects && (owner.AllInterfaces.Any(i => i.Generic is { HasVariance: true }) || HasVariance(owner.Boxed ?? owner)))
+            if (hasObjects && (owner.AllInterfaces.Any(i => i.Generic is { HasVariance: true }) || HasVariance(owner.Boxed?.Struct ?? owner)))
             {
                 (_variant ??= []).Add(owner);
             }

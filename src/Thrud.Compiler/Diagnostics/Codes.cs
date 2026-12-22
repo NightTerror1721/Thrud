@@ -255,7 +255,8 @@ public static class Codes
     public static readonly DiagnosticDescriptor ImplicitCreates = W(9009, "This implicit conversion creates a {0}, a cost that nothing shows where it is used.");
     public static readonly DiagnosticDescriptor EqualityOverload = W(9010, "This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it.");
     public static readonly DiagnosticDescriptor ExtensionHidden = W(9011, "'{0}' has its own member '{1}', which is used instead of this one.");
-    public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "This copies a {0} to a new object, since {1} is an interface. A function generic over T: {1} takes it without one; 'as! {1}' says that the copy is meant.");
+    public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant.");
+    public static readonly DiagnosticDescriptor NeverEqual = W(9012, "A value of type {0} is never equal to one of type {1}{2}.");
     public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
@@ -294,6 +295,6 @@ public static class Codes
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual,
     ];
 }

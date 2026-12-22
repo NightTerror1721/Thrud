@@ -1057,6 +1057,7 @@ extend List<T> {
 - **Names alone:** inside an extension, the members of the type and those of the extension can be used without `this`. Those of other extensions need it. Blocks that extend the same type without type parameters count as one.
 - **Which one is used:** a member of the type always wins, also if its overloads do not fit the arguments, and the extension gives a warning. Among extensions, the nearest type wins: that of `Orc` before that of its parent `Creature`, and `List<int>` before `List<T>`. If none is nearer, using the member is an error.
 - **Interfaces:** the extension of an interface serves every type that implements it. A struct is copied to a new object for it, with the usual warning.
+- **`any`:** `extend any` serves every type, and is used when no nearer extension has the member. A value type is copied to a new object for it, with the same warning.
 
 ## Equality, hashing and text
 
@@ -1077,12 +1078,13 @@ There is no root class. Every type has these members, built in by the compiler: 
 
 - **`==` and `!=` always come from `equals`.** They cannot be defined as operators: operators are static, and equality has to follow inheritance. `===` is identity, only for reference types.
 - **Two versions.** `equals(other: T)` is the fast one, with the type checked. `equals(other: any)` covers comparisons where the type is not known: interfaces, `any`, map keys of an interface type. By default it is `other is T t && equals(t)`, so replacing only the typed version, the usual case, is enough. It is replaced only for equality between different types, such as `Meters` and `Feet`, and should then be symmetric.
+- **When only `equals(other: any)` is replaced**, in a class it also compares two values of the class, so that the result does not depend on whether their type is known. In a struct or an enum, two values of the type still compare field by field, since calling it would make an object for each comparison: a type that needs more replaces both.
 - **Replacing them:** in a class both are `virtual`, as if an invisible root declared them, and are replaced with `override`; a subclass can replace them again. In a struct or enum they are replaced without `override`. Replacing either `equals` requires replacing `hash()`.
 - **They change nothing:** a replaced `equals` or `hash()` is `readonly` without saying so, and its `other` is a `readonly T`. So they work on read-only values, and a comparison never changes what it compares.
 - **`T` in a class** is the class that first declares the typed version. Its subclasses override it with that same parameter type (`override fn equals(other: Account)` inside `Savings`) and check `other is Savings s` to compare their own data. A subclass that adds `equals(other: Savings)` makes another overload, which `==` between two `Account` values would not see: the compiler warns about it.
 - **Which one `==` uses:** `a == b` is resolved like the call `a.equals(b)`. If `b` is of `a`'s type or converts to it without boxing, the typed version; otherwise the one with `any`. Null is handled first: two nulls are equal, null and a value are not, so neither `equals` ever receives null. Comparing unrelated types whose left side does not replace `equals(any)` is a warning: it is always false.
 - **Floating point:** `==` on `float` and `f64` is IEEE's: `NaN == NaN` is false and `0.0 == -0.0` is true. `equals` is reflexive, so maps and sets work: `NaN` equals `NaN`, `0.0` equals `-0.0`, and both give the same `hash()`. Structs compare their fields with `equals`, so `hash()` always agrees.
-- **Numbers of different types:** `1 == 1i64` converts first, by the usual rules, and compares. Through `any`, an `int` and an `i64` are never equal: they are different types.
+- **Numbers of different types:** `1 == 1i64` converts first, by the usual rules, and compares. Through `any`, an `int` and an `i64` are never equal: they are different types. The names of the elements of a tuple are not part of what `any` holds: `(a: 1, b: 2)` is also a `(int, int)`.
 - **Function values** compare by identity: the same function with the same environment.
 - **Collections** keep identity: `==` on two arrays, lists or maps tells whether they are the same object; `a.contentEquals(b)` compares their elements.
 - **`extern` classes** get both versions from [`HostObject`](#hostobject-the-root-of-extern-classes): they compare handles, and scripts cannot replace them.

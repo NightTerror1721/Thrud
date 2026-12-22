@@ -425,6 +425,9 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
         set;
     }
 
+    /// <summary>For an <see cref="IsEquality"/>: whether it is <c>equals(other: any)</c>, which compares with values of other types.</summary>
+    internal bool TakesAny => Parameters is [{ Type.IsAny: true }];
+
     /// <summary>For a generic function, its definition or one with its type arguments: which it is; null for others.</summary>
     internal GenericFunction? Generic { get; set; }
 
@@ -697,27 +700,28 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     }
 
     /// <summary>
-    /// For a struct or an enum: the class of the objects that hold a copy of one as a value of an interface, with a
-    /// field, <c>value</c>, and its interfaces. Made when first asked for.
+    /// For a struct or an enum: the class of the objects that hold a copy of one as a value of an interface or of
+    /// <c>any</c>, with a field, <c>value</c>, and its interfaces. Made when first asked for.
     /// </summary>
-    internal StructSymbol Box
-    {
-        get
-        {
-            if (field is null)
-            {
-                field = MakeHidden($"{Name}.<box>", [("value", Type, false)]);
-                field.IsSealed = true;
-                field.Boxed = this;
-                field.Interfaces.AddRange(Interfaces);
-            }
+    internal StructSymbol Box => field ??= MakeBox(Name, Type, Interfaces);
 
-            return field;
-        }
+    /// <summary>The class of the objects that hold a value of a type; <see cref="ModuleSymbol.BoxFor"/> keeps one for each.</summary>
+    internal static StructSymbol MakeBox(string name, TypeSymbol held, IReadOnlyList<StructSymbol> interfaces)
+    {
+        StructSymbol box = MakeHidden($"{name}.<box>", [("value", held, false)]);
+        box.IsSealed = true;
+        box.Boxed = held;
+        box.Interfaces.AddRange(interfaces);
+        return box;
     }
 
-    /// <summary>For the class of a box: the struct or the enum it holds; null for others.</summary>
-    internal StructSymbol? Boxed { get; private set; }
+    /// <summary>For the class of a box: the type of the value it holds; null for others.</summary>
+    internal TypeSymbol? Boxed { get; private set; }
+
+    /// <summary>What <see cref="TypeSymbol.Any"/> is made of. No module changes it, so all share it.</summary>
+    internal static StructSymbol MakeAny() => new("any", null!, default, null!, isPublic: true) { IsClass = true, IsInterface = true, IsAny = true };
+
+    internal bool IsAny { get; private init; }
 
     /// <summary>For the class of a box: whether the module makes any, and so has its methods.</summary>
     internal bool HasBoxes { get; set; }
@@ -1013,6 +1017,26 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         }
     }
 
+    /// <summary>The nearest <c>equals(other: any)</c> of this type or of its parents; null when it is the automatic one.</summary>
+    internal FunctionSymbol? AnyEquality
+    {
+        get
+        {
+            for (StructSymbol? type = this; type is not null; type = type.Parent)
+            {
+                foreach (Symbol member in type.LookupOwn("equals"))
+                {
+                    if (member is FunctionSymbol { IsEquality: true, TakesAny: true } found)
+                    {
+                        return found;
+                    }
+                }
+            }
+
+            return null;
+        }
+    }
+
     /// <summary>The nearest <c>hash()</c> of this type or of its parents; null when it is the automatic one.</summary>
     internal FunctionSymbol? Hashing => NearestOf("hash");
 
@@ -1150,6 +1174,11 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// </summary>
     public bool IsSubtypeOf(StructSymbol other)
     {
+        if (other.IsAny)
+        {
+            return true;
+        }
+
         for (StructSymbol? type = this; type is not null; type = type.Parent)
         {
             if (type == other)

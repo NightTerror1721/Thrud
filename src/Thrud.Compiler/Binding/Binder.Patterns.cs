@@ -75,9 +75,9 @@ internal sealed partial class Binder
             return new BoundDiscardPattern(syntax, type);
         }
 
-        // A struct is tested by its box, and the name holds what is in it.
+        // A value is tested by its box, and the name holds what is in it.
         BoundBindingPattern? binding = null;
-        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class?.Boxed?.Type.As(target.View) ?? target, names) is BoundBindingPattern named)
+        if (syntax.Name is { } name && BindBindingPattern(syntax, name, target.Class is { Boxed: not null } ? tested.As(target.View) : target, names) is BoundBindingPattern named)
         {
             binding = named;
         }
@@ -88,7 +88,7 @@ internal sealed partial class Binder
     /// <summary>
     /// The class a test or a cast of a reference names, after reporting a value that is not a reference, a type
     /// that is not a class or an interface, and a test that can never succeed. For a struct or an enum that
-    /// implements interfaces, the class of its boxes.
+    /// implements interfaces, and for any value type out of <c>any</c>, the class of its boxes.
     /// </summary>
     private TypeSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
     {
@@ -104,16 +104,29 @@ internal sealed partial class Binder
             return null;
         }
 
-        if (to.Struct is { Interfaces.Count: > 0 } value)
+        bool isAny = from.NonNull.IsAny;
+        if (to.Struct is { Interfaces.Count: > 0 } || (isAny && to.IsHeldInBox))
         {
             NeedsTypeOf(to);
-            if (!IsInstance && Conversions.ClassOf(from) is { } holds && !value.IsSubtypeOf(holds))
+            if (!IsInstance && Conversions.ClassOf(from) is { } holds && !(isAny || to.Struct!.IsSubtypeOf(holds)))
             {
                 Error(Codes.CastNeverSucceeds, at, holds.Name, to.Name);
                 return null;
             }
 
-            return value.Box.Type.As(from.View);
+            return _owner.Module.BoxFor(to).Type.As(from.View);
+        }
+
+        if (isAny && (to.IsString || to.IsArray || to.IsList || to.IsMap || to.IsSet))
+        {
+            if (!HasOwnClass(to))
+            {
+                Error(Codes.NotSupportedYet, at, $"finding out whether an object is a {to.Name}: at run time, arrays and collections of references do not know of what");
+                return null;
+            }
+
+            NeedsTypeOf(to);
+            return to.As(from.View);
         }
 
         if (to.IsNullable || !Conversions.IsObject(to))
@@ -141,6 +154,24 @@ internal sealed partial class Binder
         }
 
         return to;
+    }
+
+    /// <summary>
+    /// Whether every object of an array or a collection type has the class of that type. One of references may come
+    /// from code that they share, where its class is that of any reference.
+    /// </summary>
+    private static bool HasOwnClass(TypeSymbol type)
+    {
+        return type.IsArray || type.IsList ? !IsShared((type.ElementType ?? type.ListElement)!)
+            : (!type.IsMap && !type.IsSet) || !(IsShared(type.MapKey!) || (type.MapValue is { } value && IsShared(value)));
+
+        static bool IsShared(TypeSymbol part) =>
+            part.IsReference
+            || (part.IsNullable && IsShared(part.Underlying!))
+            || (part.IsFixedArray && IsShared(part.ElementType!))
+            || part.Elements.Any(IsShared)
+            || (part.Signature is { } signature && (signature.Parameters.Any(IsShared) || (signature.Result.HasValue && IsShared(signature.Result))))
+            || part.Struct?.Generic?.Arguments.Any(IsShared) == true;
     }
 
     /// <summary>The case that <c>Enum.Case</c> names, for a path of exactly two names.</summary>

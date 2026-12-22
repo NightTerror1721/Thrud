@@ -205,7 +205,7 @@ public sealed partial class Lowerer
             case BoundRelationalPattern relational:
                 return Compare(syntax, relational.Operator, value, LowerExpression(relational.Value, used: true));
             case BoundTypePattern typePattern:
-                return new BoundTypeTest(syntax, value, typePattern.Tested);
+                return IsOf(syntax, value, typePattern.Tested);
             case BoundCasePattern casePattern:
             {
                 BoundExpression? condition = Compare(syntax, BinaryOperator.Equal, Part(value, 0), Tag(syntax, casePattern.Case));
@@ -255,6 +255,11 @@ public sealed partial class Lowerer
         }
     }
 
+    /// <summary>Whether an object is of a type: of <c>any</c>, each one is.</summary>
+    private static BoundExpression IsOf(SyntaxNode syntax, BoundExpression value, TypeSymbol tested) =>
+        tested.IsAny ? new BoundBinary(syntax, BinaryOperator.NotEqual, value, new BoundLiteral(syntax, new ConstantValue(value.Type, 0)), TypeSymbol.Bool, null)
+            : new BoundTypeTest(syntax, value, tested);
+
     private static BoundLiteral Tag(SyntaxNode syntax, EnumCaseSymbol enumCase) => new(syntax, new ConstantValue(TypeSymbol.I32, (uint)enumCase.Ordinal));
 
     /// <summary>
@@ -284,7 +289,7 @@ public sealed partial class Lowerer
             case BoundTypePattern typePattern:
                 if (!assume)
                 {
-                    _output.Add(new BoundConditionalGoto(syntax, new BoundTypeTest(syntax, value, typePattern.Tested), fail, jumpIfTrue: false));
+                    _output.Add(new BoundConditionalGoto(syntax, IsOf(syntax, value, typePattern.Tested), fail, jumpIfTrue: false));
                 }
 
                 if (typePattern.Binding is { } name)

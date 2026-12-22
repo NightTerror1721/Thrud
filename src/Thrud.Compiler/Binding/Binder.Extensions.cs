@@ -110,6 +110,11 @@ internal sealed partial class Binder
             }
         }
 
+        if (!type.IsAny)
+        {
+            Find(TypeSymbol.Any.Class!);
+        }
+
         if (fitting is null)
         {
             return first?.LookupOwn(name);
@@ -147,7 +152,7 @@ internal sealed partial class Binder
         }
 
         static bool IsNearer(StructSymbol other, StructSymbol extension) =>
-            other.Type.IsSameAs(extension.Type) ? other.Generic is null && extension.Generic is not null : Conversions.IsUpcast(other.Type, extension.Type);
+            other.Type.IsSameAs(extension.Type) ? other.Generic is null && extension.Generic is not null : extension.Type.IsAny || Conversions.IsUpcast(other.Type, extension.Type);
     }
 
     /// <summary>The extension with the type arguments that make it one of the type, of a parent or of an interface it has; null when none do.</summary>

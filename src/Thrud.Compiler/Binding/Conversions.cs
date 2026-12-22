@@ -52,6 +52,13 @@ public static class Conversions
             return false;
         }
 
+        if (to.NonNull.IsAny)
+        {
+            // Any reference is one: also a T that may be null, only to any?.
+            return from.Special is not (SpecialType.Null or SpecialType.Environment or SpecialType.Error) && !from.NonNull.IsAny && (to.IsNullable || !from.IsNullable)
+                && (from.NonNull.Parameter is { } generic ? to.IsNullable || !generic.MayBeNull : from.IsReference);
+        }
+
         StructSymbol? source = from.Class ?? (from.IsNullable ? from.Underlying!.Class : null);
         StructSymbol? target = to.Class ?? (to.IsNullable ? to.Underlying!.Class : null);
         if (target is not null && from.NonNull.Parameter is { } parameter)
@@ -65,11 +72,12 @@ public static class Conversions
     }
 
     /// <summary>
-    /// A struct or an enum, or its nullable form, to an interface it implements: a copy of it goes to a new object.
-    /// Out of a nullable only into one.
+    /// A struct or an enum, or its nullable form, to an interface it implements, or any value to <c>any</c>: a copy of
+    /// it goes to a new object. Out of a nullable only into one.
     /// </summary>
     public static bool IsBoxing(TypeSymbol from, TypeSymbol to) =>
-        from.NonNull.Struct is { Interfaces.Count: > 0 } value && ClassOf(to) is { IsInterface: true } contract
+        to.NonNull.IsAny ? from.NonNull.IsHeldInBox && (to.IsNullable || !from.IsNullable) && from.CanLendTo(to)
+        : from.NonNull.Struct is { Interfaces.Count: > 0 } value && ClassOf(to) is { IsInterface: true } contract
         && (to.IsNullable || !from.IsNullable) && value.IsSubtypeOf(contract) && from.CanLendTo(to);
 
     /// <summary>Whether its values are objects of classes, or null: a class or an interface, or a type parameter that is one.</summary>
@@ -91,5 +99,5 @@ public static class Conversions
 
     /// <summary>Whether a conversion to <paramref name="better"/> fits an argument better than one to <paramref name="other"/>.</summary>
     public static bool IsBetterTarget(TypeSymbol better, TypeSymbol other) =>
-        better != other && (IsImplicit(better, other) || IsBoxing(better, other) || VariantTypes.ValueConverts(better, other)) && !IsImplicit(other, better);
+        better != other && ((other.NonNull.IsAny && !better.NonNull.IsAny) || IsImplicit(better, other) || IsBoxing(better, other) || VariantTypes.ValueConverts(better, other)) && !IsImplicit(other, better) && !(better.NonNull.IsAny && !other.NonNull.IsAny);
 }
