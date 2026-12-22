@@ -244,7 +244,8 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `Array(n, i => …)` makes an array of `n` elements, each the result of the function for its index. The function's result gives the element type when nothing else does.
 - A closure cannot capture `ref`, `in`, `out`, `Span`, or the `this` of a struct inside a method that is not `readonly` or a constructor. A captured `let` cannot be assigned inside the lambda.
 - A name captured with `[weak x]` is nullable inside.
-- `co () => { … }` is a coroutine lambda, launched with `start`.
+- `co () => { … }` is a coroutine lambda, of type `co fn()`. `start co () => { … }` launches one without parameters where it is written; from a variable, `start f(x)`.
+- A `co fn(…)` and a `fn(…)` do not convert to each other. Like a `co fn`, it takes no `ref`, `in`, `out` or `Span`. The function of a generator is not a value.
 - Allocates: a lambda that captures, each time it is evaluated, unless all it captures is one object (`this` of a class, an object, or one shared `var`); a struct method with its copy; and a `var` that a lambda uses, once where it is declared. Does not: plain functions and static functions, lambdas that capture nothing or one object, and a class or interface method with its object.
 
 ## Structs
@@ -422,7 +423,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - A subscriber must accept exactly the parameters. Subscribing twice runs it twice; `-=` removes the last one, and does nothing if there is none.
 - An event can be raised while it is being raised.
 - A subscriber is kept alive, with its objects, by the event.
-- An event's type is written `event(amount: int, source: Creature?)`, names optional. A value of it only allows subscribing, unsubscribing and waiting. Covariant in its parameters.
+- An event's type is written `event(amount: int, source: Creature?)`, names optional. A value of it only allows subscribing, unsubscribing and waiting. Covariant in its parameters. Two values are equal if they are the same event of the same object. It keeps the object alive.
 - Closing a script removes its subscriptions to the host's events.
 
 ## Coroutines
@@ -446,7 +447,8 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - Each frame runs first those that waited for the next frame, in the order they asked, then those whose frames, time or real time have passed, by when they were due, and then those woken by an event or by the end of another. A wait of a time that has already passed ends in the next frame.
 - Waiting for an event whose object is destroyed throws `InvalidHandleException`, since it would never end.
 - `Coroutine<R>`: `isRunning`, `isFinished`, `isCancelled`, `result` (`R?`), `exception` (`Exception?`), `cancel()`, and `bindTo(object)`, which cancels it when that object of the host disappears.
-- **Cancelling** runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself goes on until its next wait. `catch` cannot catch a cancellation.
+- **Cancelling** runs the pending `defer` and `finally` blocks before `cancel()` returns. It includes the `co fn`s called without `start`, and not those launched with it. A coroutine that cancels itself, or that is cancelled by one it is starting, goes on until its next wait; if it returns before, it ends normally. `catch` cannot catch a cancellation.
+- An exception from those blocks comes out of `cancel()`, and the coroutine is still a cancelled one. If it was cancelled while it ran, the coroutine ends with that exception.
 - An exception never leaves through `start`, not even in the first stretch: it stays in `exception` for whoever waits, or is reported to the host at the end of the frame or call if by then nobody has waited for it or read it.
 - `isFinished` is true once it has ended in any way, `isCancelled` only if it was cancelled or stopped by a limit, and `result` is null unless it returned. `Coroutine<void>` has no `result`.
 - A coroutine that a limit stops is always reported to the host, and to whoever waits for it is a cancelled one. In its first stretch, the limit stops whoever wrote `start` too.

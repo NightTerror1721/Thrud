@@ -195,8 +195,8 @@ internal static unsafe class Coroutines
     /// execution point must be in <paramref name="s"/>, because those blocks run from there as if the host called.
     /// </summary>
     /// <returns>
-    /// Ok, or the failure of one of those blocks. <see cref="Status.InvalidCoroutine"/> for one that is running or
-    /// waiting for another.
+    /// Ok, or the failure of one of those blocks. For one that is running or waiting for another,
+    /// <see cref="Status.InvalidCoroutine"/>, or Ok if it is of the scheduler, which ends it at its next wait.
     /// </returns>
     public static Status Cancel(ExecState* s, ObjectHeader* o)
     {
@@ -211,16 +211,38 @@ internal static unsafe class Coroutines
         }
 
         StackContext* context = ContextOf(o);
+        WaitState* wait = Scheduler.StateOf(o);
         if (context->State != CoroutineState.Suspended)
         {
-            return context->State == CoroutineState.Finished ? Status.Ok : Status.InvalidCoroutine;
+            // In one that has ended, it says nothing.
+            wait->IsCancelRequested = wait->IsScheduled;
+            return context->State == CoroutineState.Finished || wait->IsScheduled ? Status.Ok : Status.InvalidCoroutine;
         }
 
-        if (Scheduler.StateOf(o)->IsScheduled)
+        if (!wait->IsScheduled)
         {
-            return Status.InvalidCoroutine;
+            return CleanUp(s, o);
         }
 
+        // Its count is the one that the scheduler had, which goes with it.
+        Scheduler.Withdraw(s, o);
+        Status status = CleanUp(s, o);
+        if (context->State == CoroutineState.Suspended)
+        {
+            // There was no room for its blocks.
+            Dispose(s, context);
+        }
+
+        // What its blocks threw is for whoever cancels.
+        Scheduler.Ended(s, o, Status.Cancelled);
+        return status;
+    }
+
+    /// <summary>Ends a suspended coroutine, with its pending <c>finally</c> blocks.</summary>
+    /// <returns>Ok, or the failure of one of those blocks or of the call that runs them.</returns>
+    public static Status CleanUp(ExecState* s, ObjectHeader* o)
+    {
+        StackContext* context = ContextOf(o);
         s->Budget -= Interpreter.CallCost;
         if (!context->Started || !HasCleanup(s, context))
         {

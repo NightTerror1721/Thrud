@@ -218,7 +218,7 @@ internal sealed partial class ModuleBinder
                 FunctionSignature signature = type.Signature!;
                 for (int i = 0; i < signature.Parameters.Count; i++)
                 {
-                    Position inside = signature.Kinds[i] is RefKind.Ref or RefKind.Out ? Position.Both : Reversed(position);
+                    Position inside = type.IsEvent ? position : signature.Kinds[i] is RefKind.Ref or RefKind.Out ? Position.Both : Reversed(position);
                     if (Misused(signature.Parameters[i], inside, readOnly: false) is { } wrong)
                     {
                         return wrong;

@@ -2199,8 +2199,17 @@ internal sealed partial class FunctionEmitter
         _windowBase = start;
         if (creates >= 0)
         {
-            Instruction(OpCode.LoadFunc, Registers.Window(start), wide: function.Index);
-            Instruction(OpCode.LoadK32, Registers.Window(start + 1), wide: 0);
+            if (callee >= 0)
+            {
+                Instruction(OpCode.Mov, Registers.Window(start), callee);
+                Instruction(OpCode.Mov, Registers.Window(start + 1), callee + 1);
+            }
+            else
+            {
+                Instruction(OpCode.LoadFunc, Registers.Window(start), wide: function.Index);
+                Instruction(OpCode.LoadK32, Registers.Window(start + 1), wide: 0);
+            }
+
             Instruction(OpCode.CoCreate, creates, Registers.Window(start), k - header);
             _window = Math.Max(_window, start + k);
             return creates;

@@ -400,7 +400,7 @@ public sealed class WaitTests
     [InlineData("fn f() { start c() }", "")]
     [InlineData("fn f() { let x: Coroutine<string> = start c() }", "TH2008")]
     [InlineData("fn f() { let x: Coroutine<void> = start c() }", "TH2008")]
-    [InlineData("fn f() { (start c()).cancel() }", "TH2001")]
+    [InlineData("fn f() { (start c()).bindTo(1) }", "TH2001")]
     [InlineData("fn f() { (start c()).stop() }", "TH2042")]
     [InlineData("fn f() { let x = (start v()).result }", "TH2042")]
     [InlineData("fn f() { let x = start c(); x.isRunning = true }", "TH2045")]

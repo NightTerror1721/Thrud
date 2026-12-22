@@ -142,7 +142,7 @@ internal sealed partial class Binder
             return function;
         }
 
-        if (function.Type.NonNull is not { IsFunction: true, Signature: { Parameters.Count: 1, Result.IsVoid: false } signature }
+        if (function.Type.NonNull is not { IsFunction: true, Signature: { Sort: FunctionSort.Function, Parameters.Count: 1, Result.IsVoid: false } signature }
             || function.Type.IsNullable || signature.Kinds[0] != RefKind.None || !signature.Parameters[0].IsSameAs(TypeSymbol.I32))
         {
             Error(Codes.NoMatchingOverload, syntax, "Array", $"(int, {function.Type.Name})");

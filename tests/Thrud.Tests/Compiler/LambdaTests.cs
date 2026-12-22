@@ -133,7 +133,7 @@ public sealed class LambdaTests
     [InlineData("class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }\npublic fn run() -> int { return 0 }", "TH9006")]
     [InlineData("class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { this.f = () => this.n } }\npublic fn run() -> int { return 0 }", "TH9006")]
     [InlineData("class C { var n: int = 1; fn arm() -> fn() -> int => [weak this] () => n }\npublic fn run() -> int { return 0 }", "TH2079")]
-    [InlineData("public fn run() -> int { let f = co () => 1; return 0 }", "TH2001")]
+    [InlineData("public fn run() -> int { let f = co () => 1; return f() }", "TH2176")]
     [InlineData("public fn run() -> int { let f = [weak q] () => 1; return 0 }", "TH2143")]
     public void Checks(string source, string? code)
     {

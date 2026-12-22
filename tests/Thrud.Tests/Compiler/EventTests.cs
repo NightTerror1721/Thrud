@@ -117,8 +117,7 @@ public sealed class EventTests
     [InlineData("class P { event moved(x: int = 1) }\npublic fn run() -> int { return 0 }", "TH2146")]
     [InlineData("fn r(a: int) -> int => a\npublic fn run() -> int { let o = Creature(); o.damaged += r; return 0 }", "TH2008")]
     [InlineData("public fn run() -> int { let o = Creature(); o.damaged += (a: f64) => {}; return 0 }", "TH2008")]
-    [InlineData("public fn run() -> int { let o = Creature(); let e = o.damaged; return 0 }", "TH2001")]
-    [InlineData("public fn run() -> int { let o = Creature(); o.damaged = null; return 0 }", "TH2001")]
+    [InlineData("public fn run() -> int { let o = Creature(); o.damaged = null; return 0 }", "TH2045")]
     [InlineData("class P { private event moved(x: int) }\npublic fn run() -> int { let p = P(); p.moved += x => {}; return 0 }", "TH2043")]
     [InlineData("public fn run() -> int { let o: Creature? = null; o.damaged += a => {}; return 0 }", "TH2079")]
     [InlineData("class Mute: Noisy {}\npublic fn run() -> int { return 0 }", "TH2092")]
@@ -128,7 +127,7 @@ public sealed class EventTests
     [InlineData("struct V { static fn this(t: int) -> int => t }\npublic fn run() -> int { return 0 }", "TH2035")]
     [InlineData("public fn run() -> int { let c = Curve(k: 1); let f: fn(int) -> int = c; return 0 }", "TH2008")]
     [InlineData("public fn run() -> int { let c: Curve? = Curve(k: 1); return c(1) }", "TH2079")]
-    [InlineData("public fn run() -> int { let e: event(int) = step; return 0 }", "TH2001")]
+    [InlineData("public fn run() -> int { let e: event(string) = step; return 0 }", "TH2008")]
     [InlineData("class Q { event e()\n var n: int = 0\n fn arm() { e += () => { n += 1 } } }\npublic fn run() -> int { return 0 }", "TH9006")]
     public void Checks(string source, string code) => Assert.Contains(code, CompiledScript.Codes(Types + source));
 

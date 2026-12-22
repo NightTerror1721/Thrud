@@ -123,7 +123,13 @@ internal sealed partial class Binder
             return BindWaitForEvent(syntax, written, target.Symbol, target.Receiver, timeout);
         }
 
-        BoundExpression value = BindCoroutine(written);
+        BoundExpression value = BindValue(written, null);
+        if (value.Type.NonNull.IsEvent)
+        {
+            return BindWaitForEvent(syntax, written, null, value, timeout);
+        }
+
+        value = AsCoroutine(written, value);
         BoundExpression? limit = timeout is null ? null : BindConverted(timeout, TypeSymbol.F64);
         if (value.Type.IsError || limit is { Type.IsError: true })
         {
@@ -190,23 +196,13 @@ internal sealed partial class Binder
     /// Subscribes to the event a function that keeps its data in the coroutine and wakes it, waits, and always
     /// unsubscribes it.
     /// </summary>
-    private BoundExpression BindWaitForEvent(InvocationSyntax syntax, ExpressionSyntax written, EventSymbol symbol, BoundExpression? receiver, ExpressionSyntax? timeout)
+    /// <param name="symbol">The event, or null for a value of an event type, which is then the receiver.</param>
+    private BoundExpression BindWaitForEvent(InvocationSyntax syntax, ExpressionSyntax written, EventSymbol? symbol, BoundExpression? receiver, ExpressionSyntax? timeout)
     {
         BoundExpression? limit = timeout is null ? null : BindConverted(timeout, TypeSymbol.F64);
-        if (symbol.Handler.IsError || receiver is { Type.IsError: true } || limit is { Type.IsError: true })
+        TypeSymbol type = symbol?.Handler ?? receiver!.Type.NonNull.Signature!.Handler!;
+        if (type.IsError || limit is { Type.IsError: true } || !CanReachEvent(written, symbol, receiver))
         {
-            return new BoundErrorExpression(syntax);
-        }
-
-        if (symbol is { IsPrivate: true, Owner: { } owner } && !IsAround(owner))
-        {
-            Error(Codes.PrivateMember, written, symbol.Name, owner.Name);
-            return new BoundErrorExpression(syntax);
-        }
-
-        if (receiver is { Type.IsNullable: true })
-        {
-            Error(Codes.MaybeNull, written, receiver.Type.Name);
             return new BoundErrorExpression(syntax);
         }
 
@@ -214,23 +210,21 @@ internal sealed partial class Binder
         receiver = receiver is null || Steady(receiver) ? receiver : Held(statements, receiver, "<owner>");
         limit = limit is null || Steady(limit) ? limit : Held(statements, limit, "<timeout>");
         BoundExpression current = Held(statements, CallOf(syntax, IntrinsicFunctions.CoroutineCurrent), "<current>");
-        var waker = new BoundAggregate(syntax, symbol.Handler, [new BoundFunctionPointer(syntax, _owner.WakerOf(symbol.Handler, syntax)), current], []);
+        var waker = new BoundAggregate(syntax, type, [new BoundFunctionPointer(syntax, _owner.WakerOf(type, syntax)), current], []);
         BoundExpression handler = Held(statements, waker, "<waker>");
-        UseAccessor(syntax, symbol.Subscribe, direct: false);
-        UseAccessor(syntax, symbol.Unsubscribe, direct: false);
-        statements.Add(Statement(BoundCall.Create(syntax, symbol.Subscribe, [handler], [], receiver)));
+        statements.Add(Statement(Subscription(syntax, symbol, receiver, handler, joins: true)));
         var wait = new BoundBlock(syntax,
         [
             Statement(limit is null ? CallOf(syntax, IntrinsicFunctions.WaitEvent) : CallOf(syntax, IntrinsicFunctions.WaitTime, limit)),
             new BoundYield(syntax, null),
         ]);
-        var leave = new BoundBlock(syntax, [Statement(BoundCall.Create(syntax, symbol.Unsubscribe, [handler], [], receiver))]);
+        var leave = new BoundBlock(syntax, [Statement(Subscription(syntax, symbol, receiver, handler, joins: false))]);
         statements.Add(new BoundTry(syntax, wait, [], leave, ExceptionClass));
 
-        IReadOnlyList<TypeSymbol> parameters = symbol.Handler.Signature!.Parameters;
+        IReadOnlyList<TypeSymbol> parameters = type.Signature!.Parameters;
         var given = new List<BoundStatement>();
         BoundExpression? value = parameters.Count == 0 ? null
-            : KeptValue(syntax, given, current, parameters.Count == 1 ? parameters[0] : _owner.Module.TupleType([.. parameters], [.. symbol.Declaration.Parameters.Parameters.Items.Select(p => (string?)p.Name.ValueText)]));
+            : KeptValue(syntax, given, current, parameters.Count == 1 ? parameters[0] : _owner.Module.TupleType([.. parameters], symbol is null ? [.. receiver!.Type.Signature!.Names!] : NamesOf(symbol)));
         if (limit is null)
         {
             statements.AddRange(given);
@@ -272,9 +266,10 @@ internal sealed partial class Binder
     }
 
     /// <summary>A <c>Coroutine&lt;R&gt;</c> to wait for.</summary>
-    private BoundExpression BindCoroutine(ExpressionSyntax syntax)
+    private BoundExpression BindCoroutine(ExpressionSyntax syntax) => AsCoroutine(syntax, BindValue(syntax, null));
+
+    private BoundExpression AsCoroutine(ExpressionSyntax syntax, BoundExpression value)
     {
-        BoundExpression value = BindValue(syntax, null);
         if (value.Type.IsError || value.Type.IsCoroutine)
         {
             return value;
@@ -325,11 +320,28 @@ internal sealed partial class Binder
 
     private BoundExpression BindCoroutineMethod(InvocationSyntax syntax, BoundExpression coroutine, MemberAccessSyntax member)
     {
-        BindArgumentsForErrors(syntax.Arguments);
         string name = member.Name.ValueText;
-        if (name is "cancel" or "bindTo")
+        if (name == "cancel" && syntax.Arguments.Arguments.Items.Count == 0)
         {
-            Error(Codes.NotSupportedYet, syntax, $"Coroutine.{name}");
+            if (!CanChangeThrough(coroutine, syntax, "'cancel' changes it"))
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            // Its pending blocks run now.
+            _codeCalls++;
+            return CallOf(syntax, IntrinsicFunctions.CoroutineCancel, coroutine);
+        }
+
+        BindArgumentsForErrors(syntax.Arguments);
+        if (name == "cancel")
+        {
+            Error(Codes.NoMatchingOverload, syntax, "Coroutine.cancel", "()");
+        }
+        else if (name == "bindTo")
+        {
+            // It takes an object of the host, and those come with the classes of the host.
+            Error(Codes.NotSupportedYet, syntax, "Coroutine.bindTo");
         }
         else
         {

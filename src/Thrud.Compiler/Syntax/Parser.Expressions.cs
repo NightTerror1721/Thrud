@@ -241,10 +241,10 @@ internal sealed partial class Parser
                 }
 
                 case SyntaxKind.Identifier when IsWord("start") && !NewlineBeforeAt(1)
-                    && PeekKind(1) is SyntaxKind.Identifier or SyntaxKind.ThisKeyword or SyntaxKind.SuperKeyword:
+                    && PeekKind(1) is SyntaxKind.Identifier or SyntaxKind.ThisKeyword or SyntaxKind.SuperKeyword or SyntaxKind.CoKeyword:
                 {
                     SyntaxToken op = Take();
-                    return new PrefixUnarySyntax(op, ParsePrefix());
+                    return new PrefixUnarySyntax(op, Kind == SyntaxKind.CoKeyword ? ParseLambda() : ParsePrefix());
                 }
             }
 

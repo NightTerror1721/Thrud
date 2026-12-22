@@ -422,8 +422,13 @@ internal static class GenericTypes
             default:
             {
                 FunctionSignature signature = type.Signature!;
+                if (signature.Names is { } names)
+                {
+                    return Replace(signature.Handler!) is { } handler ? module.EventType(handler, names) : null;
+                }
+
                 return ReplaceAll(signature.Parameters) is { } types && Replace(signature.Result) is { } result
-                    ? module.FunctionType(types, [.. signature.Kinds], result)
+                    ? module.FunctionType(types, [.. signature.Kinds], result, signature.Sort)
                     : null;
             }
         }

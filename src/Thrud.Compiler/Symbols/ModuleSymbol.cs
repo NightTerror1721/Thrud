@@ -59,9 +59,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
     private readonly List<TypeSymbol> _functionTypes = [];
 
     /// <summary>A function type, made once in the module for each signature.</summary>
-    public TypeSymbol FunctionType(TypeSymbol[] parameters, RefKind[] kinds, TypeSymbol result)
+    public TypeSymbol FunctionType(TypeSymbol[] parameters, RefKind[] kinds, TypeSymbol result, FunctionSort sort = FunctionSort.Function)
     {
-        var signature = new FunctionSignature(parameters, kinds, result);
+        var signature = new FunctionSignature(parameters, kinds, result, sort);
         foreach (TypeSymbol type in _functionTypes)
         {
             if (type.Signature!.IsSameAs(signature))
@@ -72,6 +72,29 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree)
 
         var made = new TypeSymbol(signature);
         _functionTypes.Add(made);
+        return made;
+    }
+
+    private List<TypeSymbol>? _eventTypes;
+
+    /// <summary>Whether something has an event type, so that <c>+=</c> can be a subscription through a value.</summary>
+    internal bool HasEventTypes => _eventTypes is not null;
+
+    /// <summary>The type of the events with these subscribers and names; the same object each time it is asked for.</summary>
+    public TypeSymbol EventType(TypeSymbol handler, IReadOnlyList<string?> names)
+    {
+        _eventTypes ??= [];
+        foreach (TypeSymbol type in _eventTypes)
+        {
+            if (ReferenceEquals(type.Signature!.Handler, handler) && type.Signature.Names!.SequenceEqual(names))
+            {
+                return type;
+            }
+        }
+
+        FunctionSignature signature = handler.Signature!;
+        var made = new TypeSymbol(new FunctionSignature(signature.Parameters, signature.Kinds, TypeSymbol.Void, FunctionSort.Event) { Handler = handler, Names = names });
+        _eventTypes.Add(made);
         return made;
     }
 

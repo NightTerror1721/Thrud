@@ -338,6 +338,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         {
             FunctionKind = FunctionKind.Function,
             IsLambda = true,
+            IsCoroutine = method.IsCoroutine,
             ExportName = $"{method.ExportName}.<value>",
             Parameters = parameters,
             ReturnType = method.ReturnType,
@@ -364,6 +365,52 @@ internal sealed partial class ModuleBinder : TypeCompleter
         Use(method, syntax, noHandles: true, isDispatched: method.NeedsDispatch);
         AddLambda(thunk, new BoundBlock(syntax, [body]));
         return thunk;
+    }
+
+    /// <summary>
+    /// The function that a value of an event calls, one for each event: it takes a subscriber and whether it leaves,
+    /// and its environment is the object of the event.
+    /// </summary>
+    internal FunctionSymbol ValueFunctionOf(EventSymbol symbol, SyntaxNode syntax)
+    {
+        if (symbol.ValueFunction is { } known)
+        {
+            return known;
+        }
+
+        var handler = new ParameterSymbol("handler", symbol.Source!, symbol.Location, symbol.Handler, 0);
+        var leaves = new ParameterSymbol("leaves", symbol.Source!, symbol.Location, TypeSymbol.Bool, 1);
+        var function = new FunctionSymbol($"<value of {symbol.Name}>", symbol.Source!, symbol.Location, null, isPublic: false)
+        {
+            FunctionKind = FunctionKind.Function,
+            IsLambda = true,
+            ExportName = $"{symbol.Display}.<value>",
+            Parameters = [handler, leaves],
+            ReturnType = TypeSymbol.Void,
+        };
+        BoundExpression? receiver = null;
+        if (!symbol.IsStatic)
+        {
+            TypeSymbol owner = symbol.Owner!.Type;
+            function.Closure = new Closure();
+            function.Closure.Slots.Add(new CaptureSlot(new LocalSymbol("this", symbol.Source!, symbol.Location, owner, isMutable: false), owner, isBox: false, isWeak: false));
+            receiver = new BoundCapture(syntax, function, 0, owner);
+        }
+
+        if (_checked is null)
+        {
+            _module.AddMember(function);
+            symbol.ValueFunction = function;
+        }
+
+        AddLambda(function, new BoundBlock(syntax, [new BoundIf(syntax, new BoundVariableExpression(syntax, leaves), Change(symbol.Unsubscribe), Change(symbol.Subscribe))]));
+        return function;
+
+        BoundExpressionStatement Change(FunctionSymbol change)
+        {
+            Use(change, syntax, noHandles: true, isDispatched: change.NeedsDispatch);
+            return new(syntax, BoundCall.Create(syntax, change, [new BoundVariableExpression(syntax, handler)], [], receiver));
+        }
     }
 
     private Dictionary<FunctionSymbol, FunctionSymbol>? _starters;
@@ -2093,11 +2140,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         for (int i = 0; i < function.Parameters.Count; i++)
         {
             ParameterSymbol parameter = function.Parameters[i];
-            if (parameter.IsByReference || parameter.Type.IsStackOnly)
-            {
-                Error(Codes.CoroutineShape, syntax.Parameters.Parameters.Items[i], function.Name,
-                    parameter.IsByReference ? $"take '{parameter.Name}' by reference: its caller may go on before it ends" : $"take a span, '{parameter.Name}': its caller may go on before it ends");
-            }
+            binder.CanGoToCoroutine(syntax.Parameters.Parameters.Items[i], function.Name, parameter.Name, parameter.IsByReference, parameter.Type);
         }
     }
 
