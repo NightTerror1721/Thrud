@@ -441,6 +441,8 @@ public sealed partial class Lowerer
                 return LowerArrayLiteral(literal);
             case BoundCompoundAssignment compound when HasElement(compound.Target):
                 return LowerElementCompound(compound);
+            case BoundIncrement { Step: { } step } increment:
+                return LowerTypeIncrement(increment, step, used);
             case BoundIncrement increment when HasElement(increment.Target):
                 return LowerElementIncrement(increment, used);
             case BoundUnary unary:
@@ -568,9 +570,9 @@ public sealed partial class Lowerer
                     _output.Add(new BoundLocalDeclaration(reference.Syntax, declared, null));
                 }
 
-                return reference.Value is { } value
-                    ? new BoundReference(reference.Syntax, null, LowerExpression(value, true), reference.Kind, reference.Type)
-                    : reference;
+                return reference.Value is { } value ? new BoundReference(reference.Syntax, null, LowerExpression(value, true), reference.Kind, reference.Type)
+                    : reference.Place is null or BoundVariableExpression ? reference
+                    : new BoundReference(reference.Syntax, LowerReferenced(reference.Place), null, reference.Kind, reference.Type, reference.Declared);
             case BoundDeconstruction deconstruction:
                 return new BoundDeconstruction(deconstruction.Syntax, deconstruction.Target, LowerExpression(deconstruction.Value, true), deconstruction.IsInitialization);
             default:
@@ -630,7 +632,7 @@ public sealed partial class Lowerer
             int index = reordered ? order[q] : q;
             BoundExpression value = LowerExpression(operands[index], true);
             bool keep = (reorderMatters && value.HasSideEffects) || (q < lastBranch && !IsStable(value, operands, order, q));
-            lowered[index] = keep ? Spill(value) : value;
+            lowered[index] = !keep ? value : value is BoundReference reference ? HeldReference(reference) : Spill(value);
         }
 
         for (int i = 0; i < count; i++)
@@ -732,6 +734,34 @@ public sealed partial class Lowerer
         return new BoundVariableExpression(value.Syntax, temporary);
     }
 
+    /// <summary>A place that is pointed to, with its parts lowered: a variable stays one, even if its value is known.</summary>
+    private BoundExpression LowerReferenced(BoundExpression place) => place switch
+    {
+        BoundVariableExpression => place,
+        BoundFieldAccess { Receiver.Type.IsReference: false } access => new BoundFieldAccess(access.Syntax, LowerReferenced(access.Receiver), access.Member, access.Field, access.Name),
+        _ => LowerPlace(place),
+    };
+
+    /// <summary>
+    /// A lowered reference whose place stays the same while what follows runs: the object, or the array and the
+    /// index, in temporaries. A variable is always in the same place. A value is copied.
+    /// </summary>
+    private BoundReference HeldReference(BoundReference reference)
+    {
+        return new BoundReference(
+            reference.Syntax, reference.Place is { } place ? Held(place) : null, reference.Value is { } value ? Kept(value) : null, reference.Kind, reference.Type, reference.Declared);
+
+        BoundExpression Held(BoundExpression place) => place switch
+        {
+            BoundFieldAccess { Receiver.Type.IsReference: false } access => new BoundFieldAccess(access.Syntax, Held(access.Receiver), access.Member, access.Field, access.Name),
+            BoundFieldAccess access => new BoundFieldAccess(access.Syntax, Kept(access.Receiver), access.Member, access.Field, access.Name),
+            BoundElementAccess element => new BoundElementAccess(element.Syntax, Kept(element.Array), Kept(element.Index)),
+            _ => place,
+        };
+
+        BoundExpression Kept(BoundExpression value) => value is BoundLiteral ? value : Spill(value);
+    }
+
     private BoundExpression LowerIncrement(BoundIncrement increment, bool used)
     {
         SyntaxNode syntax = increment.Syntax;
@@ -751,6 +781,64 @@ public sealed partial class Lowerer
             syntax,
             [new BoundAssignment(syntax, old, target, isInitialization: true), store],
             new BoundVariableExpression(syntax, old));
+    }
+
+    /// <summary>
+    /// An increment that a type defines, when it is not a plain call or <c>x = step(x)</c>: <c>x++</c> with the step,
+    /// whose value is the old one, or a form that changes a copy of a place that has no address, which goes back.
+    /// </summary>
+    private BoundExpression LowerTypeIncrement(BoundIncrement increment, FunctionSymbol step, bool used)
+    {
+        SyntaxNode syntax = increment.Syntax;
+        var effects = new List<BoundExpression>();
+        BoundPropertyAccess? property = increment.Target is BoundPropertyAccess access ? Prepare(access, effects) : null;
+        bool hasElement = property is null && HasElement(increment.Target);
+        BoundExpression place = property ?? (hasElement ? PrepareElement(increment.Target, effects, mayWrite: true) : CapturedPlace(increment.Target));
+        ParameterSymbol parameter = step.Parameters[0];
+        bool changes = parameter.RefKind == RefKind.Ref;
+        LocalSymbol old = Temporary("<old>", increment.Target.Type, property is null ? place : Get(property));
+        old.IsAddressTaken = changes;
+        var oldValue = new BoundVariableExpression(syntax, old);
+        BoundExpression argument = parameter.RefKind == RefKind.None ? oldValue
+            : new BoundReference(syntax, changes ? oldValue : null, changes ? null : oldValue, parameter.RefKind, parameter.Type);
+        BoundExpression value = new BoundCall(syntax, step, [argument], []);
+        BoundExpression? result = used ? oldValue : null;
+        if (changes)
+        {
+            result = null;
+            if (used && !value.Type.IsVoid)
+            {
+                result = new BoundVariableExpression(syntax, Temporary("<result>", value.Type, value));
+            }
+            else
+            {
+                effects.Add(value);
+            }
+
+            value = oldValue;
+        }
+
+        if (hasElement)
+        {
+            value = HeldForListItem(place, value, effects);
+            (place, value) = HeldForMapValue(place, value, effects);
+        }
+
+        BoundExpression store = property is null ? new BoundAssignment(syntax, place, value) : Set(property, value);
+        if (result is null)
+        {
+            return new BoundSequence(syntax, effects, store);
+        }
+
+        effects.Add(store);
+        return new BoundSequence(syntax, effects, result);
+
+        LocalSymbol Temporary(string name, TypeSymbol type, BoundExpression initial)
+        {
+            var made = new LocalSymbol(name, syntax.FirstToken!.Source, syntax.Span, type, isMutable: false);
+            effects.Add(new BoundAssignment(syntax, made, initial, isInitialization: true));
+            return made;
+        }
     }
 
     /// <summary>

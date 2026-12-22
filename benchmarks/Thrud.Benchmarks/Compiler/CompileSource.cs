@@ -1131,6 +1131,40 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Operators of types, or with <paramref name="asFunctions"/> the same file with calls of static functions instead:
+    /// for each part a struct with operators, a step and conversions, and functions that use them.
+    /// </summary>
+    public static string GenerateOperators(int lines, bool asFunctions = false)
+    {
+        var text = new StringBuilder("module generated\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            string v = $"Vec{f}", a = $"Angle{f}";
+            text.Append($"struct {v} {{\n  let x: float\n  let y: float\n")
+                .Append($"  {Name("+", "add")}(a: {v}, b: {v}) -> {v} => {v}(a.x + b.x, a.y + b.y)\n")
+                .Append($"  {Name("-", "sub")}(a: {v}, b: {v}) -> {v} => {v}(a.x - b.x, a.y - b.y)\n")
+                .Append($"  {Name("*", "scale")}(a: {v}, k: float) -> {v} => {v}(a.x * k, a.y * k)\n")
+                .Append($"  {Name("-", "negate")}(a: {v}) -> {v} => {v}(-a.x, -a.y)\n")
+                .Append($"  {Name("++", "next")}(a: {v}) -> {v} => {v}(a.x + 1.0, a.y)\n}}\n\n")
+                .Append($"struct {a} {{\n  let radians: float\n")
+                .Append(asFunctions ? $"  static fn toFloat(a: {a}) -> float => a.radians\n  static fn toVec(a: {a}) -> {v} => {v}(a.radians, 0.0)\n}}\n\n"
+                    : $"  implicit operator float(a: {a}) => a.radians\n  operator {v}(a: {a}) => {v}(a.radians, 0.0)\n}}\n\n")
+                .Append($"fn half{f}(x: float) -> float => x / 2.0\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let step = {v}({f % 9}.0, 2.0)\n  let turn = {a}({f % 5}.0)\n  var at = {v}(0.0, 0.0)\n")
+                .Append(asFunctions
+                    ? $"  for i in 0..n {{\n    at = {v}.add(at, {v}.scale(step, 0.5))\n    at = {v}.next(at)\n    at = {v}.sub(at, {a}.toVec(turn))\n  }}\n"
+                    : $"  for i in 0..n {{\n    at += step * 0.5\n    at++\n    at -= {v}(turn)\n  }}\n")
+                .Append(asFunctions
+                    ? $"  let back = {v}.negate({v}.add(at, step))\n  return int(back.x + half{f}({a}.toFloat(turn)))\n}}\n\n"
+                    : $"  let back = -(at + step)\n  return int(back.x + half{f}(turn))\n}}\n\n");
+        }
+
+        return text.ToString();
+
+        string Name(string op, string function) => asFunctions ? "static fn " + function : "operator " + op;
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

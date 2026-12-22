@@ -253,9 +253,12 @@ public sealed class BoundCompoundAssignment(SyntaxNode syntax, BoundExpression t
 }
 
 /// <summary><c>++x</c>, <c>x++</c>, <c>--x</c>, <c>x--</c>, before lowering.</summary>
-public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix, bool isChecked = false)
-    : BoundExpression(syntax, target.Type)
+/// <param name="step">For a type that defines them, its function: the step, or a form that takes the place by <c>ref</c>, whose result is the value.</param>
+public sealed class BoundIncrement(SyntaxNode syntax, BoundExpression target, bool isIncrement, bool isPrefix, bool isChecked = false, FunctionSymbol? step = null)
+    : BoundExpression(syntax, step?.ReturnType ?? target.Type)
 {
+    public FunctionSymbol? Step { get; } = step;
+
     public BoundExpression Target { get; } = target;
 
     public bool IsIncrement { get; } = isIncrement;
@@ -459,7 +462,7 @@ public sealed class BoundReference(SyntaxNode syntax, BoundExpression? place, Bo
     /// <summary>The local of <c>out let x</c>, declared by the call.</summary>
     public LocalSymbol? Declared { get; } = declared;
 
-    protected override bool ComputeHasBranches() => Value?.HasBranches == true;
+    protected override bool ComputeHasBranches() => (Place ?? Value)?.HasBranches == true;
 }
 
 /// <summary>

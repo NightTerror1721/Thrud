@@ -26,7 +26,7 @@ internal sealed partial class Binder
     private static readonly HashSet<string> s_laterSpanMembers = ["contains", "indexOf", "fill", "copyTo", "sort", "reverse", "equals"];
 
     /// <summary>Whether a value of <paramref name="from"/> converts to the span <paramref name="to"/>: an array or a list of the same elements.</summary>
-    private static bool IsSpanSource(TypeSymbol from, TypeSymbol to) =>
+    internal static bool IsSpanSource(TypeSymbol from, TypeSymbol to) =>
         to.IsSpan && ((from.IsArray || from.IsFixedArray ? from.ElementType : from.ListElement) is { } element)
         && (element.IsSameAs(to.ElementType!) ? from.View <= to.View : to.IsView && KeepsRepresentation(element.As(ViewKind.Readonly), to.ElementType!));
 

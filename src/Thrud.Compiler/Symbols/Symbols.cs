@@ -258,8 +258,17 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
 {
     public override SymbolKind Kind => SymbolKind.Function;
 
-    /// <summary>A <see cref="FunctionDeclarationSyntax"/>, a <see cref="ConstructorDeclarationSyntax"/>, or null for an automatic constructor.</summary>
+    /// <summary>A <see cref="FunctionDeclarationSyntax"/>, a <see cref="ConstructorDeclarationSyntax"/>, an <see cref="OperatorDeclarationSyntax"/>, or null for an automatic constructor.</summary>
     public DeclarationSyntax? Declaration { get; } = declaration;
+
+    /// <summary>An operator or a conversion that a type defines.</summary>
+    internal bool IsOperator => Declaration is OperatorDeclarationSyntax;
+
+    /// <summary>A conversion that a type defines, <c>operator T(x: S)</c>.</summary>
+    internal bool IsConversion => Declaration is OperatorDeclarationSyntax { OperatorToken: null };
+
+    /// <summary>A conversion that is used without writing it.</summary>
+    internal bool IsImplicit => Declaration is OperatorDeclarationSyntax { IsImplicit: true };
 
     public FunctionKind FunctionKind { get; internal set; }
 
@@ -445,6 +454,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     {
         FunctionDeclarationSyntax function => function.Body,
         ConstructorDeclarationSyntax constructor => constructor.Body,
+        OperatorDeclarationSyntax defined => defined.Body,
         PropertyDeclarationSyntax => AccessorBody,
         _ => null,
     };
@@ -505,6 +515,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     {
         FunctionDeclarationSyntax function => function.Name,
         ConstructorDeclarationSyntax constructor => constructor.ConstructorWord,
+        OperatorDeclarationSyntax defined => (SyntaxElement?)defined.OperatorToken ?? defined.ConversionType,
         PropertyDeclarationSyntax property => property.Name,
         _ => null,
     };
@@ -545,6 +556,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// <summary>The parameters as text, for messages: <c>fib(n: int) -&gt; int</c>.</summary>
     public string Display => Property is { } property
         ? $"{Owner!.Name}.{(property.IsIndexer ? "this[…]" : property.Name)} {{ {(IsSetter ? "set" : "get")} }}"
+        : IsConversion ? $"{Owner!.Name}.operator {ReturnType}({string.Join(", ", Parameters.Select(p => $"{p.Name}: {p.Type}"))})"
         : $"{(Owner is null || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor ? "" : Owner.Name + ".")}{Name}{TypeArgumentList}("
         + string.Join(", ", Parameters.Select(p => $"{(p.RefKind == RefKind.None ? "" : p.RefKind.ToString().ToLowerInvariant() + " ")}{p.Name}: {p.Type}")) + ")"
         + (ReturnType.IsVoid || FunctionKind is FunctionKind.Constructor or FunctionKind.AutomaticConstructor or FunctionKind.EnumCase ? "" : $" -> {ReturnType}");
@@ -784,6 +796,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
 
     /// <summary>The type as declared: itself, or that of an instance.</summary>
     public StructSymbol Definition => Generic?.Definition ?? this;
+
+    /// <summary>For a type that is not an instance: whether it declares conversions.</summary>
+    internal bool HasConversions { get; set; }
 
     /// <summary>For a generic type with its arguments: what fills it, a part at a time, when something reads that part.</summary>
     internal TypeCompleter? Completer { get; init; }

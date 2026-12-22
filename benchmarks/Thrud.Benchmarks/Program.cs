@@ -24,7 +24,8 @@ if (args is ["--parse", ..])
 // on one of generic functions, "--stages generictypes" on one of generic types, "--stages contracts" on one of
 // structs and enums that implement interfaces, "--stages variance" on one of interfaces with variance, and
 // "--stages readonly" on one of read-only types, or "--stages readonly-off" on the same without the word, and
-// "--stages readonlytypes" on one of types that are only read.
+// "--stages readonlytypes" on one of types that are only read, and "--stages operators" on one of types with operators
+// and conversions, or "--stages operators-off" on the same with functions instead.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

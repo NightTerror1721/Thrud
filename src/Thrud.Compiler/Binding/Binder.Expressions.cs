@@ -427,6 +427,11 @@ internal sealed partial class Binder
             return Boxed(expression, type, syntax);
         }
 
+        if (ConvertDeclared(expression, type, syntax, isExplicit) is { } declared)
+        {
+            return declared;
+        }
+
         if (expression.Type.IsAggregate || type.IsAggregate)
         {
             Error(isExplicit ? Codes.NoExplicitConversion : Codes.CannotConvert, syntax, expression.Type.Name, type.Name);
@@ -482,19 +487,35 @@ internal sealed partial class Binder
     }
 
     /// <summary>Whether the expression converts implicitly to the type, for overload resolution.</summary>
-    private static bool ConvertsImplicitly(BoundExpression expression, TypeSymbol type) =>
+    /// <param name="declared">Whether the conversions that types declare count.</param>
+    private static bool ConvertsImplicitly(BoundExpression expression, TypeSymbol type, bool declared = true) =>
         expression.Type.IsSameAs(type) || expression.Type.IsError || type.IsError
         || IsSpanSource(expression.Type, type)
         || FunctionValueConverts(expression.Type, type)
         || (type.IsNullableFunction && expression.Type.Special == SpecialType.Null)
         || (type.IsValueNullable && !expression.Type.IsNullable
-            && (expression.Type.Special == SpecialType.Null || ConvertsImplicitly(expression, type.Underlying!)))
+            && (expression.Type.Special == SpecialType.Null || ConvertsImplicitly(expression, type.Underlying!, declared)))
         || (expression is BoundLiteral literal && Adapt(literal, type) is not null)
         || (expression is BoundAggregate { Type.IsTuple: true } tuple && type.IsTuple && tuple.Parts.Count == type.Elements.Count
-            && tuple.Parts.Select((p, i) => ConvertsImplicitly(p, type.Elements[i])).All(ok => ok))
+            && PartsConvert(tuple, type, declared))
         || (!expression.Type.IsAggregate && !type.IsAggregate && Conversions.IsImplicit(expression.Type, type))
         || Conversions.IsBoxing(expression.Type, type)
-        || VariantTypes.ValueConverts(expression.Type, type);
+        || VariantTypes.ValueConverts(expression.Type, type)
+        || (declared && DeclaredConversion(expression, type, isExplicit: false, out _) is not null);
+
+    /// <summary>Apart and without a lambda, since every argument of every call asks.</summary>
+    private static bool PartsConvert(BoundAggregate tuple, TypeSymbol type, bool declared)
+    {
+        for (int i = 0; i < tuple.Parts.Count; i++)
+        {
+            if (!ConvertsImplicitly(tuple.Parts[i], type.Elements[i], declared))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     // Names.
 
@@ -584,6 +605,11 @@ internal sealed partial class Binder
             case SyntaxKind.Tilde:
             {
                 BoundExpression operand = BindValue(syntax.Operand, target);
+                if (BindOperator(syntax, "operator ~", operand, null) is { } defined)
+                {
+                    return defined;
+                }
+
                 if (operand.Type.IsSimpleEnum && operand.Type.Struct!.IsFlags)
                 {
                     // On the bits of the integer, then back to the enum.
@@ -594,7 +620,11 @@ internal sealed partial class Binder
                 return BindUnary(syntax, UnaryOperator.BitwiseNot, operand, t => t.IsInteger);
             }
             case SyntaxKind.Minus:
-                return BindUnary(syntax, UnaryOperator.Negate, BindValue(syntax.Operand, target), t => t.IsSigned || t.IsFloat);
+            {
+                BoundExpression operand = BindValue(syntax.Operand, target);
+                return BindOperator(syntax, "operator -", operand, null) ?? BindUnary(syntax, UnaryOperator.Negate, operand, t => t.IsSigned || t.IsFloat);
+            }
+
             default:
                 Error(Codes.NotSupportedYet, syntax.Operator, $"'{syntax.Operator.Text}'");
                 return new BoundErrorExpression(syntax);
@@ -665,6 +695,8 @@ internal sealed partial class Binder
         {
             BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr => TypeSymbol.Bool,
             _ when IsComparison(op) => null,
+            // Operators that types define need not give the type of their operands.
+            _ when _owner.HasOperators && target is not null && DefinerOf(target.NonNull) is { IsFlags: false } && !(IsTargetTyped(syntax.Left) && IsTargetTyped(syntax.Right)) => null,
             _ => target,
         };
         BoundExpression left, right;
@@ -678,6 +710,7 @@ internal sealed partial class Binder
         {
             left = BindValue(syntax.Left, operandTarget);
             TypeSymbol? rightTarget = IsShift(op) ? null : operandTarget ?? (IsTargetTyped(syntax.Right) && !left.Type.IsError ? left.Type : null);
+            rightTarget = RightTarget(op, left, syntax.Right, rightTarget);
             if (op is BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr && Facts(left, op == BinaryOperator.LogicalAnd) is { } facts)
             {
                 // x != null && x.alive: the right side runs only where the left one says.
@@ -843,6 +876,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (OperatorName(op) is { } name && BindOperator(syntax, name, left, right) is { } defined)
+        {
+            return defined;
+        }
+
         if ((left.Type.IsString || right.Type.IsString || IsString(left.Type) && IsString(right.Type))
             && BindStringOperation(syntax, op, operatorToken, left, right) is { } text)
         {
@@ -904,7 +942,15 @@ internal sealed partial class Binder
 
             if (common.IsAggregate)
             {
-                Error(Codes.NotSupportedYet, syntax, op is BinaryOperator.Equal or BinaryOperator.NotEqual ? "'==' and '!=' on structs, tuples and enums with data" : $"'{opText()}' on structs, tuples and enums with data");
+                if (op is BinaryOperator.Equal or BinaryOperator.NotEqual)
+                {
+                    Error(Codes.NotSupportedYet, syntax, "'==' and '!=' on structs, tuples and enums with data");
+                }
+                else
+                {
+                    Error(Codes.BinaryOperatorTypes, syntax, opText(), left.Type.Name, right.Type.Name);
+                }
+
                 return new BoundErrorExpression(syntax);
             }
 
@@ -1169,11 +1215,16 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression right = BindValue(syntax.Value, IsShift(op) ? null : place.Type);
+        BoundExpression right = BindValue(syntax.Value, RightTarget(op, place, syntax.Value, IsShift(op) ? null : place.Type));
         BoundExpression operation = BindBinaryOperation(syntax, op, syntax.Operator, compound: true, place, right);
         if (operation.Type.IsError)
         {
             return new BoundErrorExpression(syntax);
+        }
+
+        if (operation is BoundCall { Function.IsOperator: true })
+        {
+            return BindTypeCompound(syntax, op, place, right, operation);
         }
 
         return StoreThroughCollection(syntax, place, right, (target, held) => new BoundCompoundAssignment(
@@ -1191,6 +1242,11 @@ internal sealed partial class Binder
 
         if (!place.Type.IsNumeric)
         {
+            if (BindTypeIncrement(syntax, place, op.Kind == SyntaxKind.PlusPlus, isPrefix) is { } defined)
+            {
+                return defined;
+            }
+
             if (place.Type == TypeSymbol.Char)
             {
                 Error(Codes.NotSupportedYet, op, "'++' and '--' on char");
@@ -1591,20 +1647,30 @@ internal sealed partial class Binder
         return Convert(operand, type, syntax, isExplicit: true);
     }
 
-    /// <summary>An argument as written: from a call, or a field of a struct literal.</summary>
-    private readonly record struct ArgumentInput(SyntaxToken? Name, SyntaxToken? Modifier, SyntaxNode Value, SyntaxNode Syntax);
+    /// <summary>An argument as written: from a call, or a field of a struct literal. Or one already bound, such as an operand.</summary>
+    private readonly record struct ArgumentInput(SyntaxToken? Name, SyntaxToken? Modifier, SyntaxNode Value, SyntaxNode Syntax, BoundExpression? Bound = null);
 
-    /// <summary>The arguments of a call or the fields of a struct literal, read without copying them.</summary>
+    /// <summary>The arguments of a call, the fields of a struct literal or the operands of an operator, read without copying them.</summary>
     private readonly struct ArgumentInputs
     {
         private readonly IReadOnlyList<ArgumentSyntax>? _arguments;
         private readonly IReadOnlyList<FieldInitializerSyntax>? _fields;
+        private readonly BoundExpression[]? _bound;
 
         public ArgumentInputs(IReadOnlyList<ArgumentSyntax> arguments) => _arguments = arguments;
 
         public ArgumentInputs(IReadOnlyList<FieldInitializerSyntax> fields) => _fields = fields;
 
-        public int Count => _arguments?.Count ?? _fields!.Count;
+        /// <param name="kind">How the bound arguments are passed.</param>
+        public ArgumentInputs(BoundExpression[] bound, RefKind kind = RefKind.None)
+        {
+            _bound = bound;
+            BoundKind = kind;
+        }
+
+        public RefKind BoundKind { get; }
+
+        public int Count => _arguments?.Count ?? _bound?.Length ?? _fields!.Count;
 
         public ArgumentInput this[int index]
         {
@@ -1614,6 +1680,12 @@ internal sealed partial class Binder
                 {
                     ArgumentSyntax argument = _arguments[index];
                     return new ArgumentInput(argument.Name, argument.Modifier, argument.Value, argument);
+                }
+
+                if (_bound is not null)
+                {
+                    SyntaxNode syntax = _bound[index].Syntax;
+                    return new ArgumentInput(null, null, syntax, syntax, _bound[index]);
                 }
 
                 FieldInitializerSyntax field = _fields![index];
@@ -1646,6 +1718,30 @@ internal sealed partial class Binder
         // The same name in the definition and in its instances, for the constructor recorded.
         string name = structure.Definition.Name;
         _codeCalls++;
+        if (_function?.IsImplicit == true && structure.Type.IsReference && !IsInstance && !_isThrown)
+        {
+            _owner.Diagnostics.Add(Codes.ImplicitCreates, Source, syntax.Span, structure.Name);
+        }
+
+        List<Symbol>? conversions = null;
+        if (_owner.ConversionTargets?.Contains(structure.Definition) == true && arguments.Count == 1
+            && arguments[0] is { Name: null, Modifier: null, Value: ExpressionSyntax written } && !NeedsTarget(written))
+        {
+            // T(x) may be a conversion that the type of x declares, or T itself.
+            BoundExpression value = BindValue(written, null);
+            if (value.Type.IsError)
+            {
+                return new BoundErrorExpression(syntax);
+            }
+
+            arguments = new ArgumentInputs([value]);
+            conversions = ConversionsTo(structure, value, deduces);
+            if (conversions.Count > 0 && (structure.IsEnum || structure.IsAbstract))
+            {
+                return BindCall(syntax, name, conversions, arguments, receiver: null, deducesOwner: deduces);
+            }
+        }
+
         if (structure.IsEnum)
         {
             Error(Codes.NotSupportedYet, syntax, $"making a {structure.Name} from a number");
@@ -1660,7 +1756,7 @@ internal sealed partial class Binder
 
         if (structure.Constructors.Count > 0)
         {
-            return BindCall(syntax, name, structure.Constructors, arguments, receiver: null, deducesOwner: deduces);
+            return BindCall(syntax, name, conversions is { Count: > 0 } ? [.. structure.Constructors, .. conversions] : structure.Constructors, arguments, receiver: null, deducesOwner: deduces);
         }
 
         if (structure.AutomaticConstructor is not { } automatic)
@@ -1668,8 +1764,8 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        BoundExpression bound = BindCall(syntax, name, [automatic], arguments, receiver: null, deducesOwner: deduces);
-        if (bound is not BoundCall call)
+        BoundExpression bound = BindCall(syntax, name, conversions is { Count: > 0 } ? [automatic, .. conversions] : [automatic], arguments, receiver: null, deducesOwner: deduces);
+        if (bound is not BoundCall { Function.IsConversion: false } call)
         {
             return bound;
         }
@@ -1751,7 +1847,7 @@ internal sealed partial class Binder
                 SyntaxKind.RefKeyword => RefKind.Ref,
                 SyntaxKind.InKeyword => RefKind.In,
                 SyntaxKind.OutKeyword => RefKind.Out,
-                null => RefKind.None,
+                null => inputs.BoundKind,
                 _ => RefKind.None,
             };
             if (input.Modifier is { } modifier && modifier.Kind is not (SyntaxKind.RefKeyword or SyntaxKind.InKeyword or SyntaxKind.OutKeyword))
@@ -1787,7 +1883,7 @@ internal sealed partial class Binder
             {
                 // As far as the arguments before it say.
                 expected = Known(deduction, expected);
-                if (expected is null && input.Value is LambdaExpressionSyntax lambda && kind == RefKind.None)
+                if (expected is null && input.Bound is null && input.Value is LambdaExpressionSyntax lambda && kind == RefKind.None)
                 {
                     // Bound after the others, which may say what its parameters are.
                     (waiting ??= []).Add((arguments.Count, lambda, pattern!));
@@ -1798,6 +1894,9 @@ internal sealed partial class Binder
 
             switch (input.Value)
             {
+                case var _ when input.Bound is { } known:
+                    arguments.Add(new Argument(null, null, known, kind, null, input.Syntax));
+                    break;
                 case OutDeclarationSyntax declaration when kind == RefKind.Out:
                     arguments.Add(new Argument(argumentName, input.Name, new BoundErrorExpression(declaration), kind, declaration, input.Syntax));
                     break;
@@ -2057,6 +2156,12 @@ internal sealed partial class Binder
 
     private static bool AllFit(List<Argument> arguments, FunctionSymbol candidate, int[] map)
     {
+        if (candidate.IsConversion)
+        {
+            // Its parameter takes what is of its type: no conversion before it.
+            return FitOf(arguments[0].Value, candidate.Parameters[0].Type) > 0;
+        }
+
         for (int i = 0; i < arguments.Count; i++)
         {
             if (map[i] < 0
@@ -2365,10 +2470,16 @@ internal sealed partial class Binder
     private static bool IsBetter((FunctionSymbol Function, int[] Map) a, (FunctionSymbol Function, int[] Map) b, List<Argument> arguments)
     {
         bool better = false;
+        if (NeedsDeclared(a, arguments) is var needs && needs != NeedsDeclared(b, arguments))
+        {
+            // Without a conversion that a type declares, better than with one.
+            return !needs;
+        }
+
         for (int i = 0; i < arguments.Count; i++)
         {
             TypeSymbol ta = TargetOf(a, i), tb = TargetOf(b, i);
-            int comparison = CompareTargets(arguments[i].Value, ta, tb);
+            int comparison = needs && !ta.IsSameAs(tb) && NeedsDeclared(arguments[i], ta) && NeedsDeclared(arguments[i], tb) ? -1 : CompareTargets(arguments[i].Value, ta, tb);
             if (comparison < 0)
             {
                 return false;
@@ -2378,9 +2489,26 @@ internal sealed partial class Binder
         }
 
         // With the same fit, a function that does not spread values into params is better.
-        // Then, one that is not generic.
-        return better || (((!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0)) || (!a.Function.HasTypeArguments && b.Function.HasTypeArguments)) && SameTargets(a, b, arguments.Count));
+        // Then, one that is not generic, and a constructor before a conversion.
+        return better || (((!a.Map.Any(p => p < 0) && b.Map.Any(p => p < 0)) || (!a.Function.HasTypeArguments && b.Function.HasTypeArguments) || (!a.Function.IsConversion && b.Function.IsConversion)) && SameTargets(a, b, arguments.Count));
     }
+
+    /// <summary>Whether some argument only fits through a conversion that a type declares.</summary>
+    private static bool NeedsDeclared((FunctionSymbol Function, int[] Map) call, List<Argument> arguments)
+    {
+        for (int i = 0; i < arguments.Count; i++)
+        {
+            if (NeedsDeclared(arguments[i], TargetOf(call, i)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool NeedsDeclared(Argument argument, TypeSymbol target) =>
+        !argument.TakesAnyType && (HasConversions(argument.Value.Type) || HasConversions(target.NonNull)) && !ConvertsImplicitly(argument.Value, target, declared: false);
 
     /// <summary>The type an argument converts to: its parameter's, or its elements' for a value of params.</summary>
     private static TypeSymbol TargetOf((FunctionSymbol Function, int[] Map) call, int argument) =>

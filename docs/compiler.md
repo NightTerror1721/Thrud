@@ -289,7 +289,7 @@ Decided while building it (18 Dec 2026):
 - **A value that reads its target**, as in `v = Vec(v.y, v.x)` or `(a, b) = (b, a)`, is built in fresh registers and then copied; any other value is built straight into the target.
 - **A field or a global can omit its type** when its value is a literal or a call to a constructor, `S(…)`: the name gives the type without binding the value.
 - **`x.sqrt()`** on `f32` and `f64` comes ahead of the library, because `nbody` needs it. It is one instruction, `SqrtF32` or `SqrtF64`, correctly rounded, and constants fold.
-- **Not built yet** gives TH2001 with the name of the construct: generic structs, properties, indexers, operators, `==` on structs and tuples (phase 9), `?.`, methods and functions as values, and constructors written as callers.
+- **Not built yet** gives TH2001 with the name of the construct: generic structs, properties, indexers, operators (since phase 9), `==` on structs and tuples (phase 9), `?.`, methods and functions as values, and constructors written as callers.
 
 **Measured (18 Dec 2026)**, CoreCLR 10, median. `nbody-local` keeps the five bodies in struct locals and changes them through `ref` helpers. Its hand-written version keeps them in the memory of the frame too:
 
@@ -1171,6 +1171,31 @@ Compile cost. On a generated file (`--stages readonlytypes`: 10,043 lines, 241 K
 | Emit | 65 to 68 ms | 753 bytes |
 
 Emit took 11 ms in another run, with the concurrent collector, in which binding took 72 ms instead: probably a collection of gen2 that falls in one or the other. On the files of generic types and of read-only types, binding allocates the same as before or 2 bytes more per line, and the times do not change beyond the noise. The 27 generated files of earlier parts give the same module, byte for byte.
+
+**Third pull request, done (22 Dec 2026):** the operators of a type (`+ - * / % & | ^ << >> ~` and unary `-`) with their compound assignments, `++` and `--` as a step or as separate forms, and conversions, explicit and implicit.
+
+- **An operator is a static function** whose name no program can write (`operator +`), and using it is a call: overloads, `in` parameters, generics, counting and both backends work as in any call. `V.add(v, w)` and `v + w` emit the same number of instructions.
+- **A generic definition chooses the operator, and its instances use the same one**, as with calls. An operation that is of the language in the definition does not become a call in an instance.
+- **`x += y` and `++x` read the place once.** `x++` as a value keeps the old value in a temporary. A form that takes the place by `ref` points to it when it can, and otherwise (a property, an item of a list, a value of a map, a captured value) works on a copy that goes back.
+- **An operator can make a list grow while one of its items is being changed.** `rows[0].a[1] += x`, with `a` a fixed array, runs the operator first and takes the address of the item again to store the result.
+- **An implicit conversion may share its parameter type with a constructor** (decided 22 Dec 2026), also the automatic one: `T(x)` then calls the constructor. An explicit one would never be called, so it is TH2168.
+- **Implicit conversions do not apply to the operands of the operators of the language, nor to conditions** (decided 22 Dec 2026): `angle + 1.0` needs `float(angle)`. Otherwise an operation could run code of a type that defines no operator.
+- **Diagnostics:** TH2167 for an operator and TH2168 for a conversion that cannot be declared, with the reason; the warnings TH9008, an implicit conversion that throws, and TH9009, one that creates an object. Both look only at the body of the conversion, not at what it calls.
+- **Not built yet** (TH2001): explicit conversions to a `List`, `Map` or `Set`, `==` and `<` on types, and conversions in extensions, which come with the next pull requests of the phase.
+
+Building it found errors of earlier phases, now fixed: the compiler failed on a `ref` or `in` argument that was a variable captured by a lambda, or an element whose index had a `?:` or a `match`, and on a `ref` argument before another with a `?:`.
+
+Compile cost. On a generated file (`--stages operators`: 10,016 lines, 261 KiB; per group, a struct with five operators, one with two conversions, and functions that use them), and on the same program with static functions instead (`--stages operators-off`, 305 KiB), CoreCLR, with `DOTNET_gcConcurrent=0`, one run of each after the last change:
+
+| Stage | Operators | Functions |
+|---|---|---|
+| Parse | 5.1 ms, 2,200 bytes per line | 5.8 ms, 2,559 |
+| Bind | 6.0 ms, 1,426 | 6.0 ms, 1,331 |
+| Lower | 1.0 ms, 310 | 1.1 ms, 306 |
+| Flow analysis | 1.7 ms, 243 | 1.9 ms, 243 |
+| Emit | 5.2 ms, 918 | 5.4 ms, 909 |
+
+A module that declares no operators does not look for them. The first version allocated 37 bytes more per line when binding the file of phase 2, because of lambdas created on every operation; without them it is 467, as before this pull request. The 29 generated files of earlier parts give the same module, byte for byte.
 
 ### Where the rest of the roadmap fits
 

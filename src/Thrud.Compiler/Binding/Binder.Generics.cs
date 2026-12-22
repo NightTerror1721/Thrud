@@ -502,7 +502,7 @@ internal sealed partial class Binder
         foreach (Symbol candidate in candidates)
         {
             var function = (FunctionSymbol)candidate;
-            if (!deducesOwner && !function.TakesTypeArguments)
+            if (!(deducesOwner && function.Owner!.IsGenericDefinition) && !function.TakesTypeArguments)
             {
                 made.Add(function);
                 continue;

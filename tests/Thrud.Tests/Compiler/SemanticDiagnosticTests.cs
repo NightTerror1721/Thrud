@@ -189,6 +189,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2164", "interface A { fn f() { } }\ninterface B { fn f() { } }\nstruct S: A, B { }")]
     [InlineData("TH2165", "interface A<out T> { fn f(x: T) }")]
     [InlineData("TH2166", "interface A<out T> { }\nclass B { }\nclass C: B { }\nclass D: A<B>, A<C> { }")]
+    [InlineData("TH2167", "struct A { operator +(a: A) -> A => a }")]
+    [InlineData("TH2168", "struct A { operator int(a: int) => a }")]
     [InlineData("TH2151", "class A { fn close() { } }\nfn f() { using a = A() }")]
     [InlineData("TH2151", "fn f() { using a = 1 }")]
     [InlineData("TH2151", "interface Closeable { fn close() }\nclass A: Closeable { fn close() { } }\nfn f() { using a = A() }")]
@@ -213,6 +215,8 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH9004", "class C { }\nfn f(c: C?) { if let d = c { } }")]
     [InlineData("TH9005", "class A { weak var x: A? = null }\nfn f(a: A) { a.x = A() }")]
     [InlineData("TH9007", "interface A { }\nstruct S: A { }\nfn f(s: S) -> A => s")]
+    [InlineData("TH9008", "struct A { implicit operator int(a: A) { throw Exception(\"x\") } }")]
+    [InlineData("TH9009", "class A { }\nstruct B { implicit operator A(b: B) => A() }")]
     [InlineData("TH9006", "class C { var f: (fn() -> int)? = null; var n: int = 1; fn arm() { f = () => n } }")]
     public void MistakeGivesItsCode(string code, string source)
     {

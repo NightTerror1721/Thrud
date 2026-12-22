@@ -1017,11 +1017,6 @@ internal sealed partial class Parser
         }
         else
         {
-            if (IsWord("implicit"))
-            {
-                fixity = Take();
-            }
-
             conversionType = ParseType();
         }
 
