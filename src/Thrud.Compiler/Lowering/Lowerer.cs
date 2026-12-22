@@ -833,13 +833,18 @@ public sealed partial class Lowerer
     {
         if (effects.Count > 0 && Branches(value))
         {
-            foreach (BoundExpression effect in effects)
-            {
-                _output.Add(new BoundExpressionStatement(effect.Syntax, effect));
-            }
-
-            effects.Clear();
+            Flush(effects);
         }
+    }
+
+    private void Flush(List<BoundExpression> effects)
+    {
+        foreach (BoundExpression effect in effects)
+        {
+            _output.Add(new BoundExpressionStatement(effect.Syntax, effect));
+        }
+
+        effects.Clear();
     }
 
     /// <summary>Whether a place is a field of an object that code gives, such as a call.</summary>
@@ -953,12 +958,20 @@ public sealed partial class Lowerer
 
         BoundExpression? receiver = call.Receiver;
         bool moves = receiver is not null && (call.Arguments.Any(Branches) || BoundExpression.Reorders(call.Arguments, call.EvaluationOrder));
+        List<BoundExpression>? effects = null;
         if (receiver is not null && call.Function.ChangesThis)
         {
             // The receiver is the place the call stores back: it stays a place, whose parts run before the arguments.
-            bool runs = moves && receiver.HasSideEffects;
+            bool holds = moves ? receiver.HasSideEffects : HasElement(receiver) && call.Arguments.Any(MayWrite);
             receiver = LowerPlace(receiver);
-            receiver = runs ? HeldPlace(receiver) : receiver;
+            if (holds)
+            {
+                receiver = HoldPlace(receiver, effects = []);
+                if (moves)
+                {
+                    Flush(effects);
+                }
+            }
         }
         else if (receiver is not null)
         {
@@ -968,6 +981,14 @@ public sealed partial class Lowerer
         }
 
         BoundExpression[] arguments = LowerOperands(call.Arguments, call.EvaluationOrder);
+        if (effects is not null)
+        {
+            HoldForItem(receiver!, arguments, effects);
+            return Sequence(call.Syntax, effects, call is BoundDirectCall
+                ? new BoundDirectCall(call.Syntax, call.Function, arguments, [], receiver!)
+                : BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver));
+        }
+
         if (call is BoundValueCall { KeepsCallee: true } && receiver is BoundElementAccess)
         {
             return new BoundValueCall(call.Syntax, call.Function, arguments, [], receiver) { KeepsCallee = true };

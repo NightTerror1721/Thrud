@@ -1252,6 +1252,12 @@ Emit includes a collection of gen2 in half of its runs, for the large arrays of 
 
 An insertion sort written to test this found an old error, from phase 5: **operands that ran too early**. The index of an item of a list was checked before the whole expression, so `k > 0 && list[k - 1] > 0` threw when `k` was 0, and `f() + list[0]` checked the index before calling `f`. Arguments written by name in another order than the parameters did the same. Now the emitter computes the index of an item and then reads the array of the list, without a temporary, and a call whose arguments need temporaries counts as an expression with statements, which lowering puts in their place. The generated files of lists and maps are 1% and 3% smaller.
 
+The review of this pull request found more errors of the same family, in methods and setters that **change a struct inside an array, a list or a map**, which are stored back after the call. All were corrected:
+
+- With an index that a call gives, `items[f()].move(3, 4)` lost the change in an array: the index was in a register that the method's own call writes. It is now copied out first.
+- When an argument made the list or the map grow, `list[0].move(list.addMore(), 4)` stored the change in the old array. The item is now found before the arguments, so that a wrong index throws first, and again after them. If they removed it, the call throws `IndexOutOfRangeException` or `KeyNotFoundException` before the method runs. Compound assignments already worked so.
+- With a struct that holds references, such as a string, the call on an item of an array made a module that the loader rejects. The references that the method returns now go to owned registers before the item is reached again.
+
 Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs:
 
 | Case | Interpreter | IL |

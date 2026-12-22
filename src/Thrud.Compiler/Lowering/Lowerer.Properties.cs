@@ -18,7 +18,8 @@ public sealed partial class Lowerer
 
     private BoundExpression LowerPropertyAssignment(BoundAssignment assignment, BoundPropertyAccess place, bool used)
     {
-        if (!used && !Branches(assignment.Value))
+        bool holds = HoldsReceiver(place, assignment.Value);
+        if (!used && !holds && !Branches(assignment.Value))
         {
             // The parts in their order, then the value: the order of the arguments of the setter.
             BoundPropertyAccess parts = Prepare(place, effects: null);
@@ -26,21 +27,24 @@ public sealed partial class Lowerer
         }
 
         var effects = new List<BoundExpression>();
-        BoundPropertyAccess prepared = Prepare(place, effects);
+        BoundPropertyAccess prepared = Prepare(place, effects, holds);
         Settle(effects, assignment.Value);
         BoundExpression value = LowerExpression(assignment.Value, true);
+        value = holds ? Keep(value, effects) : value;
         return used ? Store(assignment.Syntax, prepared, value, effects) : Sequence(assignment.Syntax, effects, Set(prepared, value));
     }
 
     private BoundExpression LowerPropertyCompound(BoundCompoundAssignment compound, BoundPropertyAccess place, bool used)
     {
         var effects = new List<BoundExpression>();
-        BoundPropertyAccess prepared = Prepare(place, effects);
+        bool holds = HoldsReceiver(place, compound.Operation);
+        BoundPropertyAccess prepared = Prepare(place, effects, holds);
         Settle(effects, compound.Operation);
         Compound? saved = _compound;
         _compound = new Compound(place, prepared);
         BoundExpression value = LowerExpression(compound.Operation, true);
         _compound = saved;
+        value = holds ? Keep(value, effects) : value;
         return used ? Store(compound.Syntax, prepared, value, effects) : Sequence(compound.Syntax, effects, Set(prepared, value));
     }
 
@@ -82,12 +86,14 @@ public sealed partial class Lowerer
     /// one use would evaluate again goes to a temporary that they assign; a struct stays the place itself, which
     /// its setter changes.
     /// </summary>
-    private BoundPropertyAccess Prepare(BoundPropertyAccess place, List<BoundExpression>? effects)
+    /// <param name="holds">Whether code that may write runs before the setter: see <see cref="HoldPlace"/>.</param>
+    private BoundPropertyAccess Prepare(BoundPropertyAccess place, List<BoundExpression>? effects, bool holds = false)
     {
         BoundExpression? receiver = place.Receiver;
         if (receiver is not null)
         {
             receiver = receiver.Type.IsClass ? Keep(LowerExpression(receiver, true), effects) : LowerPlace(receiver);
+            receiver = holds ? HoldPlace(receiver, effects!) : receiver;
         }
 
         var arguments = new BoundExpression[place.Arguments.Count];
@@ -103,6 +109,10 @@ public sealed partial class Lowerer
 
         return new BoundPropertyAccess(place.Syntax, receiver, place.Property, arguments, place.Direct);
     }
+
+    /// <summary>Whether the setter is of a struct in an array, a list or a map, and its value or its indexes may write.</summary>
+    private static bool HoldsReceiver(BoundPropertyAccess place, BoundExpression value) =>
+        place.Receiver is { Type.IsClass: false } receiver && HasElement(receiver) && (MayWrite(value) || place.Arguments.Any(MayWrite));
 
     private static BoundExpression Keep(BoundExpression value, List<BoundExpression>? effects)
     {

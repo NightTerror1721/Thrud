@@ -133,6 +133,13 @@ internal sealed partial class FunctionEmitter
     /// </summary>
     private void StoreBackCounted(Place place, TypeSymbol type, int source)
     {
+        if (place.Kind is PlaceKind.Element or PlaceKind.ElementParts)
+        {
+            // Reaching the element can fail, so the references leave the window first.
+            Store(place, type, TakeResults(source, type, null));
+            return;
+        }
+
         foreach (Leaf leaf in type.Leaves)
         {
             int from = source + leaf.Slot;

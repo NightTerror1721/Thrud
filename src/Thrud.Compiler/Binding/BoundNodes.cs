@@ -27,7 +27,6 @@ public abstract class BoundExpression(SyntaxNode syntax, TypeSymbol type) : Boun
 
     protected virtual bool ComputeHasBranches() => false;
 
-    /// <summary>Whether any of the expressions has branches; a loop, so that nothing is allocated.</summary>
     /// <summary>
     /// Whether operands that the source evaluates in <paramref name="order"/>, which is not theirs, need temporaries
     /// to keep it: lowering computes them in statements.
@@ -48,6 +47,7 @@ public abstract class BoundExpression(SyntaxNode syntax, TypeSymbol type) : Boun
         return false;
     }
 
+    /// <summary>Whether any of the expressions has branches; a loop, so that nothing is allocated.</summary>
     protected static bool AnyHasBranches(IReadOnlyList<BoundExpression> expressions)
     {
         for (int i = 0; i < expressions.Count; i++)
