@@ -162,6 +162,7 @@ public sealed unsafe class HostModuleTests
     [InlineData("import game.api.{teamOf, Team}\nfn countOf(of: fn(int) -> Team, t: Team) -> int { var n = 0; for i in 0..4 { if of(i) == t { n += 1 } }; return n }\npublic fn run() -> int => countOf(teamOf, Team.Red)", 2)]
     [InlineData("import game.api.{bump}\npublic fn run() -> int { let f = bump; var v = 1; f(ref v, 4); return v }", 5)]
     [InlineData("import game.api.{count}\nfn local() -> int => 3\npublic fn run() -> int { let f = count; let g: fn() -> int = local; return f == g ? 0 : f() + g() }", 6)]
+    [InlineData("import game.api.{position, Vec2, Team}\nextend Vec2 { readonly fn sum() -> int => int(x + this.y)\n fn grow() { x += 10 }\n static fn one() -> Vec2 => Vec2(1, 1) }\nextend Team { readonly fn next() -> Team => this == .Red ? .Blue : .Red }\npublic fn run() -> int { var p = position(2); p.grow(); return p.sum() + Vec2.one().sum() + int(Team.Red.next()) }", 24)]
     public void Calls(string script, long expected) => Assert.Equal(expected, Run(script, out _));
 
     [Fact]

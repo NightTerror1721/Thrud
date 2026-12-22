@@ -903,7 +903,43 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
         }
     } = [];
 
-    public TypeSymbol Type => field ??= new TypeSymbol(this, IsClass ? SpecialType.Class : !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
+    /// <summary>The type of its values; for an extension, the type extended.</summary>
+    public TypeSymbol Type
+    {
+        get => field ??= new TypeSymbol(this, IsClass ? SpecialType.Class : !IsEnum ? SpecialType.Struct : HasData ? SpecialType.DataEnum : SpecialType.Enum);
+        private init;
+    }
+
+    /// <summary>
+    /// The members of <c>extend T { … }</c>: a type that no program can name, without values of its own, whose
+    /// <c>this</c> is a <c>T</c>. <see cref="IsClass"/> says then that a method cannot replace <c>this</c>, as in a
+    /// class: a <c>T</c> that is a reference, a function value or a span.
+    /// </summary>
+    public bool IsExtension { get; private init; }
+
+    /// <summary>The name before those of its members in the module file, where an extension does not take that of its type.</summary>
+    internal string ExportPrefix => IsExtension ? "extend " + Name : Name;
+
+    /// <summary>Makes the extension of a type, or with <paramref name="completer"/> one of a generic extension with its type arguments.</summary>
+    internal static StructSymbol MakeExtension(TypeSymbol type, SourceText source, TextSpan location, DeclarationSyntax declaration, GenericType? generic, TypeCompleter? completer)
+    {
+        StructSymbol? extended = type.Struct ?? type.Class;
+        var made = new StructSymbol(type.Name, source, location, declaration, isPublic: generic is null && (extended is null || extended.IsPublic))
+        {
+            Type = type,
+            IsExtension = true,
+            IsClass = type.IsReference || type.IsSpan || type.IsFunctionValue,
+            IsReadonly = extended is { IsReadonly: true },
+            Generic = generic,
+            Completer = completer,
+        };
+        if (generic is { Definition: null })
+        {
+            generic.Definition = made;
+        }
+
+        return made;
+    }
 
     /// <summary>A class or an interface: its values are references to objects on the heap, which hold its fields.</summary>
     public bool IsClass { get; internal set; }

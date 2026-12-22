@@ -99,7 +99,7 @@ internal sealed class GenericFunction
     public int Member { get; init; } = -1;
 
     /// <summary>The arguments of the type around come from the object: a method or a constructor of a class.</summary>
-    public bool ReadsFromObject => OwnStart > 0 && Definition is { Owner: { IsClass: true, IsInterface: false } } and ({ FunctionKind: FunctionKind.Method } or { IsClassConstructor: true });
+    public bool ReadsFromObject => OwnStart > 0 && Definition is { Owner: { IsClass: true, IsInterface: false, IsExtension: false } } and ({ FunctionKind: FunctionKind.Method } or { IsClassConstructor: true });
 
     /// <summary>What the module knows of the definition, shared by all its instances.</summary>
     public required GenericDefinition Shared { get; init; }

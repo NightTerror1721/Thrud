@@ -139,6 +139,12 @@ internal sealed partial class Binder
             return BindStaticMember(syntax, structure, name);
         }
 
+        if (_owner.HasExtensions && LanguageTarget(syntax.Target, name) is { } language && ExtensionMembers(syntax, language, name) is { } added)
+        {
+            _memberTarget = target;
+            return BindStaticExtensionMember(syntax, name, added);
+        }
+
         // The type expected chooses among methods of the member only: the receiver is bound without it.
         BoundExpression receiver = BindReceiver(syntax.Target);
         _memberTarget = target;
@@ -185,6 +191,11 @@ internal sealed partial class Binder
 
         receiver = Constrained(receiver, name);
         type = receiver.Type;
+        if (_owner.HasExtensions && ExtensionMembers(syntax, type, name) is { } added)
+        {
+            return BindExtensionMember(syntax, receiver, name, nameToken, added);
+        }
+
         if (type.IsString)
         {
             return BindStringProperty(syntax, receiver, name, nameToken);
@@ -402,6 +413,11 @@ internal sealed partial class Binder
                 Error(Codes.InstanceThroughType, syntax.Name, name, structure.Name);
                 return new BoundErrorExpression(syntax);
             default:
+                if (_owner.HasExtensions && ExtensionMembers(syntax, structure.Type, name) is { } added)
+                {
+                    return BindStaticExtensionMember(syntax, name, added);
+                }
+
                 Error(Codes.NoMember, syntax.Name, structure.Name, name);
                 return new BoundErrorExpression(syntax);
         }

@@ -1037,6 +1037,27 @@ extend Creature {
 
 They cannot add fields, events, operators other than conversions, constructors, interfaces or virtual methods, and do not replace existing members. They are normal functions, with the cost of a direct call.
 
+Any type can be extended, those of the language too, except one that can be null, a view such as `readonly Creature`, and a type parameter alone. As in the type itself, a method of a value type changes `this` unless it is `readonly`:
+
+```thrud
+extend int {
+    public readonly fn isEven() -> bool => this % 2 == 0
+}
+
+extend List<T> {
+    public fn swap(a: int, b: int) {
+        let old = this[a]
+        this[a] = this[b]
+        this[b] = old
+    }
+}
+```
+
+- **Type parameters:** a name among the type arguments or the elements of the extended type that names no type is a type parameter of the extension, such as the `T` of `List<T>`. It has the constraints that the type asks of its argument there.
+- **Names alone:** inside an extension, the members of the type and those of the extension can be used without `this`. Those of other extensions need it. Blocks that extend the same type without type parameters count as one.
+- **Which one is used:** a member of the type always wins, also if its overloads do not fit the arguments, and the extension gives a warning. Among extensions, the nearest type wins: that of `Orc` before that of its parent `Creature`, and `List<int>` before `List<T>`. If none is nearer, using the member is an error.
+- **Interfaces:** the extension of an interface serves every type that implements it. A struct is copied to a new object for it, with the usual warning.
+
 ## Equality, hashing and text
 
 There is no root class. Every type has these members, built in by the compiler: numbers, `string`, structs, tuples, enums, classes, interfaces, function values and `extern` types.

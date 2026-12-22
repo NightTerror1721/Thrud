@@ -1181,7 +1181,7 @@ Emit took 11 ms in another run, with the concurrent collector, in which binding 
 - **An implicit conversion may share its parameter type with a constructor** (decided 22 Dec 2026), also the automatic one: `T(x)` then calls the constructor. An explicit one would never be called, so it is TH2168.
 - **Implicit conversions do not apply to the operands of the operators of the language, nor to conditions** (decided 22 Dec 2026): `angle + 1.0` needs `float(angle)`. Otherwise an operation could run code of a type that defines no operator.
 - **Diagnostics:** TH2167 for an operator and TH2168 for a conversion that cannot be declared, with the reason; the warnings TH9008, an implicit conversion that throws, and TH9009, one that creates an object. Both look only at the body of the conversion, not at what it calls.
-- **Not built yet** (TH2001): explicit conversions to a `List`, `Map` or `Set`, `==` and `<` on types, and conversions in extensions, which come with the next pull requests of the phase.
+- **Not built yet** (TH2001): explicit conversions to a `List`, `Map` or `Set`, and `==` and `<` on types, which came with later pull requests of the phase. Conversions in extensions came with the sixth.
 
 Building it found errors of earlier phases, now fixed: the compiler failed on a `ref` or `in` argument that was a variable captured by a lambda, or an element whose index had a `?:` or a `match`, and on a `ref` argument before another with a `?:`. Three gave wrong results:
 
@@ -1286,6 +1286,39 @@ Compile cost. On a generated file (`--stages text`: 10,035 lines, 179 KiB; per g
 | Emit | 17 to 20 ms | 1,146 bytes |
 
 On the file of phase 2 every stage allocates what it did. On those of lists and maps lowering allocates 5% and 10% less, and flow analysis 3% and 2% more. Of the 31 generated files compared, 26 give the same module, byte for byte; the others read items of lists or maps.
+
+**Sixth pull request, done (22 Dec 2026):** extensions, `extend T { … }`: methods, computed properties, indexers, static functions and properties, and explicit conversions, on the types of a program, those of host modules and those of the language, generic ones included.
+
+- **An extension is a type that no program can name**, with its members, whose `this` is a value of the extended type. Its functions are functions of the module like any other, so nothing after the binder knows about extensions: the lowerer, the flow analysis, the emitter and the VM did not change. In the module file its functions are named `extend Creature.heal`, so that they cannot clash with those of the type.
+- **Values and references:** in an extension of a struct, an enum, a number, a tuple or a fixed array, a method that is not `readonly` gets `this` and gives it back, as in a struct. In one of a class, an interface, a string, a collection, a function value or a span it only gets it.
+- **Generic extensions** are generic types: `extend Pool<T>` is instantiated with the arguments that make the extended type that of the value, found as those of a call are. Their functions get the type handles as parameters and never read them from the object, since the object does not know its extensions.
+- **Generic code** keeps the extension that its definition chose, as it does with overloads: an instance does not change to a member that the actual type has, nor to a nearer extension.
+- **Blocks of the same type** without type parameters are one extension, which gives the check of repeated members (TH2057, TH2005). Tuples whose elements have other names are extended apart, since each block uses its own names. Two generic blocks with the same member give an error where it is used (TH2022).
+- **Finding a member:** extensions are indexed by the name of the member and the definition of the extended type. A member that the type does not have is looked for in its own extensions, those of its parents and those of its interfaces, so the cost does not grow with the extensions of other types. A module without extensions pays one comparison with null.
+- **Members of the language that are not built yet**, such as `List.sum`, count as members of the type (decided 22 Dec 2026): an extension with that name gets the warning today, and does not change meaning when the member arrives.
+- **Diagnostics:** TH2171, a type that cannot be extended; TH2172, a member that an extension cannot have; and the warning TH9011, a member that the type already has.
+- **Not built yet:** extensions of a type of another Thrud module, which need modules that import each other (phase 11), and `co fn`, which comes with coroutines.
+
+Speed, for each turn of a loop of 100,000, on CoreCLR, median of 0.7 seconds of runs. The same member in the type and in an extension:
+
+| Case | Interpreter, type | Interpreter, extension | IL, both |
+|---|---|---|---|
+| `readonly` method of a struct | 5.0 ns | 5.0 ns | 0.4 ns |
+| Method that changes a struct | 6.4 ns | 6.4 ns | 0.4 ns |
+| Method of a class | 4.5 ns | 4.6 ns | 0.4 ns |
+| Method of a generic class | 4.6 ns | 4.6 ns | 0.4 ns |
+
+Compile cost. On a generated file (`--stages extensions`: 10,035 lines, 163 KiB; per group a struct, a class and a generic class, each with an extension), and on the same program with the members in the types (`--stages extensions-off`: 10,023 lines), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
+
+| Stage | Extensions | Allocated per line | In the types | Allocated per line |
+|---|---|---|---|---|
+| Parse | 3.5 to 4.1 ms | 1,386 bytes | 4.0 to 4.4 ms | 1,445 bytes |
+| Bind | 7.2 to 9.3 ms | 1,788 bytes | 8.0 to 10.5 ms | 1,645 bytes |
+| Lower | 0.9 to 1.2 ms | 319 bytes | 1.4 to 1.7 ms | 351 bytes |
+| Flow analysis | 1.5 to 1.7 ms | 197 bytes | 2.0 to 2.6 ms | 217 bytes |
+| Emit | 5.8 to 6.8 ms | 769 bytes | 6.9 to 7.9 ms | 832 bytes |
+
+The first version looked at every extension with the name of the member, and binding allocated 3,969 bytes per line in this file; the index by type came from this measurement. The 31 generated files without extensions give the same module, byte for byte, and binding allocates in them what it did.
 
 ### Where the rest of the roadmap fits
 

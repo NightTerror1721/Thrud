@@ -1224,6 +1224,31 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Extensions: for each part a struct, a class and a generic class, with methods, properties, an indexer, a
+    /// static function and a conversion that extensions add, or that the types have themselves.
+    /// </summary>
+    public static string GenerateExtensions(int lines, bool asMembers = false)
+    {
+        var text = new StringBuilder("module generated\n\n");
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            string vec = $"Vec{f}", unit = $"Unit{f}", bag = $"Bag{f}";
+            text.Append($"struct {vec} {{\n  public var x: int\n  public var y: int\n")
+                .Append(Added(vec, $"  readonly fn sum() -> int => x + y * {f % 7}\n  fn move(by: int) {{\n    x += by\n    y -= by\n  }}\n  prop this[i: int]: int {{\n    get => i == 0 ? x : y\n    set {{ if i == 0 {{ x = value }} else {{ y = value }} }}\n  }}\n  operator int(v: {vec}) => v.x\n"))
+                .Append($"class {unit} {{\n  public var hp: int\n  public let max: int\n\n  public constructor(hp: int, max: int) {{\n    this.hp = hp\n    this.max = max\n  }}\n")
+                .Append(Added(unit, $"  prop isHurt: bool => hp < max / 2\n  prop half: int {{\n    get => hp / 2\n    set => hp = value * 2\n  }}\n  fn heal(n: int) -> int {{\n    hp += n\n    return hp\n  }}\n  static fn full(n: int) -> {unit} => {unit}(n, n)\n"))
+                .Append($"class {bag}<T> {{\n  public var items: List<T> = []\n\n  public fn put(x: T) {{ items.add(x) }}\n")
+                .Append(Added($"{bag}<T>", "  prop size: int => items.length\n  fn putTwice(x: T) {\n    put(x)\n    this.put(x)\n  }\n"))
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  var v = {vec}(n, {f % 5})\n  v.move(3)\n  v[1] += v.sum()\n  let u = {unit}.full(n)\n  u.half -= 2\n")
+                .Append($"  let bag = {bag}<int>()\n  bag.putTwice(int(v))\n  return u.isHurt ? u.heal(v[0]) : bag.size\n}}\n\n");
+        }
+
+        return text.ToString();
+
+        string Added(string type, string members) => asMembers ? $"\n{members}}}\n\n" : $"}}\n\nextend {type} {{\n{members}}}\n\n";
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

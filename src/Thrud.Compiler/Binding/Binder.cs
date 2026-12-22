@@ -348,6 +348,22 @@ internal sealed partial class Binder
             return typeParameter;
         }
 
+        if (_struct is { IsExtension: true } extension)
+        {
+            // The members of the type, then those written in the extension.
+            if (DeclaredOwner(extension.Type) is not { } extended)
+            {
+                if (IsLanguageMember(extension.Type, name))
+                {
+                    return s_languageMember;
+                }
+            }
+            else if (extended.Lookup(name) is { Count: > 0 } known)
+            {
+                return known.Count == 1 && known[0] is not FunctionSymbol ? known[0] : known;
+            }
+        }
+
         if (_struct?.Lookup(name) is { Count: > 0 } own)
         {
             return own.Count == 1 && own[0] is not FunctionSymbol ? own[0] : own;

@@ -432,7 +432,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (ValueBehind(receiver) is { } value)
+        if (method.Owner is { IsExtension: true } extension)
+        {
+            receiver = AsExtended(receiver, extension, syntax);
+        }
+        else if (ValueBehind(receiver) is { } value)
         {
             // A struct in generic code: the method of the struct, with a copy of it.
             if (_owner.ImplementationOf(value.Type.Struct!, method) is not { } own)

@@ -131,6 +131,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             binder.CompletePropertyTypes(structure);
         }
 
+        binder.CompleteExtensions();
         if (hasGenericTypes)
         {
             // First: what a type contains is only finite without the fields that this leaves without a type.
@@ -199,6 +200,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             binder.CheckOverloads(structure.Constructors);
         }
 
+        binder.CheckExtensions();
         binder.CheckOperators();
         binder.CheckEquality();
 
@@ -304,6 +306,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// <summary>The bodies of the lambdas, bound with the code they are in.</summary>
     internal Dictionary<FunctionSymbol, BoundBlock> LambdaBodies { get; } = [];
 
+    /// <summary>For the names that an extension of a type of the language uses alone, the member of <c>this</c> that each is.</summary>
+    internal Dictionary<NameExpressionSyntax, MemberAccessSyntax> ThisMembers => field ??= [];
+
     private Dictionary<FunctionSymbol, FunctionSymbol>? _thunks;
 
     /// <summary>
@@ -379,6 +384,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
     private void CollectDeclarations()
     {
+        List<ExtensionDeclarationSyntax>? extensions = null;
         foreach (SyntaxElement item in _module.Tree.Root.Items.Items)
         {
             switch (item)
@@ -413,6 +419,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 case EventDeclarationSyntax eventDeclaration:
                     DeclareEvent(null, eventDeclaration);
                     break;
+                case ExtensionDeclarationSyntax extension:
+                    (extensions ??= []).Add(extension);
+                    break;
                 case DeclarationSyntax declaration:
                     Error(Codes.NotSupportedYet, declaration, Binder.Describe(declaration.Kind));
                     break;
@@ -434,6 +443,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
         {
             DeclareStruct(s_comparable.Value, isClass: true, isInterface: true);
             _module.Comparable = (StructSymbol)_module.Lookup("Comparable")[0];
+        }
+
+        // Last: the types that they extend may be declared after them.
+        foreach (ExtensionDeclarationSyntax extension in extensions ?? [])
+        {
+            DeclareExtension(extension);
         }
     }
 
@@ -935,9 +950,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
     {
         Modifiers allowed = structure.IsInterface ? Modifiers.Readonly
-            : structure.IsClass ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed | Modifiers.Readonly
+            : structure is { IsClass: true, IsExtension: false } ? Modifiers.Static | Modifiers.Protected | Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override | Modifiers.Sealed | Modifiers.Readonly
             : Modifiers.Static | Modifiers.Readonly;
-        Modifiers modifiers = CheckModifiers(syntax, allowed, structure.IsClass);
+        Modifiers modifiers = CheckModifiers(syntax, allowed, structure is { IsClass: true, IsExtension: false });
         bool isStatic = modifiers.Has(Modifiers.Static), isReadonly = modifiers.Has(Modifiers.Readonly);
 
 
@@ -996,7 +1011,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         function.IsOverride = modifiers.Has(Modifiers.Override);
         function.IsSealed = modifiers.Has(Modifiers.Sealed);
         function.IsVirtual = !isStatic && (structure.IsInterface || (modifiers & (Modifiers.Abstract | Modifiers.Virtual | Modifiers.Override)) != 0);
-        function.ExportName = $"{structure.Name}.{function.Name}";
+        function.ExportName = $"{structure.ExportPrefix}.{function.Name}";
         if (function.Generic is { TakesTypes: true } && function.IsVirtual)
         {
             Error(Codes.GenericVirtual, syntax.Name, function.Name);
@@ -1923,7 +1938,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 : TypeSymbol.Void;
             if (function.IsConversion)
             {
-                function.ExportName = $"{function.Owner!.Name}.operator {function.ReturnType.Name}";
+                function.ExportName = $"{function.Owner!.ExportPrefix}.operator {function.ReturnType.Name}";
             }
 
             return;
@@ -1933,7 +1948,10 @@ internal sealed partial class ModuleBinder : TypeCompleter
         function.ReturnType = syntax.ReturnType is { } returnType ? binder.BindReturnType(returnType.Type) : TypeSymbol.Void;
         if (function.FunctionKind == FunctionKind.Method)
         {
-            CompleteEquality(function, parameters);
+            if (!function.Owner!.IsExtension)
+            {
+                CompleteEquality(function, parameters);
+            }
 
             // The this of a class is a reference: its fields change through it, the reference itself never.
             function.This = new ParameterSymbol("this", _module.Tree.Source, function.Location, function.Owner!.Type, -1, isMutable: !function.IsReadonly && !function.Owner.IsClass);

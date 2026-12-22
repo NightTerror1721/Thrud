@@ -29,6 +29,12 @@ internal sealed partial class ModuleBinder
             return;
         }
 
+        if (structure.IsExtension && (syntax.OperatorToken is not null || syntax.IsImplicit))
+        {
+            Error(Codes.ExtensionMember, (SyntaxElement?)syntax.OperatorToken ?? syntax.ConversionType!, syntax.IsImplicit ? "implicit conversions" : "operators");
+            return;
+        }
+
         Modifiers modifiers = CheckModifiers(syntax, Modifiers.None);
         string text = syntax.OperatorToken?.Text ?? "";
         string? wrong = syntax.OperatorToken?.Kind switch
@@ -52,7 +58,7 @@ internal sealed partial class ModuleBinder
             Owner = structure,
             IsPrivate = modifiers.Has(Modifiers.Private),
             FunctionKind = FunctionKind.Static,
-            ExportName = $"{structure.Name}.{name}",
+            ExportName = $"{structure.ExportPrefix}.{name}",
         };
         Link(structure, function, []);
         if (syntax.Body is null)
@@ -205,5 +211,5 @@ internal sealed partial class ModuleBinder
 
     private static bool IsInterface(TypeSymbol type) => type.Class is { IsInterface: true };
 
-    private static bool IsOf(TypeSymbol type, StructSymbol owner) => (type.Struct ?? type.Class) == owner;
+    private static bool IsOf(TypeSymbol type, StructSymbol owner) => owner.IsExtension ? type.IsSameAs(owner.Type) : (type.Struct ?? type.Class) == owner;
 }

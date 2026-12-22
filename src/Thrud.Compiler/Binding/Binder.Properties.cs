@@ -35,7 +35,15 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
-        if (ValueBehind(receiver) is { } value)
+        if (receiver is not null && property.Owner.IsExtension)
+        {
+            receiver = AsExtended(receiver, property.Owner, syntax);
+            if (receiver.Type.IsError)
+            {
+                return receiver;
+            }
+        }
+        else if (ValueBehind(receiver) is { } value)
         {
             // A struct in generic code: its own property or field, reached without boxing it.
             if (_owner.ImplementationOf(value.Type.Struct!, property) is not { } own)
@@ -190,6 +198,15 @@ internal sealed partial class Binder
         }
 
         List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. owner.Lookup(ModuleBinder.IndexerName).OfType<PropertySymbol>()] : [];
+        if (_owner.HasExtensions && ExtensionMembers(syntax, type, ModuleBinder.IndexerName) is { } added)
+        {
+            indexers = Recorded(syntax, ModuleBinder.IndexerName)?.Property is { } recorded ? [recorded] : [.. added.OfType<PropertySymbol>()];
+            if (indexers.Count == 1)
+            {
+                Record(syntax, ModuleBinder.IndexerName, (indexers[0].Getter ?? indexers[0].Setter)!);
+            }
+        }
+
         if (indexers.Count == 0)
         {
             Error(Codes.NoIndexer, syntax.Target, type.Name);

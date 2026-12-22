@@ -230,6 +230,8 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2168 | error | The conversion from {0} to {1} cannot be declared: {2}. |
 | TH2169 | error | The '{0}' of '{1}' must {2}. |
 | TH2170 | error | '{0}' has its own 'equals' and needs its own 'hash() -> int': two equal values must have the same hash, or maps and sets do not find them. |
+| TH2171 | error | '{0}' cannot be extended: {1}. |
+| TH2172 | error | An extension cannot have {0}: it adds methods, computed properties, static functions and explicit conversions. |
 
 ## Flow
 
@@ -264,3 +266,4 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH9008 | warning | An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'. |
 | TH9009 | warning | This implicit conversion creates a {0}, a cost that nothing shows where it is used. |
 | TH9010 | warning | This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it. |
+| TH9011 | warning | '{0}' has its own member '{1}', which is used instead of this one. |
