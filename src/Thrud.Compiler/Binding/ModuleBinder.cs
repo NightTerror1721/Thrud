@@ -428,10 +428,21 @@ internal sealed partial class ModuleBinder : TypeCompleter
             DeclareStruct(s_closeable.Value, isClass: true, isInterface: true);
             _module.Closeable = (StructSymbol)_module.Lookup("Closeable")[0];
         }
+
+        // And Comparable, the interface of < and >.
+        if (!_module.IsHost && _module.Tree.Source.Text.Contains("Comparable", StringComparison.Ordinal) && _module.Lookup("Comparable").Count == 0)
+        {
+            DeclareStruct(s_comparable.Value, isClass: true, isInterface: true);
+            _module.Comparable = (StructSymbol)_module.Lookup("Comparable")[0];
+        }
     }
 
-    private static readonly Lazy<TypeDeclarationSyntax> s_closeable = new(() =>
-        SyntaxTree.Parse("public interface Closeable { fn close() }", "<std>").Root.Items.Items.OfType<TypeDeclarationSyntax>().Single());
+    private static readonly Lazy<TypeDeclarationSyntax> s_closeable = new(() => Standard("public interface Closeable { fn close() }"));
+
+    private static readonly Lazy<TypeDeclarationSyntax> s_comparable = new(() =>
+        Standard("public interface Comparable<in T> { readonly fn compareTo(other: readonly T) -> int }"));
+
+    private static TypeDeclarationSyntax Standard(string text) => SyntaxTree.Parse(text, "<std>").Root.Items.Items.OfType<TypeDeclarationSyntax>().Single();
 
     private static bool HasModifier(DeclarationSyntax declaration, SyntaxKind kind)
     {

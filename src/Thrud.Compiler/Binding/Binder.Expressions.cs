@@ -893,6 +893,12 @@ internal sealed partial class Binder
             return BindNullableEquality(syntax, op, operatorToken, left, right);
         }
 
+        if (op is >= BinaryOperator.Less and <= BinaryOperator.GreaterOrEqual && _owner.Module.Comparable is { } comparable
+            && BindComparison(syntax, op, left, right, comparable) is { } compared)
+        {
+            return compared;
+        }
+
         TypeSymbol type;
         if (IsShift(op))
         {
@@ -937,7 +943,13 @@ internal sealed partial class Binder
                     return new BoundErrorExpression(syntax);
                 }
 
-                return new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, null);
+                var functions = new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, null);
+                if (functions.ComparesFunctions)
+                {
+                    MarkValueBranches();
+                }
+
+                return functions;
             }
 
             if (common.IsAggregate)
@@ -1424,7 +1436,7 @@ internal sealed partial class Binder
                 }
 
                 receiver = Constrained(receiver, name);
-                if (name is "equals" or "hash" && BindAutomaticMember(syntax, name, receiver, arguments) is { } automatic)
+                if (name is "equals" or "hash" or "toString" or "compareTo" && BindAutomaticMember(syntax, name, receiver, arguments) is { } automatic)
                 {
                     return automatic;
                 }
@@ -1578,6 +1590,11 @@ internal sealed partial class Binder
             if (name == "hash" && arguments.Count == 0)
             {
                 return CallOf(syntax, IntrinsicFunctions.ObjectHash, ThisRead(super, self));
+            }
+
+            if (name == "toString" && arguments.Count == 0)
+            {
+                return CallOf(syntax, IntrinsicFunctions.ObjectText, ThisRead(super, self));
             }
 
             if (name == "equals" && PlainArguments(arguments, 1))
@@ -1837,7 +1854,9 @@ internal sealed partial class Binder
             }
         }
 
-        return new BoundAggregate(syntax, structure.Type, parts, InOrder(order) ? [] : order);
+        order = InOrder(order) ? [] : order;
+        MarkReordered(parts, order);
+        return new BoundAggregate(syntax, structure.Type, parts, order);
     }
 
     /// <param name="deducesOwner">The generic type of the candidates is named without type arguments: they are deduced too.</param>
@@ -2173,7 +2192,18 @@ internal sealed partial class Binder
             _owner.Use(function, syntax, noHandles: _enclosing is not null, isDispatched: !direct && function.NeedsDispatch, constructs);
         }
 
-        return BoundCall.Create(syntax, function, bound, InOrder(order) ? [] : order, receiver);
+        order = InOrder(order) ? [] : order;
+        MarkReordered(bound, order);
+        return BoundCall.Create(syntax, function, bound, order, receiver);
+    }
+
+    /// <summary>Operands that run in another order than theirs become statements.</summary>
+    private void MarkReordered(IReadOnlyList<BoundExpression> operands, IReadOnlyList<int> order)
+    {
+        if (BoundExpression.Reorders(operands, order))
+        {
+            MarkValueBranches();
+        }
     }
 
     /// <summary>Whether each position holds its own index: arguments in parameter order.</summary>

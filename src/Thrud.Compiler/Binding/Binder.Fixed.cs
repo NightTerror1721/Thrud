@@ -177,7 +177,9 @@ internal sealed partial class Binder
         }
 
         bool inOrder = order.Count == 0 || order.Select((p, i) => p == i).All(same => same);
-        return new BoundAggregate(syntax, type, parts!, inOrder ? [] : order);
+        order = inOrder ? [] : order;
+        MarkReordered(parts!, order);
+        return new BoundAggregate(syntax, type, parts!, order);
     }
 
     /// <summary>

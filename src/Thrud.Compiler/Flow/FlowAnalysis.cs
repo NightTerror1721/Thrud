@@ -536,6 +536,10 @@ public sealed class FlowAnalysis
                 Visit(deconstruction.Value, state);
                 AssignTargets(deconstruction.Target, deconstruction.IsInitialization, state);
                 break;
+            case BoundElementAccess { IndexFirst: true } item:
+                Visit(item.Index, state);
+                Visit(item.Array, state);
+                break;
             case BoundElementAccess element:
                 Visit(element.Array, state);
                 Visit(element.Index, state);

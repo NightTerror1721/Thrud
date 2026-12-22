@@ -1188,6 +1188,42 @@ internal static class CompileSource
         return text.ToString();
     }
 
+    /// <summary>
+    /// Text and order: for each part a struct, an enum with data and classes with and without their own
+    /// <c>toString()</c>, all interpolated, and a type with an order that generic code sorts.
+    /// </summary>
+    public static string GenerateText(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            fn largest<T: Comparable<T>>(items: List<T>) -> T {
+              var best = items[0]
+              for item in items {
+                if item > best { best = item }
+              }
+
+              return best
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            string cell = $"Cell{f}", order = $"Order{f}", item = $"Item{f}";
+            text.Append($"struct {cell}: Comparable<{cell}> {{\n  let x: int\n  let y: float\n\n  fn compareTo(other: {cell}) -> int => x - other.x\n}}\n\n")
+                .Append($"enum {order} {{\n  Wait\n  Go(to: {cell})\n  Say(text: string, times: int)\n}}\n\n")
+                .Append($"class {item} {{\n  let id: int\n\n  constructor(id: int) {{\n    this.id = id\n  }}\n}}\n\n")
+                .Append($"class Named{f}: {item} {{\n  constructor(id: int): super(id) {{ }}\n\n  override fn toString() -> string => $\"#{{id}}\"\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int, item: {item}?) -> int {{\n  let cells = [{cell}(n, 1.5), {cell}({f % 7}, 2.5)]\n")
+                .Append($"  let best = largest(cells)\n  let go: {order} = .Go(best)\n  var text = $\"{{best}} {{go}} {{item}}\"\n")
+                .Append($"  if cells[0] < cells[1] || n.compareTo({f % 5}) > 0 {{\n    text += Named{f}(n).toString()\n  }}\n\n")
+                .Append("  return text.byteLength + largest([n, 2, 3])\n}\n\n");
+        }
+
+        return text.ToString();
+    }
+
     public static string GenerateMaps(int lines)
     {
         var text = new StringBuilder("""

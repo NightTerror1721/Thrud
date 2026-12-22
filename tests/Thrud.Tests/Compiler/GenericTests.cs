@@ -224,7 +224,6 @@ public class GenericTests
     [InlineData("fn f<T>(x: T, y: T) { }\nfn g() { f(1) }")]
     [InlineData("fn f<T>(x: T) { }\nfn g() { let h = f }")]
     [InlineData("fn f<T>(x: T) { }\nfn f<U>(y: U) { }")]
-    [InlineData("fn f<T>(x: T) -> string => $\"{x}\"")]
     [InlineData("fn f<T>(x: T) -> int => match x { case 1 => 1; case _ => 2 }")]
     [InlineData("fn f<const N: int>() { }\nfn g() { f<3>() }")]
     [InlineData("fn f<out T>(x: T) { }")]

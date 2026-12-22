@@ -26,7 +26,8 @@ if (args is ["--parse", ..])
 // "--stages readonly" on one of read-only types, or "--stages readonly-off" on the same without the word, and
 // "--stages readonlytypes" on one of types that are only read, and "--stages operators" on one of types with operators
 // and conversions, or "--stages operators-off" on the same with functions instead, and
-// "--stages equality" on one of comparisons, hashes and keys of any type.
+// "--stages equality" on one of comparisons, hashes and keys of any type, and
+// "--stages text" on one of texts of any type and comparisons with an order.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

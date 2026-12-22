@@ -406,7 +406,7 @@ internal sealed partial class FunctionEmitter
     };
 
     /// <summary>
-    /// An element: the array, then the index. A scalar is reached by its index; a value with parts, by its
+    /// An element: the array, then the index; for a list or a map, the index first. A scalar is reached by its index; a value with parts, by its
     /// address, which ElemPtr checks once.
     /// </summary>
     private Place PlaceOfElement(BoundElementAccess element, bool borrow)
@@ -426,8 +426,9 @@ internal sealed partial class FunctionEmitter
             return new Place(PlaceKind.Memory, pointer, 0);
         }
 
+        int index = element.IndexFirst ? EmitExpression(element.Index, null) : -1;
         int array = ObjectValue(element.Array, borrow);
-        int index = EmitExpression(element.Index, null);
+        index = index < 0 ? EmitExpression(element.Index, null) : index;
         TypeSymbol type = element.Type;
         if (!type.IsAggregate)
         {
@@ -2112,7 +2113,16 @@ internal sealed partial class FunctionEmitter
             {
                 // The place is found once, for the value and for the store after the call; its object, if any,
                 // is borrowed only if nothing can release it before then.
-                storeBack = PlaceOf(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0))!.Value;
+                Place found = PlaceOf(receiver, borrow: !function.WritesReferences && !MayReleaseFrom(call, 0))!.Value;
+                if (found.Index >= 0 && Registers.IsWindow(found.Index))
+                {
+                    // An index that another call gave: this one writes the window before the store.
+                    int index = NewVirtual();
+                    Instruction(OpCode.Mov, index, found.Index);
+                    found = found with { Index = index };
+                }
+
+                storeBack = found;
                 if (receiver.Type.HasReferences && MayReleaseFrom(call, 0))
                 {
                     // The method counts this when it starts, but the arguments come first.
@@ -2185,7 +2195,19 @@ internal sealed partial class FunctionEmitter
         {
             if (call.Receiver!.Type.HasReferences)
             {
+                int held = -1;
+                if (returned.IsReference && (place.Kind is PlaceKind.Element or PlaceKind.ElementParts))
+                {
+                    // Reaching the element can fail: until then the result is owned too.
+                    held = NewOwned();
+                    Instruction(OpCode.RefMove, held, Registers.Window(start));
+                }
+
                 StoreBackCounted(place, call.Receiver.Type, Registers.Window(start + slots));
+                if (held >= 0)
+                {
+                    Instruction(OpCode.RefTake, Registers.Window(start), held);
+                }
             }
             else
             {

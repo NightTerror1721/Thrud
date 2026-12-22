@@ -405,6 +405,65 @@ public sealed partial class Lowerer
         }
     }
 
+    /// <summary>
+    /// A lowered place whose method or setter runs after code that may write: its parts once, now, in temporaries
+    /// that <paramref name="effects"/> assign. An item of a list or a value of a map is found now, so that a wrong
+    /// index throws before that code, and again when the place is used, since that code may move or remove it.
+    /// </summary>
+    private static BoundExpression HoldPlace(BoundExpression place, List<BoundExpression> effects)
+    {
+        switch (place)
+        {
+            case BoundFieldAccess { Receiver.Type.IsReference: true } access:
+                return new BoundFieldAccess(access.Syntax, Steady(access.Receiver, effects, mayWrite: true), access.Member, access.Field, access.Name);
+            case BoundFieldAccess access:
+                return new BoundFieldAccess(access.Syntax, HoldPlace(access.Receiver, effects), access.Member, access.Field, access.Name);
+            case BoundElementAccess { Array: BoundFieldAccess items } element when IsCollectionItems(items):
+            {
+                BoundExpression collection = Steady(items.Receiver, effects, mayWrite: true);
+                BoundExpression index;
+                if (element.Index is BoundCheckedIndex { Count: BoundFieldAccess count } check)
+                {
+                    index = new BoundCheckedIndex(check.Syntax, Steady(check.Index, effects, mayWrite: true),
+                        new BoundFieldAccess(count.Syntax, collection, count.Member, count.Field, count.Name));
+                    effects.Add(index);
+                }
+                else if (element.Index is BoundCall { Arguments: [_, var key] } find)
+                {
+                    index = new BoundCall(find.Syntax, find.Function, [collection, Steady(key, effects, mayWrite: true)], []);
+                    effects.Add(index);
+                }
+                else
+                {
+                    index = Steady(element.Index, effects, mayWrite: true);
+                }
+
+                return new BoundElementAccess(element.Syntax, new BoundFieldAccess(items.Syntax, collection, items.Member, items.Field, items.Name), index);
+            }
+
+            case BoundElementAccess element:
+            {
+                BoundExpression array = Steady(element.Array, effects, mayWrite: true);
+                return new BoundElementAccess(element.Syntax, array, Steady(element.Index, effects, mayWrite: true));
+            }
+
+            default:
+                return place;
+        }
+    }
+
+    /// <summary>What a method of an item of a list or a map takes, in temporaries: the item is found again after it.</summary>
+    private static void HoldForItem(BoundExpression place, BoundExpression[] values, List<BoundExpression> effects)
+    {
+        if (HasListItem(place))
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                values[i] = values[i] is BoundReference ? values[i] : Steady(values[i], effects, mayWrite: true);
+            }
+        }
+    }
+
     /// <summary>A part read twice: as it is when that gives the same value, otherwise in a temporary.</summary>
     private static BoundExpression Steady(BoundExpression value, List<BoundExpression> effects, bool mayWrite)
     {

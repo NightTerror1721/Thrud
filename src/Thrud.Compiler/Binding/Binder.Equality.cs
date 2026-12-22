@@ -25,7 +25,7 @@ internal sealed partial class Binder
         if (_owner.IsChecking)
         {
             // In a definition only its type matters: each instance has the comparison of its types.
-            NoteMethods(syntax, left.Type, hashes: false);
+            NoteMethods(syntax, left.Type, SynthesizedKind.Equals);
             return new BoundBinary(syntax, op, left, right, TypeSymbol.Bool, null);
         }
 
@@ -34,10 +34,10 @@ internal sealed partial class Binder
     }
 
     /// <summary>
-    /// Notes in a definition the methods that comparing or hashing a value will call, for the types made with its
+    /// Notes in a definition the methods that comparing, hashing or writing a value will call, for the types made with its
     /// parameters: one that needs the actual types makes the definition need them too.
     /// </summary>
-    private void NoteMethods(SyntaxNode syntax, TypeSymbol type, bool hashes)
+    private void NoteMethods(SyntaxNode syntax, TypeSymbol type, SynthesizedKind kind)
     {
         type = type.NonNull;
         if (type.IsFunctionValue || !type.HasParameter())
@@ -47,7 +47,7 @@ internal sealed partial class Binder
 
         if ((type.Struct ?? type.Class) is { } structure)
         {
-            if ((hashes ? structure.Hashing : structure.Equality) is { } own)
+            if ((kind == SynthesizedKind.Hash ? structure.Hashing : kind == SynthesizedKind.Text ? structure.Texting : structure.Equality) is { } own)
             {
                 _owner.Use(own, syntax, noHandles: true, isDispatched: own.NeedsDispatch);
                 return;
@@ -66,7 +66,7 @@ internal sealed partial class Binder
             : holder.Fields.Select(f => f.Type);
         foreach (TypeSymbol part in parts)
         {
-            NoteMethods(syntax, part, hashes);
+            NoteMethods(syntax, part, kind);
         }
     }
 
@@ -246,10 +246,10 @@ internal sealed partial class Binder
         return BoundCall.Create(syntax, method, arguments, [], self);
     }
 
-    /// <summary>A call of a function of the compiler, which runs code of the program only when some type says itself when two values are equal.</summary>
+    /// <summary>A call of a function of the compiler, which runs code of the program only when some type declares what it uses.</summary>
     private BoundCall CompilerCall(SyntaxNode syntax, FunctionSymbol function, params BoundExpression[] arguments)
     {
-        if (_owner.HasEquality && function.FunctionKind != FunctionKind.Intrinsic)
+        if ((_owner.HasEquality || _owner.HasText) && function.FunctionKind != FunctionKind.Intrinsic)
         {
             _codeCalls++;
         }
@@ -373,16 +373,26 @@ internal sealed partial class Binder
     // Calls written in the program.
 
     /// <summary>
-    /// <c>a.equals(b)</c> and <c>a.hash()</c> on a type that does not declare them; null for any other call. The
+    /// <c>a.equals(b)</c>, <c>a.hash()</c>, <c>a.toString()</c> and <c>a.compareTo(b)</c> on a type that does not declare them; null for any other call. The
     /// arguments are of the type of <c>a</c>, so <c>equals</c> never gets null.
     /// </summary>
     private BoundExpression? BindAutomaticMember(InvocationSyntax syntax, string name, BoundExpression receiver, IReadOnlyList<ArgumentSyntax> arguments)
     {
         TypeSymbol type = receiver.Type;
-        if (!(name == "hash" ? arguments.Count == 0 : name == "equals" && !type.IsSet && PlainArguments(arguments, 1))
-            || !type.HasValue || HoldsSpan(type) || (type.Struct ?? type.Class)?.Lookup(name).Count > 0)
+        if (name == "compareTo")
+        {
+            return IsOrdered(type) && PlainArguments(arguments, 1) ? BindOrder(syntax, receiver, (ExpressionSyntax)arguments[0].Value) : null;
+        }
+
+        if (!(name is "hash" or "toString" ? arguments.Count == 0 : name == "equals" && !type.IsSet && PlainArguments(arguments, 1))
+            || !type.HasValue || HoldsSpan(type) || Declares((type.Struct ?? type.Class)?.Lookup(name), arguments.Count))
         {
             return null;
+        }
+
+        if (name == "toString")
+        {
+            return TextOf(syntax, receiver);
         }
 
         if (name == "hash")
@@ -392,7 +402,7 @@ internal sealed partial class Binder
                 return HashOf(syntax, receiver);
             }
 
-            NoteMethods(syntax, type, hashes: true);
+            NoteMethods(syntax, type, SynthesizedKind.Hash);
             return CallOf(syntax, IntrinsicFunctions.ObjectHash, receiver);
         }
 
@@ -403,6 +413,20 @@ internal sealed partial class Binder
         }
 
         return BindEquality(syntax, BinaryOperator.Equal, receiver, other);
+    }
+
+    /// <summary>Whether some member of the name may take that many arguments, so that the automatic one is not meant.</summary>
+    private static bool Declares(IReadOnlyList<Symbol>? members, int count)
+    {
+        for (int i = 0; i < (members?.Count ?? 0); i++)
+        {
+            if (count > 0 || members![i] is not FunctionSymbol function || function.Parameters.All(p => p.HasDefault || p.IsParams))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Whether it is a span or a <c>stack struct</c>, which have no equality.</summary>
@@ -539,13 +563,14 @@ internal sealed partial class Binder
     }
 
     /// <summary>The body of the methods that give a class, or a box, the interface of the compiler.</summary>
-    internal BoundBlock BindContractBody(SyntaxNode syntax, FunctionSymbol method, bool isHash)
+    internal BoundBlock BindContractBody(SyntaxNode syntax, FunctionSymbol method)
     {
         BoundExpression self = new BoundVariableExpression(syntax, method.This!);
         StructSymbol type = method.Owner!;
-        if (isHash)
+        if (method.Name != "equals")
         {
-            return new BoundBlock(syntax, [new BoundReturn(syntax, HashOf(syntax, type.Boxed is null ? self : Unboxed(syntax, self)))]);
+            BoundExpression held = type.Boxed is null ? self : Unboxed(syntax, self);
+            return new BoundBlock(syntax, [new BoundReturn(syntax, method.Name == "hash" ? HashOf(syntax, held) : TextOf(syntax, held))]);
         }
 
         BoundExpression other = new BoundVariableExpression(syntax, method.Parameters[0]);
@@ -578,8 +603,8 @@ internal sealed partial class Binder
         {
             if (_owner.IsChecking)
             {
-                NoteMethods(syntax, key, hashes: false);
-                NoteMethods(syntax, key, hashes: true);
+                NoteMethods(syntax, key, SynthesizedKind.Equals);
+                NoteMethods(syntax, key, SynthesizedKind.Hash);
             }
 
             return ModuleBinder.PlainKeyFunction(kind, key);

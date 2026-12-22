@@ -25,6 +25,9 @@ internal static class IntrinsicFunctions
     /// <summary>The hash of a reference that agrees with it: a string's from its text, another object's from its identity; 0 for null.</summary>
     public static FunctionSymbol ObjectHash { get; } = Make("object.hash", TypeSymbol.I32, TypeSymbol.Environment);
 
+    /// <summary>The text of a reference: a string itself, <c>null</c>, or the name of the class of another object.</summary>
+    public static FunctionSymbol ObjectText { get; } = Make("object.to_string", TypeSymbol.String, TypeSymbol.Environment);
+
     public static FunctionSymbol HashF32 { get; } = Make("math.hash_f32", TypeSymbol.I32, TypeSymbol.F32);
 
     /// <summary>The hash of the function of a function value, without its environment.</summary>

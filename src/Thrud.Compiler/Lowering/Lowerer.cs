@@ -423,8 +423,9 @@ public sealed partial class Lowerer
                 return Captured(capture);
             case BoundElementAccess element:
             {
-                // The array of a list or a map is read after the index, which may make it grow.
-                BoundExpression[] parts = LowerOperands([element.Array, element.Index], IsCollectionItems(element.Array) ? s_indexFirst : []);
+                // The array of a list or a map is read after the index, which may make it grow: the emitter does so,
+                // without a temporary, and here an index that becomes statements.
+                BoundExpression[] parts = LowerOperands([element.Array, element.Index], IsCollectionItems(element.Array) && Branches(element.Index) ? s_indexFirst : []);
                 return new BoundElementAccess(element.Syntax, parts[0], parts[1]);
             }
 
@@ -604,9 +605,9 @@ public sealed partial class Lowerer
 
     private BoundExpression LowerSequence(BoundSequence sequence, bool used)
     {
-        if (Branches(sequence.Value))
+        if (Branches(sequence))
         {
-            // The statements of the value come after the side effects, so those become statements first.
+            // Statements of a part come after the side effects before it, so those become statements first.
             foreach (BoundExpression effect in sequence.SideEffects)
             {
                 _output.Add(new BoundExpressionStatement(effect.Syntax, LowerExpression(effect, false)));
@@ -648,12 +649,12 @@ public sealed partial class Lowerer
             return lowered;
         }
 
-        bool reorderMatters = reordered && order.Count(i => operands[i].HasSideEffects) > 0;
+        bool reorderMatters = BoundExpression.Reorders(operands, order);
         for (int q = 0; q < count; q++)
         {
             int index = reordered ? order[q] : q;
             BoundExpression value = LowerExpression(operands[index], true);
-            bool keep = (reorderMatters && value.HasSideEffects) || (q < lastBranch && !IsStable(value, operands, order, q));
+            bool keep = (reorderMatters && (value.HasSideEffects || (LaterMayWrite(operands, order, q) && value is not BoundLiteral))) || (q < lastBranch && !IsStable(value, operands, order, q));
             lowered[index] = !keep ? value : value is BoundReference reference ? HeldReference(reference) : Spill(value);
         }
 
@@ -679,15 +680,20 @@ public sealed partial class Lowerer
             return false;
         }
 
+        return !LaterMayWrite(operands, order, position);
+    }
+
+    private static bool LaterMayWrite(IReadOnlyList<BoundExpression> operands, IReadOnlyList<int> order, int position)
+    {
         for (int q = position + 1; q < operands.Count; q++)
         {
             if (MayWrite(operands[order.Count > 0 ? order[q] : q]))
             {
-                return false;
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /// <summary>Whether evaluating it may assign a variable: an assignment, an increment or a call.</summary>
@@ -771,18 +777,31 @@ public sealed partial class Lowerer
     private BoundReference HeldReference(BoundReference reference)
     {
         return new BoundReference(
-            reference.Syntax, reference.Place is { } place ? Held(place) : null, reference.Value is { } value ? Kept(value) : null, reference.Kind, reference.Type, reference.Declared);
-
-        BoundExpression Held(BoundExpression place) => place switch
-        {
-            BoundFieldAccess { Receiver.Type.IsReference: false } access => new BoundFieldAccess(access.Syntax, Held(access.Receiver), access.Member, access.Field, access.Name),
-            BoundFieldAccess access => new BoundFieldAccess(access.Syntax, Kept(access.Receiver), access.Member, access.Field, access.Name),
-            BoundElementAccess element => new BoundElementAccess(element.Syntax, Kept(element.Array), Kept(element.Index)),
-            _ => place,
-        };
-
-        BoundExpression Kept(BoundExpression value) => value is BoundLiteral ? value : Spill(value);
+            reference.Syntax, reference.Place is { } place ? HeldPlace(place) : null, reference.Value is { } value ? Kept(value) : null, reference.Kind, reference.Type, reference.Declared);
     }
+
+    private BoundExpression HeldPlace(BoundExpression place)
+    {
+        switch (place)
+        {
+            case BoundFieldAccess { Receiver.Type.IsReference: false } access:
+                return new BoundFieldAccess(access.Syntax, HeldPlace(access.Receiver), access.Member, access.Field, access.Name);
+            case BoundFieldAccess access:
+                return new BoundFieldAccess(access.Syntax, Kept(access.Receiver), access.Member, access.Field, access.Name);
+            case BoundElementAccess { IndexFirst: true } item:
+            {
+                BoundExpression index = Kept(item.Index);
+                return new BoundElementAccess(item.Syntax, Kept(item.Array), index);
+            }
+
+            case BoundElementAccess element:
+                return new BoundElementAccess(element.Syntax, Kept(element.Array), Kept(element.Index));
+            default:
+                return place;
+        }
+    }
+
+    private BoundExpression Kept(BoundExpression value) => value is BoundLiteral ? value : Spill(value);
 
     private BoundExpression LowerIncrement(BoundIncrement increment, bool used)
     {
@@ -814,13 +833,18 @@ public sealed partial class Lowerer
     {
         if (effects.Count > 0 && Branches(value))
         {
-            foreach (BoundExpression effect in effects)
-            {
-                _output.Add(new BoundExpressionStatement(effect.Syntax, effect));
-            }
-
-            effects.Clear();
+            Flush(effects);
         }
+    }
+
+    private void Flush(List<BoundExpression> effects)
+    {
+        foreach (BoundExpression effect in effects)
+        {
+            _output.Add(new BoundExpressionStatement(effect.Syntax, effect));
+        }
+
+        effects.Clear();
     }
 
     /// <summary>Whether a place is a field of an object that code gives, such as a call.</summary>
@@ -933,19 +957,38 @@ public sealed partial class Lowerer
         }
 
         BoundExpression? receiver = call.Receiver;
+        bool moves = receiver is not null && (call.Arguments.Any(Branches) || BoundExpression.Reorders(call.Arguments, call.EvaluationOrder));
+        List<BoundExpression>? effects = null;
         if (receiver is not null && call.Function.ChangesThis)
         {
-            // The receiver is the place the call stores back: it stays a place, which has no side effects.
+            // The receiver is the place the call stores back: it stays a place, whose parts run before the arguments.
+            bool holds = moves ? receiver.HasSideEffects : HasElement(receiver) && call.Arguments.Any(MayWrite);
             receiver = LowerPlace(receiver);
+            if (holds)
+            {
+                receiver = HoldPlace(receiver, effects = []);
+                if (moves)
+                {
+                    Flush(effects);
+                }
+            }
         }
         else if (receiver is not null)
         {
-            receiver = call.Arguments.Any(Branches) && !(receiver is BoundVariableExpression or BoundLiteral) && !Branches(receiver)
+            receiver = moves && !(receiver is BoundVariableExpression or BoundLiteral) && !Branches(receiver)
                 ? Spill(LowerExpression(receiver, true))
                 : LowerExpression(receiver, true);
         }
 
         BoundExpression[] arguments = LowerOperands(call.Arguments, call.EvaluationOrder);
+        if (effects is not null)
+        {
+            HoldForItem(receiver!, arguments, effects);
+            return Sequence(call.Syntax, effects, call is BoundDirectCall
+                ? new BoundDirectCall(call.Syntax, call.Function, arguments, [], receiver!)
+                : BoundCall.Create(call.Syntax, call.Function, arguments, [], receiver));
+        }
+
         if (call is BoundValueCall { KeepsCallee: true } && receiver is BoundElementAccess)
         {
             return new BoundValueCall(call.Syntax, call.Function, arguments, [], receiver) { KeepsCallee = true };

@@ -405,14 +405,14 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     internal FunctionSymbol? Replacement { get; set; }
 
     /// <summary>
-    /// Whether it may be the <c>equals(other: T)</c> or the <c>hash()</c> of its type, which <c>==</c>, maps and sets
-    /// use. Such a method changes nothing: its <c>this</c> and its <c>other</c> are read-only.
+    /// Whether it is the <c>equals(other: T)</c> or the <c>hash()</c> of its type, which <c>==</c>, maps and sets
+    /// use, or its <c>toString()</c>. Such a method changes nothing: its <c>this</c> and its <c>other</c> are read-only.
     /// </summary>
     internal bool IsEquality
     {
         get
         {
-            if (Name is not ("equals" or "hash"))
+            if (Name is not ("equals" or "hash" or "toString"))
             {
                 // Without asking for the signature, which may be of an instance that nothing uses.
                 return false;
@@ -469,7 +469,7 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     {
         get
         {
-            if (Pending is not null && Name is "equals" or "hash")
+            if (Pending is not null && Name is "equals" or "hash" or "toString" or "compareTo")
             {
                 // They are, when they are those of their type: see IsEquality.
                 CompleteSignature();
@@ -942,6 +942,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>In a class that is no instance: whether one that derives from it says itself when two objects are equal.</summary>
     internal bool HasEqualityBelow { get; set; }
 
+    /// <summary>In a class that is no instance: whether one that derives from it has its own <c>toString()</c>.</summary>
+    internal bool HasTextBelow { get; set; }
+
     /// <summary>
     /// The method that says when two values are equal: the nearest <c>equals(other: T)</c> of this type or of its
     /// parents, with the most derived <c>T</c> when it has several. Null when it is the automatic one.
@@ -975,23 +978,25 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     }
 
     /// <summary>The nearest <c>hash()</c> of this type or of its parents; null when it is the automatic one.</summary>
-    internal FunctionSymbol? Hashing
+    internal FunctionSymbol? Hashing => NearestOf("hash");
+
+    /// <summary>The nearest <c>toString()</c> of this type or of its parents; null when it is the automatic one.</summary>
+    internal FunctionSymbol? Texting => NearestOf("toString");
+
+    private FunctionSymbol? NearestOf(string name)
     {
-        get
+        for (StructSymbol? type = this; type is not null; type = type.Parent)
         {
-            for (StructSymbol? type = this; type is not null; type = type.Parent)
+            foreach (Symbol member in type.LookupOwn(name))
             {
-                foreach (Symbol member in type.LookupOwn("hash"))
+                if (member is FunctionSymbol { IsEquality: true } found)
                 {
-                    if (member is FunctionSymbol { IsEquality: true } found)
-                    {
-                        return found;
-                    }
+                    return found;
                 }
             }
-
-            return null;
         }
+
+        return null;
     }
 
     /// <summary>Gives a class, or the class of a box, one more interface, of the compiler, once it has the others.</summary>

@@ -17,7 +17,7 @@ internal sealed partial class Binder
     private static readonly HashSet<string> s_laterStringMembers =
     [
         "lastIndexOf", "take", "drop", "split", "replace", "trim", "trimStart", "trimEnd", "toUpper", "toLower",
-        "padStart", "padEnd", "repeat", "equalsIgnoreCase", "compareTo", "hash", "bytes", "lines", "format", "toString",
+        "padStart", "padEnd", "repeat", "equalsIgnoreCase", "hash", "bytes", "lines", "format",
     ];
 
     private static bool IsConcat(FunctionSymbol function) =>
@@ -130,7 +130,7 @@ internal sealed partial class Binder
         return failed ? new BoundErrorExpression(syntax) : JoinStrings(syntax, parts);
     }
 
-    /// <summary>A value as text: a string as it is, a constant written while compiling, a number, a bool or a char through its intrinsic.</summary>
+    /// <summary>A value of an interpolation or a <c>print</c> as text; null for one that has none, after reporting it.</summary>
     private BoundExpression? TextOfValue(SyntaxNode syntax, BoundExpression value)
     {
         TypeSymbol type = value.Type;
@@ -139,23 +139,13 @@ internal sealed partial class Binder
             return null;
         }
 
-        if (type.IsString)
+        if (type.IsVoid || HoldsSpan(type))
         {
-            return value;
+            Error(Codes.NotSupportedYet, syntax, $"interpolating {type.Name}");
+            return null;
         }
 
-        if (value.Constant is { } constant && !value.HasSideEffects && ConstantText(constant) is { } text)
-        {
-            return new BoundStringLiteral(syntax, text);
-        }
-
-        if (IntrinsicFunctions.TextOf(type, out TypeSymbol argument) is { } function)
-        {
-            return CallOf(syntax, function, Convert(value, argument, syntax, isExplicit: false));
-        }
-
-        Error(Codes.NotSupportedYet, syntax, type.IsNullable ? $"interpolating {type.Name}" : $"interpolating {type.Name}, which needs toString()");
-        return null;
+        return TextOf(syntax, value);
     }
 
     /// <summary>What the intrinsic of the type would write, for a constant; null for other types.</summary>

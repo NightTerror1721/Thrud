@@ -952,6 +952,8 @@ struct Money {
 - An operator does not see the type expected of its result, so its operands do not take it. An operand that needs a type, such as `.Case` or a lambda, takes that of the parameter when only one operator fits.
 - A `[Flags]` enum already has `& | ^ ~` and cannot define them between its own values.
 - `+=` comes from `+`, and so on for every compound assignment. `< <= > >=` come from implementing `Comparable<T>`, with `compareTo`.
+- **`Comparable<T>`:** `a < b` is `a.compareTo(b) < 0`, and so for the other three. A type can compare with several, such as `Comparable<Meters>` and `Comparable<int>`. A `compareTo` that implements it is `readonly` without saying so, and its `other` a `readonly T`. Numbers, `char` and `string` have `compareTo` and meet the constraint `T: Comparable<T>`, but are not stored as the interface. A nullable value has no order.
+- **Floating point:** `<` on `float` and `f64` is IEEE's, so any comparison with `NaN` is false. `compareTo` gives every value a place, so that sorting works: `NaN` equals `NaN` and comes before every number, and `0.0` equals `-0.0`.
 - `==` and `!=` are not operators of a type: they call `equals` ([Equality, hashing and text](#equality-hashing-and-text)).
 - `&&`, `||`, `??`, `=` and `===` cannot be defined.
 
@@ -1044,9 +1046,10 @@ There is no root class. Every type has these members, built in by the compiler: 
 | `equals(other: T) -> bool` | The same object | Field by field, in order, with `equals`; `string` by its contents |
 | `equals(other: any) -> bool` | `other is T t && equals(t)` | The same |
 | `hash() -> int` | From the object's identity | Combines the fields; numbers, from the value |
-| `toString() -> string` | The type's name | `Vector2(x: 3, y: 4)`; an enum, its case; a number, its value |
+| `toString() -> string` | The type's name | `Vector2(x: 3, y: 4)`; an enum, its case, with its data as `Hit(n: 3)`; a tuple, `(1, x)`; a fixed array, `[1, 2]`; a number, its value |
 
 - **Generic code** can use them on any `T` without a constraint.
+- **`toString()`** is replaced as `equals` is: with `override` in a class, without it in a struct or an enum. It is `readonly` without saying so, and always gives a `string`. The automatic one writes strings without quotes, the text of each part with its own `toString()`, `null` for null, and the name of the type without its module; a generic struct is named without its type arguments. A `[Flags]` value is the case with exactly that value, or its cases joined with ` | `, with the bits that no case has as a number at the end.
 - **Holding any value** is the job of `any`, not of a root class: a root class would box every struct to treat it as an object and would make every `hash()` a virtual call. There is no `Equatable` interface, since every type would have it. `Map` and `Set` accept any key type.
 
 ### `equals` and `==`
@@ -1294,7 +1297,7 @@ if text.startsWith("Gr") && text.contains("om") { … }
 - There is no `text[i]`: reaching the character at a position would require walking the text. Instead: `chars()`, `byteLength`, `charCount()`, `indexOf()`, `slice(from..to)` with byte positions, `split()`.
 - `slice` throws if it would cut a character in half.
 - `+` only joins strings with strings. For other values, interpolation.
-- Any value can be interpolated: it uses `toString()`, or the format for numbers.
+- Any value can be interpolated: it uses `toString()`, or the format for numbers. Null gives `null`.
 - To build a long text in a loop, `StringBuilder`.
 - **Bytes:** `b'a'` is a `u8` and `b"GET\r\n"` a `const u8[]`, for binary data and protocols ([literals](#literals)).
 
