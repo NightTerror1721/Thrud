@@ -52,6 +52,9 @@ public class GenericTests
     [InlineData("fn sum<T>(params xs: Span<T>) -> int => xs.length\npublic fn run(a: int) -> int => sum(1, 2, 3) + sum(\"a\")", 4)]
     [InlineData("fn same<T>(x: T) -> T { let f = () => x; return f() }\npublic fn run(a: int) -> int => same(4) + same(\"abc\").byteLength", 7)]
     [InlineData("fn named<T>(value: T, times: int = 2) -> int => times\npublic fn run(a: int) -> int => named(value: 1) + named(times: 5, value: \"a\")", 7)]
+    [InlineData("fn first<T>(a: T, b: T) -> T => a\npublic fn run(a: int) -> int { let n = 3; return int(first(2.5, n) * 2) }", 5)]
+    [InlineData("fn last<T>(a: T, b: T) -> T => b\npublic fn run(a: int) -> int { let n = 3; return int(last(n, 2.5) * 2) + int(last(1, 2.5) * 2) }", 10)]
+    [InlineData("fn has<T>(m: Map<int, T>, x: T) -> bool => m[1] == x\nfn text(a: string, b: string) -> string => a + b\npublic fn run(a: int) -> int => has([1: \"ab\"], text(\"a\", \"b\")) ? 1 : 0", 1)]
     public void FunctionsTakeAnyType(string source, int expected) => Assert.Equal(expected, Run(source));
 
     [Theory]

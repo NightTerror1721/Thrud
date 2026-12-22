@@ -169,14 +169,14 @@ internal sealed partial class Binder
         private void Merge(int ordinal, TypeSymbol type, bool isLiteral)
         {
             TypeSymbol? known = Types[ordinal];
-            if (known is null || (_fromLiteral[ordinal] && !isLiteral && type.NonNull.IsNumeric))
+            if (known is null || (_fromLiteral[ordinal] && !isLiteral && Takes(type, known)))
             {
                 Types[ordinal] = type;
                 _fromLiteral[ordinal] = isLiteral;
                 return;
             }
 
-            if (known.IsSameAs(type) || (isLiteral && !_fromLiteral[ordinal] && known.NonNull.IsNumeric) || Accepts(known, type))
+            if (known.IsSameAs(type) || (isLiteral && !_fromLiteral[ordinal] && Takes(known, type)) || Accepts(known, type))
             {
                 return;
             }
@@ -189,6 +189,9 @@ internal sealed partial class Binder
 
             Conflict ??= (Parameters[ordinal], known, type);
         }
+
+        /// <summary>Whether a literal of the second type can be of the first: 1 can be a float, but 1.5 cannot be an int.</summary>
+        private static bool Takes(TypeSymbol to, TypeSymbol literal) => to.NonNull.IsNumeric && (to.NonNull.IsFloat || !literal.IsFloat);
 
         /// <summary>Whether a value of the second type converts by itself to the first.</summary>
         private static bool Accepts(TypeSymbol to, TypeSymbol from) =>
