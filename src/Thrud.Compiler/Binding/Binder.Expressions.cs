@@ -568,8 +568,7 @@ internal sealed partial class Binder
         // The fields and properties of a type are only named alone.
         switch (found)
         {
-            case GlobalSymbol { IsPrivate: true, Owner: { } owner } hidden when !IsAround(owner):
-                Error(Codes.PrivateMember, syntax, hidden.Name, owner.Name);
+            case GlobalSymbol { Owner: { } owner } member when !CanSee(member, owner, member.IsPrivate, isProtected: false, syntax):
                 return new BoundErrorExpression(syntax);
             case VariableSymbol variable:
                 return ReadVariable(syntax, variable);
@@ -1108,8 +1107,7 @@ internal sealed partial class Binder
                 case LocalSymbol { IsMutable: false } local when isIncrement:
                     Error(Codes.IncrementLet, target, local.Name);
                     return null;
-                case GlobalSymbol { IsPrivate: true, Owner: { } owner } global when !IsAround(owner):
-                    Error(Codes.PrivateMember, target, global.Name, owner.Name);
+                case GlobalSymbol { Owner: { } owner } global when !CanSee(global, owner, global.IsPrivate, isProtected: false, target):
                     return null;
                 case VariableSymbol variable when _enclosing is not null && IsOuter(variable):
                     return CapturePlace(target, variable);
@@ -2001,6 +1999,12 @@ internal sealed partial class Binder
             {
                 receiver = new BoundConversion(receiver.Syntax, receiver, recorded.Owner!.Type.As(receiver.Type.View), isExplicit: false, null);
             }
+        }
+
+        else
+        {
+            // What another package keeps for itself does not change which one is called.
+            candidates = SeenOf(candidates);
         }
 
         // With a single candidate, the parameters give the arguments their expected types.

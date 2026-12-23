@@ -256,7 +256,7 @@ public sealed class SemanticDiagnosticTests
         // Those of imports and of the names of modules need more than one module: HostModuleTests, ModuleImportTests and ModuleMetadataTests have them.
         HashSet<DiagnosticDescriptor> withOthers =
         [
-            Codes.ExternWithBody, Codes.NotImportable, Codes.ImportedTwice, Codes.DuplicateModule, Codes.PrivateToModule, Codes.ImportsItself,
+            Codes.ExternWithBody, Codes.NotImportable, Codes.ImportedTwice, Codes.DuplicateModule, Codes.PrivateToModule, Codes.InternalToPackage, Codes.ImportsItself,
             Codes.ModuleNamesDifferInCase, Codes.InvalidModuleName, Codes.ModuleAsValue, Codes.UnusedImport,
             Codes.ReferenceOutOfDate, Codes.CycleWithReference,
         ];

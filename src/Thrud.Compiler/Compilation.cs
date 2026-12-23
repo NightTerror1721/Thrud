@@ -131,7 +131,7 @@ public sealed class Compilation
             return new CompileResult(diagnostics, []);
         }
 
-        byte[][] files = ModuleEmitter.Emit(modules, references, _options.Metadata ? values.FindRunOthers() : null);
+        byte[][] files = ModuleEmitter.Emit(modules, references, _options.Metadata ? values.FindRunOthers() : null, _options.Package);
         return new CompileResult(diagnostics, [.. files.Select((file, i) => new CompiledModule(modules[i].Module.Module.Name, file))]);
     }
 
@@ -163,6 +163,16 @@ public sealed class Compilation
                     all.Add(reference.Name);
                     importers.Add(i < _trees.Length ? trees[i] : importers[i - _trees.Length]);
                 }
+            }
+        }
+
+        string package = _options.Package ?? "";
+        if (used.Exists(r => r.Metadata.Package != package))
+        {
+            context.Packages = [];
+            for (int i = 0; i < trees.Count; i++)
+            {
+                context.Packages.Add(trees[i].Source, i < _trees.Length ? package : used[i - _trees.Length].Metadata.Package);
             }
         }
 

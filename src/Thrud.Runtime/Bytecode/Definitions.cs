@@ -65,7 +65,7 @@ public enum TypeFlags : byte
     Public = 1,
     Abstract = 2,
 
-    /// <summary>For the modules of the same mod: the host does not find it by name.</summary>
+    /// <summary>For the modules of the same package: the host does not find it by name.</summary>
     Internal = 4,
 
     /// <summary>
@@ -74,8 +74,8 @@ public enum TypeFlags : byte
     /// </summary>
     Shared = 8,
 
-    /// <summary>It has <see cref="TypeDefinition.ConvertedFrom"/>.</summary>
-    Converted = 16,
+    /// <summary>It has <see cref="TypeDefinition.Shapes"/>.</summary>
+    Shaped = 16,
 }
 
 public sealed record FieldDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset);
@@ -127,19 +127,20 @@ public sealed class TypeDefinition
     internal void Add(InterfaceImplementation implementation) => _interfaces = [.. _interfaces, implementation];
 
     /// <summary>
-    /// For a shared interface, the names of the shared types that convert to it by variance, as
-    /// <c>Source&lt;a::Orc&gt;</c> to <c>Source&lt;a::Creature&gt;</c>: a class that has one, or that is or derives from
-    /// one, has this interface too, whichever module makes it.
+    /// For a shared type whose instances convert by variance, what it is among the <see cref="ThrudModule.Shapes"/>:
+    /// more than one if the compiler knows it by several, such as with <c>readonly</c> in an argument or without. A
+    /// class that has or is an instance that converts to an interface has this one too, whichever modules define them.
+    /// For the interface that says whether an object is of a type, or of one that converts to it, that type.
     /// </summary>
-    public string[] ConvertedFrom { get => _convertedFrom; init => SetConversions(value); }
+    public int[] Shapes { get => _shapes; init => SetShapes(value); }
 
-    private string[] _convertedFrom = [];
+    private int[] _shapes = [];
 
-    /// <summary>For <see cref="ModuleBuilder.SetConversions"/>.</summary>
-    internal void SetConversions(string[] from)
+    /// <summary>For <see cref="ModuleBuilder.SetShapes"/>.</summary>
+    internal void SetShapes(int[] shapes)
     {
-        _convertedFrom = from;
-        _flags = from.Length > 0 ? _flags | TypeFlags.Converted : _flags & ~TypeFlags.Converted;
+        _shapes = shapes;
+        _flags = shapes.Length > 0 ? _flags | TypeFlags.Shaped : _flags & ~TypeFlags.Shaped;
     }
 
     /// <summary>For <see cref="ModuleBuilder.Publish(int, bool)"/>.</summary>
@@ -215,7 +216,7 @@ public enum FunctionFlags : ushort
     /// <summary>A <c>co fn</c>: it may contain <see cref="OpCode.Yield"/>.</summary>
     Coroutine = 2,
 
-    /// <summary>For the other modules of its mod: they can import it, and the host does not see it.</summary>
+    /// <summary>For the other modules of its package: they can import it, and the host does not see it.</summary>
     Internal = 4,
 }
 
@@ -275,7 +276,7 @@ public readonly record struct FrameLayout(int Shared, int Strong, int Weak, int 
     public int Size => FirstWindow + Window;
 }
 
-/// <param name="IsInternal">Not public, but the other modules of its mod can import it.</param>
+/// <param name="IsInternal">Not public, but the other modules of its package can import it.</param>
 public sealed record GlobalDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset, bool IsPublic, bool IsInternal = false, bool IsShared = false);
 
 public enum ImportKind : byte

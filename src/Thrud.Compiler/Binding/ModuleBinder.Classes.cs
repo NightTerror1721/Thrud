@@ -240,6 +240,12 @@ internal sealed partial class ModuleBinder
                 continue;
             }
 
+            if (inherited is not null && IsHiddenFrom(structure, inherited))
+            {
+                Error(Codes.InternalToPackage, name, inherited.Owner!.Name, method.Name);
+                continue;
+            }
+
             if (inherited is not { IsVirtual: true })
             {
                 Error(Codes.NothingToOverride, name, method.Name, structure.Name);
@@ -351,6 +357,7 @@ internal sealed partial class ModuleBinder
     private void CheckReadonly(StructSymbol structure, FunctionSymbol required, FunctionSymbol found)
     {
         TakeVisibility(structure, required, found);
+        NotePublic(found, found != required && found.Owner == structure && VisibilityOf(required.Owner!) == Visibility.Public);
         if (required.IsReadonly && !found.IsReadonly && required.Property is null)
         {
             Error(Codes.NotReadonly, found.Owner == structure && found.NameToken is { } name ? name : NameOf(structure), found.Name, required.Owner!.Name);
@@ -381,14 +388,14 @@ internal sealed partial class ModuleBinder
     /// A method of the class, or of a parent, that matches a method of an interface in name and parameters, with the
     /// same result or a more specific one that needs no conversion.
     /// </summary>
-    private static FunctionSymbol? Implementation(StructSymbol structure, FunctionSymbol required)
+    private FunctionSymbol? Implementation(StructSymbol structure, FunctionSymbol required)
     {
         for (StructSymbol? type = structure; type is not null; type = type.Parent)
         {
             foreach (Symbol member in type.LookupOwn(required.Name))
             {
                 if (member is FunctionSymbol { FunctionKind: FunctionKind.Method, IsPrivate: false } found
-                    && SameParameters(found, required) && Binder.KeepsRepresentation(found.ReturnType, required.ReturnType))
+                    && SameParameters(found, required) && !IsHiddenFrom(structure, found) && Binder.KeepsRepresentation(found.ReturnType, required.ReturnType))
                 {
                     return found;
                 }

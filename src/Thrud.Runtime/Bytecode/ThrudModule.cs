@@ -44,6 +44,9 @@ public sealed unsafe class ThrudModule : IDisposable
 
     public IReadOnlyList<TypeDefinition> Types { get; private set; } = [];
 
+    /// <summary>What the types with <c>in T</c> or <c>out T</c> are, for the conversions between instances of different modules.</summary>
+    public IReadOnlyList<VariantShape> Shapes { get; private set; } = [];
+
     public IReadOnlyList<FunctionDefinition> Functions { get; private set; } = [];
 
     public IReadOnlyList<ImportDefinition> Imports { get; private set; } = [];
@@ -252,22 +255,43 @@ public sealed unsafe class ThrudModule : IDisposable
                 Name = name, Kind = kind, Flags = flags, Parent = parent, Size = size, Alignment = alignment,
                 Fields = fields, VTableLength = slots, VirtualMethods = virtuals, Interfaces = interfaces,
                 Methods = methods, ElementKind = r.Enum(FieldKind.Struct), ElementType = r.Int32(),
-                TypeArguments = r.Int32Array(), LayoutHash = r.UInt64(), ConvertedFrom = flags.HasFlag(TypeFlags.Converted) ? Names(ref r) : [],
+                TypeArguments = r.Int32Array(), LayoutHash = r.UInt64(), Shapes = flags.HasFlag(TypeFlags.Shaped) ? r.Int32Array() : [],
             };
         }
 
         Types = types;
-
-        static string[] Names(ref ByteReader r)
+        if (Array.Exists(types, t => t.Shapes.Length > 0))
         {
-            var names = new string[r.Count(4)];
-            for (int i = 0; i < names.Length; i++)
+            ReadShapes(ref r);
+        }
+    }
+
+    private void ReadShapes(ref ByteReader r)
+    {
+        var shapes = new VariantShape[r.Count(17)];
+        for (int i = 0; i < shapes.Length; i++)
+        {
+            string name = r.String(), head = r.String();
+            var flags = (ShapeFlags)r.Byte();
+            var arguments = new ShapeArgument[r.Count(5)];
+            for (int a = 0; a < arguments.Length; a++)
             {
-                names[i] = r.String();
+                int shape = r.Int32(), how = r.Byte();
+                arguments[a] = new ShapeArgument(shape, (ArgumentRule)(how & 3), (how & 4) != 0, (how & 8) != 0);
             }
 
-            return names;
+            shapes[i] = new VariantShape(name, head, flags, arguments, r.Int32Array());
+            Check(Array.TrueForAll(arguments, a => IsShape(a.Shape) && a.Rule <= ArgumentRule.In) && Array.TrueForAll(shapes[i].Bases, IsShape), name, "shape");
         }
+
+        foreach (TypeDefinition type in Types)
+        {
+            Check(type.Shapes.Length == 0 || (type.Flags.HasFlag(TypeFlags.Shared) && Array.TrueForAll(type.Shapes, IsShape)), type.Name, "shape");
+        }
+
+        Shapes = shapes;
+
+        bool IsShape(int index) => (uint)index < (uint)shapes.Length;
     }
 
     private void ReadImports(ByteReader r, Dictionary<string, Signature> signatures)

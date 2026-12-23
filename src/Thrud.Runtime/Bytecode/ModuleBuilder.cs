@@ -42,6 +42,9 @@ public sealed class ModuleBuilder
     /// <summary>Whether to write the debug section.</summary>
     public bool IncludeDebugInfo { get; set; } = true;
 
+    /// <summary>The types that <see cref="SetShapes"/> gives, and those they mention.</summary>
+    public IReadOnlyList<VariantShape> Shapes { get; set; } = [];
+
     /// <summary>What other modules need to be compiled against the file; null for none.</summary>
     public ModuleMetadata? Metadata { get; set; }
 
@@ -68,10 +71,10 @@ public sealed class ModuleBuilder
         _types[type].Add(implementation);
     }
 
-    /// <summary>Gives a shared interface already defined its <see cref="TypeDefinition.ConvertedFrom"/>.</summary>
-    public void SetConversions(int type, string[] from) => _types[type].SetConversions(from);
+    /// <summary>Gives a shared type already defined its <see cref="TypeDefinition.Shapes"/>.</summary>
+    public void SetShapes(int type, int[] shapes) => _types[type].SetShapes(shapes);
 
-    /// <summary>Lets other modules import a type already defined: of any mod, or only those of its own.</summary>
+    /// <summary>Lets other modules import a type already defined: of any package, or only those of its own.</summary>
     public void Publish(int type, bool isPublic) => _types[type].Publish(isPublic);
 
     /// <summary>The same for a function that is not public, by its index, with the name that they import it by.</summary>
@@ -384,13 +387,28 @@ public sealed class ModuleBuilder
             w.Int32(FinalType(type.ElementType));
             w.Int32Array(Array.ConvertAll(type.TypeArguments, FinalType));
             w.UInt64(type.ComputeLayoutHash());
-            if (type.Flags.HasFlag(TypeFlags.Converted))
+            if (type.Flags.HasFlag(TypeFlags.Shaped))
             {
-                w.Int32(type.ConvertedFrom.Length);
-                foreach (string from in type.ConvertedFrom)
+                w.Int32Array(type.Shapes);
+            }
+        }
+
+        if (Shapes.Count > 0)
+        {
+            w.Int32(Shapes.Count);
+            foreach (VariantShape shape in Shapes)
+            {
+                w.String(shape.Name);
+                w.String(shape.Head);
+                w.Byte((byte)shape.Flags);
+                w.Int32(shape.Arguments.Length);
+                foreach (ShapeArgument argument in shape.Arguments)
                 {
-                    w.String(from);
+                    w.Int32(argument.Shape);
+                    w.Byte((byte)((int)argument.Rule | (argument.IsNullable ? 4 : 0) | (argument.IsReadonly ? 8 : 0)));
                 }
+
+                w.Int32Array(shape.Bases);
             }
         }
 

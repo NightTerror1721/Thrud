@@ -154,7 +154,8 @@ internal static class Declarations
     /// <param name="outline">Of its source.</param>
     /// <param name="runsOthers">Whether a function can run code of other modules.</param>
     /// <param name="compiledIn">What others have of a type besides its layout.</param>
-    public static ModuleMetadata MetadataOf(ModuleSymbol module, Outline outline, Predicate<FunctionSymbol> runsOthers, Func<StructSymbol, string?> compiledIn)
+    /// <param name="package">The one that the module is of; null for none.</param>
+    public static ModuleMetadata MetadataOf(ModuleSymbol module, string? package, Outline outline, Predicate<FunctionSymbol> runsOthers, Func<StructSymbol, string?> compiledIn)
     {
         var declarations = new SortedDictionary<string, ulong>(StringComparer.Ordinal);
         List<(string, string)> open = [];
@@ -202,6 +203,7 @@ internal static class Declarations
         return new ModuleMetadata
         {
             ModuleName = module.Name,
+            Package = package ?? "",
             Declarations = [.. declarations.Select(d => (d.Key, d.Value))],
             SourcePath = module.Tree.Source.Path,
             Outline = outline.Text,

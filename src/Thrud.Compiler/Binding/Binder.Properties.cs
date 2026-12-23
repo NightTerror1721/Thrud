@@ -197,7 +197,7 @@ internal sealed partial class Binder
             return BindMapElement(syntax, receiver);
         }
 
-        List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. owner.Lookup(ModuleBinder.IndexerName).OfType<PropertySymbol>()] : [];
+        List<PropertySymbol> indexers = (type.Struct ?? type.Class) is { } owner ? [.. SeenOf(owner.Lookup(ModuleBinder.IndexerName)).OfType<PropertySymbol>()] : [];
         if (_owner.HasExtensions && ExtensionMembers(syntax, type, ModuleBinder.IndexerName) is { } added)
         {
             indexers = Recorded(syntax, ModuleBinder.IndexerName)?.Property is { } recorded ? [recorded] : [.. added.OfType<PropertySymbol>()];

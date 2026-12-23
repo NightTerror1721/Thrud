@@ -144,7 +144,7 @@ Users can define implicit (`implicit operator T(x: S)`) and explicit (`operator 
 - `const`: numbers, `bool`, `char`, `string`, enums, structs and tuples of those, `T[N]` and `const` collections. Its value uses literals, other constants, operators and `const fn` ([compile-time evaluation](language.md#compile-time-evaluation): `const fn`, `const` parameters, constant generic parameters `<const N: int>`, `const(…)`, `const if`, `const match`, `const for`, reflection with `std.meta`, `Build` and `extern const`). `const assert(cond, "message")` checks a condition when compiling. It can be global, local or a member (implicitly static). Overflow or division by zero in it is a compile error, and so are constants that depend on each other. Changing one recompiles the modules that use it.
 - Destructuring works with tuples only, nested or not: `let (name, (w, h)) = f()`. Structs use patterns.
 - A variable lives from its declaration to the end of the block. Names can be repeated in blocks that do not contain each other. A local can hide a field (reached with `this.`) or a global (reached with `module.`).
-- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: int { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole mod write.
+- Globals always have an initial value. An exception while initializing them prevents the module from loading. Accessors can restrict writing: `public prop score: int { get; private set } = 0`, where `private` means this module, or `internal set` to let the whole package write.
 - `_ = f()` discards a result on purpose. Ignoring one without it is allowed, except for functions with `[MustUse]`.
 
 ## Operators
@@ -269,7 +269,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 - `: this(…)` goes alone in the header. Constructors that call each other in a circle are an error.
 - `super(…)` goes in the header, once, first unless the parent's constructor is open: rules in [language.md](language.md#order-of-construction). If omitted, the parent's constructor without parameters is called. Constructors are not inherited.
 - **Static** members have one value per instance of the script, and one per combination of type arguments in a generic class. They are reached through the type, not through an object. `static constructor { }` is single, without parameters, and runs after the initial values of the static fields.
-- **Inheritance:** the parent goes first after `:`. Classes visible from the module can be inherited, also `public` ones of other mods; an `extern class` cannot.
+- **Inheritance:** the parent goes first after `:`. Classes visible from the module can be inherited, also `public` ones of other packages; an `extern class` cannot.
 - `override` needs the same parameters, result and visibility. Redeclaring a visible member of the parent without `override` is an error. `private` and `static` members cannot be `virtual`.
 - `abstract` members have no body and need an `abstract` class, which cannot be created. `sealed` on a class forbids inheriting; `sealed override` forbids overriding further.
 - `private` is per type, not per object.
@@ -320,7 +320,7 @@ Besides the table in [language.md](language.md#pattern-matching):
 
 - Operators have no `this`; the order of operands counts, so `a * 2` and `2 * a` are two operators. They are inherited, and picked as a call with overloads.
 - `++` and `--`: the step `operator ++(a: T) -> T`, and the forms `operator prefix ++(ref x: T)` and `operator postfix ++(ref x: T)`, each optional. A `readonly` type cannot have them, except the step.
-- Extensions can have methods, `co fn`, computed properties, and static members without storage. They see what any code of their module sees: `public` members, and `internal` ones if the type is of the same mod; never `private` or `protected` ones.
+- Extensions can have methods, `co fn`, computed properties, and static members without storage. They see what any code of their module sees: `public` members, and `internal` ones if the type is of the same package; never `private` or `protected` ones.
 - They can extend structs (with methods that change them) and generic types, complete (`extend List<T>`) or with given arguments (`extend List<int>`).
 - They can also extend the types of the language, interfaces, enums, tuples and function types; not a type that can be null, a view, or a type parameter alone. The names in the extended type that name no type are the type parameters of the extension.
 - They exist where their module is imported. A member of the type wins over an extension, with a warning. Among extensions wins that of the nearest type: a class before its parents and interfaces, and given arguments before a type parameter. If two imported extensions offer the same and none is nearer, using it is an error.
@@ -468,7 +468,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 - Folder and file names must be valid identifiers. Two that differ only in case are an error.
 - `import a.b as c` and `import a.b.{X as Y}` rename. Imports go at the top, and cannot be conditional. Repeated imported names are an error, also against the module's own. Own names win over `std`. An unused import is a warning.
 - Modules can import each other; only global variables that need each other's first value are an error.
-- State belongs to the instance: two mods that import the same library have separate variables.
+- State belongs to the instance: two packages that import the same library in instances of their own have separate variables.
 - If any module fails to load or link, none is loaded. Independent modules are initialized in order of name.
 
 ## Attributes, reflection and saving
@@ -498,7 +498,7 @@ The others are in [language.md](language.md#attributes-and-reflection). A value 
 - `on event(params) { … }` answers a module-level or `static` event; `co on` starts a coroutine each time. Several are allowed; they run in declaration order. Parameter types can be omitted.
 - Each host call costs `[Cost(n)]` instructions (1 by default). Up to 100 nested entries from the host.
 - Other .NET exceptions arrive as `HostException`, with a generic message.
-- Permissions: granted modules, and `[Capability("name")]` inside them. `[module: Requires(…)]` and `[module: Api("game.api", "1.2")]` in mods; `Host.has("path")` and `Host.version` are constants.
+- Permissions: granted modules, and `[Capability("name")]` inside them. `[module: Requires(…)]` and `[module: Api("game.api", "1.2")]` in scripts; `Host.has("path")` and `Host.version` are constants.
 - Snippets cannot declare types or globals, or import.
 - Batches: the host gives a `Span` of `extern struct`s with the same layout on both sides, and the script changes them in place.
 - A script cannot know whether it runs in the VM, as IL or as generated C#.

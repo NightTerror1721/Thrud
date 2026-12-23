@@ -11,7 +11,7 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// registers whose values are dead.
 /// </summary>
 /// <remarks>
-/// Compilation time is load time for mods, so this allocates almost nothing: the sets of every block live in
+/// Compilation time is load time for what is compiled when it is loaded, so this allocates almost nothing: the sets of every block live in
 /// one rented array of words, the operands of each opcode come from a table, and the scan sorts in place.
 /// Only the result array is new.
 /// </remarks>

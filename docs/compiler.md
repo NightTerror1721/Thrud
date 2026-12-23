@@ -7,9 +7,9 @@ The design of the compiler and the plan for building it. It is not implemented y
 ## Goals
 
 1. **The code it produces is fast.** Static types pick specialized instructions, and the compiled code of a benchmark must run as fast as the same benchmark written by hand in bytecode. The benchmarks in `benchmarks/Thrud.Benchmarks/Vm` are the reference.
-2. **It compiles fast and light.** Mods and level scripts are compiled from source when they are loaded, often on the player's machine, so compilation time is part of loading time, and what the compiler allocates is garbage the game's process has to collect. Time, bytes allocated and collections are measured for each stage from the first phase (see [Compile-time cost](#compile-time-cost)).
+2. **It compiles fast and light.** Much code is compiled from source when it is loaded, often on the user's machine, so compilation time is part of loading time, and what the compiler allocates is garbage the host's process has to collect. Time, bytes allocated and collections are measured for each stage from the first phase (see [Compile-time cost](#compile-time-cost)).
 3. **It runs anywhere the runtime runs.** No reflection, no dynamic code, no `System.Linq.Expressions`, so it publishes with NativeAOT and with other ahead-of-time toolchains. It depends only on `Thrud.Runtime`.
-4. **Errors help.** Every mistake in a script is a diagnostic with a code, a position and a message a modder can understand. A user error never throws a .NET exception. One error does not hide the rest: parsing and checking recover and continue.
+4. **Errors help.** Every mistake in a script is a diagnostic with a code, a position and a message that any user can understand. A user error never throws a .NET exception. One error does not hide the rest: parsing and checking recover and continue.
 5. **One meaning, three outputs.** The typed representation fixes every decision (evaluation order, conversions, overflow, which method is called), so the VM, IL and C# backends only translate it.
 6. **Ready for tools.** Positions, symbols and types are kept so that an editor service (diagnostics while typing, hover, go to definition, completion) can be built on the same compiler later, without a second parser.
 
@@ -1478,15 +1478,16 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 
 ### Phase 11: modules
 
-**Decided (22 Dec 2026):** it is built in seven pull requests:
+**Decided (22 Dec 2026):** it is built in eight pull requests:
 
 1. Imports of functions, global variables and constants between scripts.
 2. Types of other modules.
 3. Generic types and functions of other modules, and the extensions that they declare: code that is compiled in the module that uses it.
 4. The order of the initial values, by what each one reads.
 5. Metadata, and modules compiled apart.
-6. Attributes and reflection.
-7. Host modules with Thrud code.
+6. Variance between modules compiled apart, and packages.
+7. Attributes and reflection.
+8. Host modules with Thrud code.
 
 **First pull request, done (22 Dec 2026):** the scripts of a compilation see each other.
 
@@ -1498,7 +1499,7 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 - **Counting.** A call to another module counts as one that writes references, so nothing borrowed stays borrowed across it: the other module can change without this one being compiled again.
 - **Names of modules** made from the path must be valid names (TH2188), two that differ only in case are an error (TH2187), and an import that nothing uses is a warning (TH9013), except if its name starts with `_`.
 - **Not built yet:** more than one module of a cycle with initial values that are not constants, which came with the fourth pull request, and types of other modules, with the second.
-- **Mods.** All the modules of a compilation count as one mod: that another mod cannot import what is `internal` is checked when modules know their mod, in the sixth.
+- **Packages.** All the modules of a compilation are of one package: that another cannot import what is `internal` came when modules knew theirs, with the sixth.
 
 Compile cost. On a program of many files (`--stages modules`: 78 files that import each other, some in cycles, 10,146 lines and 219 KiB in all; each uses functions, variables and constants of two others), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
 
@@ -1539,16 +1540,16 @@ What each line costs in memory does not grow with the program: it is the same, w
 
 **Third pull request, done (22 Dec 2026):** generic functions and types of other modules, the default methods of their interfaces on structs and enums, and the extensions that they declare.
 
-- **Each module file has the code of the generics that it uses.** Two that use `first<int>` have it twice, and neither depends on what the other has. The alternative, one copy in the module that declares it, would change that file with each new use, and a mod cannot change the files of the game. The symbols are the same for the whole compilation, and each module maps them to its own copies when it writes the code (`ModuleSymbol.Own`).
-- **Generic code is bound with the names of the module that declares it**: its imports, its private functions and its extensions, not those of the module that uses it. What the code needs of the first module is published for its mod as `Internal`. Its errors point at that file, and an error that only some type arguments give points at the place that asked for them (TH2159).
+- **Each module file has the code of the generics that it uses.** Two that use `first<int>` have it twice, and neither depends on what the other has. The alternative, one copy in the module that declares it, would change that file with each new use, and a package cannot change the files of another. The symbols are the same for the whole compilation, and each module maps them to its own copies when it writes the code (`ModuleSymbol.Own`).
+- **Generic code is bound with the names of the module that declares it**: its imports, its private functions and its extensions, not those of the module that uses it. What the code needs of the first module is published for its package as `Internal`. Its errors point at that file, and an error that only some type arguments give points at the place that asked for them (TH2159).
 - **The types are one for the instance**, as the lists and tuples of the second pull request, by a name with the module: `other::Pool<int>`. A module that only names a class defines it without methods, and the first that makes objects gives them.
 - **Static fields of generic types are one for the instance too**, in a shared global. Values that are not constants, and the static constructor, run once: a module that uses the type of another one calls first in its `<init>` a function that gives them, unless a hidden `<ready>` says that it is done. With several scripts, reaching one of these fields takes one instruction more, `ExtGlobPtr`, also in the module of the type.
-- **Variance.** An object that one module makes as a `Source<Orc>` is a `Source<Creature>` in another that it does not know. The compiler sees all the instances of the compilation and says in each file which convert to the interfaces it names; the linker gives them to the classes. A call or a test costs what it did.
+- **Variance.** An object that one module makes as a `Source<Orc>` is a `Source<Creature>` in another that it does not know. The linker gives the interface to the class. At first the compiler listed in each file which types convert; since the sixth pull request the linker decides it. A call or a test costs what it did.
 - **Groups.** Definitions of modules that import each other are checked together, before any copy is made: which need the class of their arguments, and which would grow without end (TH2157), can depend on all of them.
 - **Extensions** come with any import of their module, so an import used only for them is used (no TH9013). Two of different modules for the same type and name are ambiguous (TH2022), unless one is nearer; private members of others are not seen.
 - **`other.Pool<int>.made`, `other.Result<int>.Ok(1)` and `other.first<int>`** as a value work as they do without the module.
 - **Traces** name the module of the code: a failure inside `first<int>` of `other` is `other.first<int>`, with the line of that file, whichever file has the copy.
-- **Not built yet:** with modules compiled apart, a change in the body of a generic did not make the files that copied it old, which came with the fifth pull request; and conversions by variance are only known between modules compiled together.
+- **Not built yet:** with modules compiled apart, a change in the body of a generic did not make the files that copied it old, which came with the fifth pull request; and conversions by variance were only known between modules compiled together, until the sixth.
 
 Compile cost. On a program of many files that use each other's generic code (`--stages modulegenerics`: 10,198 lines and 306 KiB in all, some files in cycles; each declares a generic class with a static field, a generic struct and function, an interface with a default method and an extension, and uses those of two others with several types), CoreCLR, with `DOTNET_gcConcurrent=0`, one run:
 
@@ -1600,7 +1601,7 @@ The 41 generated files of earlier phases give the same modules, byte for byte.
 - **Initial values of a type of a reference** are compiled again in each module that uses them, as those of generic types are.
 - **Errors in a reference** mean that it was compiled with versions of others that have changed: one error, TH2192, says which file to compile again. A source and a reference that import each other is TH2193.
 - Two mistakes of before are fixed: in a cycle of modules, a static field of a generic type did not count what functions of later modules needed; and an instance of a generic class derived from one of `std` called the constructor of another module instead of its own.
-- **Not built yet:** conversions by variance between modules compiled apart. An object that `other` makes as a `Source<Orc>` is not a `Source<Creature>` in a module compiled against its file, unless `other` names that conversion too: a test gives false, and a call through it fails with an exception. It comes next, in the linker, with `internal` between mods.
+- **Not built yet:** conversions by variance between modules compiled apart, and `internal` between packages, which came with the sixth pull request.
 
 The tests of modules, and all the others, also run with each group of modules compiled apart (`THRUD_APART=1`), and give the same results.
 
@@ -1615,6 +1616,25 @@ Compile cost, on programs of many files that use each other (CoreCLR, one run on
 | Size of the files | 940 KB, with metadata 1,331 KB | 928 KB, with metadata 1,434 KB |
 
 These are the worst case, small files where everything uses the others. A single file of 10,014 lines goes from 222 to 266 KB and from 2,450 to 2,629 bytes per line. A third to a half of the growth is the hashes that each file keeps of what it uses. A game that ships its scripts compiled does not need the option.
+
+**Sixth pull request, done (23 Dec 2026):** conversions by variance between modules that no compilation saw together, and packages.
+
+- **Shapes instead of lists.** A file listed, for each interface with `in T` or `out T`, the names of the types that convert to it, which only works if the compiler sees them all. Now it describes what each of those types is (`TypeShapes`): the generic type, each argument with its rule and whether it is nullable or `readonly`, and the classes and interfaces above. The linker (`VariantTypes`) compares the new ones with the known ones, in either order of loading, and forgets them if the load fails. A module without such types has the same file as before.
+- **The rules are written twice**, in the compiler (`Binder.KeepsRepresentation`) and in the linker. A test compares them on every pair of 70 types inside seven others, 34,300 pairs, with the modules compiled apart and loaded in both orders. At run time types that differ only in a `readonly` inside are one, which converts if any of them does.
+- **Types that ask about themselves**, as `class C: Sink<Sink<C>>`, end at the same depth as in the compiler, and one comparison looks at 20,000 arguments at most.
+- **Packages.** `CompilationOptions.Package` says of which one the sources are, and the metadata keeps it. If a reference is of another, what is not `public` there is hidden (TH2194): names in imports and after a module, members, constructors, overloads, extensions, and what a class could override or use to implement an interface. `protected` still reaches the subclasses of any package. When all are of the same one nothing is looked at.
+- **A member without a word that implements a `public` interface is public**, as the language says, also a field or an event that does.
+- **The linker does not check it**, because the public generic code of a package, compiled into another, uses what is internal in its own.
+
+Compile cost, on a program made of this (`--stages modulevariance`: 10,183 lines in files where each converts objects of the one before), CoreCLR, one run on a machine in use, so memory is more exact than time:
+
+| | Lists of names | Shapes |
+|---|---|---|
+| Emit | 58 to 62 ms, 5,524 bytes per line | 12 to 13 ms, 1,910 bytes per line |
+| Size of the files | 3,205 KB | 845 KB |
+| Loading them all, the best of 40 | 9 to 13 ms | 8 to 10 ms |
+
+The lists grew with the square of the program. Comparing still does, in the linker: a program where a thousand classes convert to a thousand interfaces each loads in 155 ms, and took 130 with the lists. The other 42 generated programs give the same modules, byte for byte.
 
 ### Where the rest of the roadmap fits
 

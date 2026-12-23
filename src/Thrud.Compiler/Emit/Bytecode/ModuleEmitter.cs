@@ -18,8 +18,9 @@ internal static class ModuleEmitter
     /// </summary>
     /// <param name="references">The modules compiled before that these use.</param>
     /// <param name="runOthers">To write metadata, the functions that can run code of modules not known; null for files without it.</param>
+    /// <param name="package">The one that the modules are of, for their metadata.</param>
     public static byte[][] Emit(
-        IReadOnlyList<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)> modules, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers)
+        IReadOnlyList<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)> modules, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, string? package)
     {
         var session = new Session();
         var outputs = new Output[modules.Count];
@@ -33,7 +34,7 @@ internal static class ModuleEmitter
 
         if (runOthers is not null || references.Count > 0)
         {
-            Describe(outputs, references, runOthers, session);
+            Describe(outputs, references, runOthers, package, session);
         }
 
         foreach (Output output in outputs)
@@ -53,7 +54,10 @@ internal static class ModuleEmitter
 
         if (outputs is [{ Module.HasOthers: true }, ..])
         {
-            AddConversions(outputs);
+            foreach (Output output in outputs)
+            {
+                output.Types.GiveShapes();
+            }
         }
 
         return Array.ConvertAll(outputs, o => o.Builder.Build());
@@ -63,7 +67,7 @@ internal static class ModuleEmitter
     /// Gives each file its metadata, if it has it, and what it depends on of others that have it, those of the same
     /// compilation among them: each file can be compiled again alone.
     /// </summary>
-    private static void Describe(Output[] outputs, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, Session session)
+    private static void Describe(Output[] outputs, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, string? package, Session session)
     {
         var dependencies = new Dependencies();
         foreach (ModuleSymbol module in references)
@@ -80,7 +84,7 @@ internal static class ModuleEmitter
             dependencies.Add(module.Name, outline);
             if (runOthers is not null)
             {
-                ModuleMetadata metadata = Declarations.MetadataOf(module, outline, runOthers.Contains, TypeTable.CompiledInOf);
+                ModuleMetadata metadata = Declarations.MetadataOf(module, package, outline, runOthers.Contains, TypeTable.CompiledInOf);
                 output.Builder.Metadata = metadata;
                 session.Declarations.Add(module.Name, metadata.Declarations.ToDictionary(d => d.Name, d => d.Hash, StringComparer.Ordinal));
             }
@@ -95,27 +99,6 @@ internal static class ModuleEmitter
                 {
                     output.Builder.DependOn(of.Key, known);
                 }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Says, in each module that names an interface with <c>in T</c> or <c>out T</c>, which types of any module convert
-    /// to it: the one that writes a class does not know with which others an object of it will be seen.
-    /// </summary>
-    private static void AddConversions(Output[] outputs)
-    {
-        var instances = new Dictionary<StructSymbol, HashSet<StructSymbol>>();
-        foreach (Output output in outputs)
-        {
-            output.Types.CollectVariant(instances);
-        }
-
-        if (instances.Count > 0)
-        {
-            foreach (Output output in outputs)
-            {
-                output.Types.SetConversions(instances);
             }
         }
     }
@@ -585,50 +568,45 @@ internal static class ModuleEmitter
             }
         }
 
-        /// <summary>Adds the types with <c>in T</c> or <c>out T</c> that the module has, by their definitions: interfaces, classes and boxes.</summary>
-        public void CollectVariant(Dictionary<StructSymbol, HashSet<StructSymbol>> instances)
+        /// <summary>
+        /// Says what each type with <c>in T</c> or <c>out T</c> of the module is, and each one that it tests for: the
+        /// module that writes a class does not know with which others an object of it will be seen.
+        /// </summary>
+        public void GiveShapes()
         {
-            foreach (TypeSymbol used in _indexes.Keys)
+            var shapes = new TypeShapes();
+            var found = new SortedDictionary<int, List<int>>();
+            foreach ((TypeSymbol used, int index) in _indexes)
             {
                 if (used.Struct is { IsClass: true } type && (type.Boxed?.Struct ?? type) is { Generic.HasVariance: true } value)
                 {
-                    (CollectionsMarshal.GetValueRefOrAddDefault(instances, value.Definition, out _) ??= []).Add(type);
-                }
-            }
-        }
-
-        /// <summary>Gives each interface of the module, and each one that it tests for, the names of the types of any module that convert to it.</summary>
-        public void SetConversions(Dictionary<StructSymbol, HashSet<StructSymbol>> instances)
-        {
-            var done = new HashSet<int>();
-            foreach ((TypeSymbol used, int index) in _indexes)
-            {
-                if (used.Struct is { IsInterface: true, Generic.HasVariance: true } contract && done.Add(index))
-                {
-                    Set(index, contract, SharedNames.Of(contract.Type), instances[contract.Definition]);
+                    Add(index, value);
                 }
             }
 
             foreach ((StructSymbol tested, int index) in _tests ?? [])
             {
-                Set(index, tested, null, instances.GetValueOrDefault(tested.Definition) ?? []);
+                Add(index, tested);
             }
 
-            void Set(int index, StructSymbol to, string? own, HashSet<StructSymbol> all)
+            foreach ((int index, List<int> known) in found)
             {
-                var names = new SortedSet<string>(StringComparer.Ordinal);
-                foreach (StructSymbol from in all)
+                _builder.SetShapes(index, [.. known]);
+            }
+
+            _builder.Shapes = shapes.All;
+
+            void Add(int index, StructSymbol type)
+            {
+                if (!found.TryGetValue(index, out List<int>? known))
                 {
-                    StructSymbol value = from.Boxed?.Struct ?? from;
-                    if ((value == to || VariantTypes.Converts(value, to)) && SharedNames.Of(from.Type) is var name && name != own)
-                    {
-                        names.Add(name);
-                    }
+                    found.Add(index, known = []);
                 }
 
-                if (names.Count > 0)
+                int shape = shapes.Of(type.Type);
+                if (!known.Contains(shape))
                 {
-                    _builder.SetConversions(index, [.. names]);
+                    known.Add(shape);
                 }
             }
         }

@@ -1135,6 +1135,36 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Modules that convert by variance objects of others: each declares classes, sources and sinks of them, and tests
+    /// and calls those of the module before by what they convert to.
+    /// </summary>
+    public static string[] GenerateModuleVariance(int lines)
+    {
+        var files = new List<string>
+        {
+            "module game.base\n\ninterface Source<out T> {\n  fn get() -> T\n}\n\ninterface Sink<in T> {\n  fn put(x: T) -> int\n}\n\n"
+            + "class Creature {\n  let life: int = 1\n}\n\nclass Beast: Creature { }\n",
+        };
+        for (int m = 0, written = 0; written < lines; m++)
+        {
+            var text = new StringBuilder($"module game.part{m}\n\nimport game.base.{{Source, Sink, Creature, Beast}}\n").Append(m > 0 ? $"import game.part{m - 1} as before\n\n" : "\n");
+            for (int k = 0; k < 4; k++)
+            {
+                text.Append($"class Orc{k}: Beast {{ }}\n\nclass Nest{k}: Source<Orc{k}> {{\n  fn get() -> Orc{k} => Orc{k}()\n}}\n\n")
+                    .Append($"class Cage{k}: Sink<Creature> {{\n  fn put(x: Creature) -> int => x.life + {k}\n}}\n\n")
+                    .Append($"fn use{k}(x: any, y: any) -> int {{\n  var found = 0\n  if let s = x as Source<Creature> {{ found = s.get().life }}\n")
+                    .Append($"  if let s = y as Sink<Beast> {{ return found + s.put(Orc{k}()) }}\n  return found\n}}\n\n")
+                    .Append($"fn run{k}() -> int => use{k}({(m > 0 ? "before." : "")}Nest{k}(), {(m > 0 ? "before." : "")}Cage{k}())\n\n");
+            }
+
+            files.Add(text.ToString());
+            written += CountLines(text);
+        }
+
+        return [.. files];
+    }
+
+    /// <summary>
     /// Many files with values given when loading, in groups of four that import each other: per block, a class with static
     /// fields and a static constructor, lists made through a function that takes another, and values that use some
     /// written after them and some of the next module.

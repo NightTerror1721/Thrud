@@ -24,6 +24,15 @@ internal sealed class ModuleContext(TypePool? types = null)
     /// <summary>The errors found while completing instances of generic types, which count only when their definition has none.</summary>
     public List<(StructSymbol Type, Diagnostics.DiagnosticBag Found)> TypeErrors { get; } = [];
 
+    /// <summary>
+    /// The package of each script, by its file; null when all are of the same, as in most compilations, and then nothing
+    /// that is <c>internal</c> is hidden.
+    /// </summary>
+    public Dictionary<SourceText, string>? Packages { get; set; }
+
+    /// <summary>With <see cref="Packages"/>, the members that are public without saying it, because what they implement is.</summary>
+    public HashSet<Symbol> PublicByContract => field ??= [];
+
     public ModuleSymbol? Find(string name) => _modules.GetValueOrDefault(name);
 
     public bool TryAdd(ModuleSymbol module)

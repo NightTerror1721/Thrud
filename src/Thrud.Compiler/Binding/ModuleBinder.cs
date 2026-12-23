@@ -2308,7 +2308,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                     // Types of different modules with the same name.
                     foreach (FunctionSymbol function in overloads)
                     {
-                        function.ExportName = $"{function.ExportName}({Types(function, SharedNames.Of)})";
+                        function.ExportName = $"{function.ExportName}({Types(function, t => SharedNames.Of(t))})";
                     }
                 }
             }

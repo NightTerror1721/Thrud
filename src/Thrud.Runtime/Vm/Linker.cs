@@ -21,9 +21,6 @@ internal sealed unsafe class Linker(Instance instance)
     /// <summary>The shared globals that these modules brought.</summary>
     private readonly List<string> _madeGlobals = [];
 
-    /// <summary>The conversions that these modules brought.</summary>
-    private readonly List<(string From, nint To)> _madeConversions = [];
-
     /// <summary>The classes made while linking these modules, of which <see cref="Instance.Implementations"/> keeps the interfaces.</summary>
     private readonly List<nint> _madeClasses = [];
 
@@ -57,10 +54,7 @@ internal sealed unsafe class Linker(Instance instance)
             instance.SharedGlobals.Remove(name);
         }
 
-        foreach ((string from, nint to) in _madeConversions)
-        {
-            instance.Conversions[from].Remove(to);
-        }
+        instance.VariantTypes.Forget();
 
         for (int i = _changed.Count - 1; i >= 0; i--)
         {
@@ -159,6 +153,8 @@ internal sealed unsafe class Linker(Instance instance)
         {
             instance.AddModule(draft.Linked);
         }
+
+        instance.VariantTypes.Keep();
 
         return [.. order.Select(d => d.Linked)];
     }
@@ -797,36 +793,19 @@ internal sealed unsafe class Linker(Instance instance)
     /// </summary>
     private void AddConverted(List<Draft> drafts)
     {
+        VariantTypes variant = instance.VariantTypes;
         foreach (Draft draft in drafts)
         {
-            for (int i = 0; i < draft.Module.Types.Count; i++)
-            {
-                TypeDefinition definition = draft.Module.Types[i];
-                foreach (string from in definition.ConvertedFrom)
-                {
-                    if (definition.Kind != TypeKind.Interface || !definition.Flags.HasFlag(TypeFlags.Shared))
-                    {
-                        throw Invalid(definition.Name, "conversion");
-                    }
-
-                    nint to = (nint)draft.Context->Types[i];
-                    List<nint> known = CollectionsMarshal.GetValueRefOrAddDefault(instance.Conversions, from, out _) ??= [];
-                    if (!known.Contains(to))
-                    {
-                        known.Add(to);
-                        _madeConversions.Add((from, to));
-                    }
-                }
-            }
+            variant.Add(draft.Module, i => (nint)draft.Context->Types[i]);
         }
 
-        if (instance.Conversions.Count == 0)
+        if (!variant.HasConversions)
         {
             return;
         }
 
         var targets = new Dictionary<nint, List<nint>>();
-        foreach ((string from, List<nint> to) in instance.Conversions)
+        foreach ((string from, List<nint> to) in variant.Conversions)
         {
             if (to.Count > 0 && instance.SharedTypes.TryGetValue(from, out nint type))
             {

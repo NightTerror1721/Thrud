@@ -330,7 +330,7 @@ readonly struct Color { let r: u8; let g: u8; let b: u8 }
 - **Read-only is not immutable:** whoever holds the same object without `readonly` can change it, and the read-only holder sees the change.
 - Read-only views make classes, structs and enums covariant: `readonly List<Orc>` is a `readonly List<Creature>` ([variance](#variance)). `ReadOnlyList` and `ReadOnlyMap` exist to accept arrays and lists with one type.
 
-**In the VM:** nothing: no instruction and no check. Signatures in module metadata record `readonly`, so the compiler checks calls across modules. A struct method that is not `readonly` receives the fields in registers and returns them changed; a `readonly fn` does not return them. For mods the security boundary is what the host's bindings expose: a view a mod must not change has no setters in its bindings.
+**In the VM:** nothing: no instruction and no check. Signatures in module metadata record `readonly`, so the compiler checks calls across modules. A struct method that is not `readonly` receives the fields in registers and returns them changed; a `readonly fn` does not return them. For untrusted code the security boundary is what the host's bindings expose: a view that it must not change has no setters in its bindings.
 
 ### Immutable: const
 
@@ -353,7 +353,7 @@ const Costs = [10, 20, 40]                      // constants are const int[]
 - **Generics:** `T: const I` accepts only `const` values that implement `I`. `const T` can be written inside generic code; on a value type argument it changes nothing.
 - **Not to be confused** with a `const` parameter, `fn blur(const radius: int)`, which asks for a value known when compiling ([constant parameters](#constant-parameters)). Before the name of a parameter, `const` means "known when compiling"; in a type, "immutable".
 - **Optimizations:** values read from a `const` object can stay in registers across calls, since nothing can change them; `[Pure]` functions with `const` arguments can be computed once.
-- **Between mods and the host:** a mod receives `const` data that another mod or the host validated, and no one can change it after the validation. Inside Thrud the compiler guarantees it, since mods are compiled from source; a host binding that gives a `const` value promises that the host will not change it.
+- **Between packages and the host:** a package receives `const` data that another one or the host validated, and no one can change it after the validation. Inside Thrud the compiler guarantees it, since untrusted code is compiled from source; a host binding that gives a `const` value promises that the host will not change it.
 
 **Immutable types:** `const struct`, `const class`, `const enum` and `const interface` declare a type whose every value is immutable, more strictly than `readonly`:
 
@@ -1500,26 +1500,27 @@ Modules reach each other through imports, and can import each other in cycles.
 import shop.items                        // items.Sword
 import shop.items as it                  // it.Sword
 import shop.items.{Sword, Rarity}        // Sword
-public import mymod.core.{Config}        // also offers it to whoever imports this module
+public import mylib.core.{Config}        // also offers it to whoever imports this module
 ```
 
-- A file is a module, named after its path from the mod's root: `ai/boss.thrud` in the mod `mymod` is `mymod.ai.boss`.
+- A file is a module, named after its path from the root of its package: `net/http.thrud` in the package `mylib` is `mylib.net.http`.
+- A **package** is a set of modules that are distributed together: an application, a library, a plugin or a mod. Whoever compiles it gives its name; the source does not.
 - A file contains declarations only: there is no loose code. Globals are initialized when loading, in the order of the file, except that a value goes after those it uses, itself or through the functions it calls. A value that needs itself does not compile.
 - The `std` module is always imported.
 - There is no `import shop.items.*`: it hides where each name comes from, and an update of the imported module could cause conflicts.
 
 ### Visibility
 
-Four levels, one word per declaration, and `internal` for the whole mod.
+Four levels, one word per declaration, and `internal` for the whole package.
 
 | Word | Inside a type | At top level |
 |---|---|---|
 | `private` | That type only (per type, not per object) | That file (module) only |
 | `protected` | The type and its subclasses, wherever they are | Not allowed |
-| `internal` | Every module of the same mod | Every module of the same mod |
-| `public` | Any mod that imports it | The same |
+| `internal` | Every module of the same package | Every module of the same package |
+| `public` | Any package that imports it | The same |
 
-A module still has to import another module of its own mod to use its `internal` names. There are no combinations such as C#'s `protected internal`.
+A module still has to import another module of its own package to use its `internal` names. There are no combinations such as C#'s `protected internal`.
 
 **When nothing is written:**
 
@@ -1535,12 +1536,13 @@ A module still has to import another module of its own mod to use its `internal`
 | `import` | Private to the module; `public import` offers it to whoever imports the module |
 | `extern` declarations of host modules | `public` |
 
-So a small script needs no visibility word: inside its mod everything is visible; `public` offers something to other mods and `private` hides it.
+So a small script needs no visibility word: inside its package everything is visible; `public` offers something to other packages and `private` hides it.
 
 - A member is never visible beyond its type, and a type never beyond what contains it.
 - A `public` declaration cannot mention a type that is not `public`, and an `internal` one a type that is `private`.
 - An abstract class's default constructor is `protected`.
-- **In the VM:** visibility is checked by the compiler and, across mods, by the linker when it resolves imports: a module cannot import an `internal` or `private` name of another mod. Reflection sees what the asking code could use.
+- Generic code sees what its own module sees, wherever it is used. An `internal` overload of another package is not a candidate, so adding one never changes what a call there means.
+- **In the VM:** nothing: the compiler checks visibility, also against modules compiled before, which say their package. Reflection sees what the asking code could use.
 
 ## Attributes and reflection
 
@@ -1604,19 +1606,19 @@ Inlining is controlled with attributes, not keywords, because they change how co
 | `[NoInline]` | Never inlined |
 
 - **Where:** Thrud's compiler inlines in the typed representation, before the three outputs, so the VM, IL and generated C# receive the same code and still give the same result. In IL and C# it also passes `AggressiveInlining` or `NoInlining` to .NET.
-- **`[ForceInline]` is an error on:** recursive functions (direct or through others), `virtual`, `abstract` and interface methods, `co fn`, and functions that other mods call when they are `public`: inlining across mods would keep the old body after the other mod is updated. So only calls inside the same mod are inlined, by any of the three, and a public function is still inlined inside its own mod. Calls through a function value are not inlined.
+- **`[ForceInline]` is an error on:** recursive functions (direct or through others), `virtual`, `abstract` and interface methods, `co fn`, and functions that other packages call when they are `public`: inlining across packages would keep the old body after the other one is updated. So only calls inside the same package are inlined, by any of the three, and a public function is still inlined inside its own. Calls through a function value are not inlined.
 - The instruction, memory and recursion limits of untrusted code count the same: inlined code is charged as if it were called, so the budget does not depend on the optimization.
 - On functions, methods, operators, property accessors, indexers and local functions. Lambdas are inlined by the compiler only on its own judgment.
 
 ### Optimization attributes
 
-One rule for all: the compiler **checks** what each attribute promises. One whose promise cannot be checked is allowed only in **trusted code**, and is a compile error elsewhere. Trusted code is what the host compiles with the trusted option, normally its own scripts; mods and level scripts are never trusted. So no attribute can break isolation or make the three outputs differ.
+One rule for all: the compiler **checks** what each attribute promises. One whose promise cannot be checked is allowed only in **trusted code**, and is a compile error elsewhere. Trusted code is what the host compiles with the trusted option, normally its own scripts; what users write or install, such as mods and plugins, is never trusted. So no attribute can break isolation or make the three outputs differ.
 
 | Attribute | On | Promise, and what the compiler does with it | Code |
 |---|---|---|---|
 | `[Pure]` | Functions, methods, operators, accessors | No side effects (below). Repeated calls with the same arguments are computed once, hoisted out of loops or removed if the result is unused; with constant arguments, evaluated when compiling | Any |
 | `[NoAlloc]` | Functions | Allocating, directly or through what it calls, is an error | Any |
-| `[Flatten]` | Functions | Inlines every direct call inside it, recursively, up to a size limit. Calls that cannot be inlined (`[NoInline]`, recursive, virtual, from another mod) stay calls; no error | Any |
+| `[Flatten]` | Functions | Inlines every direct call inside it, recursively, up to a size limit. Calls that cannot be inlined (`[NoInline]`, recursive, virtual, from another package) stay calls; no error | Any |
 | `[Specialize]` | Generic functions and types | Code of its own also for each reference type argument, instead of the shared code with a hidden type handle. More code size | Any |
 | `[NoEscape]` | Parameters of reference types; on a method, its `this` | The value is not kept after the call (below). The caller skips reference counting for it, and an object created only for that argument lives in the frame's memory area instead of the heap | Any |
 | `[Hot]`, `[Cold]` | Functions | How often it runs. `[Cold]` is never inlined, its code goes apart, and branches that lead to it are treated as unlikely. `[Hot]` raises the inlining limit for its calls. Results never change | Any |
@@ -1849,7 +1851,7 @@ class Enemy {
 - **What a branch can hold:** at module level, declarations of any kind, `import` and `extend`; inside a type, members. Branches can nest. A single declaration can use `=>`: `const if Build.debug => fn trace(msg: string) { … }`.
 - **What the condition can use:** only constants that do not depend on anything declared inside a conditional branch: `Build`, the host's `extern const`, constants of imported modules imported outside conditional branches, and constants of the module declared outside them. The compiler decides every branch before resolving anything else, so there are no cycles. A condition that breaks this rule is an error that names the constant.
 - **The discarded branch** is parsed but not type-checked, as inside functions, so it can name things that do not exist in this build.
-- **Alternative implementations:** both branches can declare the same name, with the same or different bodies. A `public` declaration that exists in some branches and not in others gives a warning, because what other mods see would depend on the build; giving every branch the same public declarations avoids it.
+- **Alternative implementations:** both branches can declare the same name, with the same or different bodies. A `public` declaration that exists in some branches and not in others gives a warning, because what other packages see would depend on the build; giving every branch the same public declarations avoids it.
 - **`const match`** works the same way: only the matching case exists. Its cases must be exhaustive, or end with `case _`, so that every build has a defined set of declarations.
 - **Serialization and the module's metadata** describe what was compiled. A saved game records the build constants that changed its types, and loading it in a build where they differ uses the usual rules for added and removed fields ([serialization.md](serialization.md)).
 
@@ -1932,9 +1934,9 @@ fn startMatch() {
 ### How it runs
 
 - The compiler compiles what must be evaluated to bytecode and runs it in a VM instance of its own, with the same instructions as at run time. The value is therefore exactly what the program would compute, in all three outputs.
-- That instance has **limits**: instructions (by default 10 million per constant and 100 million per module), memory (by default 64 MiB) and recursion depth. Exceeding one is a compile error. Mods are compiled when loaded, often on the player's machine, so a mod cannot hang or exhaust the loader with a constant. The host can lower the limits.
+- That instance has **limits**: instructions (by default 10 million per constant and 100 million per module), memory (by default 64 MiB) and recursion depth. Exceeding one is a compile error. Untrusted code is compiled when loaded, often on the user's machine, so it cannot hang or exhaust the loader with a constant. The host can lower the limits.
 - The result is written into the module's constant data. At run time a constant is an immediate or a constant load, never a call.
-- Constants of another module are copied into the module that uses them, as in C#. Mods are compiled from source when loaded, so they always see the current value; a module compiled ahead of time records the source of each copied constant, and the linker refuses it if that module has changed.
+- Constants of another module are copied into the module that uses them, as in C#. Code compiled from source when loaded always sees the current value; a module compiled ahead of time records the source of each copied constant, and the linker refuses it if that module has changed.
 - Constants that depend on each other in a circle are a compile error.
 - Instantiations for constant parameters and constant generic parameters are created by the module that uses them, like generic instantiations.
 
@@ -1946,7 +1948,7 @@ Everything a script can reach outside Thrud comes from the **host**: the program
 
 `extern` marks a declaration whose implementation is in the host. The host is .NET code, not necessarily native code, and `extern` means "defined elsewhere" for constants, types and events as well as functions.
 
-- `extern` is only valid in **host modules**: modules that the host registers as its own when it creates the runtime. A mod or a script that contains `extern` does not compile, whatever its file is called.
+- `extern` is only valid in **host modules**: modules that the host registers as its own when it creates the runtime. Any other script that contains `extern` does not compile, whatever its file is called.
 - Host modules are trusted code: they can also use what is reserved for trusted code, such as unchecked attributes.
 - A host module can mix `extern` declarations with ordinary Thrud code, which runs without crossing to the host:
 
@@ -2183,7 +2185,7 @@ public event entered(who: Creature)
 public const MaxPlayers: int
 ```
 
-- Only the host provides `.d.thrud` files. One found inside a mod is refused.
+- Only the host provides `.d.thrud` files. One found inside a package is refused.
 - A host module can have both a `.d.thrud` with the `extern` part and `.thrud` files with its Thrud code; together they form one module.
 - `.d.thrud` files can also describe a Thrud library compiled ahead of time, so the editor can show it without its source.
 - What the compiler checks is the module's metadata, which the runtime registers with the host's code. The `.d.thrud` is its readable form, and the runtime checks at registration that both match.
@@ -2235,7 +2237,7 @@ public partial class Creature
 
 ### Calls, costs and limits
 
-- **Cost:** each call to the host counts against the instruction limit. The host gives each declaration its cost with `[Cost(n)]` (1 by default), so a mod cannot avoid the limit by calling expensive host functions in a loop.
+- **Cost:** each call to the host counts against the instruction limit. The host gives each declaration its cost with `[Cost(n)]` (1 by default), so untrusted code cannot avoid the limit by calling expensive host functions in a loop.
 - **Re-entrancy:** a host function can call back into the same instance (raising an event, calling an `extern interface`). Depth and budget keep counting; there is a limit of 100 nested entries.
 - **Threads:** an instance belongs to one thread, and the host calls it only from there. Work in other threads is offered to scripts as `extern co fn`, completed from the owner thread.
 - **Promises of the host:** attributes such as `[Pure]`, `[NoAlloc]`, `[Cost]` or `[Hot]` on `extern` declarations cannot be checked by the compiler; they are accepted because host modules are trusted. `[Pure]` on an `extern fn` lets the compiler remove or reuse its calls.
@@ -2243,20 +2245,20 @@ public partial class Creature
 ### Errors
 
 - The host declares its exception classes in Thrud, in its modules (`public class DoorLockedException : Exception { }`), and throws them from C# through the generated code; scripts catch them as any exception.
-- Any other .NET exception thrown in the host's code reaches the script as `HostException`, catchable, with a generic message: no stack trace or internal data of the host reaches a mod. The host receives the full exception through its log.
+- Any other .NET exception thrown in the host's code reaches the script as `HostException`, catchable, with a generic message: no stack trace or internal data of the host reaches it. The host receives the full exception through its log.
 - A destroyed handle gives `InvalidHandleException`.
 - An exception thrown by a script into the host (from an `extern interface` call or an event) reaches the host as `ThrudException`, with the script's stack.
 
 ### Permissions
 
 - **By module:** a script can only `import` the host modules that the host grants it. Without the grant, `import` does not compile.
-- **By capability:** inside a module, the host can group declarations with `[Capability("name")]`, such as `"network"`, `"saveFiles"` or `"debug"`, and grant capabilities to each mod. Using a declaration of a capability not granted is a compile error that names it, so a module can be shared by mods with different permissions.
-- A mod can declare what it needs with `[module: Requires("network")]`. The host can then show it to the player before loading the mod, or refuse it.
+- **By capability:** inside a module, the host can group declarations with `[Capability("name")]`, such as `"network"`, `"saveFiles"` or `"debug"`, and grant capabilities to each package. Using a declaration of a capability not granted is a compile error that names it, so a module can be shared by packages with different permissions.
+- A package can declare what it needs with `[module: Requires("network")]`. The host can then show it to the user before loading it, or refuse it.
 
 ### Versions of the host's API
 
-- Declarations can carry `[Since("1.2")]` and `[Obsolete("use X")]`. A mod declares the version it was written for with `[module: Api("game.api", "1.2")]`; using something newer is a compile error, and something obsolete a warning.
-- **Optional parts:** `Host.has("game.api.fly")` is a constant that is true if the host offers that declaration. With `const if`, a mod can use new parts of the API and still work with older versions of the host:
+- Declarations can carry `[Since("1.2")]` and `[Obsolete("use X")]`. A script declares the version it was written for with `[module: Api("game.api", "1.2")]`; using something newer is a compile error, and something obsolete a warning.
+- **Optional parts:** `Host.has("game.api.fly")` is a constant that is true if the host offers that declaration. With `const if`, a script can use new parts of the API and still work with older versions of the host:
 
 ```thrud
 const if Host.has("game.api.fly") {
@@ -2271,7 +2273,7 @@ const if Host.has("game.api.fly") {
 ### Calling scripts from the host
 
 - The generator also reads compiled script modules (for the host's own scripts) and writes typed C# wrappers: `level.Call.SpawnWave(3)`, `level.Globals.Waves = 5`, with no allocation.
-- For scripts the host does not know beforehand (mods), the host looks up a function by name and signature, once, and gets a typed handle it calls many times: `instance.Find<Action<Creature>>("mymod.onBossDied")`.
+- For scripts the host does not know beforehand (plugins, mods), the host looks up a function by name and signature, once, and gets a typed handle it calls many times: `instance.Find<Action<Creature>>("mylib.onBossDied")`.
 - Values that the host sets in fields of a script, such as ones edited in its tools, replace their initial values before any `on` runs.
 
 ### Snippets
@@ -2348,7 +2350,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 | String format and builder | Interpolation with a format | Intrinsics |
 | Metadata | Attributes | In the metadata section that modules have for being compiled against ([modules.md](modules.md#compiling-against-a-file)) |
 | Scheduler | `bindTo`, and failing the wait when the event's object of the host is destroyed | Part of the runtime's scheduler. No opcodes |
-| Variance between modules | A class of one module that implements `Source<Orc>`, and another module, compiled apart, that uses `Source<Creature>` | The linker gives the class the interface when both modules are loaded, as the compiler does inside one. It needs the generic definition and the arguments of each instance, which come with the metadata section. No opcodes, and nothing during the frame |
+| Variance between modules | A class of one module that implements `Source<Orc>`, and another module, compiled apart, that uses `Source<Creature>` | The linker gives the class the interface when both modules are loaded, as the compiler does inside one. Each file has the generic definition, the arguments and the parents of those instances. No opcodes, and nothing during the frame |
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |
 | Waiting for the host | `extern co fn` | A pending operation that the host completes from the owner thread. Part of the runtime's scheduler; no opcodes |
 | Cost of host calls | `[Cost(n)]` | The adapter subtracts `n` from the budget; or `CallHost` reads the cost from the import table |

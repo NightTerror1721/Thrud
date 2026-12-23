@@ -225,9 +225,8 @@ internal sealed partial class Binder
     /// <summary>Whether an event, or a value of an event type, can be used here; if not, reports why.</summary>
     private bool CanReachEvent(SyntaxNode syntax, EventSymbol? symbol, BoundExpression? receiver)
     {
-        if (symbol is { IsPrivate: true, Owner: { } owner } && !IsAround(owner))
+        if (symbol is { Owner: { } owner } && !CanSee(symbol, owner, symbol.IsPrivate, isProtected: false, syntax))
         {
-            Error(Codes.PrivateMember, syntax, symbol.Name, owner.Name);
             return false;
         }
 

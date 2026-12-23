@@ -13,6 +13,12 @@ public sealed record CompilationOptions
     /// <see cref="ModuleReference"/>. Then all that is not private can be used by modules not known yet.
     /// </summary>
     public bool Metadata { get; init; }
+
+    /// <summary>
+    /// The package that the sources are of; null for none, as when all is compiled for one program. What is <c>internal</c> in a module is
+    /// hidden from those of any other package, so whoever compiles a package says its name, never its source.
+    /// </summary>
+    public string? Package { get; init; }
 }
 
 /// <summary>
@@ -33,6 +39,9 @@ public sealed class ModuleReference
     }
 
     public string Name => Metadata.ModuleName;
+
+    /// <summary>The package that it was compiled for; null for none.</summary>
+    public string? Package => Metadata.Package is { Length: > 0 } package ? package : null;
 
     internal ModuleMetadata Metadata { get; }
 

@@ -75,7 +75,11 @@ internal sealed partial class ModuleBinder
                 continue;
             }
 
-            if (import.Resolve().Count == 0)
+            if (import.Resolve() is { Count: > 0 } found && (import.Symbols = SeenFromPackage(found)).Count == 0)
+            {
+                Error(Codes.InternalToPackage, from.Name, from.Module.Name, from.Name.ValueText);
+            }
+            else if (import.Symbols!.Count == 0)
             {
                 Error(import.IsHidden ? Codes.PrivateToModule : Codes.NotImportable, from.Name, from.Module.Name, from.Name.ValueText);
             }
