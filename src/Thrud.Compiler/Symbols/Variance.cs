@@ -76,7 +76,7 @@ internal static class VariantTypes
     private static bool InstanceConverts(TypeSymbol from, TypeSymbol to) =>
         from.IsNullable == to.IsNullable
         && (to.NonNull.Struct is { Generic: not null } target
-            ? from.CanLendTo(to) && (target.IsReadonly || to.View == ViewKind.Readonly) && from.NonNull.Struct is { } source && source != target && Converts(source, target)
+            ? from.CanLendTo(to) && (target.IsReadonly || to.View >= ViewKind.Readonly) && from.NonNull.Struct is { } source && source != target && Converts(source, target)
             : to.NonNull.IsSpan && SeenConverts(from, to));
 
     /// <summary>
@@ -86,7 +86,7 @@ internal static class VariantTypes
     /// </summary>
     public static bool SeenConverts(TypeSymbol from, TypeSymbol to)
     {
-        if ((to.View != ViewKind.Readonly && to.NonNull.Class is not { IsReadonly: true }) || (from.IsNullable && !to.IsNullable))
+        if (!from.CanLendTo(to) || (to.View < ViewKind.Readonly && to.NonNull.Class is not { IsReadonly: true }) || (from.IsNullable && !to.IsNullable))
         {
             return false;
         }

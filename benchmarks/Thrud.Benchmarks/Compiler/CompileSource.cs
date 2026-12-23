@@ -1452,6 +1452,37 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Constants: for each part a class with a list and an array, functions that take it, a list of them and an array as
+    /// <c>const</c>, and one that makes constant collections.
+    /// </summary>
+    public static string GenerateConst(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            class Item {
+              var power = 1
+              readonly fn total() -> int => power
+            }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Bag{f} {{\n  var items: List<Item> = []\n  var costs: int[] = [{f % 9}, 2]\n  var held = Item()\n")
+                .Append("  prop size: int => items.length\n")
+                .Append("  readonly fn weight() -> int {\n    var sum = costs[0]\n    for i in items { sum += i.total() }\n    return sum\n  }\n}\n\n")
+                .Append($"fn show{f}(b: const Bag{f}, extra: const Item?) -> int {{\n  let best = b.held\n  var sum = best.power + b.size + b.weight()\n")
+                .Append("  if let e = extra { sum += e.total() }\n  for c in b.costs { sum += c }\n  for i in b.items { sum += i.power }\n  return sum\n}\n\n")
+                .Append($"fn all{f}(bags: const List<Bag{f}>, costs: const int[]) -> int {{\n  var sum = costs.length\n  for b in bags {{ sum += show{f}(b, b.held) }}\n  return sum\n}}\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let costs: const int[] = [{f % 9}, 2, 3]\n  let names: const Map<string, int> = [\"a\": 1, \"b\": {f % 7}]\n")
+                .Append($"  let none: const List<Bag{f}> = []\n  return all{f}(none, costs) + names[\"b\"] + n\n}}\n\n");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
     /// Types that are only read: for each part a readonly class and a readonly enum with <c>out T</c>, a class that can
     /// change with it, and functions that take them, and a list, through instances of the parent class.
     /// </summary>

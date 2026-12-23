@@ -413,7 +413,7 @@ public sealed class ModuleBuilder
                 foreach (ShapeArgument argument in shape.Arguments)
                 {
                     w.Int32(argument.Shape);
-                    w.Byte((byte)((int)argument.Rule | (argument.IsNullable ? 4 : 0) | (argument.IsReadonly ? 8 : 0)));
+                    w.Byte((byte)((int)argument.Rule | (argument.IsNullable ? 4 : 0) | (argument.IsReadonly ? 8 : 0) | (argument.IsConst ? 16 : 0)));
                 }
 
                 w.Int32Array(shape.Bases);

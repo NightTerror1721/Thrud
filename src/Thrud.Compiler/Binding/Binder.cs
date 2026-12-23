@@ -227,6 +227,11 @@ internal sealed partial class Binder
             return BindType(view.Type).AsWritten;
         }
 
+        if (syntax is ModifiedTypeSyntax { Modifier.Kind: SyntaxKind.ConstKeyword } constant)
+        {
+            return BindType(constant.Type).AsWrittenConst;
+        }
+
         Error(Codes.NotSupportedYet, syntax, Describe(syntax.Kind));
         return TypeSymbol.Error;
     }

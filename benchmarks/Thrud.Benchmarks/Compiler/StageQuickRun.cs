@@ -62,6 +62,8 @@ internal static class StageQuickRun
             "reflection" => CompileSource.GenerateAttributes(10_000, reflects: true),
             "readonly" => CompileSource.GenerateReadonly(10_000),
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
+            "const" => CompileSource.GenerateConst(10_000),
+            "const-off" => CompileSource.GenerateConst(10_000).Replace("const ", "      ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),
         };
         SourceText[] sources = files.Length > 0 ? [.. files.Select((f, i) => SourceText.From(f, $"part{i}.thrud"))] : [SourceText.From(text, "generated.thrud")];

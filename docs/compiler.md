@@ -1130,7 +1130,7 @@ Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; p
 - **A view is another type symbol of the same type**, made once for each type. It has the class, the struct or the elements of the type, and what is read through it is computed from it as a view: the element of a `readonly List<Item>` is a `readonly Item` because the list is a view. So nothing that reads a list, a map or a field knows about `readonly`.
 - **Tuples and fixed arrays have views as elements** instead of a view of their own, because they are copied. `readonly (T?)` is `(readonly T)?`, and `readonly List<readonly Item>` is `readonly List<Item>`. Numbers, `string`, enums without data and function types have no view. A view of a struct without references converts back to the struct, since reading it copies it.
 - **There are two kinds of view.** What a `readonly fn` or a getter reaches from `this` is read-only, and can also be returned as its own type. The compiler keeps it apart with a kind of view that programs cannot write, and that passes on through locals, conditions and tuples. As an argument of a generic function, in a collection held by a local or as the result of a lambda, it becomes an ordinary `readonly T`.
-- **Nothing reaches the module.** Views are dropped before emitting, and an array or a list of `readonly Item` has the same type at run time as one of `Item`. A program with `readonly` gives the same module, byte for byte, as without it, except for instances such as `Box<readonly Item>`, which are types apart so that `is` can tell them from `Box<Item>`.
+- **Nothing reaches the module.** Views are dropped before emitting, and an array or a list of `readonly Item` has the same type at run time as one of `Item`. A program with `readonly` gives the same module, byte for byte, as without it, except for instances such as `Box<readonly Item>`, which are types apart so that `is` can tell them from `Box<Item>`, also between modules compiled apart since phase 12.
 - **A `readonly fn` that calls a function with what it reaches** needs that function to take `readonly T`: `readonly fn map<U>(f: fn(readonly T) -> U)`. With `fn(T) -> U` it would hand out something that can change.
 - **`as`, `as!`, `is` and `match` keep the view**: none of them can remove it.
 - **A key only looked for can be a view**: `contains`, `containsKey`, `get` and `m[k]` accept a `readonly Item` in a map whose keys are `Item`. To add it, it must be an `Item`.
@@ -1621,7 +1621,7 @@ These are the worst case, small files where everything uses the others. A single
 **Sixth pull request, done (23 Dec 2026):** conversions by variance between modules that no compilation saw together, and packages.
 
 - **Shapes instead of lists.** A file listed, for each interface with `in T` or `out T`, the names of the types that convert to it, which only works if the compiler sees them all. Now it describes what each of those types is (`TypeShapes`): the generic type, each argument with its rule and whether it is nullable or `readonly`, and the classes and interfaces above. The linker (`VariantTypes`) compares the new ones with the known ones, in either order of loading, and forgets them if the load fails. A module without such types has the same file as before.
-- **The rules are written twice**, in the compiler (`Binder.KeepsRepresentation`) and in the linker. A test compares them on every pair of 70 types inside seven others, 34,300 pairs, with the modules compiled apart and loaded in both orders. At run time types that differ only in a `readonly` inside are one, which converts if any of them does.
+- **The rules are written twice**, in the compiler (`Binder.KeepsRepresentation`) and in the linker. A test compares them on every pair of 103 types inside seven others, 74,263 pairs, with the modules compiled apart and loaded in both orders. Since phase 12 types that differ in a `readonly` or a `const` inside are types apart here too; before, they were one.
 - **Types that ask about themselves**, as `class C: Sink<Sink<C>>`, end at the same depth as in the compiler, and one comparison looks at 20,000 arguments at most.
 - **Packages.** `CompilationOptions.Package` says of which one the sources are, and the metadata keeps it. If a reference is of another, what is not `public` there is hidden (TH2194): names in imports and after a module, members, constructors, overloads, extensions, and what a class could override or use to implement an interface. `protected` still reaches the subclasses of any package. When all are of the same one nothing is looked at.
 - **A member without a word that implements a `public` interface is public**, as the language says, also a field or an event that does.
@@ -1717,6 +1717,43 @@ Compile cost, on a generated host module of 1,000 classes and 1,000 functions an
 | The host module compiled before | 17.7 to 18.6 ms | 27.6 MiB |
 
 The times are the sixth fastest of 100: the median moves too much with the collections of the GC. The 45 generated programs without host code give the same modules, byte for byte.
+
+### Phase 12: compile time and immutable values
+
+**Decided 23 Dec 2026:** the phase is built in nine pull requests, each with its tests on the VM and as IL:
+
+1. The type `const T`.
+2. `freeze`, and the constraints `T: const I` and `T: readonly I`.
+3. `const struct`, `const class`, `const enum` and `const interface`.
+4. `const fn` and `const(…)`: the evaluator with its limits, the places that need a constant, and `const assert`.
+5. Constants of arrays, lists, maps and sets, in the constant data of the module.
+6. `const if` and `const match` inside functions.
+7. Constant parameters, also of generic types and functions, and `const for`.
+8. Conditional compilation outside functions, `Build`, and the `extern const` of the host.
+9. Reflection when compiling.
+
+**First pull request, done (23 Dec 2026):** the type `const T`: its conversions, what is read through it, variance, inference, new collection literals, and tests and casts.
+
+- **A third kind of view**, after `readonly` in strictness, but not in conversions: a `const` converts to `readonly`, and nothing converts to `const` except what holds nothing that can change (`TypeSymbol.Lends` and `CanLendTo`). Types that are always constant have no such view, so `const int` is the symbol `int`.
+- **A `readonly class` has a `const` view**, though it has no `readonly` one: it can hold an array that others change.
+- **What the code of a program gives is only `readonly`** (decided 23 Dec 2026). `language.md` said that the results of getters were `const`, but a getter or a `readonly fn` can return something that is not part of the object, such as a parameter or a global. What the compiler knows to come from the object keeps the `const`: fields, elements, properties with storage that no subclass can replace, and the library (`FunctionSymbol.SeenThrough`).
+- **An object does not know that it is constant**, so a cast or a test cannot say it (TH2203). A generic function that tests for its `T` gives the error where it is used with a `const` type. An instance that needs no test shares its code as before.
+- **A literal is made as always and then seen as `const`**: no copy and no instruction. The result of a constructor, which needs to know that it does not keep its arguments elsewhere, comes with `freeze`.
+- **The names of types between modules are exact.** `Box<Item>`, `Box<readonly Item>` and `Box<const Item>` were already types apart in one module, but modules compiled apart called them the same, and the linker took one for the other. With `const` that would let a test give as constant something that others change, so the names now say the views of the types inside, and the linker follows the compiler in every pair.
+- **The hash of a declaration has the views of its types** ([modules.md](modules.md)), so a module compiled when a parameter was `T` does not load with one that asks for `const T`.
+- **Left out:** a constant `Span` of a local fixed array, which the function can still change; and keeping in registers what is read from a constant across calls, which is an optimization for later.
+
+Compile cost. On a generated file (`--stages const`: 10,004 lines, 242 KiB; per group, a class with a list and an array, functions that take it, a list of them and an array as `const`, and one with three constant literals), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs, next to the same file without the word (`--stages const-off`). **Measured 23 Dec 2026:**
+
+| Stage | With `const` | Without | Allocated per line, with and without |
+|---|---|---|---|
+| Parse | 4.7 to 5.4 ms | 4.5 to 4.7 ms | 1,890 and 1,856 bytes |
+| Bind | 4.7 to 5.3 ms | 4.5 to 4.9 ms | 1,246 and 1,178 bytes |
+| Lower | 2.3 to 2.5 ms | 2.2 to 2.4 ms | 871 and 847 bytes |
+| Flow analysis | 3.7 to 3.9 ms | 3.7 to 3.8 ms | 246 bytes both |
+| Emit | 9.0 to 9.4 ms | 8.9 to 9.3 ms | 731 and 723 bytes |
+
+Both files give the same module, byte for byte, and so do the 47 generated programs of earlier parts before and after this one. In files without `const`, binding allocates the same (classes), 11 bytes more per line (generic types) or 37 more (`--stages readonly`, 2.7%).
 
 ### Where the rest of the roadmap fits
 

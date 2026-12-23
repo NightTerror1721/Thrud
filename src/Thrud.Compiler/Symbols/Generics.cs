@@ -399,7 +399,7 @@ internal static class GenericTypes
         if (type.IsView && !type.IsNullable)
         {
             // The fields of a struct may not have their types yet.
-            return type.Writable.Substitute(parameters, arguments, module, start) is { } seen ? type.View == ViewKind.Readonly ? seen.AsWritten : seen.As(type.View) : null;
+            return type.Writable.Substitute(parameters, arguments, module, start) is { } seen ? type.View switch { ViewKind.Readonly => seen.AsWritten, ViewKind.Const => seen.AsWrittenConst, var view => seen.As(view) } : null;
         }
 
         if (type.Declared() is { } declared)

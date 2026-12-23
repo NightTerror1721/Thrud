@@ -22,9 +22,6 @@ internal sealed class VariantTypes
     {
         public string Name { get; } = written.Name;
 
-        /// <summary>That of the type at run time, where those that differ in a <c>readonly</c> are one.</summary>
-        public string SharedName { get; } = written.Name.Replace("readonly ", "", StringComparison.Ordinal);
-
         public string Head { get; } = written.Head;
 
         public ShapeFlags Flags { get; } = written.Flags;
@@ -69,7 +66,7 @@ internal sealed class VariantTypes
             var reached = new HashSet<Shape> { this };
             while (pending.TryPop(out Shape? next))
             {
-                _names.Add(next.SharedName);
+                _names.Add(next.Name);
                 if (next.Arguments.Length > 0)
                 {
                     _generics.Add(next);
@@ -86,7 +83,7 @@ internal sealed class VariantTypes
         }
     }
 
-    private readonly record struct Argument(Shape Shape, ArgumentRule Rule, bool IsNullable, bool IsReadonly);
+    private readonly record struct Argument(Shape Shape, ArgumentRule Rule, bool IsNullable, bool IsReadonly, bool IsConst);
 
     /// <summary>The instances of one generic type.</summary>
     private sealed class Family
@@ -209,7 +206,7 @@ internal sealed class VariantTypes
         {
             if (isNew[i])
             {
-                shapes[i].Arguments = Array.ConvertAll(written[i].Arguments, a => new Argument(shapes[a.Shape], a.Rule, a.IsNullable, a.IsReadonly));
+                shapes[i].Arguments = Array.ConvertAll(written[i].Arguments, a => new Argument(shapes[a.Shape], a.Rule, a.IsNullable, a.IsReadonly, a.IsConst));
                 shapes[i].Bases = Array.ConvertAll(written[i].Bases, b => shapes[b]);
             }
         }
@@ -246,9 +243,33 @@ internal sealed class VariantTypes
             {
                 ArgumentRule.Out => Converts(given, wanted, depth + 1),
                 ArgumentRule.In => Converts(wanted, given, depth + 1),
-                _ => given.IsNullable == wanted.IsNullable && given.IsReadonly == wanted.IsReadonly && given.Shape.SharedName == wanted.Shape.SharedName,
+                _ => given.IsNullable == wanted.IsNullable && given.IsReadonly == wanted.IsReadonly && given.IsConst == wanted.IsConst && given.Shape.Name == wanted.Shape.Name,
             };
             if (!fits)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>The same for a collection that is only read, whose items are seen as it is.</summary>
+    private bool ItemsConvert(Shape from, Shape to, bool fromConst, bool toConst, int depth)
+    {
+        if (from.Head != to.Head || from.Arguments.Length != to.Arguments.Length || depth == MaxDepth || (_steps += from.Arguments.Length) > MaxSteps)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < from.Arguments.Length; i++)
+        {
+            Argument given = from.Arguments[i], wanted = to.Arguments[i];
+            given = given with { IsReadonly = true, IsConst = given.IsConst || fromConst };
+            wanted = wanted with { IsReadonly = true, IsConst = wanted.IsConst || toConst };
+            if (given.Rule == ArgumentRule.Same
+                ? given.IsNullable != wanted.IsNullable || given.IsConst != wanted.IsConst || given.Shape.Name != wanted.Shape.Name
+                : !Converts(given, wanted, depth + 1))
             {
                 return false;
             }
@@ -261,21 +282,23 @@ internal sealed class VariantTypes
     private bool Converts(Argument from, Argument to, int depth)
     {
         Shape source = from.Shape, target = to.Shape;
-        if ((from.IsReadonly && !to.IsReadonly) || (from.IsNullable != to.IsNullable && (from.IsNullable || source.Flags.HasFlag(ShapeFlags.Value))))
+        if ((from.IsReadonly && !to.IsReadonly) || (to.IsConst && !from.IsConst) || (from.IsNullable != to.IsNullable && (from.IsNullable || source.Flags.HasFlag(ShapeFlags.Value))))
         {
             return false;
         }
 
-        if (source.Names.Contains(target.SharedName) || (target.Flags.HasFlag(ShapeFlags.Any) && source.Flags.HasFlag(ShapeFlags.Reference)))
+        if (source.Names.Contains(target.Name) || (target.Flags.HasFlag(ShapeFlags.Any) && source.Flags.HasFlag(ShapeFlags.Reference)))
         {
             return true;
         }
 
         if (target.Arguments.Length > 0 && (to.IsReadonly || target.Flags.HasFlag(ShapeFlags.Always)))
         {
+            // What is read through a view of a collection has it too.
+            bool isCollection = to.IsReadonly && target.Head is "[]" or "List" or "Set" or "Map";
             foreach (Shape above in source.Generics)
             {
-                if (ArgumentsConvert(above, target, depth))
+                if (isCollection ? ItemsConvert(above, target, from.IsConst, to.IsConst, depth) : ArgumentsConvert(above, target, depth))
                 {
                     return true;
                 }

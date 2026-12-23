@@ -466,7 +466,7 @@ internal sealed partial class Binder
         if (receiver.Type.IsView)
         {
             // A readonly method, whose results are as writable as the value.
-            TypeSymbol result = method.ReturnType.As(receiver.Type.View).Named;
+            TypeSymbol result = method.SeenThrough(method.ReturnType, receiver.Type).Named;
             type = result == method.ReturnType ? type : _owner.Module.FunctionType([.. type.Signature!.Parameters], [.. type.Signature.Kinds], result, type.Signature.Sort);
             receiver = new BoundConversion(syntax, receiver, receiver.Type.Writable, isExplicit: false, null);
         }

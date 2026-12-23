@@ -89,7 +89,10 @@ public enum SpecialType : byte
     TypeParameter,
 }
 
-/// <summary>What the holder of a value can do with what it refers to. Each kind converts to those after it.</summary>
+/// <summary>
+/// What the holder of a value can do with what it refers to, from less to more strict. Each kind converts to those after
+/// it, except to <see cref="Const"/>, which only converts to <see cref="Readonly"/>: what others can change is not constant.
+/// </summary>
 public enum ViewKind : byte
 {
     /// <summary><c>T</c>: change it.</summary>
@@ -103,6 +106,9 @@ public enum ViewKind : byte
 
     /// <summary><c>readonly T</c>: only read it.</summary>
     Readonly,
+
+    /// <summary><c>const T</c>: only read it, and no one else can change it either.</summary>
+    Const,
 }
 
 /// <summary>What a value of a function type is.</summary>
@@ -313,6 +319,7 @@ public sealed class TypeSymbol
     private readonly TypeSymbol? _writable;
     private TypeSymbol? _reached;
     private TypeSymbol? _readonly;
+    private TypeSymbol? _const;
 
     /// <summary>
     /// Whether this is a view through which the value cannot change. A view has the class, the struct or the elements
@@ -321,7 +328,7 @@ public sealed class TypeSymbol
     /// </summary>
     public ViewKind View { get; }
 
-    /// <summary>Whether it is <c>readonly T</c>, or what a <c>readonly fn</c> reaches from <c>this</c>.</summary>
+    /// <summary>Whether it is <c>readonly T</c> or <c>const T</c>, or what a <c>readonly fn</c> reaches from <c>this</c>.</summary>
     public bool IsView => View != ViewKind.Writable;
 
     /// <summary>The type without the view, or itself.</summary>
@@ -331,40 +338,75 @@ public sealed class TypeSymbol
     /// The type seen through a view of the kind: itself when it already is one as strict, or when it holds no
     /// reference, since then it is a copy. The fields of structs must have their types.
     /// </summary>
-    public TypeSymbol As(ViewKind view) => view <= View || !MayHaveReferences ? this : MakeView(view);
+    public TypeSymbol As(ViewKind view) => view <= View || !MayHaveReferences(view) ? this : MakeView(view);
 
     /// <summary><c>readonly T</c> as written, when the fields of structs may not have their types yet: see <see cref="Settled"/>.</summary>
     internal TypeSymbol AsWritten => MakeView(ViewKind.Readonly);
 
-    /// <summary>The type of a value read from a place of this type: a view of a struct without references is the struct.</summary>
-    internal TypeSymbol Settled => IsView && !MayHaveReferences ? Writable : this;
+    /// <summary><c>const T</c> as written, in the same way.</summary>
+    internal TypeSymbol AsWrittenConst => MakeView(ViewKind.Const);
 
-    /// <summary>A <c>readonly struct</c>, <c>readonly class</c> or <c>readonly enum</c>: its values are only read, so a view of one is itself.</summary>
+    /// <summary>
+    /// This type for a value that has to be of the same type as another one of the other: the stricter view of both,
+    /// or <c>readonly</c> for what is constant next to what is not.
+    /// </summary>
+    internal TypeSymbol SeenWith(TypeSymbol other) =>
+        (View == ViewKind.Const) == (other.View == ViewKind.Const) || !MayHaveReferences(ViewKind.Readonly) || !other.MayHaveReferences(ViewKind.Readonly)
+            ? As(other.View)
+            : Writable.MakeView(ViewKind.Readonly);
+
+    /// <summary>The type of a value read from a place of this type: a view of a struct without references is the struct.</summary>
+    internal TypeSymbol Settled => IsView && !Writable.MayHaveReferences(View) ? Writable : this;
+
+    /// <summary>A <c>readonly struct</c>, <c>readonly class</c> or <c>readonly enum</c>: its values are only read, so <c>readonly</c> one is itself.</summary>
     private bool IsReadonlyType => (Struct ?? Class) is { IsReadonly: true };
 
     /// <summary>
     /// Whether a value can refer to something that others hold and that could change through it: also when an argument
     /// of its type may.
     /// </summary>
-    private bool MayHaveReferences => Special switch
+    /// <param name="view">The view it is asked for: only for a constant one matters that others change what a value sees as read-only.</param>
+    private bool MayHaveReferences(ViewKind view) => view == ViewKind.Const ? MayChange : Special switch
     {
         // What it holds is read-only already.
         SpecialType.Class or SpecialType.Struct or SpecialType.DataEnum when IsReadonlyType => false,
         // Seen through a view, a span and an array do not let their elements change either.
         SpecialType.Class or SpecialType.Array or SpecialType.Span or SpecialType.TypeParameter => true,
         SpecialType.Struct or SpecialType.DataEnum => HasReferences || IsStackOnly || this.HasParameter(),
-        SpecialType.Nullable => Underlying!.MayHaveReferences,
-        SpecialType.FixedArray => ElementType!.MayHaveReferences,
-        SpecialType.Tuple => Elements.Any(e => e.MayHaveReferences),
+        SpecialType.Nullable => Underlying!.MayHaveReferences(view),
+        SpecialType.FixedArray => ElementType!.MayHaveReferences(view),
+        SpecialType.Tuple => Elements.Any(e => e.MayHaveReferences(view)),
         _ => false,
     };
 
-    /// <summary>Whether a holder of a value of this type may give it as the other: never as one that can change it when it cannot.</summary>
-    internal bool CanLendTo(TypeSymbol to) => View <= to.View || !MayHaveReferences;
+    /// <summary>
+    /// Whether what a value of this type refers to may change through someone. Not that of numbers, texts, the values of
+    /// reflection and what is made of them, for which <c>const T</c> is <c>T</c>.
+    /// </summary>
+    private bool MayChange => View != ViewKind.Const && Special switch
+    {
+        SpecialType.Class => !Class!.IsOfReflection,
+        SpecialType.Array or SpecialType.Span or SpecialType.TypeParameter => true,
+        SpecialType.Struct or SpecialType.DataEnum => Struct!.Fields.Exists(f => f.Type.MayChange) || Struct.Cases.Exists(c => c.Fields.Any(f => f.Type.MayChange)),
+        SpecialType.Nullable => Underlying!.MayChange,
+        SpecialType.FixedArray => ElementType!.MayChange,
+        SpecialType.Tuple => Elements.Any(e => e.MayChange),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether a holder of a value of this type may give it as the other: never as one that can change it when it cannot,
+    /// nor as a constant that others can change.
+    /// </summary>
+    internal bool CanLendTo(TypeSymbol to) => Lends(View, to.View) || !MayHaveReferences(to.View == ViewKind.Const ? ViewKind.Const : ViewKind.Readonly);
+
+    /// <summary>Whether a view of one kind converts to one of the other.</summary>
+    internal static bool Lends(ViewKind from, ViewKind to) =>
+        from == ViewKind.Const ? to >= ViewKind.Readonly : to != ViewKind.Const && from <= to;
 
     private TypeSymbol MakeView(ViewKind view)
     {
-        if (view <= View || IsReadonlyType)
+        if (view <= View || (view == ViewKind.Const ? Class is { IsOfReflection: true } : IsReadonlyType))
         {
             return this;
         }
@@ -384,13 +426,19 @@ public sealed class TypeSymbol
         }
 
         TypeSymbol writable = Writable;
-        if (view == ViewKind.Readonly && writable.WithWritableParts() is var plain && plain != writable)
+        if (view >= ViewKind.Readonly && writable.WithWritableParts(view) is var plain && plain != writable)
         {
-            // What is read through it is read-only already: readonly List<readonly Item> is readonly List<Item>.
+            // What is read through it is read-only already: readonly List<readonly Item> is readonly List<Item>. The same
+            // with const, but readonly List<const Item> says more.
             return plain.MakeView(view);
         }
 
-        ref TypeSymbol? made = ref view == ViewKind.Readonly ? ref writable._readonly : ref writable._reached;
+        ref TypeSymbol? made = ref writable._reached;
+        if (view != ViewKind.Reached)
+        {
+            made = ref view == ViewKind.Readonly ? ref writable._readonly : ref writable._const;
+        }
+
         if (made is null)
         {
             Interlocked.CompareExchange(ref made, new TypeSymbol(writable, view), null);
@@ -400,18 +448,21 @@ public sealed class TypeSymbol
     }
 
     /// <summary>The type that values of this one have at run time, where arrays and collections of views are of what they are views of.</summary>
-    internal TypeSymbol WithoutViews => Writable.WithWritableParts();
+    internal TypeSymbol WithoutViews => Writable.WithWritableParts(ViewKind.Const);
 
     /// <summary>A collection of views as one of what they are views of; any other type as it is.</summary>
-    private TypeSymbol WithWritableParts() => this switch
+    /// <param name="upTo">The strictest view that its parts lose.</param>
+    private TypeSymbol WithWritableParts(ViewKind upTo) => this switch
     {
-        { IsArray: true, ElementType.IsView: true } => ElementType!.Writable.ArrayOf,
-        { IsSpan: true, ElementType.IsView: true } => ElementType!.Writable.SpanOf,
-        { IsList: true, ListElement.IsView: true } => ListElement!.Writable.ListOf,
-        { IsSet: true, MapKey.IsView: true } => MapKey!.Writable.SetOf,
-        { IsMap: true } when MapKey!.IsView || MapValue!.IsView => MapKey!.Writable.MapOf(MapValue!.Writable),
+        { IsArray: true, ElementType: var element } when Loses(element!, upTo) => element!.Writable.ArrayOf,
+        { IsSpan: true, ElementType: var element } when Loses(element!, upTo) => element!.Writable.SpanOf,
+        { IsList: true, ListElement: var element } when Loses(element!, upTo) => element!.Writable.ListOf,
+        { IsSet: true, MapKey: var key } when Loses(key!, upTo) => key!.Writable.SetOf,
+        { IsMap: true, MapKey: var key, MapValue: var value } when Loses(key!, upTo) || Loses(value!, upTo) => (Loses(key!, upTo) ? key!.Writable : key!).MapOf(Loses(value!, upTo) ? value!.Writable : value!),
         _ => this,
     };
+
+    private static bool Loses(TypeSymbol part, ViewKind upTo) => part.IsView && part.View <= upTo;
 
     /// <summary>
     /// The type for a variable or a type argument, which programs could name: what is reached from <c>this</c>, also
@@ -462,7 +513,7 @@ public sealed class TypeSymbol
     private bool HasReached => View switch
     {
         ViewKind.Reached => true,
-        ViewKind.Readonly => false,
+        ViewKind.Readonly or ViewKind.Const => false,
         _ => Special switch
         {
             SpecialType.Nullable => Underlying!.HasReached,
@@ -511,7 +562,7 @@ public sealed class TypeSymbol
             case SpecialType.Nullable when to.IsNullable:
                 return Underlying!.Widens(to.Underlying!);
             default:
-                return View <= to.View ? to.IsView && MakeView(to.View).IsSameAs(to) : !MayHaveReferences && Writable.IsSameAs(to.Writable);
+                return CanLendTo(to) && (to.IsView ? Writable.MakeView(to.View).IsSameAs(to) : Writable.IsSameAs(to));
         }
     }
 
@@ -837,7 +888,7 @@ public sealed class TypeSymbol
     private bool _hasReferences;
 
     /// <summary>The name used in messages: <c>int</c> and <c>float</c>, never <c>i32</c> and <c>f32</c>.</summary>
-    public string Name => _writable is not null ? "readonly " + _writable.Name : Special switch
+    public string Name => _writable is not null ? (View == ViewKind.Const ? "const " : "readonly ") + _writable.Name : Special switch
     {
         SpecialType.Error => "?",
         SpecialType.I32 => "int",

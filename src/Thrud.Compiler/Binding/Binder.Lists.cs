@@ -143,8 +143,11 @@ internal sealed partial class Binder
     private BoundExpression BindListLiteral(ExpressionSyntax syntax, TypeSymbol list)
     {
         BoundExpression items = BindCollectionLiteral(syntax, list.ListElement!.ArrayOf);
-        return items is BoundArrayLiteral literal ? NewList(syntax, list, literal, literal.Length) : items;
+        return items is BoundArrayLiteral literal ? AsNew(NewList(syntax, list, literal, literal.Length), list) : items;
     }
+
+    /// <summary>A collection just made, which no one else has: of constant items, it is a constant as it is.</summary>
+    private static BoundExpression AsNew(BoundExpression made, TypeSymbol type) => type.View == ViewKind.Const ? Seen(made, type) : made;
 
     /// <summary><c>[a, b]</c> where nothing is expected: a list of the closest type that all the items share.</summary>
     private BoundExpression BindInferredList(CollectionExpressionSyntax syntax) =>
