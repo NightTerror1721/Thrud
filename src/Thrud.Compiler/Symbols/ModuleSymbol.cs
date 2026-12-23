@@ -14,6 +14,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
 
     public List<FunctionSymbol> Functions { get; } = [];
 
+    /// <summary>The <c>extern</c> functions, which the host has: they are no functions of the module file.</summary>
+    public List<FunctionSymbol> Externs { get; } = [];
+
     /// <summary>The generic functions as declared, which are no functions of the module file: their instances are.</summary>
     public List<FunctionSymbol> Generics { get; } = [];
 
@@ -146,8 +149,14 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
             return;
         }
 
-        function.Index = Functions.Count;
         function.Module = this;
+        if (function.FunctionKind == FunctionKind.Extern)
+        {
+            Externs.Add(function);
+            return;
+        }
+
+        function.Index = Functions.Count;
         Functions.Add(function);
     }
 
@@ -230,12 +239,13 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// what it imports with <c>public import</c>.
     /// </summary>
     /// <param name="isHidden">Whether it has the name but keeps it for itself.</param>
-    internal IReadOnlyList<Symbol> Offered(string name, out bool isHidden)
+    /// <param name="toHost">Whether who asks is a module of the host: it sees what is internal in the others.</param>
+    internal IReadOnlyList<Symbol> Offered(string name, bool toHost, out bool isHidden)
     {
         isHidden = false;
         if (_members.TryGetValue(name, out List<Symbol>? own))
         {
-            IReadOnlyList<Symbol> offered = own.TrueForAll(IsOffered) ? own : own.FindAll(IsOffered);
+            IReadOnlyList<Symbol> offered = own.TrueForAll(s => IsOffered(s, toHost)) ? own : own.FindAll(s => IsOffered(s, toHost));
             isHidden = offered.Count == 0;
             return offered;
         }
@@ -243,18 +253,25 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         if (_imports?.TryGetValue(name, out Import? import) == true)
         {
             isHidden = !import.IsPublic;
-            return import.IsPublic ? import.Resolve() : [];
+            IReadOnlyList<Symbol> passed = import.IsPublic ? import.Resolve() : [];
+            if (passed.Count > 0 && IsHost && !toHost && import.From is { } from)
+            {
+                // One of the host cannot pass on to scripts what is internal in another.
+                passed = from.Module.Offered(from.Name.ValueText, toHost: false, out isHidden);
+            }
+
+            return passed;
         }
 
         return [];
     }
 
-    private bool IsOffered(Symbol symbol)
+    private bool IsOffered(Symbol symbol, bool toHost)
     {
-        if (IsHost)
+        if (IsDeclarations && !toHost)
         {
             // Its extern functions, and its public types and constants.
-            return symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } or StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));
+            return (symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } && !Has(symbol, SyntaxKind.PrivateKeyword) && !Has(symbol, SyntaxKind.InternalKeyword)) || symbol is StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));
         }
 
         return !Has(symbol, SyntaxKind.PrivateKeyword) && symbol is not StructSymbol { IsOfLibrary: true };
@@ -280,8 +297,14 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// <summary>Whether its file has metadata, which others can be compiled against.</summary>
     internal bool HasMetadata { get; init; }
 
-    /// <summary>A module that the host registers: it can declare <c>extern</c> functions, and emits no file.</summary>
+    /// <summary>A module of the host: it can declare <c>extern</c> functions.</summary>
     public bool IsHost { get; init; }
+
+    /// <summary>One of the host without code, which emits no file: see <see cref="HostModules.HasCode"/>.</summary>
+    internal bool IsDeclarations { get; init; }
+
+    /// <summary>The package it is of, in the compilation of one.</summary>
+    internal string PackageIn(string? package) => IsHost ? HostModules.Package : package ?? "";
 
     /// <summary>
     /// The symbols with this name: several functions, or one global or constant; its own, else imported ones,

@@ -22,6 +22,7 @@ internal sealed partial class ModuleBinder
     /// <summary>The word of visibility of a declaration; none is the visibility by default.</summary>
     private static Modifiers Written(SyntaxNode? declaration)
     {
+        bool isExtern = false;
         foreach (SyntaxToken modifier in (declaration as DeclarationSyntax)?.Modifiers.Items ?? [])
         {
             Modifiers word = modifier.Kind switch
@@ -36,9 +37,12 @@ internal sealed partial class ModuleBinder
             {
                 return word;
             }
+
+            isExtern |= modifier.Kind == SyntaxKind.Identifier && modifier.ValueText == "extern";
         }
 
-        return Modifiers.None;
+        // What the host implements is for the scripts, unless it says otherwise.
+        return isExtern ? Modifiers.Public : Modifiers.None;
     }
 
     private static Visibility VisibilityOf(StructSymbol type)
@@ -127,7 +131,7 @@ internal sealed partial class ModuleBinder
             CheckMembers(structure, level);
         }
 
-        foreach (FunctionSymbol function in _module.Functions.Concat(_module.Generics))
+        foreach (FunctionSymbol function in _module.Functions.Concat(_module.Externs).Concat(_module.Generics))
         {
             if (function.Owner is null && function.Declaration is not null && LevelOf(Written(function.Declaration), Visibility.Public) is var level && level >= lowest)
             {

@@ -32,10 +32,24 @@ internal static class Modules
         SyntaxTree[] trees = [.. sources.Select(SyntaxTree.Parse)];
         List<ModuleReference> references = [];
         List<CompiledModule> modules = [];
+
+        // Those of the host with code first, as the host compiles them once for all the packages.
+        bool reflects = sources.Any(s => s.Text.Contains("typeof", StringComparison.Ordinal));
+        CompileResult ofHost = Compilation.Create([], hosts, references, s_options with { Reflection = reflects }).Emit();
+        Assert.True(ofHost.Success, "Host apart: " + string.Join("\n", ofHost.Diagnostics));
+        Add(ofHost);
+        hosts = [.. hosts.Where(h => !references.Exists(r => r.Name == NameOf(SyntaxTree.Parse(h))))];
         foreach (int[] group in ModuleGraph.Order(trees, [.. trees.Select(NameOf)]))
         {
             CompileResult result = Compilation.Create(group.Select(i => sources[i]), hosts, references, s_options).Emit();
             Assert.True(result.Success, "Apart: " + string.Join("\n", result.Diagnostics));
+            Add(result);
+        }
+
+        return modules;
+
+        void Add(CompileResult result)
+        {
             modules.AddRange(result.Modules);
             foreach (CompiledModule module in result.Modules)
             {
@@ -44,8 +58,6 @@ internal static class Modules
                 references.Add(reference);
             }
         }
-
-        return modules;
     }
 
     private static string NameOf(SyntaxTree tree) =>

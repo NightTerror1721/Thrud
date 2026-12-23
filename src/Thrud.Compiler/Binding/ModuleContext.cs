@@ -11,7 +11,7 @@ internal sealed class ModuleContext(TypePool? types = null)
 {
     private readonly Dictionary<string, ModuleSymbol> _modules = new(StringComparer.Ordinal);
 
-    private readonly HashSet<SourceText> _hosts = [];
+    private readonly HashSet<SourceText> _declarations = [];
 
     public TypePool Types { get; } = types ?? new TypePool();
 
@@ -65,14 +65,14 @@ internal sealed class ModuleContext(TypePool? types = null)
 
     public bool TryAdd(ModuleSymbol module)
     {
-        if (module.IsHost)
+        if (module.IsDeclarations)
         {
-            _hosts.Add(module.Tree.Source);
+            _declarations.Add(module.Tree.Source);
         }
 
         return _modules.TryAdd(module.Name, module);
     }
 
-    /// <summary>Whether a file is a module of the host.</summary>
-    public bool IsHost(SourceText source) => _hosts.Contains(source);
+    /// <summary>Whether a file is a module of the host without code, whose types are in the file of each script that uses them.</summary>
+    public bool IsDeclarations(SourceText source) => _declarations.Contains(source);
 }

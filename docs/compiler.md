@@ -759,7 +759,7 @@ Step 4 of the [roadmap](architecture.md#roadmap) comes after phase 5, with the m
 Decided while building it (20 Dec 2026):
 
 - **A host module is source the host gives to the compiler,** apart from the scripts: `Compilation.Create(scripts, hostModules)`. It is bound first, with its own diagnostics, and emits no file, since the host implements it. It is the text of a `.d.thrud` file; generating those files from the host's C# code and checking them against what the host registers come with phase 13 and the bindings generator.
-- **What a host module can hold** for now: `extern fn`, structs and enums of values, and constants. Thrud code in it (functions with bodies, methods, constructors and properties), globals and classes give TH2001: running a host module's own code needs linking between modules, which is phase 11. `extern` outside a host module is an error (TH2134), and so is an `extern fn` with a body (TH2135).
+- **What a host module can hold** for now: `extern fn`, structs and enums of values, and constants. Thrud code in it (functions with bodies, methods, constructors and properties), globals and classes give TH2001: running a host module's own code needed linking between modules, and came with the ninth pull request of [phase 11](#phase-11-modules). `extern` outside a host module is an error (TH2134), and so is an `extern fn` with a body (TH2135).
 - **An `extern fn` is public**, as language.md says for the `extern` declarations of host modules. Its call writes the arguments in the window as any call does and is `CallHost` with the index of an import of the module file, made once per function with the module, the name and the signature in registers; the VM resolves it to the function the host registered when the module loads, and a missing one fails the load. The host can call back into the script, so for counting an `extern fn` counts as a function that writes references: nothing that the caller borrows stays borrowed across it.
 - **Values only for now.** Strings, arrays, lists and objects as parameters or results of an `extern fn` give TH2001, since the host would have to follow the counting conventions of the VM; they come with `extern class`. So do spans returned by the host, which need the scope of host memory, and overloads of an `extern fn`, which the host registers by module and name.
 - **Imports.** `import game.api.{count, Vec2 as V}` makes those names of a host module visible in the script, with an alias if given; a name the module does not have, or does not make public, is an error (TH2137), and so is a name imported twice (TH2138). A module that does not exist gives TH2136. Imports between scripts, imports of a whole module for qualified names (`api.count`) and `public import` came with [phase 11](#phase-11-modules). A declaration of the script with the name of an import is TH2004. A struct of a host module is the same type in every script that imports it, and each script's module file describes its layout, as for its own types.
@@ -1026,7 +1026,7 @@ Decided while building it (22 Dec 2026):
 - **The name alone always deduces**, also inside the type. `Node<T>` is written when it is the type around. The error for a name without arguments where they cannot be deduced is TH2155.
 - **An error that only some arguments give** is TH2159 where the type was first written with them. Errors of the definition are reported once.
 - **Endless types** are found with the graph that already served functions, now with the types as nodes too: a type that needs itself with a larger argument, in a field, in a parent or in a body, is TH2157.
-- **Not built yet** gives TH2001: variance; generic types in host modules; and what the first pull request left out.
+- **Not built yet** gives TH2001: variance; and what the first pull request left out. Generic types in host modules came with phase 11.
 
 Building it found an error of earlier phases: `struct S { var x: S? }` and `struct S { var x: S[2] }` have no size, but only a field of type `S` was reported, and these overflowed the stack of the compiler. They are TH2041 now. The size of a fixed array is checked once every field has its type: before, `struct A { var x: B[2] }` with `B` declared further on made the compiler fail. An array that is too large (TH2130) has no parts in the layout of its type, so that an error cannot take the memory of a thousand million elements.
 
@@ -1645,7 +1645,7 @@ The lists grew with the square of the program. Comparing still does, in the link
 - **Generic types** declare their attributes once, in the definition: instances skip them. A warning of an obsolete or `[MustUse]` declaration is found by the place of its name, which the instances share.
 - **Warnings have names**, which `[Suppress]` takes. They are removed at the end, by their place, so nothing is asked while binding. Without `[Suppress]` or `[Obsolete]` nothing is looked at.
 - **Diagnostics:** TH1016, `[module: …]` in another place; TH2195 to TH2201, attributes that are not one, not there, repeated or with other arguments; and the warnings TH9014, `obsolete`, and TH9015, `must-use`.
-- **Not built yet (TH2001):** `params` in the constructor of an attribute; and classes of attributes in host modules, which come with the ninth pull request.
+- **Not built yet (TH2001):** `params` in the constructor of an attribute. Classes of attributes in host modules came with the ninth pull request.
 
 Compile cost, on a generated file (`--stages attributes`: 10,018 lines, 214 KiB; per group a class, an enum and three functions with 11 attributes, 6 of them with arguments) and on the same without them (`--stages attributes-off`, 146 KiB), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
 
@@ -1694,6 +1694,29 @@ Compile cost, on a generated file (`--stages reflection`: 10,003 lines, 207 KiB;
 | Emit | 8.0 to 8.7 ms | 1,116 bytes |
 
 The module has 670 KB and loads in 4.8 ms, against 448 KB and 3.5 ms for `--stages attributes`. The first version wrote numbers with a fixed size, and its larger arrays made the GC run a full collection in almost every compilation: emitting took 39 ms. The 45 generated programs that do not reflect give the same modules, byte for byte.
+
+**Ninth pull request, done (23 Dec 2026), the last of the phase:** host modules with Thrud code: functions with bodies, classes, interfaces, globals, events, extensions, generic code and classes of attributes, next to the `extern fn` of the host.
+
+- **Two kinds, told apart by what they have.** A host module with only `extern fn`, constants, and structs and enums of fields and cases is a list of declarations, and works as before: it emits no file, and each script has the types it uses. With anything else it is a module as any other, in which `extern` is allowed: it emits a file, its types are imported from it, and it goes through the same stages as a script. The compiler decides it by looking at the syntax, before binding.
+- **Its file** is among the results of the compilation, before those of the scripts that import it, and the host loads it like the others. The host's functions are still registered under the name of the module.
+- **Compiled once.** `Compilation.Create([], hostModules)` with `Metadata` gives the files of the host's modules, and the packages are compiled against them ([modules.md](modules.md#compiling-against-a-file)). A file remembers how each `extern fn` that it calls was declared, so a script does not load with a version of the module where it changed.
+- **A package of their own.** Host modules see what is internal in each other, and scripts only what is `public` (TH2194), whether compiled together or apart. Their files say it with a name that no other package can have, `<host>`, and `ModuleReference.IsHost` tells it.
+- **An `extern fn` is `public` if it says nothing.** `internal extern` and `private extern` keep one for the host's own Thrud code.
+- **What a module of declarations keeps:** the other host modules can import what is not `private` in it, and scripts what is `public`, with an error otherwise (TH2185). The fields of its public structs are for all, as in a declaration file.
+- **A type in an `extern fn` that scripts see must be `public`** (TH2190), since the function is.
+- **A host module only imports host modules** (TH2202), since it is the same for every package.
+- **`extern fn`s are not functions of the file**, so they have a list of their own in the symbols of the module, and the attributes kept of one have no function index.
+- **Left for phase 13:** `extern` on anything other than a function; a module made of a `.d.thrud` and `.thrud` files, which today are two modules with one name (TH2139); and granting host modules to each package. Until then, `InstanceOptions.AllowedHostModules` is about host functions alone, those that the code of a host module calls included.
+
+Compile cost, on a generated host module of 1,000 classes and 1,000 functions and a script that uses them all (9,000 and 4,000 lines), CoreCLR, with `DOTNET_gcConcurrent=0`, two runs:
+
+| Case | Fastest runs | Allocated |
+|---|---|---|
+| Both as scripts | 28.1 to 29.2 ms | 43.6 MiB |
+| The first as a host module | 29.3 to 29.5 ms | 44.2 MiB |
+| The host module compiled before | 17.7 to 18.6 ms | 27.6 MiB |
+
+The times are the sixth fastest of 100: the median moves too much with the collections of the GC. The 45 generated programs without host code give the same modules, byte for byte.
 
 ### Where the rest of the roadmap fits
 

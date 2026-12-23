@@ -14,12 +14,6 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private void BindImport(ImportDeclarationSyntax syntax)
     {
-        if (_module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, syntax, "imports in host modules");
-            return;
-        }
-
         string path = PathOf(syntax);
         if (_context.Find(path) is not { } module)
         {
@@ -37,6 +31,13 @@ internal sealed partial class ModuleBinder
             return;
         }
 
+        if (_module.IsHost && !module.IsHost)
+        {
+            // It is the same for every package: it cannot need what one of them brings.
+            Error(Codes.HostImportsScript, syntax.Path, path);
+            return;
+        }
+
         bool isPublic = syntax.PublicKeyword is not null;
         if (syntax.Names is not { } names)
         {
@@ -49,7 +50,7 @@ internal sealed partial class ModuleBinder
         {
             if (!item.Name.IsMissing)
             {
-                var import = new Import(item.Alias is { IsMissing: false } given ? given : item.Name, isPublic) { From = (module, item.Name) };
+                var import = new Import(item.Alias is { IsMissing: false } given ? given : item.Name, isPublic) { From = (module, item.Name), IsOfHost = _module.IsHost };
                 Add(import);
             }
         }
@@ -83,7 +84,7 @@ internal sealed partial class ModuleBinder
             {
                 Error(import.IsHidden ? Codes.PrivateToModule : Codes.NotImportable, from.Name, from.Module.Name, from.Name.ValueText);
             }
-            else if (!from.Module.IsHost)
+            else if (!from.Module.IsDeclarations)
             {
                 foreach (Symbol symbol in import.Symbols!)
                 {
@@ -119,7 +120,7 @@ internal sealed partial class ModuleBinder
             case FunctionSymbol { Owner: { IsOfLibrary: true } or { StandardName: not null } }:
                 return false;
             default:
-                return symbol.Source is { } source && source != _module.Tree.Source && _context.IsHost(source) == false;
+                return symbol.Source is { } source && source != _module.Tree.Source && !_context.IsDeclarations(source);
         }
     }
 }

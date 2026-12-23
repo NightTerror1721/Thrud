@@ -68,7 +68,7 @@ internal static class StageQuickRun
 
         // The host module is the host's, bound once: what is measured is the script that imports it.
         var api = SourceText.From(CompileSource.HostApi, "game/api.d.thrud");
-        s_host = kind == "host" ? ModuleBinder.Bind(SyntaxTree.Parse(api), "game.api", new DiagnosticBag(), new ModuleContext(), isHost: true).Module : null;
+        s_host = kind == "host" ? ModuleBinder.Bind(SyntaxTree.Parse(api), "game.api", new DiagnosticBag(), new ModuleContext(), isDeclarations: true).Module : null;
         s_reflects = kind == "reflection";
         int lines = sources.Sum(s => s.LineStarts.Length);
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");

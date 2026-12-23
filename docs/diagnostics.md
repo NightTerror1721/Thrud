@@ -262,6 +262,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2199 | error | [{0}] takes {1}. |
 | TH2200 | error | There is no warning named '{0}'. |
 | TH2201 | error | '{0}' is not something that an attribute can go on: {1}. |
+| TH2202 | error | A host module can only import other host modules, and '{0}' is not one. |
 
 ## Flow
 

@@ -267,7 +267,7 @@ public sealed class SemanticDiagnosticTests
         [
             Codes.ExternWithBody, Codes.NotImportable, Codes.ImportedTwice, Codes.DuplicateModule, Codes.PrivateToModule, Codes.InternalToPackage, Codes.ImportsItself,
             Codes.ModuleNamesDifferInCase, Codes.InvalidModuleName, Codes.ModuleAsValue, Codes.UnusedImport,
-            Codes.ReferenceOutOfDate, Codes.CycleWithReference,
+            Codes.ReferenceOutOfDate, Codes.CycleWithReference, Codes.HostImportsScript,
         ];
         string[] missing = [.. Codes.All
             .Where(d => d.Number >= 2000 && d != Codes.DocCommentWithoutDeclaration && !withOthers.Contains(d))
