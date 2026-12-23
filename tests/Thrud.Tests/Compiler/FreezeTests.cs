@@ -11,6 +11,8 @@ public class FreezeTests
         class Node { public var id: int; public var next: Node? = null; public var part: Part = Part(3)
          public weak var back: Node? = null; public var call: (fn() -> int)? = null
          public constructor(id: int) { this.id = id } }
+        struct Call { public var n: int; public var f: fn() -> int }
+        class Calls { public var one: Call; public var many: List<Call>; public constructor(c: Call) { one = c; many = [c] } }
         class Sub: Node { public var more: List<Part> = [Part(4), Part(5)]; public constructor(): super(9) { } }
         struct Pair { public var a: Part; public var b: Part }
         enum Shape { none, one(p: Part) }
@@ -53,6 +55,8 @@ public class FreezeTests
     [InlineData("let p = Part(1); let c = freeze(Shape.one(p)); p.n = 7; return if c is .one(q) { q.n } else { 0 }")]
     [InlineData("var x = 5; let n = Node(1); n.call = () => x; let c = freeze(n); return c.call!() - 4")]
     [InlineData("let p = Part(6); let fs: List<fn() -> int> = [() => p.n, () => 2]; let c = freeze(fs); fs.clear(); p.n = 7; let f = c[0]; let g = c[1]; return f() - g() - 4")]
+    [InlineData("var x = 5; let n = Sub(); n.call = () => x; let c = freeze(n); x = 7; return c.call!() - 6")]
+    [InlineData("var x = 5; let n = Calls(Call(1, () => x)); let c = freeze(n); x = 7; return c.one.f() + c.many[0].f() - 13")]
     [InlineData("let a: any = [1, 2]; let c = freeze(a); return c is List<int> l && c !== a ? l[0] : 0")]
     [InlineData("let a: Part? = null; return freeze(a) === null ? 1 : 0")]
     [InlineData("let s = \"ab\"; return freeze(s) === s && freeze(3) == 3 ? 1 : 0")]
@@ -91,6 +95,13 @@ public class FreezeTests
     [InlineData("return freeze(same(shared)).hash() == shared.hash() ? 1 : 0", 0)]
     [InlineData("return freeze(holder.part).hash() == holder.part.hash() ? 1 : 0", 0)]
     [InlineData("let c = freeze(shared); shared.n = 9; let r = c.n; shared.n = 1; return r", 1)]
+    [InlineData("let n = Node(1); let p = n.part; let c = freeze(n); p.n = 9; return c.part.n", 3)]
+    [InlineData("let n = Node(1); n.next = Node(2); let p = n.next!.part; let c = freeze(n); p.n = 9; return c.next!.part.n", 3)]
+    [InlineData("let s = Sub(); var c: (const Sub)? = null; for i in s.more { if c === null { c = freeze(s) }\n i.n = 9 }\n return c!.more[0].n", 4)]
+    [InlineData("var n: Node? = Node(1); let q = n!; let c = freeze(n!); n = null; q.id = 9; return c.id", 1)]
+    [InlineData("let a = [Part(1)]; let p = a[0]; let c = freeze(a); p.n = 9; return c[0].n", 1)]
+    [InlineData("let v = Pair(Part(1), Part(2)); let p = v.a; let c = freeze(v); p.n = 9; return c.a.n", 1)]
+    [InlineData("return second(shared.n, Node(1))", 3)]
     [InlineData("let a = [shared]; let c = freeze(a); shared.n = 9; let r = c[0].n; shared.n = 1; return r", 1)]
     public void ItIsCopiedOnlyIfOthersHaveIt(string body, int expected) => Assert.Equal(expected, Run($$"""
         let shared = Part(1)
@@ -98,6 +109,7 @@ public class FreezeTests
         fn fail() { throw Exception("") }
         fn same(p: Part) -> Part => p
         fn pass(p: Part, c: const Part) -> const Part => c
+        fn second(k: int, n: Node) -> int { let p = n.part; let m = n; let c = freeze(m); p.n = 9; n.part.n += k; return c.part.n }
         fn param(p: Part) -> int { let h = p.hash(); let c = freeze(p); return c.hash() == h ? 1 : 0 }
         public fn run() -> int { {{body}} }
         """));
