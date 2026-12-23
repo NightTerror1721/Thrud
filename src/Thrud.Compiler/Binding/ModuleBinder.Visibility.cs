@@ -280,7 +280,7 @@ internal sealed partial class ModuleBinder
     /// <summary>Notes that a member without a word is public, since what it implements or overrides is.</summary>
     private void NotePublic(Symbol member, bool isPublic)
     {
-        if (isPublic && _context.Packages is not null)
+        if (isPublic && (_context.Packages is not null || _context.Reflects))
         {
             _context.PublicByContract.Add(member is FunctionSymbol { Property: { } property } ? property : member is FunctionSymbol { Event: { } raised } ? raised : member);
         }

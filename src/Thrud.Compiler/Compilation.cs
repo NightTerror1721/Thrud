@@ -67,7 +67,7 @@ public sealed class Compilation
     {
         var diagnostics = new List<Diagnostic>();
         bool isOpen = _references.Length > 0 || _options.Metadata;
-        var context = new ModuleContext(ProgramFacts.Of(_trees, isOpen));
+        var context = new ModuleContext(ProgramFacts.Of(_trees, isOpen)) { Package = _options.Package ?? "", Reflects = _options.Reflection || Array.Exists(_trees, UsesTypeof) };
         foreach (SyntaxTree tree in _hosts)
         {
             DiagnosticBag bag = BagOf(tree);
@@ -166,6 +166,7 @@ public sealed class Compilation
             }
         }
 
+        context.Reflects |= used.Exists(r => r.Reflects);
         string package = _options.Package ?? "";
         if (used.Exists(r => r.Metadata.Package != package))
         {
@@ -215,6 +216,10 @@ public sealed class Compilation
             }
         }
     }
+
+    /// <summary>Whether a script has a <c>typeof</c>. Almost none has the word, so few are read again.</summary>
+    private static bool UsesTypeof(SyntaxTree tree) =>
+        tree.Source.Text.Contains("typeof", StringComparison.Ordinal) && SyntaxTree.Lex(tree.Source, out _).Any(t => t.Kind == SyntaxKind.TypeofKeyword);
 
     private static DiagnosticBag BagOf(SyntaxTree tree)
     {

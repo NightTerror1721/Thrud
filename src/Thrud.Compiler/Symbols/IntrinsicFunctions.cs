@@ -170,6 +170,26 @@ internal static class IntrinsicFunctions
 
     public static FunctionSymbol CoroutineException { get; } = Make("coroutine.exception", TypeSymbol.Environment, s_coroutine);
 
+    // Reflection.
+
+    public static FunctionSymbol TypeNamed { get; } = Make("type.named", TypeSymbol.Environment, TypeSymbol.String);
+
+    public static FunctionSymbol TypeOfObject { get; } = Make("type.of_object", TypeSymbol.Environment, TypeSymbol.Environment);
+
+    /// <summary>A list of a type, by its number, that the code named by the text could use.</summary>
+    public static FunctionSymbol TypeMembers { get; } = Make("type.members", TypeSymbol.Environment, TypeSymbol.Environment, TypeSymbol.I32, TypeSymbol.String);
+
+    public static FunctionSymbol TypeIsSubtypeOf { get; } = Make("type.is_subtype_of", TypeSymbol.Bool, TypeSymbol.Environment, TypeSymbol.Environment);
+
+    public static FunctionSymbol FieldRead { get; } = Make("field.read", TypeSymbol.Environment, TypeSymbol.Environment, TypeSymbol.Environment);
+
+    /// <summary>The function that makes the attribute of a class, or null; the next two, how many there are and that of each.</summary>
+    public static FunctionSymbol AttributeFind { get; } = Make("attribute.find", TypeSymbol.FunctionPointer, TypeSymbol.Environment, TypeSymbol.Environment);
+
+    public static FunctionSymbol AttributeCount { get; } = Make("attribute.count", TypeSymbol.I32, TypeSymbol.Environment);
+
+    public static FunctionSymbol AttributeAt { get; } = Make("attribute.at", TypeSymbol.FunctionPointer, TypeSymbol.Environment, TypeSymbol.I32);
+
     private static readonly FunctionSymbol s_fromBool = Make("string.from_bool", TypeSymbol.String, TypeSymbol.Bool);
     private static readonly FunctionSymbol s_fromChar = Make("string.from_char", TypeSymbol.String, TypeSymbol.Char);
     private static readonly FunctionSymbol s_fromI32 = Make("string.from_i32", TypeSymbol.String, TypeSymbol.I32);

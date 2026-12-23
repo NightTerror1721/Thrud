@@ -170,6 +170,8 @@ internal sealed partial class Binder
                 return BindLambda(lambda, target);
             case OperatorCallSyntax { Kind: SyntaxKind.CheckedExpression, Operand: ExpressionSyntax inner }:
                 return BindChecked(inner, target);
+            case OperatorCallSyntax { Kind: SyntaxKind.TypeofExpression or SyntaxKind.NameofExpression or SyntaxKind.SizeofExpression } operation:
+                return BindOperatorCall(operation);
             case InterpolatedStringSyntax interpolated:
                 return BindInterpolatedString(interpolated);
             case MissingExpressionSyntax:
@@ -1399,6 +1401,7 @@ internal sealed partial class Binder
             : type.IsMap || type.IsSet ? BindMapCall(syntax, receiver, member, arguments)
             : type.IsGenerator ? BindGeneratorCall(syntax, receiver, member, arguments)
             : type.IsCoroutine ? BindCoroutineMethod(syntax, receiver, member)
+            : IsReflectionClass(type) ? BindReflectionCall(syntax, member, receiver, name, arguments)
             : null;
     }
 
@@ -1957,6 +1960,11 @@ internal sealed partial class Binder
 
         if (structure.AutomaticConstructor is not { } automatic)
         {
+            if (structure.StandardName is not null)
+            {
+                Error(Codes.CannotConstruct, syntax, structure.Name, "made only by the runtime");
+            }
+
             return new BoundErrorExpression(syntax);
         }
 

@@ -165,7 +165,7 @@ public sealed class GlobalSymbol(string name, SourceText source, TextSpan locati
 
     public bool IsPublic { get; } = isPublic;
 
-    /// <summary>The declaration; null for the storage of a static property.</summary>
+    /// <summary>The declaration; null for the storage of a static property, and for a variable of the compiler, as the one with the <c>Type</c> of a type.</summary>
     public VariableDeclarationSyntax? Declaration { get; } = declaration;
 
     /// <summary>The static property whose storage it is; null for a written global.</summary>
@@ -175,10 +175,10 @@ public sealed class GlobalSymbol(string name, SourceText source, TextSpan locati
     public EventSymbol? Event { get; internal set; }
 
     /// <summary>Where it is written: its declaration, or that of its property or event.</summary>
-    public SyntaxNode Syntax => (SyntaxNode?)Declaration ?? (SyntaxNode?)Event?.Declaration ?? Property!.Declaration;
+    public SyntaxNode Syntax => (SyntaxNode?)Declaration ?? (SyntaxNode?)Event?.Declaration ?? (SyntaxNode?)Property?.Declaration ?? Module!.Tree.Root;
 
     /// <summary>The initial value as written, or that of its property; null for none, and for an event.</summary>
-    public ExpressionSyntax? InitialValue => Declaration is { } declaration ? declaration.Initializer?.Value : Event is not null ? null : Property!.Declaration.Initializer?.Value;
+    public ExpressionSyntax? InitialValue => Declaration is { } declaration ? declaration.Initializer?.Value : Property?.Declaration.Initializer?.Value;
 
     /// <summary>The struct of a <c>static</c> field, or null for a global of the module.</summary>
     public StructSymbol? Owner { get; internal set; }
@@ -931,6 +931,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// it, and has no declaration of it.
     /// </summary>
     public string? StandardName { get; internal init; }
+
+    /// <summary><c>Type</c>, or one of what its lists have: only the runtime makes them, and nothing changes them.</summary>
+    internal bool IsOfReflection { get; init; }
 
     public bool IsPublic { get; } = isPublic;
 

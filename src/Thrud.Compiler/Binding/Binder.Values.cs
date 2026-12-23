@@ -273,6 +273,11 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        if (IsReflectionClass(type) && BindReflectionProperty(syntax, receiver, name, nameToken) is { } reflected)
+        {
+            return reflected;
+        }
+
         if ((type.Struct ?? type.Class) is { } owner)
         {
             IReadOnlyList<Symbol> found = SeenOf(owner.Lookup(name));

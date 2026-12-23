@@ -16,7 +16,11 @@ internal sealed record AttributeUsage(AttributeTarget Targets, bool Many, bool K
 /// <param name="Class">Null for one of the language, which has only a name.</param>
 /// <param name="Constructor">The one that its arguments are for; null for one of the language.</param>
 internal sealed record KeptAttribute(
-    int Position, AttributeTarget Target, Symbol? On, string Parameter, string Name, StructSymbol? Class, FunctionSymbol? Constructor, (string Name, object? Value)[] Arguments);
+    int Position, AttributeTarget Target, Symbol? On, string Parameter, string Name, StructSymbol? Class, FunctionSymbol? Constructor, (string Name, object? Value)[] Arguments)
+{
+    /// <summary>With reflection, the function that makes it.</summary>
+    public FunctionSymbol? Factory { get; init; }
+}
 
 /// <summary>What the uses of a declaration are warned of.</summary>
 /// <param name="Obsolete">For <c>[Obsolete]</c>, what to say after "is obsolete"; null without it.</param>

@@ -36,6 +36,10 @@ public enum AttributeTarget : ushort
 /// <param name="Case">The case with the value; empty for several flags together.</param>
 public readonly record struct AttributeEnumValue(string Type, string Case, long Value);
 
+/// <summary>A type in the arguments of an attribute, <c>typeof(Sword)</c>.</summary>
+/// <param name="Type">The type, as <c>module::Name</c>.</param>
+public readonly record struct AttributeTypeValue(string Type);
+
 /// <summary>
 /// An attribute of a declaration, kept in the module as data: no code runs to read it, and no object of its class exists.
 /// </summary>
@@ -48,7 +52,7 @@ public readonly record struct AttributeEnumValue(string Type, string Case, long 
 /// <param name="Arguments">
 /// The arguments of its constructor by the names of the parameters, those left out too. A value is a <see cref="bool"/>,
 /// a number of the C# type with its size, a <see cref="Rune"/>, a <see cref="string"/>, an
-/// <see cref="AttributeEnumValue"/>, null, or an <c>object?[]</c> of them for a list or an array.
+/// <see cref="AttributeEnumValue"/>, an <see cref="AttributeTypeValue"/>, null, or an <c>object?[]</c> of them for a list or an array.
 /// </param>
 public sealed record AttributeDefinition(
     AttributeTarget Target, string Name, string Parameter, int Function, string Module, string Class, IReadOnlyList<(string Name, object? Value)> Arguments)
@@ -75,6 +79,7 @@ public sealed record AttributeDefinition(
         String,
         Enum,
         List,
+        Type,
     }
 
     /// <summary>The value of the parameter with this name; null also when there is none.</summary>
@@ -171,6 +176,10 @@ public sealed record AttributeDefinition(
                     body.Int32(Text(e.Case));
                     body.UInt64((ulong)e.Value);
                     break;
+                case AttributeTypeValue t:
+                    body.Byte((byte)Tag.Type);
+                    body.Int32(Text(t.Type));
+                    break;
                 case object?[] items:
                     body.Byte((byte)Tag.List);
                     body.Int32(items.Length);
@@ -246,6 +255,7 @@ public sealed record AttributeDefinition(
                 case Tag.Char: return Rune.TryCreate(r.Int32(), out Rune c) ? c : throw Invalid();
                 case Tag.String: return Text(ref r);
                 case Tag.Enum: return new AttributeEnumValue(Text(ref r), Text(ref r), (long)r.UInt64());
+                case Tag.Type: return new AttributeTypeValue(Text(ref r));
                 case Tag.List when depth < MaxDepth:
                     var items = new object?[r.Count(1)];
                     for (int i = 0; i < items.Length; i++)

@@ -760,7 +760,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         // And Attribute, of attributes.
-        if (!_module.IsHost && Source.Text.Contains("Attribute", StringComparison.Ordinal) && _module.Lookup("Attribute").Count == 0)
+        if (!_module.IsHost && Source.Text.Contains("ttribute", StringComparison.Ordinal) && (_context.Reflects || Source.Text.Contains("Attribute", StringComparison.Ordinal)) && _module.Lookup("Attribute").Count == 0)
         {
             DeclareStruct(s_attribute.Value, isClass: true, isInterface: true);
             _module.Types.Attribute = (StructSymbol)_module.Lookup("Attribute")[0];
@@ -880,8 +880,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
         foreach (Symbol other in _module.Lookup(symbol.Name))
         {
-            if (symbol is FunctionSymbol && other is FunctionSymbol)
+            if ((symbol is FunctionSymbol && other is FunctionSymbol) || other is StructSymbol { IsOfReflection: true })
             {
+                // Those of reflection have names that programs use for their own: there, that is the one.
                 continue;
             }
 

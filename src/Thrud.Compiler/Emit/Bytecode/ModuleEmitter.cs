@@ -10,7 +10,7 @@ using Thrud.Runtime.Bytecode;
 namespace Thrud.Compiler.Emit.Bytecode;
 
 /// <summary>Writes a bound and lowered module as a module file, through the <see cref="ModuleBuilder"/> of the runtime.</summary>
-internal static class ModuleEmitter
+internal static partial class ModuleEmitter
 {
     /// <summary>
     /// Writes the modules of a compilation. Their files are finished together, at the end: only then is it known what
@@ -27,7 +27,7 @@ internal static class ModuleEmitter
         for (int i = 0; i < outputs.Length; i++)
         {
             ModuleSymbol module = modules[i].Module.Module;
-            outputs[i] = new Output(module, session);
+            outputs[i] = new Output(module, session) { Package = package ?? "" };
             session.Sources.TryAdd(module.Tree.Source, module.Name);
             session.Outputs.TryAdd(module, outputs[i]);
         }
@@ -153,6 +153,8 @@ internal static class ModuleEmitter
         }
 
         public ModuleSymbol Module { get; }
+
+        public string Package { get; init; } = "";
 
         public ModuleBuilder Builder { get; }
 
@@ -416,6 +418,11 @@ internal static class ModuleEmitter
             FunctionCode code = emitter.Emit(initializer);
             builder.Initializer = module.Functions.Count;
             Assemble(builder, "<init>", Signature.Parse("() -> ()"), FunctionFlags.None, code);
+        }
+
+        if (module.LevelOf is { } levelOf)
+        {
+            builder.Reflection = new ReflectionWriter(output, levelOf).Write();
         }
 
         types.Complete();
@@ -760,6 +767,9 @@ internal static class ModuleEmitter
 
             return index;
         }
+
+        /// <summary>The types that the file has until now, with their indexes.</summary>
+        public KeyValuePair<TypeSymbol, int>[] Defined => [.. _indexes];
 
         private static string[] NamesOf(TypeSymbol type) => [.. Enumerable.Range(0, type.Members.Count).Select(type.PartName)];
 

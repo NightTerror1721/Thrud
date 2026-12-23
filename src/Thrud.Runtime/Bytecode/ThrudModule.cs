@@ -15,8 +15,11 @@ public sealed unsafe class ThrudModule : IDisposable
     /// <summary>In the header, after the version: one more section comes after the others, the metadata.</summary>
     internal const ushort HasMetadata = 1;
 
-    /// <summary>The same for the attributes, the last section.</summary>
+    /// <summary>The same for the attributes.</summary>
     internal const ushort HasAttributes = 2;
+
+    /// <summary>The same for what reflection reads, the last section.</summary>
+    internal const ushort HasReflection = 4;
 
     internal enum Section
     {
@@ -69,6 +72,15 @@ public sealed unsafe class ThrudModule : IDisposable
     /// <exception cref="InvalidModuleException">That part of the file is not valid.</exception>
     public IReadOnlyList<AttributeDefinition> Attributes =>
         field ??= _attributeSection is { } section ? AttributeDefinition.Read(section, Functions.Count) : [];
+
+    private byte[]? _reflectionSection;
+
+    /// <summary>
+    /// What scripts can ask of its types, read the first time that one asks; null for a module compiled without it.
+    /// </summary>
+    /// <exception cref="InvalidModuleException">That part of the file is not valid.</exception>
+    internal ReflectionData? Reflection =>
+        field ??= _reflectionSection is { } section ? ReflectionData.Read(section, Types.Count + ImportsOf(ImportKind.Type).Count(), Functions, Globals.Count) : null;
 
     /// <summary>String literals, in UTF-8.</summary>
     public IReadOnlyList<byte[]> Literals { get; private set; } = [];
@@ -125,13 +137,13 @@ public sealed unsafe class ThrudModule : IDisposable
         }
 
         ushort flags = header.UInt16();
-        if (flags > (HasMetadata | HasAttributes))
+        if (flags > (HasMetadata | HasAttributes | HasReflection))
         {
             throw new InvalidModuleException("The module has parts that this version does not know.");
         }
 
         var module = new ThrudModule();
-        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count + 2];
+        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count + 3];
         sections = sections[..((int)Section.Count + BitOperations.PopCount(flags))];
         foreach (ref (int Offset, int Size) section in sections)
         {
@@ -160,7 +172,12 @@ public sealed unsafe class ThrudModule : IDisposable
 
         if ((flags & HasAttributes) != 0)
         {
-            module._attributeSection = Slice(file, sections[^1]).ToArray();
+            module._attributeSection = Slice(file, sections[(int)Section.Count + (flags & HasMetadata)]).ToArray();
+        }
+
+        if ((flags & HasReflection) != 0)
+        {
+            module._reflectionSection = Slice(file, sections[^1]).ToArray();
         }
 
         module.CheckIndexes();
@@ -171,6 +188,9 @@ public sealed unsafe class ThrudModule : IDisposable
 
         static ByteReader Reader(ReadOnlySpan<byte> file, (int Offset, int Size) section) => new(Slice(file, section));
     }
+
+    /// <summary>Whether a file, which <see cref="MetadataOf"/> read, has what reflection reads.</summary>
+    internal static bool Reflects(ReadOnlySpan<byte> file) => (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(file[6..]) & HasReflection) != 0;
 
     /// <summary>The metadata section of a file; empty for one without it.</summary>
     internal static ReadOnlySpan<byte> MetadataOf(ReadOnlySpan<byte> file)

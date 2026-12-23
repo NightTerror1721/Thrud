@@ -150,7 +150,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor HidesParentMethod = E(2088, "'{0}' has the parameters of a method of '{1}': {2}.");
     public static readonly DiagnosticDescriptor AbstractInConcreteClass = E(2089, "'{0}' is abstract, so '{1}' must be an abstract class.");
     public static readonly DiagnosticDescriptor AbstractNotImplemented = E(2090, "'{0}' must override '{1}', which is abstract.");
-    public static readonly DiagnosticDescriptor CannotConstruct = E(2091, "'{0}' is {1}, so it has no objects of its own.");
+    public static readonly DiagnosticDescriptor CannotConstruct = E(2091, "'{0}' is {1}, so code cannot make one.");
     public static readonly DiagnosticDescriptor InterfaceNotImplemented = E(2092, "'{0}' does not implement '{1}' of '{2}'.");
     public static readonly DiagnosticDescriptor InterfaceMember = E(2093, "An interface cannot have {0}.");
     public static readonly DiagnosticDescriptor SuperOutsideClass = E(2094, "'super' needs a class with a parent.");
@@ -260,7 +260,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor NotAnAttribute = E(2195, "'{0}' is not an attribute: attributes are classes that implement Attribute, neither abstract nor generic.");
     public static readonly DiagnosticDescriptor AttributeNotHere = E(2196, "[{0}] cannot go on {1}: it goes on {2}.");
     public static readonly DiagnosticDescriptor AttributeTwice = E(2197, "[{0}] is here twice, and it is not one that can repeat.");
-    public static readonly DiagnosticDescriptor AttributeArgument = E(2198, "The arguments of an attribute are kept as data: write a constant, a string, a case of an enum, or a list of them.");
+    public static readonly DiagnosticDescriptor AttributeArgument = E(2198, "The arguments of an attribute are kept as data: write a constant, a string, a case of an enum, a type, or a list of them.");
     public static readonly DiagnosticDescriptor AttributeArguments = E(2199, "[{0}] takes {1}.");
     public static readonly DiagnosticDescriptor UnknownWarning = E(2200, "There is no warning named '{0}'.");
     public static readonly DiagnosticDescriptor UnknownTarget = E(2201, "'{0}' is not something that an attribute can go on: {1}.");

@@ -1604,9 +1604,9 @@ internal static class CompileSource
 
     /// <summary>
     /// Attributes: for each part a class, an enum and two functions with some of the language and some of the program, or
-    /// the same without them.
+    /// the same without them. With <paramref name="reflects"/>, another function finds the attributes of the fields.
     /// </summary>
-    public static string GenerateAttributes(int lines, bool without = false)
+    public static string GenerateAttributes(int lines, bool without = false, bool reflects = false)
     {
         var text = new StringBuilder("""
             module generated
@@ -1630,6 +1630,10 @@ internal static class CompileSource
                 .Append($"{Put("Serializable")}\nenum Kind{f} {{ {Put("FormerlyNamed(\"First\")")} One, Two }}\n\n")
                 .Append($"{Put("MustUse")}\nfn next{f}(n: int) -> int => n * {f % 7}\n\n{Put("Obsolete(\"use the other\")")}\npublic fn old{f}(n: int) -> int => n\n\n")
                 .Append($"{Put("Test")}\nfn use{f}(n: int) -> int {{\n  let u = Unit{f}()\n  let kind = n > 3 ? Kind{f}.One : Kind{f}.Two\n  return kind == .One ? u.hit(n) + next{f}(n) : u.strength\n}}\n\n");
+            if (reflects)
+            {
+                text.Append($"fn look{f}(u: Unit{f}) -> int {{\n  var found = 0\n  for f in typeof(u).fields {{\n    if f.attribute<Range>() != null {{ found += 1 }}\n  }}\n  return found\n}}\n\n");
+            }
         }
 
         return text.ToString();

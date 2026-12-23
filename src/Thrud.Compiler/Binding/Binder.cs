@@ -383,6 +383,11 @@ internal sealed partial class Binder
     /// </summary>
     private object? Lookup(string name)
     {
+        if (_onlyTypes && TypeCalled(name) is { } type)
+        {
+            return type;
+        }
+
         if (_scope?.Find(name) is { } local)
         {
             return local;

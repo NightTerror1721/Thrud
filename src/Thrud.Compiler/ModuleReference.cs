@@ -19,6 +19,12 @@ public sealed record CompilationOptions
     /// hidden from those of any other package, so whoever compiles a package says its name, never its source.
     /// </summary>
     public string? Package { get; init; }
+
+    /// <summary>
+    /// Whether the files say the members of their types, for the scripts that ask with <c>typeof</c>. They do without it when some
+    /// script compiled with them uses it, or a reference that does; modules compiled before need this.
+    /// </summary>
+    public bool Reflection { get; init; }
 }
 
 /// <summary>
@@ -30,9 +36,10 @@ public sealed class ModuleReference
     private readonly Lazy<SyntaxTree> _tree;
     private readonly Lazy<Outline> _outline;
 
-    private ModuleReference(ModuleMetadata metadata)
+    private ModuleReference(ModuleMetadata metadata, bool reflects)
     {
         Metadata = metadata;
+        Reflects = reflects;
         _tree = new Lazy<SyntaxTree>(() => SyntaxTree.Parse(SourceText.From(metadata.Outline, metadata.SourcePath)));
         _outline = new Lazy<Outline>(() => Outline.Of(_tree.Value));
         Declarations = new Lazy<Dictionary<string, ulong>>(() => metadata.Declarations.ToDictionary(d => d.Name, d => d.Hash, StringComparer.Ordinal));
@@ -44,6 +51,9 @@ public sealed class ModuleReference
     public string? Package => Metadata.Package is { Length: > 0 } package ? package : null;
 
     internal ModuleMetadata Metadata { get; }
+
+    /// <summary>Whether its file says what reflection reads.</summary>
+    internal bool Reflects { get; }
 
     internal SyntaxTree Tree => _tree.Value;
 
@@ -73,5 +83,5 @@ public sealed class ModuleReference
     /// <summary>Reads what a module file says to those that import it.</summary>
     /// <exception cref="InvalidModuleException">The file is not valid, or it was compiled without metadata.</exception>
     public static ModuleReference From(ReadOnlySpan<byte> file) =>
-        new(ModuleMetadata.Read(file) ?? throw new InvalidModuleException("The module was compiled without metadata, so nothing can be compiled against it."));
+        new(ModuleMetadata.Read(file) ?? throw new InvalidModuleException("The module was compiled without metadata, so nothing can be compiled against it."), ThrudModule.Reflects(file));
 }

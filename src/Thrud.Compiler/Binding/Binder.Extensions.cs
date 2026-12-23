@@ -43,7 +43,7 @@ internal sealed partial class Binder
     internal static bool HasMember(TypeSymbol type, string name) =>
         name is "equals" or "hash" or "toString"
         || (type.Parameter is { } parameter ? parameter.OwnerOf(name) is not null
-            : DeclaredOwner(type) is { } owner ? owner.Lookup(name).Count > 0 || (owner.IsFlags && name == "has")
+            : DeclaredOwner(type) is { } owner ? owner.Lookup(name).Count > 0 || (owner.IsFlags && name == "has") || IsReflectionMember(type, name)
             : IsLanguageMember(type, name));
 
     private static bool IsLanguageMember(TypeSymbol type, string name)

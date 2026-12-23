@@ -108,6 +108,14 @@ public static unsafe partial class Intrinsics
         new("coroutine.check", "(ref) -> ()", &CoroutineCheck),
         new("coroutine.values", "(ref) -> (ptr)", &CoroutineValues),
         new("coroutine.exception", "(ref) -> (ref)", &CoroutineException),
+        new("type.named", "(ref) -> (ref)", &TypeNamed),
+        new("type.of_object", "(ref) -> (ref)", &TypeOfObject),
+        new("type.members", "(ref, i32, ref) -> (ref)", &TypeMembers),
+        new("type.is_subtype_of", "(ref, ref) -> (bool)", &TypeIsSubtypeOf),
+        new("field.read", "(ref, ref) -> (ref)", &FieldRead),
+        new("attribute.find", "(ref, ref) -> (fn)", &AttributeFind),
+        new("attribute.count", "(ref) -> (i32)", &AttributeCount),
+        new("attribute.at", "(ref, i32) -> (fn)", &AttributeAt),
     ];
 
     private static readonly Dictionary<string, int> s_ids =
@@ -335,7 +343,7 @@ public static unsafe partial class Intrinsics
     /// <summary>The hash that agrees with <see cref="ObjectEquals"/>, and with the keys of maps: a string's from its text, another object's from its identity.</summary>
     private static Status ObjectHash(ExecState* s, ulong* w) => Return(w, ReferenceKeyOf(s, w[0]).Hash);
 
-    /// <summary>A string itself, <c>null</c> for null, and for another object the name of its class.</summary>
+    /// <summary>A string itself, <c>null</c> for null, a <c>Type</c> its name, and for another object the name of its class.</summary>
     private static Status ObjectToString(ExecState* s, ulong* w)
     {
         if (w[0] == 0)
@@ -347,6 +355,13 @@ public static unsafe partial class Intrinsics
         {
             Heap.Retain(w[0]);
             return Return(w, (ObjectHeader*)w[0]);
+        }
+
+        if (((ObjectHeader*)w[0])->Type == (int)StandardType.Type)
+        {
+            ulong typeName = ((TypeObjectData*)((ObjectHeader*)w[0] + 1))->Name;
+            Heap.Retain(typeName);
+            return Return(w, (ObjectHeader*)typeName);
         }
 
         byte[] name = s->Host.Instance.Utf8NameOf(((ObjectHeader*)w[0])->Type);

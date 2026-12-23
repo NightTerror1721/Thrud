@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Thrud.Compiler" />
     <InternalsVisibleTo Include="Thrud.Jit" />
     <InternalsVisibleTo Include="Thrud.Tests" />
   </ItemGroup>

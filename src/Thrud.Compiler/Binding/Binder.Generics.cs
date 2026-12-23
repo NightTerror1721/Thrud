@@ -723,6 +723,11 @@ internal sealed partial class Binder
                 return new BoundErrorExpression(syntax);
             }
 
+            if (name == "attribute" && IsReflectionClass(receiver.Type))
+            {
+                return BindReflectionAttribute(syntax, member, receiver, typeArguments);
+            }
+
             owner = receiver.Type.Struct ?? receiver.Type.Class;
         }
 

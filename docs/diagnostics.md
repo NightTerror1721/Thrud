@@ -151,7 +151,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2088 | error | '{0}' has the parameters of a method of '{1}': {2}. |
 | TH2089 | error | '{0}' is abstract, so '{1}' must be an abstract class. |
 | TH2090 | error | '{0}' must override '{1}', which is abstract. |
-| TH2091 | error | '{0}' is {1}, so it has no objects of its own. |
+| TH2091 | error | '{0}' is {1}, so code cannot make one. |
 | TH2092 | error | '{0}' does not implement '{1}' of '{2}'. |
 | TH2093 | error | An interface cannot have {0}. |
 | TH2094 | error | 'super' needs a class with a parent. |
@@ -258,7 +258,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2195 | error | '{0}' is not an attribute: attributes are classes that implement Attribute, neither abstract nor generic. |
 | TH2196 | error | [{0}] cannot go on {1}: it goes on {2}. |
 | TH2197 | error | [{0}] is here twice, and it is not one that can repeat. |
-| TH2198 | error | The arguments of an attribute are kept as data: write a constant, a string, a case of an enum, or a list of them. |
+| TH2198 | error | The arguments of an attribute are kept as data: write a constant, a string, a case of an enum, a type, or a list of them. |
 | TH2199 | error | [{0}] takes {1}. |
 | TH2200 | error | There is no warning named '{0}'. |
 | TH2201 | error | '{0}' is not something that an attribute can go on: {1}. |
