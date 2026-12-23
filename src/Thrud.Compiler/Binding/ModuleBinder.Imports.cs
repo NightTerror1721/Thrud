@@ -50,7 +50,7 @@ internal sealed partial class ModuleBinder
         {
             if (!item.Name.IsMissing)
             {
-                var import = new Import(item.Alias is { IsMissing: false } given ? given : item.Name, isPublic) { From = (module, item.Name) };
+                var import = new Import(item.Alias is { IsMissing: false } given ? given : item.Name, isPublic) { From = (module, item.Name), IsOfHost = _module.IsHost };
                 Add(import);
             }
         }

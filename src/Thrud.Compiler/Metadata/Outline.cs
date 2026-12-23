@@ -250,7 +250,7 @@ internal sealed class Outline
             Owner = owner,
             Key = isCopied ? $"code {prefix}{name ?? "operator"}"
                 // The file imports it from the host, not from the module: only so does it depend on how it is declared.
-                : declaration is FunctionDeclarationSyntax && HostModules.IsExtern(declaration) ? "fn " + name : null,
+                : declaration is FunctionDeclarationSyntax && HostModules.IsExtern(declaration) ? "extern " + name : null,
             Code = isCopied ? new StringBuilder() : null,
             CopiesBodies = isCopied,
         });

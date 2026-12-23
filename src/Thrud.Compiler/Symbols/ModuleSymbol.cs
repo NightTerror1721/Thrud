@@ -239,12 +239,13 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// what it imports with <c>public import</c>.
     /// </summary>
     /// <param name="isHidden">Whether it has the name but keeps it for itself.</param>
-    internal IReadOnlyList<Symbol> Offered(string name, out bool isHidden)
+    /// <param name="toHost">Whether who asks is a module of the host: it sees what is internal in the others.</param>
+    internal IReadOnlyList<Symbol> Offered(string name, bool toHost, out bool isHidden)
     {
         isHidden = false;
         if (_members.TryGetValue(name, out List<Symbol>? own))
         {
-            IReadOnlyList<Symbol> offered = own.TrueForAll(IsOffered) ? own : own.FindAll(IsOffered);
+            IReadOnlyList<Symbol> offered = own.TrueForAll(s => IsOffered(s, toHost)) ? own : own.FindAll(s => IsOffered(s, toHost));
             isHidden = offered.Count == 0;
             return offered;
         }
@@ -252,15 +253,22 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         if (_imports?.TryGetValue(name, out Import? import) == true)
         {
             isHidden = !import.IsPublic;
-            return import.IsPublic ? import.Resolve() : [];
+            IReadOnlyList<Symbol> passed = import.IsPublic ? import.Resolve() : [];
+            if (passed.Count > 0 && IsHost && !toHost && import.From is { } from)
+            {
+                // One of the host cannot pass on to scripts what is internal in another.
+                passed = from.Module.Offered(from.Name.ValueText, toHost: false, out isHidden);
+            }
+
+            return passed;
         }
 
         return [];
     }
 
-    private bool IsOffered(Symbol symbol)
+    private bool IsOffered(Symbol symbol, bool toHost)
     {
-        if (IsDeclarations)
+        if (IsDeclarations && !toHost)
         {
             // Its extern functions, and its public types and constants.
             return (symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } && !Has(symbol, SyntaxKind.PrivateKeyword) && !Has(symbol, SyntaxKind.InternalKeyword)) || symbol is StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));

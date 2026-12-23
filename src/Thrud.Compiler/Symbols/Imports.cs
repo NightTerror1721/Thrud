@@ -23,6 +23,9 @@ internal sealed class Import(SyntaxToken alias, bool isPublic)
     /// <summary>The module and the name it comes from; null for the name of a whole module.</summary>
     public (ModuleSymbol Module, SyntaxToken Name)? From { get; init; }
 
+    /// <summary>Whether the module that imports is of the host.</summary>
+    public bool IsOfHost { get; init; }
+
     /// <summary>What it stands for: empty when the module does not offer it, null until it is looked for.</summary>
     public IReadOnlyList<Symbol>? Symbols { get; set; }
 
@@ -41,7 +44,7 @@ internal sealed class Import(SyntaxToken alias, bool isPublic)
         {
             _isResolving = true;
             (ModuleSymbol module, SyntaxToken name) = From!.Value;
-            Symbols = module.Offered(name.ValueText, out bool isHidden);
+            Symbols = module.Offered(name.ValueText, IsOfHost, out bool isHidden);
             IsHidden = isHidden;
         }
 

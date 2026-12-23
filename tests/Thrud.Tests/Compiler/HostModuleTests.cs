@@ -403,6 +403,50 @@ public sealed unsafe class HostModuleTests
 
     private static Status Put(HostContext* context, ulong* window) => Status.Ok;
 
+    /// <summary>Its name is the one the host has it by, also when Thrud functions share it.</summary>
+    [Fact]
+    public void AnExternFunctionCanHaveThrudOverloads()
+    {
+        byte[] first = Host("int = 1"), second = Host("int = 2");
+        byte[] script = Compilation.Create([Of("t", "import h.{put}\npublic fn f() { put(); put(\"a\"); put(true) }")], [], [ModuleReference.From(first)], new() { Metadata = true }).Emit().Modules[0].File;
+        Assert.Null(Load(first));
+        Assert.Contains("where 'put' was not the same", Load(second), StringComparison.Ordinal);
+
+        static byte[] Host(string by)
+        {
+            CompileResult result = Compilation.Create([], [Of("h", $"extern fn put(by: {by})\npublic fn put(text: string) {{ put(text.byteLength) }}\npublic fn put(b: bool) {{ }}")], [], new() { Metadata = true }).Emit();
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+            return result.Modules[0].File;
+        }
+
+        string? Load(byte[] host)
+        {
+            var runtime = new ThrudRuntime();
+            runtime.Register("h", "put", "(i32) -> ()", &Put);
+            using Instance instance = runtime.CreateInstance(new InstanceOptions { Translator = Backends.First });
+            string? failure = Record.Exception(() => instance.Load([ThrudModule.Load(host), ThrudModule.Load(script)]))?.Message;
+            if (failure is null)
+            {
+                Assert.Equal(Status.Ok, instance.Invoke(instance.GetFunction("t", "f"), [], []));
+            }
+
+            return failure;
+        }
+    }
+
+    /// <summary>What is internal in a module of declarations is for the other modules of the host.</summary>
+    [Fact]
+    public void HostModulesSeeTheInternalsOfDeclarations()
+    {
+        SourceText api = Of("api", "internal extern fn raw(p: P) -> int\nstruct P { var x: int }\nconst Two = 2\npublic struct V { var x: int }\nprivate extern fn none()");
+        SourceText lib = Of("lib", "import api.{raw, P, Two}\nimport api as a\npublic import api.{V, Two as Double}\npublic fn f(v: V) -> int => raw(P(v.x)) + Two + a.raw(a.P(1))");
+        Assert.Empty(ErrorsOf([Of("t", "import lib.{f, V}\npublic fn g() -> int => f(V(1))")], [api, lib]));
+        foreach (string hidden in (string[])["api.{raw}", "api.{P}", "api.{Two}", "lib.{Double}"])
+        {
+            Assert.Equal(["TH2185 t.thrud"], ErrorsOf([Of("t", $"import {hidden}")], [api, lib]));
+        }
+    }
+
     /// <summary>Adding code to a module changes nothing of what its declarations mean.</summary>
     [Fact]
     public void DeclarationsWithCodeAreTheSame()

@@ -124,7 +124,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         for (int i = 0; i < binders.Length; i++)
         {
             (SyntaxTree tree, string name, DiagnosticBag diagnostics) = group[i];
-            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types) 
+            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types)
             {
                 IsDeclarations = isDeclarations,
                 IsHost = isDeclarations || isHost?.Invoke(i) == true,

@@ -107,7 +107,7 @@ internal sealed partial class Binder
         missing = Codes.NotImportable;
         if (module != _owner.Names)
         {
-            IReadOnlyList<Symbol> offered = module.Offered(name, out bool isHidden), seen = _owner.SeenFromPackage(offered);
+            IReadOnlyList<Symbol> offered = module.Offered(name, _owner.Names.IsHost, out bool isHidden), seen = _owner.SeenFromPackage(offered);
             missing = isHidden ? Codes.PrivateToModule : seen.Count < offered.Count ? Codes.InternalToPackage : missing;
             return seen;
         }

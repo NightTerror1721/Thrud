@@ -181,7 +181,7 @@ internal static class Declarations
 
         foreach (FunctionSymbol function in module.Externs)
         {
-            declarations.TryAdd("fn " + NameOf(function), HashOf(function, runsOthers: false));
+            declarations.TryAdd("extern " + function.Name, HashOf(function, runsOthers: false));
         }
 
         foreach (GlobalSymbol global in module.Globals)
