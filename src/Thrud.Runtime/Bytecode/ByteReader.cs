@@ -47,6 +47,28 @@ internal ref struct ByteReader(ReadOnlySpan<byte> data)
         return count;
     }
 
+    /// <summary>Reads what <see cref="ByteWriter.Packed"/> writes.</summary>
+    public long Packed()
+    {
+        ulong value = 0;
+        for (int shift = 0; shift < 64; shift += 7)
+        {
+            byte next = Byte();
+            value |= (ulong)(next & 127) << shift;
+            if (next < 128)
+            {
+                return (long)value - 1;
+            }
+        }
+
+        throw new InvalidModuleException("The module contains an invalid number.");
+    }
+
+    /// <summary><see cref="Count"/> for one written with <see cref="ByteWriter.Packed"/>.</summary>
+    public int PackedCount(int minimumElementSize) =>
+        Packed() is var count && count >= 0 && count <= _data.Length / minimumElementSize ? (int)count
+            : throw new InvalidModuleException("The module contains an invalid element count.");
+
     public byte[] ByteArray() => Bytes(Count(1)).ToArray();
 
     public string String()
@@ -119,6 +141,18 @@ internal sealed class ByteWriter
     public void Int32(int value) => _writer.Write(value);
 
     public void UInt64(ulong value) => _writer.Write(value);
+
+    /// <summary>A number in as few bytes as it needs: one from -1 to 126.</summary>
+    public void Packed(long value)
+    {
+        ulong left = (ulong)(value + 1);
+        for (; left > 127; left >>= 7)
+        {
+            Byte((byte)(left | 128));
+        }
+
+        Byte((byte)left);
+    }
 
     public void Bytes(ReadOnlySpan<byte> value) => _writer.Write(value);
 

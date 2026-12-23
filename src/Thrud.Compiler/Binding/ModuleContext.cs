@@ -30,6 +30,12 @@ internal sealed class ModuleContext(TypePool? types = null)
     /// </summary>
     public Dictionary<SourceText, string>? Packages { get; set; }
 
+    /// <summary>The package that the scripts are compiled for; empty for none.</summary>
+    public string Package { get; init; } = "";
+
+    /// <summary>Whether the files say what reflection reads: some script of the program uses it, or it was asked for.</summary>
+    public bool Reflects { get; set; }
+
     /// <summary>With <see cref="Packages"/>, the members that are public without saying it, because what they implement is.</summary>
     public HashSet<Symbol> PublicByContract => field ??= [];
 

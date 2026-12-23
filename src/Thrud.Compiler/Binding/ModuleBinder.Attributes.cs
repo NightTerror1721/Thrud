@@ -270,9 +270,12 @@ internal sealed partial class ModuleBinder
 
             AttributeUsage usage = type.AttributeUsage ?? AttributeUsage.Default;
             if (CheckUsage(syntax, type.Name, usage, target, () => !known.Add((on, parameter, type)))
-                && binder.BindAttribute(syntax, type, out FunctionSymbol? constructor) is { } arguments && usage.Keep)
+                && binder.BindAttribute(syntax, type, out BoundCall? made) is { } arguments && usage.Keep)
             {
-                _module.Attributes.Add(new KeptAttribute(syntax.Span.Start, target, on, parameter, type.Name, type, constructor, arguments));
+                _module.Attributes.Add(new KeptAttribute(syntax.Span.Start, target, on, parameter, type.Name, type, made!.Function, arguments)
+                {
+                    Factory = _context.Reflects && _module.Reference is null && IsReflected(on) ? FactoryOf(made, syntax) : null,
+                });
             }
         }
 

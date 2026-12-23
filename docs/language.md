@@ -1592,7 +1592,24 @@ for f in t.fields {
 - What is `[Obsolete]` can use what is obsolete without a warning, and a pattern that names an obsolete case gives none, since a `match` needs it. Marking something obsolete does not make the modules that use it out of date: they load as before.
 - The names of the warnings are in [diagnostics.md](diagnostics.md#warnings).
 - Hosts can declare their own attributes in their modules, such as `[Export]`, `[Range]` or `[Tooltip]` in the examples, which their tools read through the runtime API. They are not part of the language.
-- Reflection only reads: names, types and attributes. A script cannot use it to reach something private or that the host has not exposed.
+
+**`Type`** and the classes that its lists give are of `std`. Only the runtime makes their objects, nothing changes them, and there is one for each type and each member, so `==` compares them. A program can have its own class with one of these names, which is then the one that the name means.
+
+| Class | Members |
+|---|---|
+| `Type` | `name`, as a script writes it: `List<Sword>`; `fullName`, with the modules: `List<shop.items::Sword>`; `module`, empty for a type of the language; `parent: Type?`; `interfaces`; `fields`; `properties`; `methods`; `cases`; `isSubtypeOf(other)` |
+| `FieldInfo` | `name`, `type`, `owner`, `isReadonly`, `isStatic`, `read(object)` |
+| `PropertyInfo` | `name`, `type`, `owner`, `isReadonly`, `isStatic` |
+| `MethodInfo` | `name`, `returnType: Type?` (`null` for none), `owner`, `parameters`, `isStatic` |
+| `ParamInfo` | `name`, `type` |
+| `CaseInfo` | `name`, `owner`, `value`, the number of the case, and `fields`, its data |
+| All of them | `attributes`, and `attribute<A>()`, the first one of class `A` or of one that derives from it, or `null` |
+
+- **The lists are read-only arrays**, always the same one. They have what the type declares, in the order of the source, after what it inherits, from the first parent to the last. A method that overrides another takes its place. Indexers, events, constructors, operators and what comes from an `extend` are not in them.
+- **Each list has only what the code that asks could use there:** `private` members only inside their type, `protected` ones also in subclasses, and `internal` ones in their package. A script cannot use reflection to reach something private or that the host has not exposed.
+- **Reflection only reads.** It cannot write, call or create. `f.read(object)` gives the value of a field as `readonly any?`: a value type is copied to a new object. For a static field the argument is not used and can be `null`; for another, an object that is not of the owner throws `InvalidCastException`.
+- **`attribute<A>()` and `attributes` run the constructor** each time, and give new objects. The attributes of the language are not among them, since they have no class. Those of a generic type are the same for all its instances.
+- **Nothing is paid without `typeof`.** The files say the members of their types only if some script compiled with them uses it, or a module that they import does. A package that others may reflect on asks for it when it is compiled; reading the lists of a type whose module has no data throws `InvalidOperationException`.
 
 ### Type operators
 
@@ -1600,12 +1617,12 @@ for f in t.fields {
 
 | Operator | Operand | Gives | When |
 |---|---|---|---|
-| `typeof(T)` | A type | Its `Type` | When compiling: a constant |
+| `typeof(T)` | A type | Its `Type`, always the same object | The type, when compiling; the object is made the first time |
 | `typeof(x)` | An expression | The `Type` of the value it holds; on a class, its real class | When running, unless the static type is a value type or a sealed class |
 | `nameof(x)` | A variable, parameter, member, type or case: `nameof(hp)`, `nameof(Creature.hp)`, `nameof(T)` | Its name as text, `"hp"`; checked, so renaming it leaves no stale text | When compiling |
 | `sizeof(T)`, `alignof(T)` | A type | Bytes it takes in memory and its alignment; for a reference type, the size of the reference | When compiling |
 
-When the operand of `typeof` names both a type and a value, the value wins; `typeof(type X)` asks for the type.
+When the operand of `typeof` names both a type and a value, the value wins; `typeof(type X)` asks for the type. A value that can be `null` is checked first, as with any member. The `Type` of a struct in an interface or an `any` is that of the struct. `sizeof` and `alignof` are constants, except of a type parameter, whose value each instance has.
 
 ### Inlining
 

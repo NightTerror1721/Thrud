@@ -20,6 +20,7 @@ public sealed class ModuleBuilder
     private readonly List<FunctionBuilder> _functions = [];
     private readonly List<ImportDefinition> _imports = [];
     private readonly List<byte[]> _literals = [];
+    private readonly Dictionary<string, int> _literalIndexes = new(StringComparer.Ordinal);
     private readonly List<Func<byte[]>> _constants = [];
     private readonly List<GlobalDefinition> _globals = [];
     private readonly List<(int Offset, byte[] Value)> _globalValues = [];
@@ -50,6 +51,9 @@ public sealed class ModuleBuilder
 
     /// <summary>The attributes that the host can read. A file without any has no section for them.</summary>
     public IReadOnlyList<AttributeDefinition> Attributes { get; set; } = [];
+
+    /// <summary>What reflection reads; null for a file without it.</summary>
+    internal ReflectionData? Reflection { get; set; }
 
     public int DefineType(TypeDefinition type)
     {
@@ -118,12 +122,11 @@ public sealed class ModuleBuilder
 
     public int AddLiteral(string text)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(text);
-        int index = _literals.FindIndex(l => l.AsSpan().SequenceEqual(bytes));
-        if (index < 0)
+        if (!_literalIndexes.TryGetValue(text, out int index))
         {
             index = _literals.Count;
-            _literals.Add(bytes);
+            _literals.Add(Encoding.UTF8.GetBytes(text));
+            _literalIndexes.Add(text, index);
         }
 
         return index;
@@ -212,6 +215,7 @@ public sealed class ModuleBuilder
             WriteImports(), WriteGlobals(), IncludeDebugInfo ? WriteDebug() : [],
             .. Metadata is null ? Array.Empty<byte[]>() : [Metadata.ToArray()],
             .. Attributes.Count == 0 ? Array.Empty<byte[]>() : [AttributeDefinition.Write(Attributes)],
+            .. Reflection is null ? Array.Empty<byte[]>() : [Reflection.Write(FinalType)],
         ];
         int codeLength = instructions * Unsafe.SizeOf<Instruction>();
         int SectionLength(int index) => index == CodeSection ? codeLength : sections[index].Length;
@@ -227,7 +231,7 @@ public sealed class ModuleBuilder
         Span<byte> span = file;
         BinaryPrimitives.WriteInt32LittleEndian(span, (int)ThrudModule.Magic);
         BinaryPrimitives.WriteUInt16LittleEndian(span[4..], ThrudModule.FormatVersion);
-        BinaryPrimitives.WriteUInt16LittleEndian(span[6..], (ushort)((Metadata is null ? 0 : ThrudModule.HasMetadata) | (Attributes.Count == 0 ? 0 : ThrudModule.HasAttributes)));
+        BinaryPrimitives.WriteUInt16LittleEndian(span[6..], (ushort)((Metadata is null ? 0 : ThrudModule.HasMetadata) | (Attributes.Count == 0 ? 0 : ThrudModule.HasAttributes) | (Reflection is null ? 0 : ThrudModule.HasReflection)));
         int offset = first;
         int position = 8;
         for (int i = 0; i < sections.Length; i++)

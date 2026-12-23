@@ -80,7 +80,7 @@ The lists are in [language.md](language.md#keywords). Words with more than one u
 | `try` | Statement; `try?` expression |
 | `extern` | Contextual. Implemented by the host; only in host modules |
 | `on` | Contextual. Answers an event: `on entered(who) { … }`, `co on …` |
-| `typeof`, `nameof`, `sizeof`, `alignof` | Operators: the `Type` of a type or value, a name as text, size and alignment in bytes. Only `typeof` of a value runs when playing |
+| `typeof`, `nameof`, `sizeof`, `alignof` | Operators: the `Type` of a type or value, a name as text, size and alignment in bytes. Only `typeof` of a value runs when playing. `typeof(type X)` when a value is also called `X` |
 | `throw` | With a value, throws it, also as an expression; alone, rethrows inside a `catch` |
 | `checked` | Expression `checked(…)`; block `checked { … }` |
 | `readonly` | Type modifier; `readonly fn`; `readonly struct`, `readonly class`, `readonly enum` |
@@ -490,7 +490,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 
 The others are in [language.md](language.md#attributes-and-reflection). A value that the host sets in a field, such as one edited in its tools, replaces the initial one before the first `on` runs.
 
-- **`Type`:** `name`, `fullName`, `module`, `parent`, `interfaces`, `fields`, `properties`, `methods`, `cases`, `attributes`, `attribute<A>()`, `isSubtypeOf(t)`. `f.read(object)` gives a field's value as `any`. Reflection cannot write, call or create.
+- **`Type`:** `name`, `fullName`, `module`, `parent`, `interfaces`, `fields`, `properties`, `methods`, `cases`, `attributes`, `attribute<A>()`, `isSubtypeOf(t)`. `f.read(object)` gives a field's value as `readonly any?`. The lists have what is inherited and only what the code that asks could use. The members of what they give are in [language.md](language.md#attributes-and-reflection). Reflection cannot write, call or create.
 - **Saving:** `serialize(x)` gives `u8[]` and `deserialize<T>(bytes)` the object. A type that cannot be saved is a compile error, or an exception if it is only known when running. Loading runs no constructor. Damaged data throws `FormatException`. See [serialization.md](serialization.md).
 
 ## Host interoperability

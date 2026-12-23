@@ -59,6 +59,7 @@ internal static class StageQuickRun
             "extensions-off" => CompileSource.GenerateExtensions(10_000, asMembers: true),
             "attributes" => CompileSource.GenerateAttributes(10_000),
             "attributes-off" => CompileSource.GenerateAttributes(10_000, without: true),
+            "reflection" => CompileSource.GenerateAttributes(10_000, reflects: true),
             "readonly" => CompileSource.GenerateReadonly(10_000),
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),
@@ -68,6 +69,7 @@ internal static class StageQuickRun
         // The host module is the host's, bound once: what is measured is the script that imports it.
         var api = SourceText.From(CompileSource.HostApi, "game/api.d.thrud");
         s_host = kind == "host" ? ModuleBinder.Bind(SyntaxTree.Parse(api), "game.api", new DiagnosticBag(), new ModuleContext(), isHost: true).Module : null;
+        s_reflects = kind == "reflection";
         int lines = sources.Sum(s => s.LineStarts.Length);
         Console.WriteLine($"{(RuntimeFeature.IsDynamicCodeCompiled ? "CoreCLR" : "NativeAOT")} {Environment.Version}. {lines} lines, {text.Length / 1024} KiB. Median of the runs.");
         Console.WriteLine($"{"Stage",-10}{"ms",9}{"lines/s",14}{"bytes/line",12}{"total MB",10}");
@@ -158,13 +160,15 @@ internal static class StageQuickRun
 
     private static Thrud.Compiler.Symbols.ModuleSymbol? s_host;
 
+    private static bool s_reflects;
+
     private static void Once(SourceText[] sources, Dictionary<string, List<(double, long)>> samples)
     {
         SyntaxTree[] trees = Measure(samples, "Parse", () => Array.ConvertAll(sources, SyntaxTree.Parse));
         var bag = new DiagnosticBag();
         BoundModule[] modules = Measure(samples, "Bind", () =>
         {
-            var context = new ModuleContext(ProgramFacts.Of(trees));
+            var context = new ModuleContext(ProgramFacts.Of(trees)) { Reflects = s_reflects };
             if (s_host is not null)
             {
                 context.TryAdd(s_host);

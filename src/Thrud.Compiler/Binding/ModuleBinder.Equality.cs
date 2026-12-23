@@ -352,6 +352,7 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private bool CompleteContract(int bound)
     {
+        CompleteReflection();
         if (_module.HasOthers)
         {
             // Another module can compare what this one makes, and give it what it compares.
@@ -362,6 +363,13 @@ internal sealed partial class ModuleBinder
         // What the functions of one need can use the other: the loop that binds them comes back here.
         Complete(_equalityContract, type => type.Equality is not null || type.Hashing is not null);
         Complete(_textContract, type => type.Texting is not null);
+        while (CompleteReflection())
+        {
+            // It can make boxes, which need them too.
+            Complete(_equalityContract, type => type.Equality is not null || type.Hashing is not null);
+            Complete(_textContract, type => type.Texting is not null);
+        }
+
         return _module.Functions.Count > bound;
 
         void Complete(HiddenContract? hidden, Func<StructSymbol, bool> declares)

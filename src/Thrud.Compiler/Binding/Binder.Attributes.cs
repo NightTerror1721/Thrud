@@ -55,15 +55,16 @@ internal sealed partial class Binder
     /// The arguments of an attribute, bound as those of a call of a constructor of its class, whose parameters they are
     /// given by; null after an error.
     /// </summary>
-    internal (string Name, object? Value)[]? BindAttribute(AttributeSyntax syntax, StructSymbol type, out FunctionSymbol? constructor)
+    internal (string Name, object? Value)[]? BindAttribute(AttributeSyntax syntax, StructSymbol type, out BoundCall? made)
     {
-        constructor = null;
+        made = null;
         if (BindConstruction(syntax, type, Inputs(syntax.Arguments?.Arguments.Items ?? [])) is not BoundCall { IsConstruction: true } call)
         {
             return null;
         }
 
-        constructor = call.Function;
+        made = call;
+        FunctionSymbol constructor = call.Function;
         var arguments = new (string, object?)[call.Arguments.Count];
         for (int i = 0; i < arguments.Length; i++)
         {
@@ -105,6 +106,9 @@ internal sealed partial class Binder
                 return TryDataOf(conversion.Operand, depth, out value);
             case BoundAggregate { Type.IsValueNullable: true, Parts: [BoundLiteral { Constant.Bits: 1 }, var part] }:
                 return TryDataOf(part, depth, out value);
+            case BoundConditional when TypeIn(expression) is { } type:
+                value = new AttributeTypeValue(type);
+                return true;
         }
 
         if (expression.Syntax is not CollectionExpressionSyntax written || depth >= AttributeDefinition.MaxDepth

@@ -310,6 +310,15 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// <summary>The attributes that its file keeps.</summary>
     internal List<KeptAttribute> Attributes { get; } = [];
 
+    /// <summary>With reflection, the types whose members the file says.</summary>
+    internal List<TypeSymbol> Reflected { get; } = [];
+
+    /// <summary>The types that its code gives with <c>typeof</c>, whose names the file has even if nothing makes them.</summary>
+    internal List<TypeSymbol> Named { get; } = [];
+
+    /// <summary>With reflection, from where a member of one of them can be used; null for a file without it.</summary>
+    internal Func<Symbol, StructSymbol, Thrud.Runtime.Bytecode.ReflectedVisibility>? LevelOf { get; set; }
+
     /// <summary>Whether it is compiled with other scripts, which can use its types and give it theirs.</summary>
     internal bool HasOthers => Types.HasOthers;
 

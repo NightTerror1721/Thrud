@@ -1645,7 +1645,7 @@ The lists grew with the square of the program. Comparing still does, in the link
 - **Generic types** declare their attributes once, in the definition: instances skip them. A warning of an obsolete or `[MustUse]` declaration is found by the place of its name, which the instances share.
 - **Warnings have names**, which `[Suppress]` takes. They are removed at the end, by their place, so nothing is asked while binding. Without `[Suppress]` or `[Obsolete]` nothing is looked at.
 - **Diagnostics:** TH1016, `[module: …]` in another place; TH2195 to TH2201, attributes that are not one, not there, repeated or with other arguments; and the warnings TH9014, `obsolete`, and TH9015, `must-use`.
-- **Not built yet (TH2001):** types as arguments, which come with `Type`; `params` in the constructor of an attribute; and classes of attributes in host modules, which come with the ninth pull request.
+- **Not built yet (TH2001):** `params` in the constructor of an attribute; and classes of attributes in host modules, which come with the ninth pull request.
 
 Compile cost, on a generated file (`--stages attributes`: 10,018 lines, 214 KiB; per group a class, an enum and three functions with 11 attributes, 6 of them with arguments) and on the same without them (`--stages attributes-off`, 146 KiB), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
 
@@ -1658,6 +1658,42 @@ Compile cost, on a generated file (`--stages attributes`: 10,018 lines, 214 KiB;
 | Emit | 3.9 to 4.0 ms | 674 bytes | 2.9 ms | 490 bytes |
 
 The module goes from 277 to 448 KB, and loads in the same 3.4 ms, since the attributes are only read when asked for. The 42 generated programs without attributes give the same modules, byte for byte, and compile at the same cost.
+
+**Eighth pull request, done (23 Dec 2026):** reflection, with `typeof`, `nameof`, `sizeof`, `alignof` and `Type`.
+
+- **Who pays.** Whether a program reflects is known before binding: some file has the token `typeof` (only those with the word in their text are lexed again), a reference has reflection data, or `CompilationOptions.Reflection`. Otherwise nothing of this runs.
+- **`typeof(T)`** reads a hidden global of the module, null until the first time, so after it costs a read and a comparison. For a value of a class that is not sealed, an interface or `any`, an intrinsic asks the object.
+- **A generic function with `typeof(T)`** has a copy for each type, as those that test `is T`.
+- **`nameof`** binds its path as names, without making code, and `sizeof` and `alignof` are literals, or a value of each instance for a type parameter.
+- **`typeof(items[0])`** is read by the parser as a fixed array: the binder turns it into an element when `items` is a value.
+- **Attributes as objects.** Each one kept gets a function that makes it, from the call that the binder already had. `attribute<A>()` finds the function and calls it as a function value; `attributes` is a loop that the compiler adds to the module that uses it.
+- **The records** are written after the code, when the types that the file has are known. Fields of value types bring the class that holds them as `any`, for `f.read`.
+- **Diagnostics:** none new. `Type()` and `HostException()` are TH2091, whose text changed.
+- **Literals** were looked for one by one when added to a file, so many cost their square. Now there is a dictionary: the file of texts (`--stages text`) is emitted in 12.5 ms instead of 14.2.
+- **Limits:** the `Type` of a generator or a coroutine held in an `any` is `coroutine`; a static field of a generic type that no code uses has no value to read, and `read` throws `InvalidOperationException`; the fields of `Exception` are not listed; attributes do not see type parameters, so `typeof(T)` is not an argument of one.
+
+Speed for each turn of a loop, on CoreCLR. An empty loop takes 2.1 ns in the interpreter and 0.2 ns in IL:
+
+| Case | Interpreter | IL |
+|---|---|---|
+| `typeof(A)` | 5.0 ns | 0.5 ns |
+| `typeof(a) == typeof(B)`, of a class that is not sealed | 15.5 ns | 8.2 ns |
+| `typeof(A).fields.length` | 23.9 ns | 11.1 ns |
+| `f.read(a)`, a `string` | 11.3 ns | 7.3 ns |
+| `f.read(a)`, an `int`, which makes an object | 20.1 ns | 16.2 ns |
+| `f.attribute<Range>()`, with its constructor | 42.3 ns | 18.1 ns |
+
+Compile cost, on a generated file (`--stages reflection`: 10,003 lines, 207 KiB; the groups of `--stages attributes` with one more function each, which looks for an attribute in the fields of its class), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
+
+| Stage | Time | Allocated per line |
+|---|---|---|
+| Parse | 3.8 to 3.9 ms | 1,693 bytes |
+| Bind | 4.5 ms | 1,127 bytes |
+| Lower | 1.4 ms | 496 bytes |
+| Flow analysis | 2.3 ms | 262 bytes |
+| Emit | 8.0 to 8.7 ms | 1,116 bytes |
+
+The module has 670 KB and loads in 4.8 ms, against 448 KB and 3.5 ms for `--stages attributes`. The first version wrote numbers with a fixed size, and its larger arrays made the GC run a full collection in almost every compilation: emitting took 39 ms. The 45 generated programs that do not reflect give the same modules, byte for byte.
 
 ### Where the rest of the roadmap fits
 

@@ -213,8 +213,7 @@ internal static unsafe class Unwinder
         }
         else
         {
-            data->Message = s->Host.Instance.MessageFor(status);
-            Heap.Retain(data->Message);
+            data->Message = s->Host.Instance.TakeMessageFor(status);
         }
 
         data->Trace = (ulong)CaptureTrace(s);

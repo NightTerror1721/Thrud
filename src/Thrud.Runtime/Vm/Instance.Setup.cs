@@ -38,6 +38,37 @@ public sealed unsafe partial class Instance
     /// <summary>Text for an error of the VM. The instance keeps it alive.</summary>
     internal ulong MessageFor(Status status) => _messages[(int)status];
 
+    private string? _ownMessage;
+
+    /// <summary>An error of the VM that needs its own text, which the exception takes next.</summary>
+    internal Status Fail(Status status, string message)
+    {
+        _ownMessage = message;
+        return status;
+    }
+
+    /// <summary>The text for the exception of an error, with a count for it: that of <see cref="Fail"/>, or the one of its kind.</summary>
+    internal ulong TakeMessageFor(Status status)
+    {
+        ulong message = _ownMessage is { } own ? CreateString(own) : 0;
+        _ownMessage = null;
+        if (message == 0)
+        {
+            message = MessageFor(status);
+            Heap.Retain(message);
+        }
+
+        return message;
+    }
+
+    /// <summary>The types as scripts see them, made when one asks.</summary>
+    internal Reflection Reflection => field ??= new Reflection(this);
+
+    /// <summary>The names of a type: with its module and without it.</summary>
+    internal (string Full, string Simple) NamesOf(int type) => (_typeNames[type], _simpleNames[type]);
+
+    internal int ModuleCount => _modules.Count;
+
     internal int TypeCount => _typeNames.Count;
 
     /// <param name="name">With its module, for the host.</param>
