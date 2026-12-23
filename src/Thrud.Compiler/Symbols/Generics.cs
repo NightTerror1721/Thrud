@@ -57,8 +57,17 @@ public sealed class TypeParameterSymbol : Symbol
     /// </summary>
     internal bool IsStored { get; set; }
 
+    /// <summary>Whether a constraint is a class or an interface.</summary>
+    internal bool HasType => Base is not null || Interfaces.Count > 0;
+
     /// <summary>Whether a constraint names a type parameter, as <c>T: Comparable&lt;T&gt;</c> does.</summary>
     internal bool HasOpenConstraint => Base?.Type.HasParameter() == true || Interfaces.Exists(i => i.Type.HasParameter());
+
+    /// <summary>
+    /// The view of its constraints, the same in all: with <c>T: readonly I</c> or <c>T: const I</c> a <c>T</c> is only
+    /// read, and with the second no one else can change it either.
+    /// </summary>
+    public ViewKind View { get; internal set; }
 
     /// <summary>Whether every argument it accepts is an object of a class.</summary>
     public bool IsObject => IsClass || Base is not null;
@@ -396,7 +405,7 @@ internal static class GenericTypes
             return type;
         }
 
-        if (type.IsView && !type.IsNullable)
+        if (type.Writable != type && !type.IsNullable)
         {
             // The fields of a struct may not have their types yet.
             return type.Writable.Substitute(parameters, arguments, module, start) is { } seen ? type.View switch { ViewKind.Readonly => seen.AsWritten, ViewKind.Const => seen.AsWrittenConst, var view => seen.As(view) } : null;

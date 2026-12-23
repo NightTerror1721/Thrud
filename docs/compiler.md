@@ -1136,7 +1136,7 @@ Compile cost. On a generated file (`--stages variance`: 10,043 lines, 214 KiB; p
 - **A key only looked for can be a view**: `contains`, `containsKey`, `get` and `m[k]` accept a `readonly Item` in a map whose keys are `Item`. To add it, it must be an `Item`.
 - **A `readonly Span<T>` of a fixed array points to it**, also when the array is a `let` or a parameter, which an ordinary span copies.
 - **Getters of classes are now `readonly`** as the design says, so one that assigns a field is TH2045.
-- **Not built yet:** constraints such as `T: readonly Damageable` (TH2001), and recording `readonly` in the signatures of the module, which comes with imports between modules.
+- **Not built yet:** constraints such as `T: readonly Damageable` (built in phase 12), and recording `readonly` in the signatures of the module, which comes with imports between modules.
 
 Compile cost. On a generated file (`--stages readonly`: 10,013 lines; per group, a class with a list, an array and a map, its `readonly fn` and getters, and functions that take it as `readonly`), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs, next to the same file without the word (`--stages readonly-off`):
 
@@ -1368,7 +1368,7 @@ The 35 generated files without `any` give the same module, byte for byte.
 - **`a?.f(…)`** also calls the methods of collections, spans and strings, and those that every type has, such as `list?.add(x)` or `s?.toString()`, which gave TH2042 before.
 - **A struct without fields** can be a key. It has one value, so the map keeps at most one entry.
 - **Error corrected:** the hidden local that keeps the array of a span alive was lost when its block ended with a `return`, because code that is not reached is not emitted since phase 6. The register could be used again while the span was in use, which could read freed memory: `return f(list, [x])`, with a span parameter first, was enough. Flow analysis now keeps those marks.
-- **What stays out of the phase (TH2001):** constraints such as `T: readonly Damageable`, explicit conversions to a `List`, `Map` or `Set`, `==` and text of spans and stack structs, numbers and strings stored as `Comparable<int>` or `Comparable<string>`, and constant patterns on an `any`.
+- **What stays out of the phase (TH2001):** constraints such as `T: readonly Damageable` (built in phase 12), explicit conversions to a `List`, `Map` or `Set`, `==` and text of spans and stack structs, numbers and strings stored as `Comparable<int>` or `Comparable<string>`, and constant patterns on an `any`.
 
 Speed for each element, with collections of 1,000 that are equal:
 
@@ -1754,6 +1754,43 @@ Compile cost. On a generated file (`--stages const`: 10,004 lines, 242 KiB; per 
 | Emit | 9.0 to 9.4 ms | 8.9 to 9.3 ms | 731 and 723 bytes |
 
 Both files give the same module, byte for byte, and so do the 47 generated programs of earlier parts before and after this one. In files without `const`, binding allocates the same (classes), 11 bytes more per line (generic types) or 37 more (`--stages readonly`, 2.7%).
+
+**Second pull request, done (23 Dec 2026):** `freeze(x)`, and the constraints `T: readonly I` and `T: const I`.
+
+- **A type parameter has the view of its constraints** (`TypeParameterSymbol.View`), so `T` is itself a view, and everything that asks a type for its view works with it. It is the only type that is a view and has no writable form, so what drops views asks for that form instead of whether the type is a view. All the constraints of a parameter have the same view (TH2161).
+- **In an instance for a struct**, what a `T` gives keeps the type of the definition: the struct itself could be changed, and a `T` is not.
+- **`T: constructor()` does not accept a `const` type**, which it did: a constructor can keep its object.
+- **`freeze` is an intrinsic of the runtime** ([vm.md](vm.md#freezing)), which decides with the counts of the objects whether they can be frozen where they are. The compiler only says whether the function gives up its reference: when the argument is a value just made, or a local that nothing reads later on any path, exceptions included. A wrong *no* only costs a copy.
+- **Dead references are released before the call.** A register keeps its count until something else uses it, so an object put in a list from a temporary seemed to have another holder. The register allocator writes those releases, since it knows which registers are dead; only functions that call `freeze` this way have them.
+- **A struct, a tuple or a nullable value with references** is frozen inside an array of one item, so that what its references share is still shared. A value of a type that is always constant is itself, with no call.
+- **Two flags of the type of a map** say whether its hashes, made by the script, are the same for a copy of its keys. They are the only change in modules that do not use `freeze`: of the 48 generated programs, 47 are the same byte for byte, and `equality`, which has such maps, differs only in them.
+- **TH2204** is for what cannot be frozen.
+- **Left out:** copying a map whose keys are values with objects compared by identity, which needs their hash from the script; and freezing nothing at all, without the call, when the compiler can prove it.
+
+What it costs when running (`--freeze`), CoreCLR, medians in microseconds. **Measured 23 Dec 2026:**
+
+| | VM | IL |
+|---|---|---|
+| Making a list of 1,000 objects | 16.6 | 6.1 |
+| Making it and freezing it where it is | 21.4 | 11.0 |
+| Freezing with a copy a list of 1,000 objects | 12.5 | 12.5 |
+| The same copy written in Thrud | 21.7 | 7.3 |
+| Freezing with a copy an array of 100,000 `int` | 4.2 | 4.2 |
+| The same copy written in Thrud, with a lambda | 573.6 | 49.1 |
+| 1,000 times, making one object | 12.9 | 6.1 |
+| 1,000 times, making one object and freezing it | 27.7 | 18.4 |
+
+Compile cost. On a generated file (`--stages freeze`: 10,018 lines, 208 KiB; per group, a class, a function that fills one and freezes it, one that freezes its parameter and one with `T: const Weighed`), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs, next to the same file with a call of a function instead and without `const` (`--stages freeze-off`). **Measured 23 Dec 2026:**
+
+| Stage | With `freeze` | Without | Allocated per line, with and without |
+|---|---|---|---|
+| Parse | 3.9 to 4.2 ms | 3.9 to 4.1 ms | 1,620 and 1,606 bytes |
+| Bind | 6.4 to 8.8 ms | 6.6 to 8.0 ms | 1,452 and 1,507 bytes |
+| Lower | 1.5 to 1.8 ms | 1.6 to 2.0 ms | 524 and 521 bytes |
+| Flow analysis | 2.3 to 2.7 ms | 2.5 to 3.1 ms | 209 bytes both |
+| Emit | 7.5 to 8.4 ms | 6.6 to 9.1 ms | 743 and 681 bytes |
+
+The 62 bytes more when emitting are mostly the control-flow graph, made again for each function that freezes a local. In the files of earlier parts the stages allocate the same, up to 3 bytes per line more.
 
 ### Where the rest of the roadmap fits
 

@@ -83,8 +83,9 @@ internal sealed partial class Binder
         Dictionary<SyntaxNode, TypeSymbol> types = around.Generic!.Shared.LocalTypes;
         if (around.IsGenericDefinition)
         {
-            if (value.Type.HasParameter())
+            if (value.Type.HasParameter() || (value.Type.IsView && Array.Exists(around.Generic.Shared.Parameters, p => p.View != ViewKind.Writable)))
             {
+                // Also what a T that is only read gives, which could be changed in an instance for a type without the view.
                 types[syntax] = value.Type;
             }
 
@@ -130,7 +131,7 @@ internal sealed partial class Binder
                 return;
             }
 
-            if (pattern.IsView && actual.IsView)
+            if (pattern.IsView && actual.IsView && pattern.Writable != pattern)
             {
                 // readonly T from a readonly Orc: T is Orc.
                 (pattern, actual) = (pattern.Writable, actual.Writable);

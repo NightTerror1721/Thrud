@@ -38,6 +38,12 @@ internal enum IrKind : byte
     /// <see cref="Ir.A"/>. A write for the allocator.
     /// </summary>
     Catch,
+
+    /// <summary>
+    /// The allocator puts here a release of each owned slot whose value nothing reads any more: a freeze that
+    /// follows sees who still has its object. Nothing after it knows this kind.
+    /// </summary>
+    ReleaseDead,
 }
 
 /// <summary>The handlers of a region of a function: for each, the IR label it starts at, the type it catches or -1, and its register.</summary>

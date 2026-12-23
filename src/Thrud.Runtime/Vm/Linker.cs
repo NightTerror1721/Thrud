@@ -398,6 +398,8 @@ internal sealed unsafe class Linker(Instance instance)
             : instance.AddType($"{draft.Module.Name}.{definition.Name}", definition.Name);
         type->Kind = definition.Kind;
         type->IsAbstract = definition.Flags.HasFlag(TypeFlags.Abstract) || definition.Kind == TypeKind.Interface;
+        type->KeepsHashes = definition.Flags.HasFlag(TypeFlags.KeepsHashes);
+        type->HashesObjects = definition.Flags.HasFlag(TypeFlags.HashesObjects);
         type->Size = definition.Size;
         type->Alignment = definition.Alignment;
         type->VTableLength = definition.VTableLength;

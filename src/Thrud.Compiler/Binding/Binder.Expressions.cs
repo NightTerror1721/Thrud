@@ -1463,6 +1463,11 @@ internal sealed partial class Binder
                     return BindPrint(syntax, arguments);
                 }
 
+                if (found is null && name.ValueText == "freeze")
+                {
+                    return BindFreeze(syntax, arguments, target);
+                }
+
                 if (found is null && s_waits.Contains(name.ValueText))
                 {
                     return BindWait(syntax, name.ValueText);

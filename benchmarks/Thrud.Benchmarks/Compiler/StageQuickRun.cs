@@ -63,6 +63,8 @@ internal static class StageQuickRun
             "readonly" => CompileSource.GenerateReadonly(10_000),
             "readonly-off" => CompileSource.GenerateReadonly(10_000).Replace("readonly ", "         ", StringComparison.Ordinal),
             "const" => CompileSource.GenerateConst(10_000),
+            "freeze" => CompileSource.GenerateFreeze(10_000),
+            "freeze-off" => CompileSource.GenerateFreeze(10_000).Replace("const ", "      ", StringComparison.Ordinal).Replace("freeze(", "same(", StringComparison.Ordinal),
             "const-off" => CompileSource.GenerateConst(10_000).Replace("const ", "      ", StringComparison.Ordinal),
             _ => CompileSource.Generate(10_000),
         };

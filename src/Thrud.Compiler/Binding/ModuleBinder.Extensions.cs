@@ -372,6 +372,12 @@ internal sealed partial class ModuleBinder
             parameter.IsStruct |= asked.IsStruct;
             parameter.IsEnum |= asked.IsEnum;
             parameter.HasConstructor |= asked.HasConstructor;
+            if (asked.HasType)
+            {
+                // What meets the constraints of two types can be changed if one of them asks for it.
+                parameter.View = parameter.HasType ? (ViewKind)Math.Min((byte)parameter.View, (byte)asked.View) : asked.View;
+            }
+
             parameter.Base ??= asked.Base is { } parent ? InPlace(parent) : null;
             foreach (StructSymbol contract in asked.Interfaces)
             {

@@ -28,6 +28,13 @@ internal static class IntrinsicFunctions
     /// <summary>The text of a reference: a string itself, <c>null</c>, or the name of the class of another object.</summary>
     public static FunctionSymbol ObjectText { get; } = Make("object.to_string", TypeSymbol.String, TypeSymbol.Environment);
 
+    /// <summary>
+    /// <c>freeze(x)</c>: the object, with all that is reached from it, in place or copied. The second argument says
+    /// whether the caller gives it up; the emitter decides it. It counts as one that stores references, so that
+    /// no reference without its count is around.
+    /// </summary>
+    public static FunctionSymbol Freeze { get; } = Writing(Make("object.freeze", TypeSymbol.Environment, TypeSymbol.Environment, TypeSymbol.Bool));
+
     public static FunctionSymbol HashF32 { get; } = Make("math.hash_f32", TypeSymbol.I32, TypeSymbol.F32);
 
     /// <summary>The hash of the function of a function value, without its environment.</summary>

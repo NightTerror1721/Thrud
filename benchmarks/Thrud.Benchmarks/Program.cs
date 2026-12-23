@@ -32,10 +32,17 @@ if (args is ["--parse", ..])
 // "--stages any" on one of values of any type held in any and compared with others, "--stages generators" on one of
 // co fn and yield, "--stages waits" on one of start and the functions that wait, and "--stages attributes" on one of
 // attributes, or "--stages attributes-off" on the same without them, and "--stages reflection" on the same with functions that look
-// for them.
+// for them, and "--stages freeze" on one of freeze, or "--stages freeze-off" on the same without it.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);
+    return;
+}
+
+// "--freeze" measures freeze, in place and with a copy.
+if (args is ["--freeze"])
+{
+    FreezeQuickRun.Run();
     return;
 }
 

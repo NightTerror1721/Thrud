@@ -16,7 +16,7 @@ internal static class SharedNames
     /// <summary>With its own view, and those of the items of a collection.</summary>
     public static string WithView(TypeSymbol type)
     {
-        if (!type.IsNullable && type.IsView)
+        if (!type.IsNullable && type.Writable != type)
         {
             return Prefix(type) + WithView(type.Writable);
         }

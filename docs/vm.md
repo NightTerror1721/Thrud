@@ -446,6 +446,7 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 | `fn.hash` | `(fn) -> (i32)` | The hash of the function of a function value, without its environment |
 | `object.equals` | `(ref, ref) -> (bool)` | Whether two objects are equal when shared generic code does not know their type: two strings by their bytes, others by identity; null equals only null |
 | `object.to_string` | `(ref) -> (ref)` | The text of an object without its own: a string is itself, any other the name of its type without its module, null gives `null` |
+| `object.freeze` | `(ref, bool) -> (ref)` | The object with all that is reached from it, in place or copied (see [Freezing](#freezing)) |
 
 - **Keys.** Only the bytes of the key's kind count. `0.0` and `-0.0` are one key, and every NaN is one key. A reference whose object is a string compares by its bytes, with the hash of `string.hash`; any other reference by identity. Other keys are mixed into a hash with a shift, a multiply and a shift.
 - **Keys that the script compares.** Structs, tuples, nullable values and objects with their own `equals` are keys that the runtime cannot compare. The script walks the chain itself with `map.first` and `map.next`, compares each candidate, and adds a key with `map.append`; the entry then has a zero key that the script writes. The other intrinsics refuse such a map with `InvalidCast`, except those that take no key. A comparison can run code that changes the map: `map.next` then fails with `InvalidOperation` if its entry is past the places used. Otherwise the key may not be found, or be added twice, but nothing is read outside the array. **Implemented 22 December 2026.**
@@ -454,6 +455,19 @@ Because the whole state of a suspended coroutine lives in its stacks, and each f
 - **Lookups have a short path** for what is nearly always the case: a right map with entries, whose keys are integers of 4 or 8 bytes, or references to strings. It works only with locals, which the JIT keeps in CPU registers, and leaves everything else to the general code, errors included. When it finds that a key is new, the general code adds it without looking again.
 - **Work is charged** to the budget: each step of a chain, the bytes of a string key that is hashed or compared, and the bytes moved when the array is made again. Keys chosen to collide make a script slower only to itself.
 - **`KeyNotFound`** is a new status of the VM, which becomes `KeyNotFoundException`.
+
+## Freezing
+
+**Implemented 23 December 2026.** `object.freeze (ref, bool) -> (ref)` gives an object that no one can change, with everything reached from it through strong references. The second argument says whether the caller gives up its count of the object.
+
+- **It walks the graph without recursion.** The objects found go to a list, the first 16 on the native stack and the rest in the memory of the instance. Each one is marked with its place in the list, in the `Type` field of its header, so shared references and cycles need no table. No script code runs meanwhile, and the types are back before returning, also with an error.
+- **In place.** The walk counts the strong and weak references that come from inside. If the caller gives up its count and every count of every object is explained by those, no one else can reach them, and the same object is returned.
+- **With a copy.** Otherwise all the copies are made first, so that running out of memory leaves everything as it was, and then filled: each reference to an object of the graph becomes one to its copy, with counts that are already known.
+- **Shared, not copied:** strings, the objects of reflection, and the environments of function values.
+- **Weak references** to an object outside the graph become null in both cases, so the result does not depend on which one it was.
+- **Maps.** A key that is an object compared by identity has another hash once copied, so the entries of the copy get theirs again and go to new chains. The flag `KeepsHashes` of the class of a map says that the script makes the hashes from what the keys hold, so they do not change; `HashesObjects` says that they depend on which objects the keys hold, and copying a map with entries then fails with `InvalidOperation`. When only the object knows, as in a `Map<any, V>`, the hidden interface `<equality>` of its class says it.
+- **A coroutine** or a generator in the graph fails with `InvalidOperation`.
+- **The budget** pays for each object and its bytes, and for the entries of a map that is chained again.
 
 ## Views
 

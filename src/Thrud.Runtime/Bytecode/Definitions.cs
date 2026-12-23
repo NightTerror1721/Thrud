@@ -76,6 +76,15 @@ public enum TypeFlags : byte
 
     /// <summary>It has <see cref="TypeDefinition.Shapes"/>.</summary>
     Shaped = 16,
+
+    /// <summary>
+    /// A map or a set whose hashes the script makes from what its keys hold: a copy of it, with copies of the keys,
+    /// keeps them.
+    /// </summary>
+    KeepsHashes = 32,
+
+    /// <summary>A map or a set whose keys are values with objects inside, and their hash says which objects.</summary>
+    HashesObjects = 64,
 }
 
 public sealed record FieldDefinition(string Name, FieldKind Kind, int TypeIndex, int Offset);
