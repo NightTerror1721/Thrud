@@ -94,7 +94,7 @@ internal sealed partial class ModuleBinder
     /// </summary>
     private bool CompleteReflection()
     {
-        if (!_context.Reflects || _module.IsHost || _module.Reference is not null)
+        if (!_context.Reflects || _module.IsDeclarations || _module.Reference is not null)
         {
             return false;
         }

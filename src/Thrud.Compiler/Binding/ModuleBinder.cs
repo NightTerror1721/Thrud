@@ -104,25 +104,33 @@ internal sealed partial class ModuleBinder : TypeCompleter
     private ModuleBinder BinderOf(SourceText? source) =>
         source is null || source == _module.Tree.Source ? this : _context.Binders.GetValueOrDefault(source, this);
 
-    /// <param name="isHost">A module of the host: it declares <c>extern</c> functions and the types they use, and emits no file.</param>
-    public static BoundModule Bind(SyntaxTree tree, string name, DiagnosticBag diagnostics, ModuleContext context, bool isHost = false) =>
-        Bind([(tree, name, diagnostics)], context, isHost)[0];
+    /// <param name="isDeclarations">A module of the host without code: <c>extern</c> functions and the types they use. It emits no file.</param>
+    public static BoundModule Bind(SyntaxTree tree, string name, DiagnosticBag diagnostics, ModuleContext context, bool isDeclarations = false) =>
+        Bind([(tree, name, diagnostics)], context, isDeclarations)[0];
 
     /// <summary>
     /// Binds the modules that import each other, or one alone. Each stage ends in all of them before the next begins,
     /// so that what one needs of another is as far as what it needs of itself.
     /// </summary>
+    /// <param name="isHost">Whether each one is a module of the host with code; null for none.</param>
     /// <param name="reference">For a module compiled before: its file. Its bodies are not bound, except those of generic code.</param>
     /// <param name="hasMetadata">Whether the file of each says what others need to be compiled against it.</param>
     public static BoundModule[] Bind(
-        IReadOnlyList<(SyntaxTree Tree, string Name, DiagnosticBag Diagnostics)> group, ModuleContext context, bool isHost = false, Func<int, ModuleReference?>? reference = null, bool hasMetadata = false)
+        IReadOnlyList<(SyntaxTree Tree, string Name, DiagnosticBag Diagnostics)> group, ModuleContext context, bool isDeclarations = false, Func<int, bool>? isHost = null,
+        Func<int, ModuleReference?>? reference = null, bool hasMetadata = false)
     {
         var binders = new ModuleBinder[group.Count];
         context.Group = group.Count > 1 ? new Dictionary<SourceText, ModuleBinder>(group.Count) : null;
         for (int i = 0; i < binders.Length; i++)
         {
             (SyntaxTree tree, string name, DiagnosticBag diagnostics) = group[i];
-            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types) { IsHost = isHost, Reference = reference?.Invoke(i), HasMetadata = hasMetadata }, diagnostics, context);
+            binders[i] = new ModuleBinder(new ModuleSymbol(name, tree, context.Types) 
+            {
+                IsDeclarations = isDeclarations,
+                IsHost = isDeclarations || isHost?.Invoke(i) == true,
+                Reference = reference?.Invoke(i),
+                HasMetadata = hasMetadata,
+            }, diagnostics, context);
             context.Group?.Add(tree.Source, binders[i]);
             if (!context.TryAdd(binders[i]._module))
             {
@@ -295,10 +303,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
         foreach (FunctionSymbol function in _module.Functions)
         {
             CompleteSignature(function);
-            if (function.FunctionKind == FunctionKind.Extern)
-            {
-                CheckExternSignature(function);
-            }
+        }
+
+        foreach (FunctionSymbol function in _module.Externs)
+        {
+            CompleteSignature(function);
+            CheckExternSignature(function);
         }
 
         foreach (FunctionSymbol function in _module.Generics)
@@ -336,7 +346,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
             }
         }
 
-        CheckOverloads(_module.Functions.Concat(_module.Generics).Where(f => f.Owner is null));
+        CheckOverloads(_module.Functions.Concat(_module.Externs).Concat(_module.Generics).Where(f => f.Owner is null));
         foreach (StructSymbol structure in _module.Structs)
         {
             CheckOverloads(structure.Members.OfType<FunctionSymbol>());
@@ -744,7 +754,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         // Closeable, the interface of using, is declared in the first module that names it and declares none of its own.
-        if (!_module.IsHost && Source.Text.Contains("Closeable", StringComparison.Ordinal) && _module.Lookup("Closeable").Count == 0)
+        if (!_module.IsDeclarations && Source.Text.Contains("Closeable", StringComparison.Ordinal) && _module.Lookup("Closeable").Count == 0)
         {
             DeclareStruct(s_closeable.Value, isClass: true, isInterface: true);
             _module.Types.Closeable = (StructSymbol)_module.Lookup("Closeable")[0];
@@ -752,7 +762,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         // And Comparable, the interface of < and >.
-        if (!_module.IsHost && Source.Text.Contains("Comparable", StringComparison.Ordinal) && _module.Lookup("Comparable").Count == 0)
+        if (!_module.IsDeclarations && Source.Text.Contains("Comparable", StringComparison.Ordinal) && _module.Lookup("Comparable").Count == 0)
         {
             DeclareStruct(s_comparable.Value, isClass: true, isInterface: true);
             _module.Types.Comparable = (StructSymbol)_module.Lookup("Comparable")[0];
@@ -760,7 +770,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         // And Attribute, of attributes.
-        if (!_module.IsHost && Source.Text.Contains("ttribute", StringComparison.Ordinal) && (_context.Reflects || Source.Text.Contains("Attribute", StringComparison.Ordinal)) && _module.Lookup("Attribute").Count == 0)
+        if (!_module.IsDeclarations && Source.Text.Contains("ttribute", StringComparison.Ordinal) && (_context.Reflects || Source.Text.Contains("Attribute", StringComparison.Ordinal)) && _module.Lookup("Attribute").Count == 0)
         {
             DeclareStruct(s_attribute.Value, isClass: true, isInterface: true);
             _module.Types.Attribute = (StructSymbol)_module.Lookup("Attribute")[0];
@@ -900,9 +910,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
         Modifiers modifiers = CheckModifiers(syntax, Modifiers.Co);
         bool isPublic = modifiers.Has(Modifiers.Public);
         // Outside a host module, 'extern' is reported with the modifiers, and the missing body is not.
-        bool saysExtern = syntax.Modifiers.Items.Any(m => m.Kind == SyntaxKind.Identifier && m.ValueText == "extern");
+        bool saysExtern = HostModules.IsExtern(syntax);
         bool isExtern = _module.IsHost && saysExtern;
-        if (NewFunction(null, syntax, isPublic || isExtern, needsBody: !saysExtern, isCoroutine: modifiers.Has(Modifiers.Co)) is not { } function || !CheckUnique(function, syntax.Name))
+        if (NewFunction(null, syntax, isPublic || (isExtern && Written(syntax) == Modifiers.Public), needsBody: !saysExtern, isCoroutine: modifiers.Has(Modifiers.Co)) is not { } function || !CheckUnique(function, syntax.Name))
         {
             return;
         }
@@ -926,7 +936,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                 Error(Codes.ExternWithBody, body, function.Name);
             }
 
-            if (_module.Lookup(function.Name).Count > 0)
+            if (_module.Externs.Exists(e => e.Name == function.Name))
             {
                 // The host registers a function by its module and name.
                 Error(Codes.NotSupportedYet, syntax.Name, "overloads of extern functions");
@@ -936,10 +946,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
             // The host may call back into the script, which may release what the caller borrows.
             function.WritesReferences = true;
-        }
-        else if (_module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, syntax.Name, "Thrud code in host modules");
         }
 
         _module.Add(function);
@@ -1024,16 +1030,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
             return;
         }
 
-        if (syntax.TypeParameters is { } typeParameters && _module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, typeParameters, "generic types in host modules");
-        }
-
-        if (syntax.Bases is { } bases && !isClass && _module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, bases, "Thrud code in host modules");
-        }
-
         if (syntax.WhereClauses.Count > 0 && syntax.TypeParameters is null)
         {
             Error(Codes.NotGeneric, syntax.WhereClauses, name);
@@ -1071,11 +1067,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
         _module.Add(structure);
         DeclareAttributes(syntax.Attributes, isInterface ? AttributeTarget.Interface : isClass ? AttributeTarget.Class : AttributeTarget.Struct, structure, syntax);
-        if (_module.IsHost && isClass)
-        {
-            Error(Codes.NotSupportedYet, syntax.Name, "classes in host modules");
-        }
-
         DeclareMembers(structure, syntax);
     }
 
@@ -1087,9 +1078,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
             switch (item)
             {
                 case SyntaxToken:
-                    break;
-                case FunctionDeclarationSyntax or ConstructorDeclarationSyntax or PropertyDeclarationSyntax or OperatorDeclarationSyntax when _module.IsHost:
-                    Error(Codes.NotSupportedYet, FirstToken((SyntaxNode)item), "Thrud code in host modules");
                     break;
                 case VariableDeclarationSyntax variable when isInterface:
                     Error(Codes.InterfaceMember, variable.Binding, "fields");
@@ -1346,11 +1334,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
         if (!TryName(syntax.Name, out string name))
         {
             return;
-        }
-
-        if (syntax.TypeParameters is { } typeParameters && _module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, typeParameters, "generic types in host modules");
         }
 
         bool hasData = false;
@@ -1973,11 +1956,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
     private void DeclareGlobal(VariableDeclarationSyntax syntax)
     {
         bool isPublic = CheckModifiers(syntax, Modifiers.Weak).Has(Modifiers.Public);
-        if (_module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, syntax.Binding, "globals in host modules");
-        }
-
         if (syntax.ElseBody is { } elseBody)
         {
             Error(Codes.NotSupportedYet, elseBody, "let … else");

@@ -28,20 +28,28 @@ public sealed class CompileResult(IReadOnlyList<Diagnostic> diagnostics, IReadOn
 /// </summary>
 public sealed class Compilation
 {
+    /// <summary>The files to compile: the modules of the host that have code, and the scripts.</summary>
     private readonly SyntaxTree[] _trees;
-    private readonly SyntaxTree[] _hosts;
+
+    /// <summary>How many of them are of the host.</summary>
+    private readonly int _hostCount;
+
+    /// <summary>The modules of the host that only declare, which emit nothing.</summary>
+    private readonly SyntaxTree[] _declarations;
     private readonly ModuleReference[] _references;
     private readonly CompilationOptions _options;
 
     private Compilation(SyntaxTree[] trees, SyntaxTree[] hosts, ModuleReference[] references, CompilationOptions? options)
     {
-        _trees = trees;
-        _hosts = hosts;
+        SyntaxTree[] withCode = Array.FindAll(hosts, HostModules.HasCode);
+        _trees = withCode.Length == 0 ? trees : [.. withCode, .. trees];
+        _hostCount = withCode.Length;
+        _declarations = withCode.Length == 0 ? hosts : Array.FindAll(hosts, h => !withCode.Contains(h));
         _references = references;
         _options = options ?? new CompilationOptions();
     }
 
-    public IReadOnlyList<SyntaxTree> SyntaxTrees => _trees;
+    public IReadOnlyList<SyntaxTree> SyntaxTrees => _hostCount == 0 ? _trees : _trees[_hostCount..];
 
     public static Compilation Create(IEnumerable<SourceText> sources) =>
         new([.. sources.Select(SyntaxTree.Parse)], [], [], null);
@@ -50,7 +58,8 @@ public sealed class Compilation
 
     /// <summary>
     /// Scripts that can import the modules of the host: the declarations of its <c>extern</c> functions and of
-    /// the types they use, which the host registers when it creates the runtime. Host modules emit no file.
+    /// the types they use, which the host registers when it creates the runtime. Those with code of their own emit a
+    /// file, which is among the results before those of the scripts that import it; the others emit none.
     /// </summary>
     public static Compilation Create(IEnumerable<SourceText> sources, IEnumerable<SourceText> hostModules) =>
         new([.. sources.Select(SyntaxTree.Parse)], [.. hostModules.Select(SyntaxTree.Parse)], [], null);
@@ -68,10 +77,10 @@ public sealed class Compilation
         var diagnostics = new List<Diagnostic>();
         bool isOpen = _references.Length > 0 || _options.Metadata;
         var context = new ModuleContext(ProgramFacts.Of(_trees, isOpen)) { Package = _options.Package ?? "", Reflects = _options.Reflection || Array.Exists(_trees, UsesTypeof) };
-        foreach (SyntaxTree tree in _hosts)
+        foreach (SyntaxTree tree in _declarations)
         {
             DiagnosticBag bag = BagOf(tree);
-            ModuleBinder.Bind(tree, ModuleBinder.ModuleName(tree, DefaultName(tree.Source.Path)), bag, context, isHost: true);
+            ModuleBinder.Bind(tree, ModuleBinder.ModuleName(tree, DefaultName(tree.Source.Path)), bag, context, isDeclarations: true);
             diagnostics.AddRange(context.Reported(bag.Items).OrderBy(d => d.Span.Start));
         }
 
@@ -84,6 +93,15 @@ public sealed class Compilation
         List<ModuleSymbol> references = [];
         if (_references.Length == 0)
         {
+            if (_hostCount > 0)
+            {
+                context.Packages = [];
+                for (int i = 0; i < _trees.Length; i++)
+                {
+                    context.Packages.Add(_trees[i].Source, PackageOf(i));
+                }
+            }
+
             groups = ModuleGraph.Order(_trees, names);
         }
         else
@@ -95,7 +113,7 @@ public sealed class Compilation
         for (int next = 0; next < groups.Count; next++)
         {
             int[] group = groups[next];
-            BoundModule[] bound = ModuleBinder.Bind([.. group.Select(i => (_trees[i], names[i], bags[i]))], context, hasMetadata: _options.Metadata);
+            BoundModule[] bound = ModuleBinder.Bind([.. group.Select(i => (_trees[i], names[i], bags[i]))], context, isHost: _hostCount == 0 ? null : i => group[i] < _hostCount, hasMetadata: _options.Metadata);
             for (int i = 0; i < group.Length; i++)
             {
                 DiagnosticBag bag = bags[group[i]];
@@ -168,12 +186,12 @@ public sealed class Compilation
 
         context.Reflects |= used.Exists(r => r.Reflects);
         string package = _options.Package ?? "";
-        if (used.Exists(r => r.Metadata.Package != package))
+        if (_hostCount > 0 || used.Exists(r => r.Metadata.Package != package))
         {
             context.Packages = [];
             for (int i = 0; i < trees.Count; i++)
             {
-                context.Packages.Add(trees[i].Source, i < _trees.Length ? package : used[i - _trees.Length].Metadata.Package);
+                context.Packages.Add(trees[i].Source, i < _trees.Length ? PackageOf(i) : used[i - _trees.Length].Metadata.Package);
             }
         }
 
@@ -197,7 +215,7 @@ public sealed class Compilation
             }
 
             DiagnosticBag[] found = [.. before.Select(i => BagOf(trees[i]))];
-            BoundModule[] modules = ModuleBinder.Bind([.. before.Select((i, n) => (trees[i], all[i], found[n]))], context, reference: n => used[before[n] - _trees.Length], hasMetadata: true);
+            BoundModule[] modules = ModuleBinder.Bind([.. before.Select((i, n) => (trees[i], all[i], found[n]))], context, isHost: n => used[before[n] - _trees.Length].IsHost, reference: n => used[before[n] - _trees.Length], hasMetadata: true);
             bound.AddRange(modules.Select(m => m.Module));
             for (int n = 0; n < before.Length; n++)
             {
@@ -216,6 +234,9 @@ public sealed class Compilation
             }
         }
     }
+
+    /// <summary>The package of a file to compile.</summary>
+    private string PackageOf(int tree) => tree < _hostCount ? HostModules.Package : _options.Package ?? "";
 
     /// <summary>Whether a script has a <c>typeof</c>. Almost none has the word, so few are read again.</summary>
     private static bool UsesTypeof(SyntaxTree tree) =>

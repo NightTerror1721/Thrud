@@ -1,3 +1,4 @@
+using Thrud.Compiler.Binding;
 using Thrud.Compiler.Metadata;
 using Thrud.Compiler.Syntax;
 using Thrud.Compiler.Text;
@@ -18,7 +19,12 @@ public sealed record CompilationOptions
     /// The package that the sources are of; null for none, as when all is compiled for one program. What is <c>internal</c> in a module is
     /// hidden from those of any other package, so whoever compiles a package says its name, never its source.
     /// </summary>
-    public string? Package { get; init; }
+    /// <exception cref="ArgumentException">It is the name kept for the modules of the host.</exception>
+    public string? Package
+    {
+        get;
+        init => field = value != HostModules.Package ? value : throw new ArgumentException($"'{value}' is the package of the host's modules, which have it without saying it.", nameof(value));
+    }
 
     /// <summary>
     /// Whether the files say the members of their types, for the scripts that ask with <c>typeof</c>. They do without it when some
@@ -47,8 +53,11 @@ public sealed class ModuleReference
 
     public string Name => Metadata.ModuleName;
 
-    /// <summary>The package that it was compiled for; null for none.</summary>
-    public string? Package => Metadata.Package is { Length: > 0 } package ? package : null;
+    /// <summary>The package that it was compiled for; null for none, and for a module of the host.</summary>
+    public string? Package => Metadata.Package is { Length: > 0 } package && !IsHost ? package : null;
+
+    /// <summary>Whether it is a module of the host.</summary>
+    public bool IsHost => Metadata.Package == HostModules.Package;
 
     internal ModuleMetadata Metadata { get; }
 

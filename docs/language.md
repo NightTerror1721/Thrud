@@ -2000,6 +2000,9 @@ extend Creature {
 }
 ```
 
+- The host modules form a package of their own: they see what is `internal` in each other, and scripts see only what is `public`. An `extern` declaration is `public` unless it says otherwise.
+- A host module can only import other host modules.
+
 ### What can be `extern`
 
 | Declaration | What it is | Example |

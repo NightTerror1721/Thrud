@@ -496,6 +496,7 @@ The others are in [language.md](language.md#attributes-and-reflection). A value 
 ## Host interoperability
 
 - `extern` only in host modules, registered by the host; `.d.thrud` files hold only declarations, with `extern` implied, and only the host provides them.
+- Host modules can have ordinary Thrud code too. They form a package of their own: scripts see only what is `public` in them, and they can only import other host modules.
 - Kinds: `extern fn`, `extern co fn`, `extern class` (handles, no fields, scripts cannot inherit), `extern struct` (same layout, checked at registration), `extern enum`, `extern interface` (scripts implement, the host calls), module-level `extern prop` and `extern event`, `extern const`. No `extern` variables.
 - `on event(params) { … }` answers a module-level or `static` event; `co on` starts a coroutine each time. Several are allowed; they run in declaration order. Parameter types can be omitted.
 - Each host call costs `[Cost(n)]` instructions (1 by default). Up to 100 nested entries from the host.

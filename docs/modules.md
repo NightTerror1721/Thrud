@@ -16,6 +16,7 @@ Draft, last updated 16 December 2026. Everything is a **proposal** unless marked
 - A **package** is a set of modules that are distributed together: an application, a library, a plugin, a mod. Whoever compiles it says which one it is (`CompilationOptions.Package`), never the source, so a package cannot pass for another (**decided 23 December 2026**).
 - Visibility uses `private`, `protected`, `internal` and `public`; without a word, a declaration is visible to its whole package ([language.md](language.md#visibility)).
 - The host's API is also a set of modules (`game.api`…), provided by the host. A script imports them the same way; their functions are the module's imports resolved to host functions.
+- **Host modules with Thrud code** have a file as any other module, which the host loads before those that import it. **Implemented 23 December 2026:** they form a package of their own, so scripts see only what is `public` in them, and they can only import other host modules. Those that only declare functions, constants, and structs and enums of data have no file ([compiler.md](compiler.md#phase-11-modules)).
 - **Host modules** are registered by the host when it creates the runtime. Only they can contain `extern` declarations. Their declarations are distributed as `.d.thrud` files, generated from the host's C# code or written by hand, and checked against the registered metadata ([language.md](language.md#host-interoperability)).
 
 ## Imports
@@ -83,7 +84,7 @@ Field offsets and vtable slots of imported types are compiled into the importing
 
 ## Attributes and metadata
 
-**Implemented 23 December 2026**, except classes of attributes in host modules, which need host modules with Thrud code.
+**Implemented 23 December 2026**, also for classes of attributes in host modules.
 
 - An attribute is an instance of a class that implements `Attribute`, attached to a module or any declaration: `[Export]`, `[Range(0, 100)]`, `[Tooltip("Speed in m/s")]`, `[Serializable]`, `[NonSerialized]`.
 - Arguments must be constants (numbers, strings, enums, types, arrays of them), as in C#. They are stored in a section of the module as constant data, not as code.

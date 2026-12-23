@@ -22,12 +22,6 @@ internal sealed partial class ModuleBinder
     {
         Modifiers allowed = structure is null || structure.IsInterface ? Modifiers.None : Modifiers.Static;
         Modifiers modifiers = CheckModifiers(syntax, allowed, structure?.IsClass == true);
-        if (_module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, syntax.EventKeyword, "events in host modules");
-            return;
-        }
-
         if (!TryName(syntax.Name, out string name))
         {
             return;

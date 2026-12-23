@@ -175,12 +175,6 @@ internal sealed partial class ModuleBinder
     /// <summary>Declares an extension, once every type of the module has its name.</summary>
     private void DeclareExtension(ExtensionDeclarationSyntax syntax)
     {
-        if (_module.IsHost)
-        {
-            Error(Codes.NotSupportedYet, syntax.ExtendKeyword, "Thrud code in host modules");
-            return;
-        }
-
         CheckModifiers(syntax, Modifiers.None);
         if (syntax.Attributes.Count > 0)
         {

@@ -18,7 +18,7 @@ internal static partial class ModuleEmitter
     /// </summary>
     /// <param name="references">The modules compiled before that these use.</param>
     /// <param name="runOthers">To write metadata, the functions that can run code of modules not known; null for files without it.</param>
-    /// <param name="package">The one that the modules are of, for their metadata.</param>
+    /// <param name="package">The one that the modules are of, those of the host apart.</param>
     public static byte[][] Emit(
         IReadOnlyList<(BoundModule Module, List<LoweredFunction> Functions, LoweredFunction? Initializer)> modules, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, string? package)
     {
@@ -27,14 +27,14 @@ internal static partial class ModuleEmitter
         for (int i = 0; i < outputs.Length; i++)
         {
             ModuleSymbol module = modules[i].Module.Module;
-            outputs[i] = new Output(module, session) { Package = package ?? "" };
+            outputs[i] = new Output(module, session) { Package = module.PackageIn(package) };
             session.Sources.TryAdd(module.Tree.Source, module.Name);
             session.Outputs.TryAdd(module, outputs[i]);
         }
 
         if (runOthers is not null || references.Count > 0)
         {
-            Describe(outputs, references, runOthers, package, session);
+            Describe(outputs, references, runOthers, session);
         }
 
         foreach (Output output in outputs)
@@ -71,7 +71,7 @@ internal static partial class ModuleEmitter
     /// Gives each file its metadata, if it has it, and what it depends on of others that have it, those of the same
     /// compilation among them: each file can be compiled again alone.
     /// </summary>
-    private static void Describe(Output[] outputs, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, string? package, Session session)
+    private static void Describe(Output[] outputs, IReadOnlyList<ModuleSymbol> references, HashSet<FunctionSymbol>? runOthers, Session session)
     {
         var dependencies = new Dependencies();
         foreach (ModuleSymbol module in references)
@@ -88,7 +88,7 @@ internal static partial class ModuleEmitter
             dependencies.Add(module.Name, outline);
             if (runOthers is not null)
             {
-                ModuleMetadata metadata = Declarations.MetadataOf(module, package, outline, runOthers.Contains, TypeTable.CompiledInOf);
+                ModuleMetadata metadata = Declarations.MetadataOf(module, output.Package, outline, runOthers.Contains, TypeTable.CompiledInOf);
                 output.Builder.Metadata = metadata;
                 session.Declarations.Add(module.Name, metadata.Declarations.ToDictionary(d => d.Name, d => d.Hash, StringComparer.Ordinal));
             }
@@ -745,7 +745,7 @@ internal static partial class ModuleEmitter
                 string name = type.Struct?.Name ?? type.Name;
                 if (output.Module.HasOthers && !type.IsArray)
                 {
-                    if (type.Struct is { Generic: null, IsOfLibrary: false, Module: { IsHost: false } home } declared)
+                    if (type.Struct is { Generic: null, IsOfLibrary: false, Module: { IsDeclarations: false } home } declared)
                     {
                         if (home != output.Module)
                         {

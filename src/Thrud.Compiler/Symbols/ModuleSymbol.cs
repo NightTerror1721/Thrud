@@ -14,6 +14,9 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
 
     public List<FunctionSymbol> Functions { get; } = [];
 
+    /// <summary>The <c>extern</c> functions, which the host has: they are no functions of the module file.</summary>
+    public List<FunctionSymbol> Externs { get; } = [];
+
     /// <summary>The generic functions as declared, which are no functions of the module file: their instances are.</summary>
     public List<FunctionSymbol> Generics { get; } = [];
 
@@ -146,8 +149,14 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
             return;
         }
 
-        function.Index = Functions.Count;
         function.Module = this;
+        if (function.FunctionKind == FunctionKind.Extern)
+        {
+            Externs.Add(function);
+            return;
+        }
+
+        function.Index = Functions.Count;
         Functions.Add(function);
     }
 
@@ -251,10 +260,10 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
 
     private bool IsOffered(Symbol symbol)
     {
-        if (IsHost)
+        if (IsDeclarations)
         {
             // Its extern functions, and its public types and constants.
-            return symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } or StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));
+            return (symbol is FunctionSymbol { FunctionKind: FunctionKind.Extern } && !Has(symbol, SyntaxKind.PrivateKeyword) && !Has(symbol, SyntaxKind.InternalKeyword)) || symbol is StructSymbol { IsPublic: true } || (symbol is ConstantSymbol && Has(symbol, SyntaxKind.PublicKeyword));
         }
 
         return !Has(symbol, SyntaxKind.PrivateKeyword) && symbol is not StructSymbol { IsOfLibrary: true };
@@ -280,8 +289,14 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
     /// <summary>Whether its file has metadata, which others can be compiled against.</summary>
     internal bool HasMetadata { get; init; }
 
-    /// <summary>A module that the host registers: it can declare <c>extern</c> functions, and emits no file.</summary>
+    /// <summary>A module of the host: it can declare <c>extern</c> functions.</summary>
     public bool IsHost { get; init; }
+
+    /// <summary>One of the host without code, which emits no file: see <see cref="HostModules.HasCode"/>.</summary>
+    internal bool IsDeclarations { get; init; }
+
+    /// <summary>The package it is of, in the compilation of one.</summary>
+    internal string PackageIn(string? package) => IsHost ? HostModules.Package : package ?? "";
 
     /// <summary>
     /// The symbols with this name: several functions, or one global or constant; its own, else imported ones,

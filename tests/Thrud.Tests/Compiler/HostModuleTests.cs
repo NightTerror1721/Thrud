@@ -237,10 +237,11 @@ public sealed unsafe class HostModuleTests
 
     [Theory]
     [InlineData("extern fn f() { }", "TH2135")]
-    [InlineData("fn f() { }", "TH2001")]
-    [InlineData("var g = 1", "TH2001")]
-    [InlineData("class C { }", "TH2001")]
-    [InlineData("struct S { var x: int; fn f() { } }", "TH2001")]
+    [InlineData("class C { }\nextern class D { }", "TH2001")]
+    [InlineData("extern fn f(x: C)\npublic class C { }", "TH2001")]
+    [InlineData("extern fn f(x: S)\nstruct S { var x: int }", "TH2190")]
+    [InlineData("import test", "TH2202")]
+    [InlineData("import test.{f}\nfn g() => f()", "TH2202")]
     [InlineData("extern fn f(s: string)", "TH2001")]
     [InlineData("extern fn f() -> Span<int>", "TH2001")]
     [InlineData("extern fn f(callback: fn(int) -> int)", "TH2001")]
@@ -248,9 +249,175 @@ public sealed unsafe class HostModuleTests
     [InlineData("extern fn f(x: int)\nextern fn f(x: f32)", "TH2001")]
     public void HostErrors(string declaration, string code)
     {
-        CompileResult result = Compilation.Create([SourceText.From("module test", "test.thrud")], [SourceText.From("module game.api\n" + declaration, "api.d.thrud")]).Emit();
+        CompileResult result = Compilation.Create([SourceText.From("module test\npublic fn f() { }", "test.thrud")], [SourceText.From("module game.api\n" + declaration, "api.d.thrud")]).Emit();
         Assert.Contains(code, result.Diagnostics.Select(d => d.Code));
     }
+
+    private const string Code = """
+        module game.lib
+        import game.api.{count, position, setPosition, Vec2, Team}
+        import game.base.{Named, Export, twice}
+
+        /// Every kind of thing a module can have.
+        public extern fn bump(ref v: int, by: int)
+        internal extern fn hidden() -> int
+
+        public const Size = Step * 2
+        const Step = 5
+        public var made: int = first()
+        public let start: int = count()
+        fn first() -> int => start + 1
+
+        public class Creature: Named {
+            [Export("Life")] public var hp: int = 10
+            internal var secret: int = 3
+            public prop name: string => "creature"
+            public constructor(hp: int = 10) { this.hp = hp; made += 1 }
+            public virtual fn hit(n: int) { hp -= n; if hp < 0 { hp = 0; died(this) } }
+            public event died(who: Creature)
+        }
+
+        public struct Area { public var from: Vec2
+         public var to: Vec2
+         public readonly fn width() -> f32 => to.x - from.x }
+
+        public enum Kind { None, Of(team: Team)
+         public readonly fn isNone() -> bool => this is .None }
+
+        public class Pool<T> { public let items: List<T> = []
+         public static var all: int = 0
+         public fn add(x: T) -> int { items.add(x); Pool<T>.all += 1; return items.length + step() } }
+        internal fn step() -> int => Step
+
+        extend Vec2 { public readonly fn sum() -> f32 => x + y }
+        public fn move(i: int, dx: f32) { var p = position(i); p.x += dx; setPosition(i, p) }
+        public fn best<T: Named>(x: T) -> string => x.name + $"{twice(hidden())}"
+        public class DoorLocked: Exception { public constructor(at: int) : super($"locked {at}") { } }
+        public fn open(at: int) { throw DoorLocked(at) }
+        """;
+
+    private const string Base = """
+        module game.base
+        public interface Named { prop name: string { get } }
+        [Usage(.Field)] public class Export: Attribute { public let text: string
+         public constructor(text: string) { this.text = text } }
+        internal fn twice(n: int) -> int => n * 2
+        """;
+
+    private static Status Hidden(HostContext* context, ulong* window)
+    {
+        window[0] = 21;
+        return Status.Ok;
+    }
+
+    private static CompileResult WithCode(string script, string code = Code) => Modules.Compile(
+        [SourceText.From("module test\n" + script, "test.thrud")],
+        SourceText.From(code, "game/lib.thrud"), SourceText.From(Api, "game/api.d.thrud"), SourceText.From(Base, "game/base.thrud"));
+
+    [Theory]
+    [InlineData("import game.lib.{Size, made, start}\npublic fn run() -> int => Size * 100 + made * 10 + start", 1043)]
+    [InlineData("import game.lib.{bump}\npublic fn run() -> int { var v = 5; bump(ref v, 3); return v }", 8)]
+    [InlineData("import game.lib.{Creature, made}\nclass Boss: Creature { public override fn hit(n: int) { super.hit(n / 2) } }\npublic fn run() -> int { made = 0; let c: Creature = Boss(); var n = 0; c.died += who => { n += 100 }; c.hit(4); c.hit(50); return c.hp + made + n }", 101)]
+    [InlineData("import game.lib.{Area, Kind}\nimport game.api.{Vec2, Team}\npublic fn run() -> int { let a = Area(Vec2(1, 2), Vec2(5, 5)); let k = Kind.Of(Team.Blue); return int(a.width() + a.to.sum()) + (k.isNone() ? 100 : 1) }", 15)]
+    [InlineData("import game.lib.{Pool}\npublic fn run() -> int { let p = Pool<string>(); Pool<string>.all = 0; p.add(\"a\"); return p.add(\"b\") * 10 + Pool<string>.all }", 72)]
+    [InlineData("import game.lib as g\npublic fn run() -> int { g.move(0, 1.5); return g.best(g.Creature()) == \"creature42\" ? 1 : 0 }", 1)]
+    [InlineData("import game.lib.{open, DoorLocked}\npublic fn run() -> int { try { open(7) } catch e: DoorLocked { return e.message == \"locked 7\" ? 1 : 0 }; return 2 }", 1)]
+    [InlineData("import game.lib.{Creature}\nimport game.base.{Export}\npublic fn run() -> int { let t = typeof(Creature); return t.fields.length * 10 + (t.fields[0].attribute<Export>()?.text == \"Life\" ? 1 : 0) }", 11)]
+    [InlineData("import game.base.{Export}\nclass Mine { [Export(\"x\")] public var n: int = 1 }\npublic fn run() -> int => typeof(Mine).fields[0].attributes.length", 1)]
+    [InlineData("import game.base.{Named}\nimport game.lib.{best}\nclass Me: Named { public prop name: string => \"me\" }\npublic fn run() -> int => best(Me()) == \"me42\" ? 1 : 0", 1)]
+    public void RunsItsOwnCode(string script, long expected)
+    {
+        CompileResult result = WithCode(script);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        Assert.Equal(["game.base", "game.lib", "test"], result.Modules.Select(m => m.Name));
+        ThrudRuntime runtime = Runtime();
+        runtime.Register("game.lib", "bump", "(ptr, i32) -> ()", &Bump);
+        runtime.Register("game.lib", "hidden", "() -> (i32)", &Hidden);
+        using Instance instance = runtime.CreateInstance(new InstanceOptions { UserData = new World(), Translator = Backends.First });
+        Assert.Equal(Status.Ok, instance.Load([.. result.Modules.Select(m => ThrudModule.Load(m.File))]));
+        var results = new ulong[1];
+        Status status = instance.Invoke(instance.GetFunction("test", "run"), [], results);
+        Assert.True(status == Status.Ok, $"{status}: {instance.DescribeException(instance.TakeException())}");
+        Assert.Equal(expected, (long)results[0]);
+    }
+
+    /// <summary>A script sees what is public, whether the host's modules are compiled with it, or before.</summary>
+    [Theory]
+    [InlineData("import game.lib.{hidden}", "TH2194")]
+    [InlineData("import game.lib.{step}", "TH2194")]
+    [InlineData("import game.lib.{Step}", "TH2194")]
+    [InlineData("import game.lib.{Creature}\nfn f(c: Creature) -> int => c.secret", "TH2194")]
+    [InlineData("import game.lib.{nothing}", "TH2137")]
+    [InlineData("import game.lib.{open}\nextern fn f()", "TH2134")]
+    public void ItsInternalsAreHidden(string script, string code)
+    {
+        SourceText test = SourceText.From("module test\n" + script, "test.thrud");
+        SourceText[] hosts = [SourceText.From(Code, "game/lib.thrud"), SourceText.From(Base, "game/base.thrud")];
+        SourceText api = SourceText.From(Api, "game/api.d.thrud");
+        CompileResult host = Compilation.Create([], [.. hosts, api], [], new() { Metadata = true }).Emit();
+        Assert.True(host.Success, string.Join("\n", host.Diagnostics));
+        ModuleReference[] references = [.. host.Modules.Select(m => ModuleReference.From(m.File))];
+        Assert.All(references, r => Assert.True(r.IsHost && r.Package is null));
+        Assert.Contains(code, Compilation.Create([test], [.. hosts, api]).Emit().Diagnostics.Select(d => d.Code));
+        Assert.Contains(code, Compilation.Create([test], [api], references).Emit().Diagnostics.Select(d => d.Code));
+    }
+
+    private static SourceText Of(string name, string text) => SourceText.From($"module {name}\n{text}", name + ".thrud");
+
+    private static string[] ErrorsOf(SourceText[] scripts, SourceText[] hosts, params byte[][] references) =>
+        [.. Compilation.Create(scripts, hosts, references.Select(r => ModuleReference.From(r))).Emit().Diagnostics.Select(d => $"{d.Code} {d.Source?.Path}")];
+
+    [Fact]
+    public void HostModulesImportOnlyEachOther()
+    {
+        SourceText a = Of("a", "import b.{B}\npublic class A { public var b: B? = null }"), b = Of("b", "import a.{A}\npublic class B { public var a: A? = null }");
+        CompileResult cycle = Compilation.Create([Of("t", "import a.{A}\nfn f() -> A => A()")], [a, b]).Emit();
+        Assert.Equal(["a", "b", "t"], cycle.Modules.Select(m => m.Name));
+
+        // With a script in between, or a library compiled before.
+        Assert.Equal(["TH2202 b.thrud"], ErrorsOf([Of("t", "import b.{g}\npublic fn f() => g()")], [Of("b", "import t\npublic fn g() { }")]));
+        byte[] library = Compilation.Create([Of("lib", "public fn f() { }")], [], [], new() { Metadata = true }).Emit().Modules[0].File;
+        Assert.False(ModuleReference.From(library).IsHost);
+        Assert.Equal(["TH2202 b.thrud"], ErrorsOf([Of("t", "")], [Of("b", "import lib\npublic fn g() { }")], library));
+        Assert.Contains("TH2139 t.thrud", ErrorsOf([Of("t", "")], [Of("t", "public fn g() { }")]));
+    }
+
+    [Fact]
+    public void AScriptKnowsTheVersionOfTheHost()
+    {
+        byte[] first = Host("int = 1"), second = Host("int = 2");
+        CompiledModule script = Assert.Single(Compilation.Create([Of("t", "import h.{put}\npublic fn f() => put()")], [], [ModuleReference.From(first)], new() { Metadata = true, Package = "mod" }).Emit().Modules);
+        Assert.Null(Load(first));
+        Assert.Contains("compiled with another version of 'h', where 'put' was not the same", Load(second), StringComparison.Ordinal);
+
+        static byte[] Host(string by) => Compilation.Create([], [Of("h", $"extern fn put(by: {by})\npublic fn twice() {{ put(); put() }}")], [], new() { Metadata = true }).Emit().Modules[0].File;
+
+        string? Load(byte[] host)
+        {
+            var runtime = new ThrudRuntime();
+            runtime.Register("h", "put", "(i32) -> ()", &Put);
+            using Instance instance = runtime.CreateInstance(new InstanceOptions());
+            return Record.Exception(() => instance.Load([ThrudModule.Load(host), ThrudModule.Load(script.File)]))?.Message;
+        }
+    }
+
+    private static Status Put(HostContext* context, ulong* window) => Status.Ok;
+
+    /// <summary>Adding code to a module changes nothing of what its declarations mean.</summary>
+    [Fact]
+    public void DeclarationsWithCodeAreTheSame()
+    {
+        CompileResult result = Compilation.Create(
+            [Of("t", "import h.{old, V, E, Max}\npublic fn f() -> int { let o = old; return o(V(1), E.B) + Max }")],
+            [Of("h", "[Obsolete(\"no\"), Mark] public extern fn old(v: V, e: E) -> int\npublic struct V { public var x: int }\npublic enum E { A, B }\npublic const Max = 3\nclass Mark: Attribute { }")]).Emit();
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        Assert.Equal(["TH9014"], result.Diagnostics.Select(d => d.Code));
+        AttributeDefinition kept = Assert.Single(ThrudModule.Load(result.Modules[0].File).Attributes, a => a.Module == "h");
+        Assert.Equal(("Mark", "old", -1), (kept.Class, kept.Name, kept.Function));
+    }
+
+    [Fact]
+    public void NobodyElseIsOfThePackageOfTheHost() => Assert.Throws<ArgumentException>(() => new CompilationOptions { Package = "<host>" });
 
     [Fact]
     public void HostModulesHaveOneName()
