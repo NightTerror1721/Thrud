@@ -116,6 +116,7 @@ public static unsafe partial class Intrinsics
         new("attribute.find", "(ref, ref) -> (fn)", &AttributeFind),
         new("attribute.count", "(ref) -> (i32)", &AttributeCount),
         new("attribute.at", "(ref, i32) -> (fn)", &AttributeAt),
+        new("object.freeze", "(ref, bool) -> (ref)", &Freeze),
     ];
 
     private static readonly Dictionary<string, int> s_ids =

@@ -870,7 +870,7 @@ internal static partial class ModuleEmitter
             {
                 Name = name,
                 Kind = type.Struct is { IsClass: true } ? TypeKind.Class : TypeKind.Struct,
-                Flags = flags,
+                Flags = flags | HashesOf(type.Struct),
                 Size = type.Size,
                 Alignment = Math.Max(1, type.Alignment),
                 Fields = [.. fields],
@@ -969,6 +969,30 @@ internal static partial class ModuleEmitter
                 CompiledIn = CompiledInOf(owner),
             };
         }
+    }
+
+    /// <summary>
+    /// For a map or a set whose keys the script hashes: whether a copy, with copies of the keys, has the same hashes.
+    /// Nothing for keys that the runtime hashes, or whose class is only known by the object, which it asks.
+    /// </summary>
+    private static TypeFlags HashesOf(StructSymbol? type)
+    {
+        if (type?.MapKey is not { HasReferences: true } key || ModuleBinder.IsPlainKey(key))
+        {
+            return TypeFlags.None;
+        }
+
+        return !key.IsReference ? (HashesObjects(key) ? TypeFlags.HashesObjects : TypeFlags.KeepsHashes)
+            : HashesObjects(key) ? TypeFlags.None : TypeFlags.KeepsHashes;
+
+        // A type with its own hash makes it from what it holds.
+        static bool HashesObjects(TypeSymbol type) =>
+            type.IsNullable ? HashesObjects(type.NonNull)
+            : type.IsReference ? !type.IsString && type.Class is not { IsInterface: false, Hashing: not null }
+            : type.Struct is { Hashing: not null } ? false
+            : type.IsTuple ? type.Elements.Any(HashesObjects)
+            : type.IsFixedArray ? HashesObjects(type.ElementType!)
+            : type.Struct is { } structure && (structure.Fields.Exists(f => HashesObjects(f.Type)) || structure.Cases.Exists(c => c.Fields.Any(f => HashesObjects(f.Type))));
     }
 
     private static bool IsCompareJump(OpCode op) => OpCodeInfo.Get(op).Format == InstructionFormat.ABsC;

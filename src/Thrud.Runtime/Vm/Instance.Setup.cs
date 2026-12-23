@@ -115,6 +115,7 @@ public sealed unsafe partial class Instance
             array->WeakRefs = element->WeakRefs;
             array->RefAtZero = element->RefAtZero;
             array->WeakAtZero = element->WeakAtZero;
+            array->HasFunctions = element->HasFunctions;
             array->MapShape = Intrinsics.ShapeOfEntries(element);
         }
         else
@@ -156,6 +157,7 @@ public sealed unsafe partial class Instance
         type->WeakAtZero = weak.Length > 0 && weak[0] == 0;
         type->MapShape = Intrinsics.ShapeOfClass(type);
         type->SizeClass = Heap.SizeClassOf(type);
+        type->HasFunctions = fields.Exists(f => f.Kind == FieldKind.Function);
 
         int[] Offsets(FieldKind kind) => [.. fields.Where(f => f.Kind == kind).Select(f => f.Offset).Order()];
     }

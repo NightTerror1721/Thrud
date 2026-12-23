@@ -132,7 +132,7 @@ internal sealed partial class ModuleBinder
 
     private void AddConstraint(TypeParameterSymbol parameter, ConstraintSyntax syntax, Binder binder)
     {
-        if (syntax.ConstKeyword is not null || syntax.FnKeyword is not null)
+        if (syntax.FnKeyword is not null)
         {
             Error(Codes.NotSupportedYet, syntax, "constant constraints");
             return;
@@ -164,11 +164,7 @@ internal sealed partial class ModuleBinder
                 return;
             }
 
-            if (type.IsView)
-            {
-                Error(Codes.NotSupportedYet, typeSyntax, "read-only constraints");
-                return;
-            }
+            ViewKind view = syntax.ConstKeyword is null ? type.View : ViewKind.Const;
 
             if (type.IsAny)
             {
@@ -181,6 +177,14 @@ internal sealed partial class ModuleBinder
                 Error(Codes.ConstraintInvalid, typeSyntax, type.Name, parameter.Name, "it must be a class, an interface, class, struct, enum or constructor()");
                 return;
             }
+
+            if (parameter.HasType && parameter.View != view)
+            {
+                Error(Codes.ConstraintInvalid, syntax, constraint.Name, parameter.Name, "all its types must be const, all readonly, or none");
+                return;
+            }
+
+            parameter.View = view;
 
             if (constraint.IsInterface)
             {
@@ -879,7 +883,7 @@ internal sealed partial class ModuleBinder
 
         if (parameter.Base is { } parent && WithArguments(parent) is var needed && !Is(needed))
         {
-            return $"{needed.Name} or a class that derives from it";
+            return $"{Seen(needed)} or a class that derives from it";
         }
 
         foreach (StructSymbol written in parameter.Interfaces)
@@ -887,8 +891,14 @@ internal sealed partial class ModuleBinder
             StructSymbol contract = WithArguments(written);
             if (!Is(contract) && !(contract.Definition == _module.Comparable && Binder.IsOrdered(argument) && contract.Generic!.Arguments[0].Writable == argument))
             {
-                return $"a type that implements {contract.Name}";
+                return $"a type that implements {Seen(contract)}";
             }
+        }
+
+        if (parameter.HasConstructor && argument.View == ViewKind.Const && argument.Writable != argument)
+        {
+            // The constructor could keep the object, and change it.
+            return "a type whose new objects are its values, which those of a const type are not";
         }
 
         return parameter.HasConstructor && !(given is { HasConstructor: true } || HasPlainConstructor(argument)) ? "a public constructor without parameters" : null;
@@ -896,7 +906,17 @@ internal sealed partial class ModuleBinder
         StructSymbol WithArguments(StructSymbol type) => type.Type.Substitute(parameters, arguments, _module)!.Class!;
 
         // What the constraints give can change it.
-        bool Is(StructSymbol type) => !argument.IsView && ((argument.Class ?? argument.Struct)?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false);
+        bool Is(StructSymbol type) => IsSeen() && ((argument.Class ?? argument.Struct)?.IsSubtypeOf(type) ?? given?.IsSubtypeOf(type) ?? false);
+
+        // A readonly one takes any value, which it only reads; a const one those that no one can change.
+        bool IsSeen() => parameter.View switch
+        {
+            ViewKind.Writable => !argument.IsView,
+            ViewKind.Const => argument.As(ViewKind.Const) == argument,
+            _ => true,
+        };
+
+        string Seen(StructSymbol type) => parameter.View switch { ViewKind.Const => "const ", ViewKind.Readonly => "readonly ", _ => "" } + type.Name;
     }
 
     /// <summary>Whether <c>S()</c> is valid anywhere: a public constructor that takes nothing, or the automatic one when every field has a value.</summary>

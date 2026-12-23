@@ -1483,6 +1483,40 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Values frozen after they are filled: for each part a class with a list, a function that fills one and freezes it,
+    /// and others that take it through a parameter whose constraint is a constant.
+    /// </summary>
+    public static string GenerateFreeze(int lines)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            interface Weighed {
+              readonly fn weight() -> int
+            }
+
+            class Item {
+              var power = 1
+            }
+
+            fn same<T>(x: T) -> T => x
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"class Bag{f}: Weighed {{\n  public var items: List<Item> = []\n  public var cost = {f % 9}\n")
+                .Append("  public readonly fn weight() -> int {\n    var sum = cost\n    for i in items { sum += i.power }\n    return sum\n  }\n}\n\n")
+                .Append($"fn total{f}<T: const Weighed>(x: T, times: int) -> int {{\n  var sum = 0\n  for i in 0..times {{ sum += x.weight() }}\n  return sum\n}}\n\n")
+                .Append($"fn fill{f}(n: int) -> const Bag{f} {{\n  let bag = Bag{f}()\n  for i in 0..n {{ bag.items.add(Item()) }}\n  return freeze(bag)\n}}\n\n")
+                .Append($"fn copy{f}(bag: Bag{f}) -> const Bag{f} => freeze(bag)\n\n")
+                .Append(f % 3 == 0 ? "public " : "").Append($"fn use{f}(n: int) -> int {{\n  let bag = fill{f}(n)\n  return total{f}(bag, 2) + total{f}(copy{f}(Bag{f}()), 3)\n}}\n\n");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
     /// Types that are only read: for each part a readonly class and a readonly enum with <c>out T</c>, a class that can
     /// change with it, and functions that take them, and a list, through instances of the parent class.
     /// </summary>

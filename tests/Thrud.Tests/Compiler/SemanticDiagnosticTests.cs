@@ -55,6 +55,7 @@ public sealed class SemanticDiagnosticTests
     [InlineData("TH2043", "struct S { var x: int; private var y: int = 0 }\nfn f(s: S) -> int => s.y")]
     [InlineData("TH2044", "struct S { let x: int }\nfn f() { var s = S(1); s.x = 2 }")]
     [InlineData("TH2203", "class C { }\nfn f(a: any) -> bool => a is const C")]
+    [InlineData("TH2204", "co fn c() { yield }\nfn f(g: Generator<int>) { let x = freeze(g) }")]
     [InlineData("TH2045", "struct S { var x: int }\nfn f(s: S) { s.x = 2 }")]
     [InlineData("TH2046", "struct S { private var x: int }")]
     [InlineData("TH2047", "fn f() -> int { let (a, b) = (1, 2, 3); return a }")]

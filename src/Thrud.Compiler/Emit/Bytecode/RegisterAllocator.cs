@@ -234,6 +234,7 @@ internal static class RegisterAllocator
             // Intervals: every position where the register appears, widened to the blocks where it is live.
             start.Fill(int.MaxValue);
             end.Fill(-1);
+            bool releases = false;
             for (int i = 0; i < ir.Length; i++)
             {
                 Ir instruction = ir[i];
@@ -257,6 +258,10 @@ internal static class RegisterAllocator
                 else if (instruction.Kind == IrKind.Catch)
                 {
                     Touch(instruction.A, Access.Write, i, start, end);
+                }
+                else if (instruction.Kind == IrKind.ReleaseDead)
+                {
+                    releases = true;
                 }
             }
 
@@ -344,12 +349,53 @@ internal static class RegisterAllocator
                 pool[chosen] = end[v];
             }
 
+            if (releases)
+            {
+                ReleaseDead(code, slots, strong, owned, start, end);
+            }
+
             return (slots, count, strong, weakCount);
         }
         finally
         {
             ArrayPool<int>.Shared.Return(ints);
             ArrayPool<ulong>.Shared.Return(bits);
+        }
+    }
+
+    /// <summary>Writes the releases that each <see cref="IrKind.ReleaseDead"/> stands for.</summary>
+    private static void ReleaseDead(List<Ir> code, int[] slots, int strong, HashSet<int> owned, Span<int> start, Span<int> end)
+    {
+        // For each slot, a register that had it before, or -1 when one has it there.
+        var last = new int[strong];
+        for (int i = code.Count - 1; i >= 0; i--)
+        {
+            if (code[i].Kind != IrKind.ReleaseDead)
+            {
+                continue;
+            }
+
+            last.AsSpan().Fill(int.MaxValue);
+            foreach (int v in owned)
+            {
+                if (end[v] >= i && start[v] <= i)
+                {
+                    last[slots[v]] = -1;
+                }
+                else if (end[v] >= 0 && start[v] < i && last[slots[v]] >= 0)
+                {
+                    last[slots[v]] = v;
+                }
+            }
+
+            code.RemoveAt(i);
+            for (int slot = strong - 1; slot >= 0; slot--)
+            {
+                if (last[slot] is >= 0 and < int.MaxValue)
+                {
+                    code.Insert(i, new Ir { Kind = IrKind.Instruction, Op = OpCode.RefRelease, A = Registers.VirtualBase + last[slot] });
+                }
+            }
         }
     }
 

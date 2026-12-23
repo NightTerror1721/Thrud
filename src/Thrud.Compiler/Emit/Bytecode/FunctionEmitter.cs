@@ -169,9 +169,11 @@ internal sealed partial class FunctionEmitter
         }
 
         FindBorrowedLocals(function.Statements);
-        foreach (BoundStatement statement in function.Statements)
+        _statements = function.Statements;
+        _graph = null;
+        for (_statement = 0; _statement < _statements.Count; _statement++)
         {
-            EmitStatement(statement);
+            EmitStatement(_statements[_statement]);
         }
 
         // A function with a result whose end cannot be reached may still have code that seems to fall through it.
@@ -2117,6 +2119,11 @@ internal sealed partial class FunctionEmitter
     private int EmitCall(BoundCall call, int? destination, bool raw = false, int self = -1, int creates = -1)
     {
         FunctionSymbol function = call.Function;
+        if (function == IntrinsicFunctions.Freeze && IsGivenUp(call.Arguments[0]))
+        {
+            call = new BoundCall(call.Syntax, function, [call.Arguments[0], new BoundLiteral(call.Syntax, ConstantValue.Boolean(true))], [], call.Type);
+        }
+
         if (function.FunctionKind == FunctionKind.Inline)
         {
             return EmitInline(call, destination);
@@ -2350,6 +2357,11 @@ internal sealed partial class FunctionEmitter
         FunctionSymbol function = call.Function;
         if (function.FunctionKind == FunctionKind.Intrinsic)
         {
+            if (function == IntrinsicFunctions.Freeze && call.Arguments[1] is BoundLiteral { Constant.AsBool: true })
+            {
+                _code.Add(new Ir { Kind = IrKind.ReleaseDead });
+            }
+
             Instruction(OpCode.CallIntrinsic, window, wide: Thrud.Runtime.Intrinsics.Find(function.Name));
             return;
         }

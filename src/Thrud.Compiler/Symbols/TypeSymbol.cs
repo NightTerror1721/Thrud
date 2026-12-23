@@ -225,13 +225,13 @@ public sealed class TypeSymbol
     {
         Special = SpecialType.Nullable;
         Underlying = underlying;
-        View = underlying.View;
+        _view = underlying._view;
     }
 
     private TypeSymbol(TypeSymbol writable, ViewKind view)
     {
         _writable = writable;
-        View = view;
+        _view = view;
         Special = writable.Special;
         Struct = writable.Struct;
         Class = writable.Class;
@@ -317,6 +317,7 @@ public sealed class TypeSymbol
     public static TypeSymbol Environment => s_special[(int)SpecialType.Environment];
 
     private readonly TypeSymbol? _writable;
+    private readonly ViewKind _view;
     private TypeSymbol? _reached;
     private TypeSymbol? _readonly;
     private TypeSymbol? _const;
@@ -324,15 +325,15 @@ public sealed class TypeSymbol
     /// <summary>
     /// Whether this is a view through which the value cannot change. A view has the class, the struct or the elements
     /// of the type it is of, and what is read through it is a view too. Tuples and fixed arrays, which are copied,
-    /// have views as elements instead.
+    /// have views as elements instead. A <c>T</c> whose constraint is <c>readonly I</c> or <c>const I</c> is one of itself.
     /// </summary>
-    public ViewKind View { get; }
+    public ViewKind View => _view == ViewKind.Writable && (Parameter ?? Underlying?.Parameter) is { } parameter ? parameter.View : _view;
 
     /// <summary>Whether it is <c>readonly T</c> or <c>const T</c>, or what a <c>readonly fn</c> reaches from <c>this</c>.</summary>
     public bool IsView => View != ViewKind.Writable;
 
     /// <summary>The type without the view, or itself.</summary>
-    public TypeSymbol Writable => _writable ?? (IsView ? Underlying!.Writable.Nullable : this);
+    public TypeSymbol Writable => _writable ?? (Underlying is { IsView: true } underlying ? underlying.Writable.Nullable : this);
 
     /// <summary>
     /// The type seen through a view of the kind: itself when it already is one as strict, or when it holds no

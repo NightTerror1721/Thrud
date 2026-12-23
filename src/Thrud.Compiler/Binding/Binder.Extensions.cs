@@ -199,7 +199,9 @@ internal sealed partial class Binder
             extension = _owner.Instantiate(extension, arguments);
         }
 
-        return type.IsSameAs(extension.Type) || Conversions.IsUpcast(type, extension.Type) || Conversions.IsBoxing(type, extension.Type) ? extension : null;
+        // A T that its constraint lets only read is a view of itself.
+        TypeSymbol seen = extension.Type.As(type.View);
+        return type.IsSameAs(extension.Type) || Conversions.IsUpcast(type, seen) || Conversions.IsBoxing(type, seen) ? extension : null;
     }
 
     /// <summary>The value as the <c>this</c> of an extension: as it is, or as the parent or the interface that is extended.</summary>

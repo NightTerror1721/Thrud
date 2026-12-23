@@ -79,6 +79,13 @@ internal unsafe struct TypeDescriptor
     public bool IsAbstract;
     public MapShape MapShape;
 
+    /// <summary>It holds function values, whose environments are references that are not of the object.</summary>
+    public bool HasFunctions;
+
+    /// <summary>See <see cref="TypeFlags.KeepsHashes"/> and <see cref="TypeFlags.HashesObjects"/>.</summary>
+    public bool KeepsHashes;
+    public bool HashesObjects;
+
     /// <summary>
     /// Class of the blocks of its objects in <see cref="HeapState.Free"/>, or 0 if they do not always have the same
     /// size, or are too large for one.

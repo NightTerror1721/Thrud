@@ -255,7 +255,7 @@ public class ReadonlyTests
 
     /// <summary>A read-only view never converts to its type, and what a <c>readonly fn</c> reaches only does as its result.</summary>
     [Theory]
-    [InlineData("fn c3<T: readonly Named>(x: T) { }", "TH2001")]
+    [InlineData("fn c3<T: readonly Named>(x: T) { x.rename(1) }", "TH2045")]
     [InlineData("fn c1<T: Item>(x: T) { }\nfn t1(e: readonly Item) { c1(e) }", "TH2152")]
     [InlineData("fn c2<T: Named>(x: T) { }\nfn t2(e: readonly Item) { c2(e) }", "TH2152")]
     [InlineData("fn c4<T>(x: T) -> T => x\nfn t4(e: readonly Item) { c4(e).hp = 1 }", "TH2045")]
