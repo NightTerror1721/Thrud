@@ -9,7 +9,8 @@ public static class Codes
 {
     private static DiagnosticDescriptor E(int number, string message) => new(number, DiagnosticSeverity.Error, message);
 
-    private static DiagnosticDescriptor W(int number, string message) => new(number, DiagnosticSeverity.Warning, message);
+    /// <param name="name">For <c>[Suppress("name")]</c>.</param>
+    private static DiagnosticDescriptor W(int number, string name, string message) => new(number, DiagnosticSeverity.Warning, message, name);
 
     // Lexer.
     public static readonly DiagnosticDescriptor InvalidCharacter = E(1, "The character '{0}' cannot appear here.");
@@ -56,6 +57,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor ModuleNotFirst = E(1013, "The module line goes before the imports and declarations.");
     public static readonly DiagnosticDescriptor ImportAfterDeclaration = E(1014, "Imports go before the declarations.");
     public static readonly DiagnosticDescriptor UnderscoreAsName = E(1015, "'_' alone is not a name.");
+    public static readonly DiagnosticDescriptor ModuleAttributePlace = E(1016, "The attributes of the module are written [module: …], before its declarations.");
 
     // Names and types.
     public static readonly DiagnosticDescriptor NotSupportedYet = E(2001, "{0} is not supported by the compiler yet.");
@@ -255,6 +257,13 @@ public static class Codes
     public static readonly DiagnosticDescriptor ReferenceOutOfDate = E(2192, "The module '{0}' was compiled with other versions of those it imports: {1} Compile it again.");
     public static readonly DiagnosticDescriptor InternalToPackage = E(2194, "'{1}' is internal to the package of '{0}'.");
     public static readonly DiagnosticDescriptor CycleWithReference = E(2193, "'{0}' and the module '{1}', compiled before, import each other: compile them together.");
+    public static readonly DiagnosticDescriptor NotAnAttribute = E(2195, "'{0}' is not an attribute: attributes are classes that implement Attribute, neither abstract nor generic.");
+    public static readonly DiagnosticDescriptor AttributeNotHere = E(2196, "[{0}] cannot go on {1}: it goes on {2}.");
+    public static readonly DiagnosticDescriptor AttributeTwice = E(2197, "[{0}] is here twice, and it is not one that can repeat.");
+    public static readonly DiagnosticDescriptor AttributeArgument = E(2198, "The arguments of an attribute are kept as data: write a constant, a string, a case of an enum, or a list of them.");
+    public static readonly DiagnosticDescriptor AttributeArguments = E(2199, "[{0}] takes {1}.");
+    public static readonly DiagnosticDescriptor UnknownWarning = E(2200, "There is no warning named '{0}'.");
+    public static readonly DiagnosticDescriptor UnknownTarget = E(2201, "'{0}' is not something that an attribute can go on: {1}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -271,19 +280,21 @@ public static class Codes
     public static readonly DiagnosticDescriptor InitialValueCycle = E(4005, "An initial value depends on itself: {0}.");
 
     // Warnings.
-    public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "This /// comment is not followed by a declaration.");
-    public static readonly DiagnosticDescriptor UnreachableCode = W(9002, "This code is never reached.");
-    public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "The value of this expression is not used.");
-    public static readonly DiagnosticDescriptor WeakOfNew = W(9005, "Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null.");
-    public static readonly DiagnosticDescriptor ClosureCycle = W(9006, "The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this].");
-    public static readonly DiagnosticDescriptor ImplicitThrows = W(9008, "An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'.");
-    public static readonly DiagnosticDescriptor ImplicitCreates = W(9009, "This implicit conversion creates a {0}, a cost that nothing shows where it is used.");
-    public static readonly DiagnosticDescriptor EqualityOverload = W(9010, "This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it.");
-    public static readonly DiagnosticDescriptor ExtensionHidden = W(9011, "'{0}' has its own member '{1}', which is used instead of this one.");
-    public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant.");
-    public static readonly DiagnosticDescriptor NeverEqual = W(9012, "A value of type {0} is never equal to one of type {1}{2}.");
-    public static readonly DiagnosticDescriptor UnusedImport = W(9013, "'{0}' is imported but not used.");
-    public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
+    public static readonly DiagnosticDescriptor DocCommentWithoutDeclaration = W(9001, "doc-comment", "This /// comment is not followed by a declaration.");
+    public static readonly DiagnosticDescriptor UnreachableCode = W(9002, "unreachable-code", "This code is never reached.");
+    public static readonly DiagnosticDescriptor ValueNotUsed = W(9003, "unused-value", "The value of this expression is not used.");
+    public static readonly DiagnosticDescriptor WeakOfNew = W(9005, "weak-of-new", "Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null.");
+    public static readonly DiagnosticDescriptor ClosureCycle = W(9006, "closure-cycle", "The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this].");
+    public static readonly DiagnosticDescriptor ImplicitThrows = W(9008, "implicit-throws", "An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'.");
+    public static readonly DiagnosticDescriptor ImplicitCreates = W(9009, "implicit-creates", "This implicit conversion creates a {0}, a cost that nothing shows where it is used.");
+    public static readonly DiagnosticDescriptor EqualityOverload = W(9010, "equality-overload", "This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it.");
+    public static readonly DiagnosticDescriptor ExtensionHidden = W(9011, "hidden-extension", "'{0}' has its own member '{1}', which is used instead of this one.");
+    public static readonly DiagnosticDescriptor ValueBoxed = W(9007, "boxing", "This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant.");
+    public static readonly DiagnosticDescriptor NeverEqual = W(9012, "never-equal", "A value of type {0} is never equal to one of type {1}{2}.");
+    public static readonly DiagnosticDescriptor UnusedImport = W(9013, "unused-import", "'{0}' is imported but not used.");
+    public static readonly DiagnosticDescriptor LetOfNarrowable = W(9004, "needless-let", "'{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name.");
+    public static readonly DiagnosticDescriptor Obsolete = W(9014, "obsolete", "'{0}' is obsolete{1}");
+    public static readonly DiagnosticDescriptor MustUse = W(9015, "must-use", "The result of '{0}' must be used.");
 
     /// <summary>Every descriptor, ordered by code.</summary>
     public static IReadOnlyList<DiagnosticDescriptor> All { get; } =
@@ -296,7 +307,7 @@ public static class Codes
         InvalidEscapedName,
         ExpectedFound, ExpectedEndOfStatement, ExpectedExpression, ExpectedType, ExpectedDeclaration,
         ChainedComparison, AssignmentAsCondition, NestingTooDeep, ExpectedPattern, IfExpressionNeedsElse,
-        ArrowBodyOnNextLine, ExpectedMember, ModuleNotFirst, ImportAfterDeclaration, UnderscoreAsName,
+        ArrowBodyOnNextLine, ExpectedMember, ModuleNotFirst, ImportAfterDeclaration, UnderscoreAsName, ModuleAttributePlace,
         NotSupportedYet, LooseStatement, UndefinedName, DuplicateDeclaration, DuplicateOverload, LocalHidesLocal,
         NotAType, CannotConvert, NoExplicitConversion, BinaryOperatorTypes, MixedIntegerTypes, UnaryOperatorType,
         ConditionNotBool, NumberDoesNotFit, NotAssignable, AssignToConstant, AssignToParameter, AssignToLetGlobal,
@@ -321,8 +332,9 @@ public static class Codes
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
         PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue, MentionsHidden, OverrideVisibility, ReferenceOutOfDate, CycleWithReference, InternalToPackage,
+        NotAnAttribute, AttributeNotHere, AttributeTwice, AttributeArgument, AttributeArguments, UnknownWarning, UnknownTarget,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow, InitialValueCycle,
-        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport,
+        DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport, Obsolete, MustUse,
     ];
 }

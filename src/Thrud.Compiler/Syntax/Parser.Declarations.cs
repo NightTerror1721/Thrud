@@ -39,7 +39,10 @@ internal sealed partial class Parser
                     case ImportDeclarationSyntax when seenDeclaration:
                         Error(Codes.ImportAfterDeclaration, item.Span);
                         break;
-                    case ImportDeclarationSyntax or ModuleDeclarationSyntax:
+                    case ModuleAttributesSyntax when seenDeclaration:
+                        Error(Codes.ModuleAttributePlace, item.Span);
+                        break;
+                    case ImportDeclarationSyntax or ModuleDeclarationSyntax or ModuleAttributesSyntax:
                         break;
                     default:
                         seenDeclaration = true;
@@ -121,7 +124,7 @@ internal sealed partial class Parser
         {
             SyntaxToken first = Current;
             SyntaxElement? item = ParseItemCore(context);
-            if (item is not (DeclarationSyntax or EnumCaseSyntax or ImportDeclarationSyntax or ModuleDeclarationSyntax) && item != null)
+            if (item is not (DeclarationSyntax or EnumCaseSyntax or ImportDeclarationSyntax or ModuleDeclarationSyntax or ModuleAttributesSyntax) && item != null)
             {
                 WarnDocComment(first);
             }
@@ -139,7 +142,17 @@ internal sealed partial class Parser
         State start = Save();
         // Attributes, unless the '[' starts an expression such as a collection literal.
         SyntaxList<AttributeListSyntax> attributes = EmptyList<AttributeListSyntax>();
-        if (Kind == SyntaxKind.OpenBracket && !(PeekKind(1) == SyntaxKind.WeakKeyword))
+        if (context == ItemContext.File && IsModuleAttributeList())
+        {
+            SyntaxList<AttributeListSyntax> ofModule = ParseAttributeLists(ofModule: true);
+            if (!IsWord("module"))
+            {
+                return new ModuleAttributesSyntax(ofModule);
+            }
+
+            attributes = ofModule;
+        }
+        else if (Kind == SyntaxKind.OpenBracket && !(PeekKind(1) == SyntaxKind.WeakKeyword))
         {
             State state = Save();
             SyntaxList<AttributeListSyntax> parsed = ParseAttributeLists();
@@ -416,10 +429,13 @@ internal sealed partial class Parser
         return new ImportNameSyntax(name, null, null);
     }
 
-    private SyntaxList<AttributeListSyntax> ParseAttributeLists()
+    private bool IsModuleAttributeList() => Kind == SyntaxKind.OpenBracket && IsWordAt(1, "module") && PeekKind(2) == SyntaxKind.Colon;
+
+    /// <param name="ofModule">Only those that say <c>module:</c>.</param>
+    private SyntaxList<AttributeListSyntax> ParseAttributeLists(bool ofModule = false)
     {
         var lists = new List<AttributeListSyntax>();
-        while (Kind == SyntaxKind.OpenBracket)
+        while (ofModule ? IsModuleAttributeList() : Kind == SyntaxKind.OpenBracket)
         {
             SyntaxToken open = Take();
             SyntaxToken? target = null;

@@ -558,6 +558,7 @@ A module is one binary blob, little-endian, loaded into unmanaged memory and nev
 | Globals | Name, type and offset of each global, and the initial contents of the global area |
 | Debug | Line table (instruction → line) and source file |
 | Metadata | Only if the header has its flag: what other modules need to be compiled against the file (see [modules.md](modules.md#compiling-against-a-file)) |
+| Attributes | Only if the header has its flag: a table of texts, and for each attribute its target, name, function, class and arguments, each value with a byte that says its type. Loading copies the section and does not look at it: it is checked and read the first time somebody asks for `ThrudModule.Attributes`, which gives `InvalidModuleException` if it is not valid |
 
 Exports are not a section: public types, functions and globals carry a flag. Functions and globals that are not public but that another module uses carry the flag `Internal`: the linker finds them for an import, and the functions of the host API do not. So do the types that are not public. A type with the flag `Shared` is of no module, and all the modules that define it use one in each instance (see [modules.md](modules.md#linking)); the same for a global with that flag, which is imported from a module without name. A shared type with the flag `Shaped` is followed by the indexes of its *shapes*, and a module with any has them at the end of its types: for each type that [variance](modules.md#linking) needs to compare, its name, the generic type that it is of, its arguments with their rule (`in`, `out` or the same) and the types above it. Constants and generic definitions are not exported yet, and there is no metadata section for attributes; they arrive with the compiler. Instructions number functions and types with the module's own first and the imported ones after them.
 
@@ -780,7 +781,7 @@ With NativeAOT (one of three similar runs of `--quick`, medians in µs):
 - **Call records** take 32 bytes instead of 24, with pointers instead of indexes.
 - **Register kinds** are inferred by the verifier instead of stored in the module.
 - **ASCII strings** are marked by type instead of by a flag.
-- **Not implemented yet**, because they need the compiler or a host: attributes, serialization, and the string builder and collections of the standard library.
+- **Not implemented yet**, because they need the compiler or a host: serialization, and the string builder and collections of the standard library.
 
 ## Changes to architecture.md
 

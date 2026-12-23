@@ -85,11 +85,13 @@ internal sealed partial class Binder
             case null:
                 break;
             case StructSymbol structure when syntax.TypeArguments is { } written:
+                NoteUse(structure, name);
                 return InstanceOf(structure, written, syntax)?.Type ?? TypeSymbol.Error;
             case StructSymbol { Generic: { } generic } structure:
                 Error(Codes.TypeArgumentCount, name, structure.Name, generic.Parameters.Length, 0);
                 break;
             case StructSymbol structure:
+                NoteUse(structure, name);
                 return structure.Type;
             default:
                 Error(Codes.NotAType, name, name.ValueText);

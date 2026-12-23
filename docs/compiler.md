@@ -1478,7 +1478,7 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 
 ### Phase 11: modules
 
-**Decided (22 Dec 2026):** it is built in eight pull requests:
+**Decided (22 Dec 2026):** it is built in nine pull requests:
 
 1. Imports of functions, global variables and constants between scripts.
 2. Types of other modules.
@@ -1486,8 +1486,9 @@ The 35 generated files of earlier phases, and those of generators and waits, giv
 4. The order of the initial values, by what each one reads.
 5. Metadata, and modules compiled apart.
 6. Variance between modules compiled apart, and packages.
-7. Attributes and reflection.
-8. Host modules with Thrud code.
+7. Attributes.
+8. Reflection: `typeof`, `nameof` and `Type`.
+9. Host modules with Thrud code.
 
 **First pull request, done (22 Dec 2026):** the scripts of a compilation see each other.
 
@@ -1635,6 +1636,28 @@ Compile cost, on a program made of this (`--stages modulevariance`: 10,183 lines
 | Loading them all, the best of 40 | 9 to 13 ms | 8 to 10 ms |
 
 The lists grew with the square of the program. Comparing still does, in the linker: a program where a thousand classes convert to a thousand interfaces each loads in 155 ms, and took 130 with the lists. The other 42 generated programs give the same modules, byte for byte.
+
+**Seventh pull request, done (23 Dec 2026):** attributes, those of the language and those of a program, and `[module: …]`.
+
+- **`Attribute` is an interface of the library without members**, made only in a file that names it, as `Closeable`. A class of attributes costs nothing in the VM and can have another parent.
+- **Those of the language are a table in the compiler** (`LanguageAttributes`), read with the declaration and without the binder, since `[Flags]`, `[Usage]`, `[Obsolete]` and `[MustUse]` matter as soon as something uses it. The ones of parts that do not exist yet, such as `[Inline]` or `[Capability]`, are TH2001.
+- **Those of a program are bound in a stage of their own**, after the initial values, when every type and constant is complete. The arguments are bound as a call of the constructor, so names, defaults, conversions and errors are the same, and then turned into data. The call is never emitted.
+- **Generic types** declare their attributes once, in the definition: instances skip them. A warning of an obsolete or `[MustUse]` declaration is found by the place of its name, which the instances share.
+- **Warnings have names**, which `[Suppress]` takes. They are removed at the end, by their place, so nothing is asked while binding. Without `[Suppress]` or `[Obsolete]` nothing is looked at.
+- **Diagnostics:** TH1016, `[module: …]` in another place; TH2195 to TH2201, attributes that are not one, not there, repeated or with other arguments; and the warnings TH9014, `obsolete`, and TH9015, `must-use`.
+- **Not built yet (TH2001):** types as arguments, which come with `Type`; `params` in the constructor of an attribute; and classes of attributes in host modules, which come with the ninth pull request.
+
+Compile cost, on a generated file (`--stages attributes`: 10,018 lines, 214 KiB; per group a class, an enum and three functions with 11 attributes, 6 of them with arguments) and on the same without them (`--stages attributes-off`, 146 KiB), CoreCLR, with `DOTNET_gcConcurrent=0`, three runs:
+
+| Stage | Attributes | Allocated per line | Without | Allocated per line |
+|---|---|---|---|---|
+| Parse | 3.9 ms | 1,788 bytes | 2.4 ms | 1,069 bytes |
+| Bind | 3.7 to 3.8 ms | 1,050 bytes | 2.3 to 2.4 ms | 750 bytes |
+| Lower | 0.5 ms | 206 bytes | 0.5 ms | 206 bytes |
+| Flow analysis | 1.0 ms | 161 bytes | 1.0 ms | 161 bytes |
+| Emit | 3.9 to 4.0 ms | 674 bytes | 2.9 ms | 490 bytes |
+
+The module goes from 277 to 448 KB, and loads in the same 3.4 ms, since the attributes are only read when asked for. The 42 generated programs without attributes give the same modules, byte for byte, and compile at the same cost.
 
 ### Where the rest of the roadmap fits
 

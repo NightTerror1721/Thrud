@@ -911,6 +911,9 @@ public sealed class StructSymbol(string name, SourceText source, TextSpan locati
     /// <summary>An interface that the compiler gives to the modules that name it, <c>Closeable</c> or <c>Comparable&lt;T&gt;</c>: it is of none.</summary>
     internal bool IsOfLibrary { get; set; }
 
+    /// <summary>For a class of attributes with <c>[Usage]</c>: what it says.</summary>
+    internal AttributeUsage? AttributeUsage { get; set; }
+
     /// <summary>A class that only the code of one module names: the environment of a closure, or the object a shared <c>var</c> lives in.</summary>
     internal bool IsOfModule { get; init; }
 

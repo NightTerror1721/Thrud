@@ -49,6 +49,7 @@ public sealed class SyntaxDiagnosticTests
     [InlineData("TH1013", "import a\nmodule m")]
     [InlineData("TH1014", "fn f() {}\nimport a")]
     [InlineData("TH1015", "let x = _")]
+    [InlineData("TH1016", "fn f() {}\n[module: A]\nfn g() {}")]
     [InlineData("TH9001", "fn f() {\n  /// doc\n}")]
     public void MistakeGivesItsCode(string code, string source)
     {

@@ -303,8 +303,12 @@ public sealed class ModuleSymbol(string name, SyntaxTree tree, TypePool? types =
         return StandardClasses.IsStandard(name) ? [Standard(name)!]
             : name == "Closeable" && Closeable is { } closeable ? [closeable]
             : name == "Comparable" && Comparable is { } comparable ? [comparable]
+            : name == "Attribute" && Types.Attribute is { } attribute ? [attribute]
             : [];
     }
+
+    /// <summary>The attributes that its file keeps.</summary>
+    internal List<KeptAttribute> Attributes { get; } = [];
 
     /// <summary>Whether it is compiled with other scripts, which can use its types and give it theirs.</summary>
     internal bool HasOthers => Types.HasOthers;

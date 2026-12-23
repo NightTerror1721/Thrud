@@ -50,6 +50,10 @@ internal static class ModuleEmitter
         foreach (Output output in outputs)
         {
             output.Publish();
+            if (output.Module.Attributes.Count > 0)
+            {
+                output.Builder.Attributes = [.. output.Module.Attributes.OrderBy(a => a.Position).Select(a => DefinitionOf(output.Module, a))];
+            }
         }
 
         if (outputs is [{ Module.HasOthers: true }, ..])
@@ -92,7 +96,15 @@ internal static class ModuleEmitter
 
         foreach (Output output in outputs)
         {
-            foreach (IGrouping<string, (string Module, string Key)> of in dependencies.Of(output.Module.Name, output.Module.Tree).GroupBy(d => d.Module))
+            IEnumerable<(string Module, string Key)> used = dependencies.Of(output.Module.Name, output.Module.Tree);
+            if (output.Module.Attributes.Exists(a => a.Class is not null))
+            {
+                // The file has the arguments of their constructors, though it calls none.
+                used = used.Concat(output.Module.Attributes.Where(a => a.Class is not null && a.Class.Module != output.Module)
+                    .Select(a => (a.Class!.Module!.Name, "fn " + Declarations.NameOf(a.Constructor!)))).Distinct();
+            }
+
+            foreach (IGrouping<string, (string Module, string Key)> of in used.GroupBy(d => d.Module))
             {
                 (ulong Name, ulong Hash)[] known = [.. of.Select(d => (ModuleMetadata.HashOf(d.Key), session.HashOf(of.Key, d.Key))).Where(d => d.Item2 != 0)];
                 if (known.Length > 0)
@@ -328,6 +340,24 @@ internal static class ModuleEmitter
                 }
             }
         }
+    }
+
+    private static AttributeDefinition DefinitionOf(ModuleSymbol module, KeptAttribute attribute)
+    {
+        // Generic code has an index in its instances only, and the storage of a property that is used without a call, none.
+        int function = attribute.On is FunctionSymbol { Generic: null } code && code.Module == module && code.Index < module.Functions.Count && module.Functions[code.Index] == code ? code.Index : -1;
+        string name = attribute.On switch
+        {
+            null => "",
+            FunctionSymbol f => f.ExportName,
+            GlobalSymbol { Owner: { } owner } => $"{owner.Name}.{attribute.On.Name}",
+            FieldSymbol f => $"{f.Owner.Name}.{f.Name}",
+            PropertySymbol p => $"{p.Owner.ExportPrefix}.{p.Name}",
+            EnumCaseSymbol c => $"{c.Owner.Name}.{c.Name}",
+            EventSymbol { Owner: { } owner } => $"{owner.Name}.{attribute.On.Name}",
+            Symbol other => other.Name,
+        };
+        return new AttributeDefinition(attribute.Target, name, attribute.Parameter, function, attribute.Class?.Module?.Name ?? "", attribute.Name, attribute.Arguments);
     }
 
     private static string NameOf(GlobalSymbol global) => global.IsShared ? $"{SharedNames.Of(global.Owner!.Type)}.{global.Name}" : global.Owner is { } owner ? $"{owner.Name}.{global.Name}" : global.Name;

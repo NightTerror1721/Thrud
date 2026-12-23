@@ -37,7 +37,7 @@ Modules that import each other, directly or through others, form a **cycle group
 
 ## What a module publishes
 
-**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Types carry the same two flags. **Implemented 23 December 2026:** constants and generic definitions are in the [metadata](#compiling-against-a-file), as source text; a module with metadata publishes all its functions, globals and types, those that are not public as `Internal`. Attributes are not written yet.
+**State on 22 December 2026:** the VM links functions, globals and types, with cycles. Public symbols carry a flag in their own section instead of a separate exports section, and the functions and globals that another module of the compilation uses without being public carry another, `Internal`: modules can import them, and the host does not see them. Types carry the same two flags. **Implemented 23 December 2026:** constants and generic definitions are in the [metadata](#compiling-against-a-file), as source text; a module with metadata publishes all its functions, globals and types, those that are not public as `Internal`; the attributes have a section of their own.
 
 The module file (see vm.md, *Module format*) publishes, for every public symbol:
 
@@ -83,9 +83,13 @@ Field offsets and vtable slots of imported types are compiled into the importing
 
 ## Attributes and metadata
 
-- An attribute is an instance of a class that inherits from `Attribute`, attached to a module, type, field, property, method or parameter: `[Export]`, `[Range(0, 100)]`, `[Tooltip("Speed in m/s")]`, `[Serializable]`, `[NonSerialized]`.
-- Arguments must be constants (numbers, strings, enums, types, arrays of them), as in C#. They are stored in a **metadata** section of the module as constant data, not as code.
+**Implemented 23 December 2026**, except reading them from scripts, types as arguments, and classes of attributes in host modules, which need host modules with Thrud code.
+
+- An attribute is an instance of a class that implements `Attribute`, attached to a module or any declaration: `[Export]`, `[Range(0, 100)]`, `[Tooltip("Speed in m/s")]`, `[Serializable]`, `[NonSerialized]`.
+- Arguments must be constants (numbers, strings, enums, types, arrays of them), as in C#. They are stored in a section of the module as constant data, not as code.
 - Each attribute class declares where it may be used and whether it is kept at run time. Compile-time attributes (conditional compilation, warnings) are dropped from the module.
+- **From C#:** `ThrudModule.Attributes` gives them in the order of the source, each with what it is on (`Target`, `Name` such as `SaveData.hp`, and `Parameter`), the index of its function if it is on one, the class and its module, and the arguments by the names of the constructor's parameters, defaults included: `attribute["min"]`. Numbers, `bool`, `char` (`Rune`) and strings are those of C#, a case of an enum is an `AttributeEnumValue` and a list an `object?[]`. Generic code, an abstract method and an accessor that only is its storage have no function (-1).
+- **Between modules compiled apart**, a file keeps for others only the attributes that change how its declarations are used: `Usage`, `Flags`, `Obsolete` and `MustUse`. A file that uses an attribute of another module depends on the constructor, whose defaults it copied; of those four only `Flags` counts for being out of date.
 - **Reading attributes:** scripts use reflection intrinsics (`typeof(x).attributes<Range>()`); the host reads the same metadata from C# through the runtime API, which is how a host or an integration extension can show `[Export]` fields in its own tools.
-- The metadata section also holds the reflection data the serializer needs: names and types of fields (see [serialization.md](serialization.md)).
+- The section will also hold the reflection data the serializer needs: names and types of fields (see [serialization.md](serialization.md)).
 - Hosts and integration extensions define their own attribute classes in their host modules (`game.api.Export`).

@@ -12,11 +12,12 @@ public enum DiagnosticSeverity
 /// <summary>One kind of diagnostic: its code, severity and message, with {0}-style holes for its arguments.</summary>
 public sealed class DiagnosticDescriptor
 {
-    internal DiagnosticDescriptor(int number, DiagnosticSeverity severity, string message)
+    internal DiagnosticDescriptor(int number, DiagnosticSeverity severity, string message, string? name = null)
     {
         Number = number;
         Severity = severity;
         Message = message;
+        Name = name;
     }
 
     /// <summary>The number of the code: TH0001 is 1.</summary>
@@ -28,6 +29,9 @@ public sealed class DiagnosticDescriptor
     public DiagnosticSeverity Severity { get; }
 
     public string Message { get; }
+
+    /// <summary>The name of a warning, by which <c>[Suppress("name")]</c> silences it; null for an error.</summary>
+    public string? Name { get; }
 
     public override string ToString() => Code;
 }

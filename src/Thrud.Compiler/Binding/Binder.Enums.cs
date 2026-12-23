@@ -57,6 +57,7 @@ internal sealed partial class Binder
     /// <summary><c>Rarity.Epic</c>, or <c>Effect.None</c> in an enum with data: a case without data.</summary>
     private BoundExpression CaseValue(SyntaxNode syntax, EnumCaseSymbol enumCase)
     {
+        NoteUse(enumCase, syntax);
         if (enumCase.HasData)
         {
             Error(Codes.CaseNeedsData, syntax, enumCase.Name);

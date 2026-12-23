@@ -1,6 +1,7 @@
 using Thrud.Compiler.Diagnostics;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
+using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Compiler.Binding;
 
@@ -59,6 +60,11 @@ internal sealed partial class ModuleBinder
         else
         {
             (_module.Types.EventNames ??= new HashSet<string>(StringComparer.Ordinal)).Add(name);
+        }
+
+        if (structure?.Completer is null)
+        {
+            DeclareAttributes(syntax.Attributes, AttributeTarget.Event, symbol, syntax);
         }
 
         symbol.Subscribe = EventFunction(symbol, removes: false);

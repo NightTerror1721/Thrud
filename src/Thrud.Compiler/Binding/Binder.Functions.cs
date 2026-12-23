@@ -122,6 +122,7 @@ internal sealed partial class Binder
         }
 
         Record(syntax, name, chosen);
+        NoteUse(chosen, syntax);
         return chosen;
     }
 

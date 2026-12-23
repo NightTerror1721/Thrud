@@ -1603,6 +1603,41 @@ internal static class CompileSource
     }
 
     /// <summary>
+    /// Attributes: for each part a class, an enum and two functions with some of the language and some of the program, or
+    /// the same without them.
+    /// </summary>
+    public static string GenerateAttributes(int lines, bool without = false)
+    {
+        var text = new StringBuilder("""
+            module generated
+
+            enum Mode { Slow, Fast }
+
+            [Usage(.Field | .Property)]
+            class Range: Attribute { constructor(min: float, max: float = 1.0) { } }
+
+            [Usage(.Type, many: true)]
+            class Author: Attribute { constructor(name: string, tags: List<string>) { } }
+
+            class Tuned: Attribute { constructor(level: int, mode: Mode = .Slow) { } }
+
+
+            """);
+        for (int f = 0; CountLines(text) < lines; f++)
+        {
+            text.Append($"{Put($"Serializable, Author(\"dev{f % 40}\", [\"core\", \"units\"])")}\nclass Unit{f} {{\n  {Put($"Range(0, {f % 90 + 10})")} public var hp: float = 5\n  {Put($"FormerlyNamed(\"power{f}\")")} public var strength: int = {f % 9}\n")
+                .Append($"  {Put("NonSerialized")} var cache: int = 0\n\n  {Put($"Tuned({f % 30}, .Fast)")}\n  fn hit(n: int) -> int {{\n    strength -= n\n    return strength\n  }}\n}}\n\n")
+                .Append($"{Put("Serializable")}\nenum Kind{f} {{ {Put("FormerlyNamed(\"First\")")} One, Two }}\n\n")
+                .Append($"{Put("MustUse")}\nfn next{f}(n: int) -> int => n * {f % 7}\n\n{Put("Obsolete(\"use the other\")")}\npublic fn old{f}(n: int) -> int => n\n\n")
+                .Append($"{Put("Test")}\nfn use{f}(n: int) -> int {{\n  let u = Unit{f}()\n  let kind = n > 3 ? Kind{f}.One : Kind{f}.Two\n  return kind == .One ? u.hit(n) + next{f}(n) : u.strength\n}}\n\n");
+        }
+
+        return text.ToString();
+
+        string Put(string attributes) => without ? "" : $"[{attributes}]";
+    }
+
+    /// <summary>
     /// The type <c>any</c>: values of many types stored in it, found again with <c>is</c>, <c>as</c> and <c>match</c>, and
     /// compared, also with an <c>equals(other: any)</c> of a struct.
     /// </summary>

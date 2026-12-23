@@ -3,6 +3,7 @@ using Thrud.Compiler.Emit.Bytecode;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
 using Thrud.Compiler.Text;
+using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Compiler.Binding;
 
@@ -155,6 +156,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         ParentsFirst((b, structure) => b.BuildVirtuals(structure)),
         Each(b => b.CheckMembers()),
         Each(b => b.CompleteValues()),
+        Each(b => b.BindAttributes()),
         Each(b => b.CheckVisibility()),
         Each(b => b.BindInitializers()),
         ParentsFirst((_, structure) => FindEmptyConstructor(structure)),
@@ -695,7 +697,12 @@ internal sealed partial class ModuleBinder : TypeCompleter
             switch (item)
             {
                 case SyntaxToken:
-                case ModuleDeclarationSyntax:
+                    break;
+                case ModuleDeclarationSyntax module:
+                    DeclareAttributes(module.Attributes, AttributeTarget.Module, null, module);
+                    break;
+                case ModuleAttributesSyntax written:
+                    DeclareAttributes(written.Attributes, AttributeTarget.Module, null, written);
                     break;
                 case ImportDeclarationSyntax import:
                     BindImport(import);
@@ -751,6 +758,14 @@ internal sealed partial class ModuleBinder : TypeCompleter
             _module.Types.Comparable = (StructSymbol)_module.Lookup("Comparable")[0];
             _module.Types.Comparable.IsOfLibrary = true;
         }
+
+        // And Attribute, of attributes.
+        if (!_module.IsHost && Source.Text.Contains("Attribute", StringComparison.Ordinal) && _module.Lookup("Attribute").Count == 0)
+        {
+            DeclareStruct(s_attribute.Value, isClass: true, isInterface: true);
+            _module.Types.Attribute = (StructSymbol)_module.Lookup("Attribute")[0];
+            _module.Types.Attribute.IsOfLibrary = true;
+        }
     }
 
     private static readonly Lazy<TypeDeclarationSyntax> s_closeable = new(() => Standard("public interface Closeable { fn close() }"));
@@ -794,11 +809,6 @@ internal sealed partial class ModuleBinder : TypeCompleter
     /// </summary>
     private Modifiers CheckModifiers(DeclarationSyntax declaration, Modifiers allowed, bool inClass = false)
     {
-        if (declaration.Attributes.Count > 0 && declaration is not EnumDeclarationSyntax)
-        {
-            Error(Codes.NotSupportedYet, declaration.Attributes, "attributes");
-        }
-
         Modifiers found = Modifiers.None;
         foreach (SyntaxToken modifier in declaration.Modifiers.Items)
         {
@@ -932,6 +942,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         _module.Add(function);
+        DeclareAttributes(syntax.Attributes, AttributeTarget.Function, function, syntax);
     }
 
     /// <summary>
@@ -1058,6 +1069,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         _module.Add(structure);
+        DeclareAttributes(syntax.Attributes, isInterface ? AttributeTarget.Interface : isClass ? AttributeTarget.Class : AttributeTarget.Struct, structure, syntax);
         if (_module.IsHost && isClass)
         {
             Error(Codes.NotSupportedYet, syntax.Name, "classes in host modules");
@@ -1179,13 +1191,18 @@ internal sealed partial class ModuleBinder : TypeCompleter
             if (AddMember(structure, global, binding.Name))
             {
                 AddStatic(structure, global);
+                DeclareMemberAttributes(structure, syntax.Attributes, AttributeTarget.Field, global, syntax);
             }
 
             return;
         }
 
         bool isProtected = HasModifier(syntax, SyntaxKind.ProtectedKeyword);
-        AddMember(structure, new FieldSymbol(name, Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected, IsWeak = isWeak }, binding.Name);
+        var field = new FieldSymbol(name, Source, binding.Name.Span, structure, isMutable, isPrivate, syntax) { IsProtected = isProtected, IsWeak = isWeak };
+        if (AddMember(structure, field, binding.Name))
+        {
+            DeclareMemberAttributes(structure, syntax.Attributes, AttributeTarget.Field, field, syntax);
+        }
     }
 
     private void DeclareMethod(StructSymbol structure, FunctionDeclarationSyntax syntax)
@@ -1261,6 +1278,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
 
         if (AddMember(structure, function, syntax.Name))
         {
+            DeclareMemberAttributes(structure, syntax.Attributes, AttributeTarget.Function, function, syntax);
+
             // A method without a body is no function of the module: only a slot to fill.
             if (!function.IsAbstract)
             {
@@ -1313,28 +1332,14 @@ internal sealed partial class ModuleBinder : TypeCompleter
         Link(structure, function, []);
         structure.Constructors.Add(function);
         Register(function);
+        DeclareMemberAttributes(structure, syntax.Attributes, AttributeTarget.Constructor, function, syntax);
     }
 
     // Enums.
 
     private void DeclareEnum(EnumDeclarationSyntax syntax)
     {
-        bool isFlags = false;
-        foreach (AttributeListSyntax list in syntax.Attributes.Items)
-        {
-            foreach (AttributeSyntax attribute in list.Attributes.Items)
-            {
-                if (list.Target is null && attribute.Arguments is null && attribute.Name.Names.Count == 1 && attribute.Name.Names[0].ValueText == "Flags")
-                {
-                    isFlags = true;
-                }
-                else
-                {
-                    Error(Codes.NotSupportedYet, attribute, "attributes other than [Flags]");
-                }
-            }
-        }
-
+        bool isFlags = syntax.Attributes.Count > 0 && syntax.Attributes.Items.Any(l => l.Attributes.Items.Any(a => a.Name.Names is [{ ValueText: "Flags" }]));
         Modifiers modifiers = CheckModifiers(syntax, Modifiers.Readonly);
         bool isPublic = modifiers.Has(Modifiers.Public);
         if (!TryName(syntax.Name, out string name))
@@ -1380,6 +1385,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         }
 
         _module.Add(enumeration);
+        DeclareAttributes(syntax.Attributes, AttributeTarget.Enum, enumeration, syntax);
         DeclareMembers(enumeration, syntax);
     }
 
@@ -1398,12 +1404,8 @@ internal sealed partial class ModuleBinder : TypeCompleter
                         if (AddMember(enumeration, enumCase, caseSyntax.Name))
                         {
                             enumeration.Cases.Add(enumCase);
+                            DeclareMemberAttributes(enumeration, caseSyntax.Attributes, AttributeTarget.Case, enumCase, caseSyntax);
                         }
-                    }
-
-                    if (caseSyntax.Attributes.Count > 0)
-                    {
-                        Error(Codes.NotSupportedYet, caseSyntax.Attributes, "attributes");
                     }
 
                     break;
@@ -1592,11 +1594,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
                     Error(Codes.ModifierNotValid, modifier, modifier.Text);
                 }
 
-                if (parameter.Attributes.Count > 0)
-                {
-                    Error(Codes.NotSupportedYet, parameter.Attributes, "attributes");
-                }
-
+                DeclareMemberAttributes(enumeration, parameter.Attributes, AttributeTarget.Parameter, enumCase, parameter, parameter.Name.ValueText);
                 string name = parameter.Name.ValueText;
                 TypeSymbol type = parameter.Type is null ? TypeSymbol.Error : binder.BindValueType(parameter.Type.Type);
                 type = enumeration.IsReadonly ? type.AsWritten : type;
@@ -2003,6 +2001,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         if (CheckUnique(global, binding.Name))
         {
             _module.Add(global);
+            DeclareAttributes(syntax.Attributes, AttributeTarget.Global, global, syntax);
         }
     }
 
@@ -2024,6 +2023,7 @@ internal sealed partial class ModuleBinder : TypeCompleter
         if (CheckUnique(constant, binding.Name))
         {
             _module.Add(constant);
+            DeclareAttributes(syntax.Attributes, AttributeTarget.Constant, constant, syntax);
         }
     }
 
@@ -2066,9 +2066,9 @@ internal sealed partial class ModuleBinder : TypeCompleter
         HashSet<string>? names = list.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
         foreach (ParameterSyntax parameter in list)
         {
-            if (parameter.Attributes.Count > 0)
+            if (parameter.Attributes.Count > 0 && (function.Generic is null || function.IsGenericDefinition))
             {
-                Error(Codes.NotSupportedYet, parameter.Attributes, "attributes");
+                DeclareAttributes(parameter.Attributes, AttributeTarget.Parameter, function, parameter, parameter.Name.ValueText);
             }
 
             RefKind refKind = RefKind.None;

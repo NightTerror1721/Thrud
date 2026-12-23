@@ -1,5 +1,6 @@
 using System.Text;
 using Thrud.Compiler.Binding;
+using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
 using Thrud.Compiler.Text;
 
@@ -81,7 +82,7 @@ internal sealed class Outline
                     Write(import, brought);
                     imports.Add((import, start, _text.Length, brought));
                     break;
-                case ConstAssertSyntax:
+                case ConstAssertSyntax or ModuleAttributesSyntax:
                     Skip((SyntaxNode)item);
                     break;
                 case FunctionDeclarationSyntax or VariableDeclarationSyntax or EventDeclarationSyntax:
@@ -383,6 +384,9 @@ internal sealed class Outline
             case SyntaxToken token:
                 WriteToken(token, entry);
                 break;
+            case AttributeListSyntax attributes:
+                WriteAttributes(attributes, entry);
+                break;
             case EqualsValueSyntax { Value: { FirstToken: { } first } value } initializer:
                 Write(initializer.EqualsToken, entry);
                 WriteSpace(first.LeadingTrivia);
@@ -397,6 +401,38 @@ internal sealed class Outline
 
                 break;
         }
+    }
+
+    /// <summary>Of the attributes, those that say something to who uses the declaration.</summary>
+    private void WriteAttributes(AttributeListSyntax list, OutlineEntry? entry)
+    {
+        if (list.Target is not null || !list.Attributes.Items.Any(LanguageAttributes.MattersToOthers))
+        {
+            Skip(list);
+            return;
+        }
+
+        WriteSpace(list.FirstToken!.LeadingTrivia);
+        int lines = LinesIn(_source.Slice(list.Span));
+        bool any = false;
+        foreach (AttributeSyntax attribute in list.Attributes.Items)
+        {
+            if (LanguageAttributes.MattersToOthers(attribute))
+            {
+                string text = (any ? ", " : "[") + _source.ToString(attribute.Span);
+                _text.Append(text);
+                if (attribute.Name.Names[0].ValueText == "Flags")
+                {
+                    // The others only change what the compiler says: what is compiled goes on working.
+                    entry?.Code?.Append("[Flags]");
+                }
+
+                lines -= LinesIn(_source.Slice(attribute.Span));
+                any = true;
+            }
+        }
+
+        _text.Append(']').Append('\n', lines);
     }
 
     private void WriteToken(SyntaxToken token, OutlineEntry? entry)

@@ -473,7 +473,9 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 
 ## Attributes, reflection and saving
 
-- Arguments: constants, types, enum cases and lists of them.
+- An attribute is a class that implements `Attribute`, neither abstract nor generic.
+- Arguments: constants, strings, types, enum cases and lists of them, for one of its constructors.
+- `[Usage(.Field | .Property, many: true, keep: false)]` on the class: where it goes, whether it can repeat (no by default) and whether the module keeps it (yes by default).
 - On types, fields, properties, functions, parameters, enum cases, events, globals and the module. Without `[Usage]`, an attribute can go anywhere.
 
 | Attribute | Effect |
@@ -484,7 +486,7 @@ Every exception has `message`, `inner` (`Exception?`) and `trace`, a text prepar
 | `[Unroll(n)]` | Raises the limit of copies of a `const for` |
 | `[Inline]`, `[ForceInline]`, `[NoInline]` | Inlining: a hint, forced (error if impossible), or never. Rules in [language.md](language.md#attributes-and-reflection) |
 | `[Test]` | Marks a test; `assert` decides whether it passes |
-| `[Suppress("name")]` | Silences a warning |
+| `[Suppress("name")]` | Silences a warning in a declaration, a local variable or, with `[module: …]`, a file. Names in [diagnostics.md](diagnostics.md#warnings) |
 
 The others are in [language.md](language.md#attributes-and-reflection). A value that the host sets in a field, such as one edited in its tools, replaces the initial one before the first `on` runs.
 
@@ -517,4 +519,4 @@ The last bit of trigonometric functions can differ between platforms.
 
 ## Warnings
 
-Unused variable, parameter, label or import (a name starting with `_` is exempt); a `var` that never changes; unreachable code; boxing; joining text in a loop; likely reference cycle; `x!` on a non-nullable value; ignored `[MustUse]` result; name against the convention; unnecessary conversion to a parent. The host can treat warnings as errors.
+Unused variable, parameter, label or import (a name starting with `_` is exempt); a `var` that never changes; unreachable code; boxing; joining text in a loop; likely reference cycle; `x!` on a non-nullable value; ignored `[MustUse]` result; use of something `[Obsolete]`; name against the convention; unnecessary conversion to a parent. The host can treat warnings as errors.

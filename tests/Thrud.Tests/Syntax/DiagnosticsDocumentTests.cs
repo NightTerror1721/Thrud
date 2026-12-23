@@ -52,7 +52,7 @@ public sealed class DiagnosticsDocumentTests
         text.Append("Every error and warning of the compiler, by code. This file is generated from `Codes.All` in ");
         text.Append("`src/Thrud.Compiler/Diagnostics/Codes.cs`, and a test checks that it is up to date: change the list, ");
         text.Append("then run the tests with `THRUD_WRITE_DOCS=1`. A code is never reused for another meaning.\n\n");
-        text.Append("`{0}` and `{1}` in a message are filled in with the details of each case.\n");
+        text.Append("`{0}` and `{1}` in a message are filled in with the details of each case. The name of a warning is what `[Suppress]` takes.\n");
         for (int g = 0; g < Groups.Length; g++)
         {
             int from = Groups[g].From;
@@ -64,12 +64,13 @@ public sealed class DiagnosticsDocumentTests
             }
 
             text.Append(CultureInfo.InvariantCulture, $"\n## {Groups[g].Title}\n\n");
-            text.Append("| Code | Severity | Message |\n|---|---|---|\n");
+            bool named = group[0].Name is not null;
+            text.Append(named ? "| Code | Name | Message |\n|---|---|---|\n" : "| Code | Severity | Message |\n|---|---|---|\n");
             foreach (DiagnosticDescriptor d in group)
             {
                 string message = d.Message.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("{{", "{", StringComparison.Ordinal).Replace("}}", "}", StringComparison.Ordinal)
                     .Replace("|", "\\|", StringComparison.Ordinal);
-                string severity = d.Severity == DiagnosticSeverity.Error ? "error" : "warning";
+                string severity = named ? $"`{d.Name}`" : d.Severity == DiagnosticSeverity.Error ? "error" : "warning";
                 text.Append(CultureInfo.InvariantCulture, $"| {d.Code} | {severity} | {message} |\n");
             }
         }

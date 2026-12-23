@@ -149,6 +149,7 @@ internal sealed partial class Binder
                     Error(Codes.TypeArgumentCount, name, structure.Name, generics.Parameters.Length, 0);
                     break;
                 case StructSymbol structure:
+                    NoteUse(structure, name);
                     return structure.Type;
                 case TypeParameterSymbol parameter:
                     return TypeOf(parameter);
@@ -672,9 +673,9 @@ internal sealed partial class Binder
             Error(Codes.ModifierNotValid, modifier, modifier.Text);
         }
 
-        if (syntax.Attributes.Count > 0)
+        if (syntax.Attributes.Count > 0 && !IsInstance)
         {
-            Error(Codes.NotSupportedYet, syntax.Attributes, "attributes");
+            _owner.DeclareLocalAttributes(syntax);
         }
 
         if (syntax.ElseBody is { } elseBody)
@@ -778,6 +779,11 @@ internal sealed partial class Binder
         {
             Error(Codes.NotSupportedYet, syntax.Binding, "destructuring");
             return new BoundBlock(syntax, []);
+        }
+
+        if (syntax.Attributes.Count > 0 && !IsInstance)
+        {
+            _owner.DeclareLocalAttributes(syntax);
         }
 
         var constant = new ConstantSymbol(name.Name.ValueText, Source, name.Name.Span, syntax);

@@ -72,7 +72,7 @@ public sealed class Compilation
         {
             DiagnosticBag bag = BagOf(tree);
             ModuleBinder.Bind(tree, ModuleBinder.ModuleName(tree, DefaultName(tree.Source.Path)), bag, context, isHost: true);
-            diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
+            diagnostics.AddRange(context.Reported(bag.Items).OrderBy(d => d.Span.Start));
         }
 
         // The modules in the order of their imports, which is also that of the result: each one finds complete those
@@ -105,7 +105,7 @@ public sealed class Compilation
 
         foreach (DiagnosticBag bag in bags)
         {
-            diagnostics.AddRange(bag.Items.OrderBy(d => d.Span.Start));
+            diagnostics.AddRange(context.Reported(bag.Items).OrderBy(d => d.Span.Start));
         }
 
         if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
