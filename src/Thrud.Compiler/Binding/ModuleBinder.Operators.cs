@@ -1,6 +1,7 @@
 using Thrud.Compiler.Diagnostics;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
+using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Compiler.Binding;
 
@@ -68,6 +69,7 @@ internal sealed partial class ModuleBinder
 
         structure.Add(function);
         Register(function);
+        DeclareMemberAttributes(structure, syntax.Attributes, AttributeTarget.Function, function, syntax);
         if (structure.Completer is null)
         {
             _operators.Add(function);

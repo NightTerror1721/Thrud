@@ -571,8 +571,10 @@ internal sealed partial class Binder
             case GlobalSymbol { Owner: { } owner } member when !CanSee(member, owner, member.IsPrivate, isProtected: false, syntax):
                 return new BoundErrorExpression(syntax);
             case VariableSymbol variable:
+                NoteUse(variable, syntax);
                 return ReadVariable(syntax, variable);
             case ConstantSymbol constant:
+                NoteUse(constant, syntax);
                 ConstantValue? value = constant.State == ConstantState.Done ? constant.Value : _owner.Constant(constant, name);
                 if (value is not { } known)
                 {
@@ -582,8 +584,10 @@ internal sealed partial class Binder
                 var literal = new BoundLiteral(syntax, known, constant.Adaptable);
                 return target is not null && Adapt(literal, target) is { } adapted ? adapted : literal;
             case FieldSymbol field:
+                NoteUse(field, syntax);
                 return BindImplicitThisField((NameExpressionSyntax)syntax, field);
             case PropertySymbol property:
+                NoteUse(property, syntax);
                 return BindImplicitProperty((NameExpressionSyntax)syntax, property);
             case EnumCaseSymbol enumCase:
                 return CaseValue(syntax, enumCase);
@@ -1116,14 +1120,17 @@ internal sealed partial class Binder
                 case VariableSymbol variable:
                     if (variable is GlobalSymbol stored)
                     {
+                        NoteUse(stored, target);
                         NeedsActualStorage(stored);
                     }
 
                     return new BoundVariableExpression(target, variable);
                 case FieldSymbol field:
+                    NoteUse(field, target);
                     return CheckMutablePlace(BindImplicitThisField((NameExpressionSyntax)target, field), isIncrement);
                 case PropertySymbol property:
                 {
+                    NoteUse(property, target);
                     _placeSyntax = target;
                     BoundExpression place = BindImplicitProperty((NameExpressionSyntax)target, property);
                     _placeSyntax = null;
@@ -1781,7 +1788,18 @@ internal sealed partial class Binder
     /// The struct that an expression names, when it is the name of a struct and not of a value. A generic one
     /// named without type arguments is its definition: see <see cref="LacksArguments"/>.
     /// </summary>
-    private StructSymbol? StaticTarget(ExpressionSyntax syntax) => Unparenthesize(syntax) switch
+    private StructSymbol? StaticTarget(ExpressionSyntax syntax)
+    {
+        StructSymbol? type = TypeWritten(syntax);
+        if (type is not null)
+        {
+            NoteUse(type, syntax);
+        }
+
+        return type;
+    }
+
+    private StructSymbol? TypeWritten(ExpressionSyntax syntax) => Unparenthesize(syntax) switch
     {
         NameExpressionSyntax { Name: { IsMissing: false } name } when Lookup(name.ValueText) is StructSymbol structure => structure,
         GenericNameExpressionSyntax { Name: { IsMissing: false } name } generic when Lookup(name.ValueText) is StructSymbol structure => StaticInstance(structure, generic.TypeArguments, generic),
@@ -1899,6 +1917,7 @@ internal sealed partial class Binder
             _owner.Diagnostics.Add(Codes.ImplicitCreates, Source, syntax.Span, structure.Name);
         }
 
+        NoteUse(structure, syntax);
         List<Symbol>? conversions = null;
         if (_owner.ConversionTargets?.Contains(structure.Definition) == true && arguments.Count == 1
             && arguments[0] is { Name: null, Modifier: null, Value: ExpressionSyntax written } && !NeedsTarget(written))
@@ -2224,6 +2243,11 @@ internal sealed partial class Binder
         if (function.Owner is { } declaring && !CanSee(function, declaring, function.IsPrivate, function.IsProtected, syntax))
         {
             return new BoundErrorExpression(syntax);
+        }
+
+        if (_owner.HasNotes)
+        {
+            NoteCall(function, syntax, implicitReceiver);
         }
 
         // The receiver: a method needs one, a static function or a constructor has none.

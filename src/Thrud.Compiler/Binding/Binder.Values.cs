@@ -72,7 +72,13 @@ internal sealed partial class Binder
             return false;
         }
 
-        return SeesInPackage(member, owner, at);
+        if (!SeesInPackage(member, owner, at))
+        {
+            return false;
+        }
+
+        NoteUse(member, at);
+        return true;
 
         static bool DerivesFromAny(StructSymbol? type, StructSymbol owner)
         {

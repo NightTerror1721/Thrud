@@ -150,6 +150,7 @@ public enum SyntaxKind : ushort
     // Nodes: file level.
     CompilationUnit,
     ModuleDeclaration,
+    ModuleAttributes,
     ImportDeclaration,
     ImportName,
     ImportNameList,

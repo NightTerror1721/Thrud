@@ -56,6 +56,12 @@ public sealed class ModuleDeclarationSyntax(SyntaxList<AttributeListSyntax> attr
     public PathSyntax Path { get; } = path;
 }
 
+/// <summary><c>[module: A]</c> in a file without a <c>module</c> line after it.</summary>
+public sealed class ModuleAttributesSyntax(SyntaxList<AttributeListSyntax> attributes) : SyntaxNode(SyntaxKind.ModuleAttributes, attributes)
+{
+    public SyntaxList<AttributeListSyntax> Attributes { get; } = attributes;
+}
+
 /// <summary><c>[public] import a.b [as c | .{X, Y as Z}]</c>.</summary>
 public sealed class ImportDeclarationSyntax(
     SyntaxToken? publicKeyword, SyntaxToken importKeyword, PathSyntax path, SyntaxToken? asKeyword, SyntaxToken? alias, ImportNameListSyntax? names)

@@ -371,6 +371,7 @@ internal sealed partial class Binder
         switch (Lookup(name.ValueText))
         {
             case StructSymbol structure:
+                NoteUse(structure, name);
                 return InstanceOf(structure, written, syntax)?.Type ?? TypeSymbol.Error;
             case null when name.ValueText is "List" or "Span" or "Set" or "Map" or "Generator" or "Coroutine":
                 Error(Codes.TypeArgumentCount, written, name.ValueText, name.ValueText == "Map" ? 2 : 1, written.Arguments.Items.Count);

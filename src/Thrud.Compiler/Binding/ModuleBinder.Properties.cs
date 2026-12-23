@@ -1,6 +1,7 @@
 using Thrud.Compiler.Diagnostics;
 using Thrud.Compiler.Symbols;
 using Thrud.Compiler.Syntax;
+using Thrud.Runtime.Bytecode;
 
 namespace Thrud.Compiler.Binding;
 
@@ -55,6 +56,8 @@ internal sealed partial class ModuleBinder
             return;
         }
 
+        DeclareMemberAttributes(structure, syntax.Attributes, AttributeTarget.Property, property, syntax);
+
         // The accessors: a computed property is a getter; otherwise those written.
         var accessors = new List<(AccessorSyntax? Syntax, bool IsSetter, SyntaxNode? Body)>();
         if (syntax.ArrowBody is { } arrow)
@@ -70,11 +73,6 @@ internal sealed partial class ModuleBinder
                 {
                     Error(Codes.DuplicateMember, accessor.Keyword, structure.Name, $"{syntax.Name.ValueText}.{accessor.Keyword.ValueText}");
                     continue;
-                }
-
-                if (accessor.Attributes.Count > 0)
-                {
-                    Error(Codes.NotSupportedYet, accessor.Attributes, "attributes");
                 }
 
                 accessors.Add((accessor, isSetter, accessor.Body));
@@ -210,6 +208,11 @@ internal sealed partial class ModuleBinder
             if (!AddMember(structure, function, syntax.Name))
             {
                 continue;
+            }
+
+            if (accessorSyntax is not null)
+            {
+                DeclareMemberAttributes(structure, accessorSyntax.Attributes, AttributeTarget.Function, function, accessorSyntax);
             }
 
             if (structure.Completer is not null)

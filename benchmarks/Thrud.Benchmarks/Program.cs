@@ -30,7 +30,8 @@ if (args is ["--parse", ..])
 // "--stages text" on one of texts of any type and comparisons with an order, and
 // "--stages extensions" on one of extensions, or "--stages extensions-off" on the same with the members in the types,
 // "--stages any" on one of values of any type held in any and compared with others, "--stages generators" on one of
-// co fn and yield, and "--stages waits" on one of start and the functions that wait.
+// co fn and yield, "--stages waits" on one of start and the functions that wait, and "--stages attributes" on one of
+// attributes, or "--stages attributes-off" on the same without them.
 if (args is ["--stages", ..])
 {
     StageQuickRun.Run(args.Length > 1 ? args[1] : null);

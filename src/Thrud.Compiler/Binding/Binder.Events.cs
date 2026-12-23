@@ -99,6 +99,7 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        NoteUse(symbol, syntax.Target);
         if (symbol.Handler.IsError)
         {
             BindArgumentsForErrors(syntax.Arguments);
@@ -225,6 +226,11 @@ internal sealed partial class Binder
     /// <summary>Whether an event, or a value of an event type, can be used here; if not, reports why.</summary>
     private bool CanReachEvent(SyntaxNode syntax, EventSymbol? symbol, BoundExpression? receiver)
     {
+        if (symbol is { Owner: null })
+        {
+            NoteUse(symbol, syntax);
+        }
+
         if (symbol is { Owner: { } owner } && !CanSee(symbol, owner, symbol.IsPrivate, isProtected: false, syntax))
         {
             return false;

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace Thrud.Runtime.Bytecode;
@@ -13,6 +14,9 @@ public sealed unsafe class ThrudModule : IDisposable
 
     /// <summary>In the header, after the version: one more section comes after the others, the metadata.</summary>
     internal const ushort HasMetadata = 1;
+
+    /// <summary>The same for the attributes, the last section.</summary>
+    internal const ushort HasAttributes = 2;
 
     internal enum Section
     {
@@ -55,6 +59,16 @@ public sealed unsafe class ThrudModule : IDisposable
 
     /// <summary>What modules compiled against this file can depend on, by the hash of its name; null without metadata.</summary>
     internal Dictionary<ulong, (string Name, ulong Hash)>? Declarations { get; private set; }
+
+    private byte[]? _attributeSection;
+
+    /// <summary>
+    /// The attributes of its declarations that are kept in the file, in the order of the source. They are read the first
+    /// time that they are asked for, so loading a module does not pay for them.
+    /// </summary>
+    /// <exception cref="InvalidModuleException">That part of the file is not valid.</exception>
+    public IReadOnlyList<AttributeDefinition> Attributes =>
+        field ??= _attributeSection is { } section ? AttributeDefinition.Read(section, Functions.Count) : [];
 
     /// <summary>String literals, in UTF-8.</summary>
     public IReadOnlyList<byte[]> Literals { get; private set; } = [];
@@ -111,14 +125,14 @@ public sealed unsafe class ThrudModule : IDisposable
         }
 
         ushort flags = header.UInt16();
-        if (flags > HasMetadata)
+        if (flags > (HasMetadata | HasAttributes))
         {
             throw new InvalidModuleException("The module has parts that this version does not know.");
         }
 
         var module = new ThrudModule();
-        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count + 1];
-        sections = sections[..((int)Section.Count + flags)];
+        Span<(int Offset, int Size)> sections = stackalloc (int, int)[(int)Section.Count + 2];
+        sections = sections[..((int)Section.Count + BitOperations.PopCount(flags))];
         foreach (ref (int Offset, int Size) section in sections)
         {
             section = (header.Int32(), header.Int32());
@@ -138,10 +152,15 @@ public sealed unsafe class ThrudModule : IDisposable
         module.ReadFunctions(Reader(file, sections[(int)Section.Functions]), signatures);
         module.ReadGlobals(Reader(file, sections[(int)Section.Globals]));
         module.ReadDebug(Reader(file, sections[(int)Section.Debug]));
-        if (flags == HasMetadata)
+        if ((flags & HasMetadata) != 0)
         {
-            ByteReader metadata = Reader(file, sections[^1]);
+            ByteReader metadata = Reader(file, sections[(int)Section.Count]);
             module.ReadDeclarations(ref metadata);
+        }
+
+        if ((flags & HasAttributes) != 0)
+        {
+            module._attributeSection = Slice(file, sections[^1]).ToArray();
         }
 
         module.CheckIndexes();
@@ -162,7 +181,7 @@ public sealed unsafe class ThrudModule : IDisposable
             throw new InvalidModuleException("This is not a Thrud module, or it is of another version.");
         }
 
-        if (header.UInt16() != HasMetadata)
+        if ((header.UInt16() & HasMetadata) == 0)
         {
             return default;
         }

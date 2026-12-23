@@ -33,6 +33,28 @@ internal sealed class ModuleContext(TypePool? types = null)
     /// <summary>With <see cref="Packages"/>, the members that are public without saying it, because what they implement is.</summary>
     public HashSet<Symbol> PublicByContract => field ??= [];
 
+    /// <summary>What the uses of the declarations with <c>[Obsolete]</c> or <c>[MustUse]</c> are warned of, by the place of their names; null for none.</summary>
+    public Dictionary<(SourceText, int), UseNote>? Notes { get; set; }
+
+    /// <summary>The warnings that <c>[Suppress]</c> silences, and where; null for none.</summary>
+    public List<(SourceText Source, TextSpan Where, Diagnostics.DiagnosticDescriptor What)>? Suppressed { get; set; }
+
+    /// <summary>
+    /// What is reported of a file: without the warnings that its attributes silence, and one for each use of something
+    /// obsolete, though more than one symbol of it is looked at.
+    /// </summary>
+    public IEnumerable<Diagnostics.Diagnostic> Reported(IReadOnlyList<Diagnostics.Diagnostic> found)
+    {
+        if (Suppressed is not { } suppressed)
+        {
+            return found;
+        }
+
+        var uses = new HashSet<(SourceText, int)>();
+        return found.Where(d => !suppressed.Exists(s => s.What == d.Descriptor && s.Source == d.Source && s.Where.Start <= d.Span.Start && d.Span.End <= s.Where.End)
+            && (d.Descriptor != Diagnostics.Codes.Obsolete || uses.Add((d.Source, d.Span.Start))));
+    }
+
     public ModuleSymbol? Find(string name) => _modules.GetValueOrDefault(name);
 
     public bool TryAdd(ModuleSymbol module)

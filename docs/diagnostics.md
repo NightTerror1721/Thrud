@@ -2,7 +2,7 @@
 
 Every error and warning of the compiler, by code. This file is generated from `Codes.All` in `src/Thrud.Compiler/Diagnostics/Codes.cs`, and a test checks that it is up to date: change the list, then run the tests with `THRUD_WRITE_DOCS=1`. A code is never reused for another meaning.
 
-`{0}` and `{1}` in a message are filled in with the details of each case.
+`{0}` and `{1}` in a message are filled in with the details of each case. The name of a warning is what `[Suppress]` takes.
 
 ## Lexer
 
@@ -55,6 +55,7 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH1013 | error | The module line goes before the imports and declarations. |
 | TH1014 | error | Imports go before the declarations. |
 | TH1015 | error | '_' alone is not a name. |
+| TH1016 | error | The attributes of the module are written [module: …], before its declarations. |
 
 ## Names and types
 
@@ -254,6 +255,13 @@ Every error and warning of the compiler, by code. This file is generated from `C
 | TH2192 | error | The module '{0}' was compiled with other versions of those it imports: {1} Compile it again. |
 | TH2193 | error | '{0}' and the module '{1}', compiled before, import each other: compile them together. |
 | TH2194 | error | '{1}' is internal to the package of '{0}'. |
+| TH2195 | error | '{0}' is not an attribute: attributes are classes that implement Attribute, neither abstract nor generic. |
+| TH2196 | error | [{0}] cannot go on {1}: it goes on {2}. |
+| TH2197 | error | [{0}] is here twice, and it is not one that can repeat. |
+| TH2198 | error | The arguments of an attribute are kept as data: write a constant, a string, a case of an enum, or a list of them. |
+| TH2199 | error | [{0}] takes {1}. |
+| TH2200 | error | There is no warning named '{0}'. |
+| TH2201 | error | '{0}' is not something that an attribute can go on: {1}. |
 
 ## Flow
 
@@ -277,18 +285,20 @@ Every error and warning of the compiler, by code. This file is generated from `C
 
 ## Warnings
 
-| Code | Severity | Message |
+| Code | Name | Message |
 |---|---|---|
-| TH9001 | warning | This /// comment is not followed by a declaration. |
-| TH9002 | warning | This code is never reached. |
-| TH9003 | warning | The value of this expression is not used. |
-| TH9004 | warning | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |
-| TH9005 | warning | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |
-| TH9006 | warning | The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this]. |
-| TH9007 | warning | This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant. |
-| TH9008 | warning | An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'. |
-| TH9009 | warning | This implicit conversion creates a {0}, a cost that nothing shows where it is used. |
-| TH9010 | warning | This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it. |
-| TH9011 | warning | '{0}' has its own member '{1}', which is used instead of this one. |
-| TH9012 | warning | A value of type {0} is never equal to one of type {1}{2}. |
-| TH9013 | warning | '{0}' is imported but not used. |
+| TH9001 | `doc-comment` | This /// comment is not followed by a declaration. |
+| TH9002 | `unreachable-code` | This code is never reached. |
+| TH9003 | `unused-value` | The value of this expression is not used. |
+| TH9004 | `needless-let` | '{0}' is a local or a parameter, which a check narrows by itself: write '{0} != null' instead of a new name. |
+| TH9005 | `weak-of-new` | Nothing else refers to the new object stored in weak '{0}', so it is freed at once and '{0}' becomes null. |
+| TH9006 | `closure-cycle` | The lambda keeps 'this' alive and is stored in it, so the object is never freed: capture it with [weak this]. |
+| TH9007 | `boxing` | This copies a {0} to a new object, since {1} is a reference. A generic function takes it without one; 'as! {1}' says that the copy is meant. |
+| TH9008 | `implicit-throws` | An implicit conversion should not fail, since nothing in the code that uses it shows it: make it explicit, 'operator {0}'. |
+| TH9009 | `implicit-creates` | This implicit conversion creates a {0}, a cost that nothing shows where it is used. |
+| TH9010 | `equality-overload` | This 'equals' of '{0}' is another overload, which '==' between two values of type '{1}' does not use: override 'equals(other: {1})' and check the class of 'other' in it. |
+| TH9011 | `hidden-extension` | '{0}' has its own member '{1}', which is used instead of this one. |
+| TH9012 | `never-equal` | A value of type {0} is never equal to one of type {1}{2}. |
+| TH9013 | `unused-import` | '{0}' is imported but not used. |
+| TH9014 | `obsolete` | '{0}' is obsolete{1} |
+| TH9015 | `must-use` | The result of '{0}' must be used. |

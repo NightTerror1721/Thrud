@@ -182,6 +182,12 @@ internal sealed partial class ModuleBinder
         }
 
         CheckModifiers(syntax, Modifiers.None);
+        if (syntax.Attributes.Count > 0)
+        {
+            // It is no declaration of its own: each member has them.
+            Error(Codes.AttributeNotHere, syntax.Attributes, syntax.Attributes.Items[0].Attributes.Items[0].Name.Names[^1].ValueText, "an extension", "its members");
+        }
+
         foreach (SyntaxToken modifier in syntax.Modifiers.Items)
         {
             if (modifier.Kind is SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.PrivateKeyword)

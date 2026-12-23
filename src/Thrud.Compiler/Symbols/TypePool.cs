@@ -42,6 +42,9 @@ public sealed class TypePool
     /// <inheritdoc cref="Closeable"/>
     internal StructSymbol? Comparable { get; set; }
 
+    /// <summary><c>Attribute</c>, which the classes of attributes implement, made as <see cref="Closeable"/>.</summary>
+    internal StructSymbol? Attribute { get; set; }
+
     /// <summary>Whether some module declares an operator or a conversion: without them, nothing looks for one.</summary>
     internal bool HasOperators { get; set; }
 

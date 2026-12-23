@@ -1571,8 +1571,26 @@ for f in t.fields {
 }
 ```
 
-- They go before what they describe. `[module: …]` at the start of the file describes the module.
-- Predefined ones: `Serializable`, `NonSerialized`, `FormerlyNamed`, `Flags`, `Usage`, `Obsolete("use X")`, `Test`.
+- They go before what they describe: a type, a field, a property or one of its accessors, a method, an operator, a constructor, an event, a case of an enum, a parameter, a function, a global variable or a constant. `[A, B]` is the same as `[A] [B]`. `[module: …]` at the start of the file, before or after the `module` line, describes the module. An `extend` block has none: its members do.
+- **An attribute is a class that implements `Attribute`**, an interface without members, so it can also have a parent. It cannot be abstract or generic. The class is one like any other: code can create its objects.
+- **Its arguments** are those of one of its constructors, with their names, defaults and conversions. They are kept as data, so each must be a constant, a string, `null`, a case of an enum, a type, or a list or array of them written in place. The constructor does not run when the module is compiled or loaded, only when reflection gives the object.
+- **`[Usage(targets, many: false, keep: true)]`** on the class says where it can go, whether one declaration can have several, and whether the module keeps it. The targets are joined with `|`: `.Module`, `.Class`, `.Struct`, `.Interface`, `.Enum`, `.Case`, `.Field`, `.Property`, `.Function` (also methods, operators and accessors), `.Constructor`, `.Event`, `.Global`, `.Constant`, `.Parameter`, and `.Type` for the first four kinds of type. Without `[Usage]` it can go anywhere, once, and is kept. A static field is a field.
+- **The attributes of the language** are not classes, and their names always win where an attribute is written; a class with one of those names is written after its module, `[game.Test]`. The compiler reads them, and only those marked are kept in the module:
+
+| Attribute | On | Meaning | Kept |
+|---|---|---|---|
+| `[Serializable]` | Classes, structs, enums | Can be saved ([serialization.md](serialization.md)) | Yes |
+| `[NonSerialized]` | Fields, properties | Is not saved | Yes |
+| `[FormerlyNamed("old")]`, several | Classes, structs, enums, cases, fields, properties | The name it had in what was saved before | Yes |
+| `[Flags]` | Enums | Its cases are bits that `\|` joins | No |
+| `[Usage(…)]` | Classes of attributes | See above | No |
+| `[Obsolete]`, `[Obsolete("use X")]` | Everything but modules and parameters | Using it is a warning with that text | Yes |
+| `[MustUse]` | Functions | Calling it and ignoring the result is a warning; `_ = f()` says it is meant | No |
+| `[Suppress("name")]`, several | Everything but parameters, also a local variable | Silences the warning with that name inside the declaration, or in the whole file with `[module: …]` | No |
+| `[Test]` | Functions | Marks a test | Yes |
+
+- What is `[Obsolete]` can use what is obsolete without a warning, and a pattern that names an obsolete case gives none, since a `match` needs it. Marking something obsolete does not make the modules that use it out of date: they load as before.
+- The names of the warnings are in [diagnostics.md](diagnostics.md#warnings).
 - Hosts can declare their own attributes in their modules, such as `[Export]`, `[Range]` or `[Tooltip]` in the examples, which their tools read through the runtime API. They are not part of the language.
 - Reflection only reads: names, types and attributes. A script cannot use it to reach something private or that the host has not exposed.
 
@@ -2348,7 +2366,7 @@ Found while designing the language. Nothing invalidates the bytecode.
 |---|---|---|
 | Constructor of a type argument | `T()` in code shared between classes: `NewDyn` creates the object but does not call its constructor | Store the constructor without parameters in the type descriptor |
 | String format and builder | Interpolation with a format | Intrinsics |
-| Metadata | Attributes | In the metadata section that modules have for being compiled against ([modules.md](modules.md#compiling-against-a-file)) |
+| Metadata | Attributes | In a section of their own, which is read when somebody asks for them ([vm.md](vm.md#module-format)) |
 | Scheduler | `bindTo`, and failing the wait when the event's object of the host is destroyed | Part of the runtime's scheduler. No opcodes |
 | Variance between modules | A class of one module that implements `Source<Orc>`, and another module, compiled apart, that uses `Source<Creature>` | The linker gives the class the interface when both modules are loaded, as the compiler does inside one. Each file has the generic definition, the arguments and the parents of those instances. No opcodes, and nothing during the frame |
 | Answering events | `on`, `extern event` | A hidden function per `on`, subscribed by the module's initializer; the host raises a module event with one entry per subscriber. No opcodes |

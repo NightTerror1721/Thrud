@@ -48,6 +48,9 @@ public sealed class ModuleBuilder
     /// <summary>What other modules need to be compiled against the file; null for none.</summary>
     public ModuleMetadata? Metadata { get; set; }
 
+    /// <summary>The attributes that the host can read. A file without any has no section for them.</summary>
+    public IReadOnlyList<AttributeDefinition> Attributes { get; set; } = [];
+
     public int DefineType(TypeDefinition type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -208,6 +211,7 @@ public sealed class ModuleBuilder
             WriteTypes(), WriteConstants(), functions.ToArray(), [],
             WriteImports(), WriteGlobals(), IncludeDebugInfo ? WriteDebug() : [],
             .. Metadata is null ? Array.Empty<byte[]>() : [Metadata.ToArray()],
+            .. Attributes.Count == 0 ? Array.Empty<byte[]>() : [AttributeDefinition.Write(Attributes)],
         ];
         int codeLength = instructions * Unsafe.SizeOf<Instruction>();
         int SectionLength(int index) => index == CodeSection ? codeLength : sections[index].Length;
@@ -223,7 +227,7 @@ public sealed class ModuleBuilder
         Span<byte> span = file;
         BinaryPrimitives.WriteInt32LittleEndian(span, (int)ThrudModule.Magic);
         BinaryPrimitives.WriteUInt16LittleEndian(span[4..], ThrudModule.FormatVersion);
-        BinaryPrimitives.WriteUInt16LittleEndian(span[6..], Metadata is null ? (ushort)0 : ThrudModule.HasMetadata);
+        BinaryPrimitives.WriteUInt16LittleEndian(span[6..], (ushort)((Metadata is null ? 0 : ThrudModule.HasMetadata) | (Attributes.Count == 0 ? 0 : ThrudModule.HasAttributes)));
         int offset = first;
         int position = 8;
         for (int i = 0; i < sections.Length; i++)
