@@ -165,12 +165,12 @@ internal sealed partial class Binder
 
         var keys = new List<BoundExpression>();
         var values = new List<BoundExpression>();
-        if (!BindEntries(syntax, owner.MapKey!, owner.MapValue, keys, values))
+        if (!BindEntries(syntax, type.View == ViewKind.Const ? type.MapKey! : owner.MapKey!, type.View == ViewKind.Const ? type.MapValue : owner.MapValue, keys, values))
         {
             return new BoundErrorExpression(syntax);
         }
 
-        return FillMap(syntax, type, keys, values);
+        return AsNew(FillMap(syntax, type, keys, values), type);
     }
 
     /// <summary>The keys, and values, of a literal, converted; false after an error.</summary>

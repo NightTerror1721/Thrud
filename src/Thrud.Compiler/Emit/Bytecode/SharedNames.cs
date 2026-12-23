@@ -5,92 +5,94 @@ namespace Thrud.Compiler.Emit.Bytecode;
 /// <summary>
 /// The names in module files of the types that the compiler makes, such as <c>List&lt;shop.items::Sword&gt;</c>: an
 /// instance has one type for each, so they say the module of every type declared in one, and leave out what makes no
-/// other type, which are the names of the elements of a tuple and views.
+/// other type, which is the names of the elements of a tuple. The view of a type inside another stays: a
+/// <c>Box&lt;const Item&gt;</c> is not a <c>Box&lt;Item&gt;</c>, also between modules compiled apart.
 /// </summary>
 internal static class SharedNames
 {
-    /// <param name="withViews">With the <c>readonly</c> of the types in it, which the runtime does not tell apart.</param>
-    public static string Of(TypeSymbol type, bool withViews = false)
+    /// <summary>That of the type at run time, where a value has no view of its own.</summary>
+    public static string Of(TypeSymbol type) => WithView(type.WithoutViews);
+
+    /// <summary>With its own view, and those of the items of a collection.</summary>
+    public static string WithView(TypeSymbol type)
     {
-        if (!withViews)
+        if (!type.IsNullable && type.IsView)
         {
-            type = type.WithoutViews;
-        }
-        else if (!type.IsNullable && type.IsView)
-        {
-            return "readonly " + Of(type.Writable, true);
+            return Prefix(type) + WithView(type.Writable);
         }
 
         if ((type.Struct ?? type.Class) is { } structure)
         {
-            return Of(structure, withViews);
+            return Of(structure);
         }
 
         if (type.IsNullable)
         {
-            return type.Underlying!.IsFunction ? $"({Of(type.Underlying, withViews)})?" : Of(type.Underlying, withViews) + "?";
+            return type.Underlying!.IsFunction ? $"({WithView(type.Underlying)})?" : WithView(type.Underlying) + "?";
         }
 
         if (type.IsArray)
         {
             // Not before the element, where it would be of the array.
-            return withViews && type.ElementType is { IsView: true, IsNullable: false } seen ? Of(seen.Writable, true) + "[readonly ]" : Of(type.ElementType!, withViews) + "[]";
+            return type.ElementType is { IsView: true, IsNullable: false } seen ? $"{WithView(seen.Writable)}[{Prefix(seen)}]" : WithView(type.ElementType!) + "[]";
         }
 
         if (type.IsFixedArray)
         {
-            return $"{Of(type.ElementType!, withViews)}[{type.FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture)}]";
+            return $"{WithView(type.ElementType!)}[{type.FixedLength.ToString(System.Globalization.CultureInfo.InvariantCulture)}]";
         }
 
         if (type.IsTuple)
         {
-            return $"({string.Join(", ", type.Elements.Select(t => Of(t, withViews)))})";
+            return $"({string.Join(", ", type.Elements.Select(t => WithView(t)))})";
         }
 
         if (type.Signature is { } signature)
         {
-            IEnumerable<string> parameters = signature.Parameters.Select((p, i) => signature.Kinds[i] == RefKind.None ? Of(p, withViews) : $"{signature.Kinds[i].ToString().ToLowerInvariant()} {Of(p, withViews)}");
+            IEnumerable<string> parameters = signature.Parameters.Select((p, i) => signature.Kinds[i] == RefKind.None ? WithView(p) : $"{signature.Kinds[i].ToString().ToLowerInvariant()} {WithView(p)}");
             string word = signature.Sort switch { FunctionSort.Event => "event", FunctionSort.Coroutine => "co fn", _ => "fn" };
-            return $"{word}({string.Join(", ", parameters)}){(signature.Result.IsVoid ? "" : $" -> {Of(signature.Result, withViews)}")}";
+            return $"{word}({string.Join(", ", parameters)}){(signature.Result.IsVoid ? "" : $" -> {WithView(signature.Result)}")}";
         }
 
         return type.Name;
     }
 
-    private static string Of(StructSymbol structure, bool withViews)
+    private static string Prefix(TypeSymbol view) => view.View == ViewKind.Const ? "const " : "readonly ";
+
+    private static string Of(StructSymbol structure)
     {
         if (structure.Boxed is { } held)
         {
-            return Of(held, withViews) + ".<box>";
+            return Of(held) + ".<box>";
         }
 
         if (structure.EntryOf is { } map)
         {
-            return Of(map, withViews) + ".Entry";
+            return Of(map) + ".Entry";
         }
 
         if (structure.ListElement is { } element)
         {
-            return $"List<{Of(element, withViews)}>";
+            return $"List<{WithView(element)}>";
         }
 
         if (structure.MapKey is { } key)
         {
-            return structure.MapValue is { } value ? $"Map<{Of(key, withViews)}, {Of(value, withViews)}>" : $"Set<{Of(key, withViews)}>";
+            return structure.MapValue is { } value ? $"Map<{WithView(key)}, {WithView(value)}>" : $"Set<{WithView(key)}>";
         }
 
         if (structure.GeneratorElement is { } given)
         {
-            return $"Generator<{Of(given, withViews)}>";
+            return $"Generator<{WithView(given)}>";
         }
 
         if (structure.CoroutineResult is { } result)
         {
-            return $"Coroutine<{Of(result, withViews)}>";
+            return $"Coroutine<{WithView(result)}>";
         }
 
         string name = OfDefinition(structure);
-        return structure.Generic is { } generic ? $"{name}<{string.Join(", ", generic.Arguments.Select(t => Of(t, withViews)))}>" : name;
+        return structure.Generic is { } generic ? $"{name}<{string.Join(", ", generic.Arguments.Select(t => WithView(t)))}>" : name;
     }
 
     /// <summary>That of a type of a script without its type arguments.</summary>

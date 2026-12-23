@@ -56,7 +56,7 @@ internal sealed partial class Binder
         if (yielded is not null && call.Receiver is { } receiver)
         {
             // As a result: what a method reached from a read-only object is read-only for its caller.
-            yielded = yielded.As(receiver.Type.View);
+            yielded = function.SeenThrough(yielded, receiver.Type);
         }
 
         if (_started is not null && ReferenceEquals(syntax, _started))
@@ -98,7 +98,7 @@ internal sealed partial class Binder
     private BoundExpression Start(SyntaxNode syntax, BoundCall call, TypeSymbol? yielded, bool direct)
     {
         FunctionSymbol function = call.Function;
-        TypeSymbol result = yielded ?? (call.Receiver is { } from ? function.ReturnType.As(from.Type.View) : function.ReturnType);
+        TypeSymbol result = yielded ?? (call.Receiver is { } from ? function.SeenThrough(function.ReturnType, from.Type) : function.ReturnType);
         if (result.IsError || (yielded is null && RejectStackOnly(result, syntax)))
         {
             return new BoundErrorExpression(syntax);

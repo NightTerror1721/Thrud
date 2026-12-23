@@ -308,7 +308,7 @@ internal sealed partial class Binder
         }
 
         // A read-only right side makes the result read-only.
-        TypeSymbol nullable = left.Type.As(right.Type.View);
+        TypeSymbol nullable = left.Type.SeenWith(right.Type);
         TypeSymbol type = right.Type.Widens(nullable.NonNull) ? nullable.NonNull : nullable;
         right = Convert(right, type, syntax.Right, isExplicit: false);
         if (right.Type.IsError)

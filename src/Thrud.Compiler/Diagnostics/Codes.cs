@@ -265,6 +265,7 @@ public static class Codes
     public static readonly DiagnosticDescriptor UnknownWarning = E(2200, "There is no warning named '{0}'.");
     public static readonly DiagnosticDescriptor UnknownTarget = E(2201, "'{0}' is not something that an attribute can go on: {1}.");
     public static readonly DiagnosticDescriptor HostImportsScript = E(2202, "A host module can only import other host modules, and '{0}' is not one.");
+    public static readonly DiagnosticDescriptor CastToConst = E(2203, "An object does not say whether others can change it, so a cast or a test cannot give {0}.");
 
     // Flow.
     public static readonly DiagnosticDescriptor ReadBeforeAssigned = E(3001, "'{0}' is read before it has a value on some path.");
@@ -333,7 +334,7 @@ public static class Codes
         ConstraintNotMet, CannotDeduce, DeducedTypes, TypeArgumentCount, NotGeneric, EndlessGeneric, GenericVirtual, InstanceError, UnknownTypeParameter, ConstraintInvalid, NoConstructorConstraint, NotReadonly, TwoDefaults, VariancePosition, TwoInstances, InvalidOperator, InvalidConversion, InvalidEquality, EqualsWithoutHash, CannotExtend, ExtensionMember,
         CoroutineShape, YieldsWithoutCo, CoroutineMatch, CoroutineCalled, GeneratorCall, YieldOutsideGenerator, WaitInCleanup, StartNeedsCall, StackOnlyAcrossWait, WaitOutsideCoroutine, CannotWaitFor, WaitArguments,
         PrivateToModule, ImportsItself, ModuleNamesDifferInCase, InvalidModuleName, ModuleAsValue, MentionsHidden, OverrideVisibility, ReferenceOutOfDate, CycleWithReference, InternalToPackage,
-        NotAnAttribute, AttributeNotHere, AttributeTwice, AttributeArgument, AttributeArguments, UnknownWarning, UnknownTarget, HostImportsScript,
+        NotAnAttribute, AttributeNotHere, AttributeTwice, AttributeArgument, AttributeArguments, UnknownWarning, UnknownTarget, HostImportsScript, CastToConst,
         ReadBeforeAssigned, LetAssignedTwice, MissingReturn, OutNotAssigned, FieldNotAssigned,
         NotConstant, ConstantCycle, ConstantDivisionByZero, ConstantOverflow, InitialValueCycle,
         DocCommentWithoutDeclaration, UnreachableCode, ValueNotUsed, LetOfNarrowable, WeakOfNew, ClosureCycle, ValueBoxed, ImplicitThrows, ImplicitCreates, EqualityOverload, ExtensionHidden, NeverEqual, UnusedImport, Obsolete, MustUse,

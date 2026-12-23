@@ -186,7 +186,7 @@ internal sealed partial class Parser
 
     /// <summary>Whether '(' starts a tuple type rather than a parenthesized constant.</summary>
     private bool IsTupleTypeAhead() => PeekKind(1) is SyntaxKind.Identifier or SyntaxKind.FnKeyword or SyntaxKind.CoKeyword
-        or SyntaxKind.OpenParen or SyntaxKind.ReadonlyKeyword or SyntaxKind.EventKeyword;
+        or SyntaxKind.OpenParen or SyntaxKind.ReadonlyKeyword or SyntaxKind.ConstKeyword or SyntaxKind.EventKeyword;
 
     /// <summary>
     /// In an expression, '&lt;' after a name is read as type arguments only if they parse as such and are followed

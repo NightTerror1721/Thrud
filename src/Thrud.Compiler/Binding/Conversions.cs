@@ -46,9 +46,9 @@ public static class Conversions
     /// </summary>
     public static bool IsUpcast(TypeSymbol from, TypeSymbol to)
     {
-        if (from.View > to.View)
+        if (!from.CanLendTo(to))
         {
-            // Never out of a view.
+            // Never out of a view, nor into a constant.
             return false;
         }
 

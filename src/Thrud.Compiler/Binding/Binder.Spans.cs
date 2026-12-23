@@ -28,7 +28,7 @@ internal sealed partial class Binder
     /// <summary>Whether a value of <paramref name="from"/> converts to the span <paramref name="to"/>: an array or a list of the same elements.</summary>
     internal static bool IsSpanSource(TypeSymbol from, TypeSymbol to) =>
         to.IsSpan && ((from.IsArray || from.IsFixedArray ? from.ElementType : from.ListElement) is { } element)
-        && (element.IsSameAs(to.ElementType!) ? from.View <= to.View : to.IsView && KeepsRepresentation(element.As(ViewKind.Readonly), to.ElementType!));
+        && (element.IsSameAs(to.ElementType!) ? TypeSymbol.Lends(from.View, to.View) : to.View >= ViewKind.Readonly && TypeSymbol.Lends(from.View, to.View) && KeepsRepresentation(element.As(ViewKind.Readonly), to.ElementType!));
 
     /// <summary>Reports a span where only locals, parameters and results can have one.</summary>
     private bool RejectStackOnly(TypeSymbol type, SyntaxNode syntax)

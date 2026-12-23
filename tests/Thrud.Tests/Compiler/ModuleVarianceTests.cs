@@ -39,6 +39,9 @@ public sealed class ModuleVarianceTests
         "readonly List<B>", "readonly List<any>", "Map<string, B>", "readonly Map<string, A>", "readonly Map<int, A>", "Set<B>", "readonly Set<A>", "Source<A>", "Source<B>", "Source<Named>",
         "SourceOfB", "Sink<A>", "Sink<B>", "Source<Source<A>>", "Source<Sink<B>>", "Sink<Source<B>>", "Own", "Sink<Own>", "fn()", "fn(A) -> B", "fn(B) -> A", "(fn(B) -> A)?", "fn(in A)", "fn(ref B)",
         "fn(out B)", "(A, int)", "(B, int)", "Generator<A>", "Generator<B>", "Coroutine<B>", "Coroutine<A>", "event(A)", "event(B)", "Both<A, B, int>", "Both<B, A, int>", "Both<B, A, i64>",
+        "const A", "const B", "const B?", "const R<A>", "const R<B>", "const V<B>", "const S<B>", "const any", "const Named", "List<const A>", "List<const B>", "readonly List<const A>", "const List<B>",
+        "const List<A>", "const B[]", "(const A)[]", "const Map<string, B>", "Map<const A, B>", "readonly Map<const A, B>", "const Set<A>", "G<const A>", "V<const B>", "V<List<const B>>", "Source<const B>",
+        "Source<readonly B>", "List<readonly B>", "fn(readonly A) -> B", "const Source<B>", "Sink<const B>", "Generator<const B>", "fn(const A) -> B", "fn(B) -> const A", "(const B, int)",
     ];
 
     /// <summary>
@@ -74,18 +77,6 @@ public sealed class ModuleVarianceTests
             refused.Add(source.GetLinePosition(diagnostic.Span.Start).Line - 3);
         }
 
-        // At run time types that differ only in readonly are one, which converts if any of them does.
-        string Shared(int type) => all[type].Replace("readonly ", "", StringComparison.Ordinal);
-        var converts = new HashSet<(string, string)>();
-        for (int i = 0; i < all.Length * all.Length; i++)
-        {
-            (string, string) pair = (Shared(i / all.Length), Shared(i % all.Length));
-            if (pair.Item1 == pair.Item2 || !refused.Contains(i))
-            {
-                converts.Add(pair);
-            }
-        }
-
         CompiledModule home = Emit([types])[0];
         string classes = string.Concat(all.Select((t, i) => $"class M{i}: {t} {{ }}\n")), adds = string.Concat(all.Select((_, i) => $"made.add(M{i}())\n"));
         string tests = string.Concat(all.Select((t, i) => $"if n == {i} {{ return made[of] is {t} }}\n"));
@@ -105,7 +96,7 @@ public sealed class ModuleVarianceTests
             for (int i = 0; i < all.Length * all.Length; i++)
             {
                 Assert.Equal(Status.Ok, instance.Invoke(instance.GetFunction("tester", "is_"), [(ulong)(i / all.Length), (ulong)(i % all.Length)], results));
-                if (results[0] != 0 != converts.Contains((Shared(i / all.Length), Shared(i % all.Length))))
+                if (results[0] != 0 != !refused.Contains(i))
                 {
                     wrong.Add($"{all[i / all.Length]} to {all[i % all.Length]}: {results[0] != 0}");
                 }

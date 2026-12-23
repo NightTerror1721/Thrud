@@ -18,7 +18,7 @@ internal sealed class TypeShapes
     /// <summary>The index of the shape of a type, which ends: a type cannot use itself with ever larger types (TH2157).</summary>
     public int Of(TypeSymbol type)
     {
-        string name = SharedNames.Of(type, withViews: true);
+        string name = SharedNames.WithView(type);
         if (_indexes.TryGetValue(name, out int index))
         {
             return index;
@@ -88,7 +88,7 @@ internal sealed class TypeShapes
         {
             bool isNullable = argument.IsNullable;
             TypeSymbol plain = argument.NonNull;
-            return new ShapeArgument(Of(plain.Writable), rule, isNullable, plain.IsView);
+            return new ShapeArgument(Of(plain.Writable), rule, isNullable, plain.IsView && !plain.CanLendTo(plain.Writable), plain.View == ViewKind.Const);
         }
     }
 }

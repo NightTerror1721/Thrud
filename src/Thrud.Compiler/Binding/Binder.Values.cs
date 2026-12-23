@@ -637,7 +637,7 @@ internal sealed partial class Binder
                 continue;
             }
 
-            changes.Add((part, BindConverted(change.Value, type.Members[part].Type)));
+            changes.Add((part, BindConverted(change.Value, type.View == ViewKind.Const ? type.Members[part].Type.As(type.View) : type.Members[part].Type)));
         }
 
         return failed ? new BoundErrorExpression(syntax) : new BoundWith(syntax, value, changes);

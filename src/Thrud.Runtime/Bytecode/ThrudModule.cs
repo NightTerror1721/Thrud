@@ -316,7 +316,7 @@ public sealed unsafe class ThrudModule : IDisposable
             for (int a = 0; a < arguments.Length; a++)
             {
                 int shape = r.Int32(), how = r.Byte();
-                arguments[a] = new ShapeArgument(shape, (ArgumentRule)(how & 3), (how & 4) != 0, (how & 8) != 0);
+                arguments[a] = new ShapeArgument(shape, (ArgumentRule)(how & 3), (how & 4) != 0, (how & 8) != 0, (how & 16) != 0);
             }
 
             shapes[i] = new VariantShape(name, head, flags, arguments, r.Int32Array());

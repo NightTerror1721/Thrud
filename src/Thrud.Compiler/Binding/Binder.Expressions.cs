@@ -764,8 +764,9 @@ internal sealed partial class Binder
         if (left.Type.View != right.Type.View)
         {
             // Both as the stricter view of the two.
-            left = Convert(left, left.Type.As(right.Type.View), left.Syntax, isExplicit: false);
-            right = Convert(right, right.Type.As(left.Type.View), right.Syntax, isExplicit: false);
+            TypeSymbol asLeft = left.Type.SeenWith(right.Type);
+            right = Convert(right, right.Type.SeenWith(left.Type), right.Syntax, isExplicit: false);
+            left = Convert(left, asLeft, left.Syntax, isExplicit: false);
         }
 
         if (left.Type.IsSameAs(right.Type))

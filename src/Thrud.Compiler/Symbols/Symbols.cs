@@ -586,6 +586,14 @@ public sealed class FunctionSymbol(string name, SourceText source, TextSpan loca
     /// </summary>
     public FieldSymbol? AccessorField { get => _accessor?.Field; internal set => Accessor.Field = value; }
 
+    /// <summary>
+    /// The type of what a method gives when it is called on a value: as strict as its view. What the code of a program
+    /// gives of a constant is only read-only, since it could be something else that others change; a field, also as a
+    /// property, and what the library gives are of the constant.
+    /// </summary>
+    internal TypeSymbol SeenThrough(TypeSymbol type, TypeSymbol receiver) =>
+        type.As(receiver.View != ViewKind.Const || Declaration is null || (AccessorField is not null && !IsVirtual && !IsAbstract && !IsOverride) ? receiver.View : ViewKind.Readonly);
+
     /// <summary>A static accessor that only reads or writes a global: of an automatic static property.</summary>
     public GlobalSymbol? AccessorGlobal { get => _accessor?.Global; internal set => Accessor.Global = value; }
 

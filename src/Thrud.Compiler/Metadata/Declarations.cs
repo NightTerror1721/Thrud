@@ -46,7 +46,7 @@ internal static class Declarations
 
     public static ulong HashOf(GlobalSymbol global) =>
         ModuleMetadata.HashOf(
-            $"{(global.IsWeak ? "weak " : "")}{(global.IsMutable ? "var" : "let")} {SharedNames.Of(global.Type)}"
+            $"{(global.IsWeak ? "weak " : "")}{(global.IsMutable ? "var" : "let")} {SharedNames.WithView(global.Type)}"
             + string.Concat(global.Owner?.Members.OfType<FunctionSymbol>().Where(f => f.AccessorGlobal == global).Select(f => " " + f.Name) ?? []));
 
     /// <summary>
@@ -82,7 +82,7 @@ internal static class Declarations
         for (int i = 0; i < type.Fields.Count; i++)
         {
             FieldSymbol field = type.Fields[i];
-            text.Append('\n').Append(CultureInfo.InvariantCulture, $"{field.Name}: {(field.IsWeak ? "weak " : "")}{SharedNames.Of(field.Type)}");
+            text.Append('\n').Append(CultureInfo.InvariantCulture, $"{field.Name}: {(field.IsWeak ? "weak " : "")}{SharedNames.WithView(field.Type)}");
             if (start + i < members.Count)
             {
                 text.Append(CultureInfo.InvariantCulture, $" {members[start + i].Offset}");
@@ -133,7 +133,7 @@ internal static class Declarations
         text.Append(function.Name).Append('(');
         foreach (ParameterSymbol parameter in function.Parameters)
         {
-            text.Append(CultureInfo.InvariantCulture, $"{parameter.RefKind} {SharedNames.Of(parameter.Type)}");
+            text.Append(CultureInfo.InvariantCulture, $"{parameter.RefKind} {SharedNames.WithView(parameter.Type)}");
             if (parameter.Default is { } value)
             {
                 // A constant, copied into each call that leaves it out.
@@ -143,10 +143,10 @@ internal static class Declarations
             text.Append(", ");
         }
 
-        text.Append(") -> ").Append(SharedNames.Of(function.ReturnType));
+        text.Append(") -> ").Append(SharedNames.WithView(function.ReturnType));
         if (function.YieldType is { } yielded)
         {
-            text.Append(" yields ").Append(SharedNames.Of(yielded));
+            text.Append(" yields ").Append(SharedNames.WithView(yielded));
         }
     }
 

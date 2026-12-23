@@ -89,6 +89,13 @@ internal sealed partial class Binder
     private TypeSymbol? CastTarget(TypeSymbol from, TypeSymbol to, SyntaxNode at, string what)
     {
         bool isAny = from.NonNull.IsAny;
+        if (to.View == ViewKind.Const && !from.CanLendTo(to))
+        {
+            // The object does not say it.
+            Error(Codes.CastToConst, at, to.Name);
+            return null;
+        }
+
         if (isAny && to.Parameter is { IsObject: false })
         {
             // What it is, each instance knows: an array or a collection has no class of its own in code that references share.

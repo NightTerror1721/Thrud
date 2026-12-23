@@ -602,7 +602,7 @@ public sealed class BoundValueCall(SyntaxNode syntax, FunctionSymbol invoker, IR
 
 /// <summary>A call of a method on a struct.</summary>
 public class BoundMethodCall(SyntaxNode syntax, FunctionSymbol function, IReadOnlyList<BoundExpression> arguments, IReadOnlyList<int> order, BoundExpression receiver)
-    : BoundCall(syntax, function, arguments, order, function.ReturnType.As(receiver.Type.View))
+    : BoundCall(syntax, function, arguments, order, function.SeenThrough(function.ReturnType, receiver.Type))
 {
     public override BoundExpression Receiver { get; } = receiver;
 }
@@ -948,7 +948,7 @@ public sealed class BoundUnreachable(SyntaxNode syntax, string? message = null) 
 /// lowering turns into calls of its accessors, or into its storage. Reads are bound as those calls already.
 /// </summary>
 public sealed class BoundPropertyAccess(SyntaxNode syntax, BoundExpression? receiver, PropertySymbol property, IReadOnlyList<BoundExpression> arguments, bool direct = false)
-    : BoundExpression(syntax, receiver is null ? property.Type : property.Type.As(receiver.Type.View))
+    : BoundExpression(syntax, receiver is null ? property.Type : property.Getter?.SeenThrough(property.Type, receiver.Type) ?? property.Type.As(receiver.Type.View))
 {
     /// <summary><c>super.p</c>: the accessors of the parent itself, never ones that override them.</summary>
     public bool Direct { get; } = direct;

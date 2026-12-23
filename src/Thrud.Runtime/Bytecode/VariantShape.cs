@@ -34,7 +34,8 @@ public enum ArgumentRule : byte
 /// <summary>A type as the argument of another.</summary>
 /// <param name="Shape">Its index in <see cref="ThrudModule.Shapes"/>.</param>
 /// <param name="IsReadonly">Whether it is seen as <c>readonly</c>: then its instances convert, <see cref="ShapeFlags.Always"/> or not.</param>
-public readonly record struct ShapeArgument(int Shape, ArgumentRule Rule, bool IsNullable, bool IsReadonly);
+/// <param name="IsConst">Whether it is seen as <c>const</c>, which only another one that is can give. It is <c>readonly</c> too, if its type can change.</param>
+public readonly record struct ShapeArgument(int Shape, ArgumentRule Rule, bool IsNullable, bool IsReadonly, bool IsConst = false);
 
 /// <summary>
 /// What the linker needs of a type to know whether an instance of a type with <c>in T</c> or <c>out T</c> converts to

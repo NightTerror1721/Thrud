@@ -318,6 +318,22 @@ internal sealed partial class ModuleBinder
         }
 
         TypeSymbol[] arguments = generic.Arguments;
+        int constant = Array.FindIndex(arguments, a => a.View == ViewKind.Const);
+        while (constant >= 0 && !generic.Shared.NeedsHandle[constant])
+        {
+            constant = Array.FindIndex(arguments, constant + 1, a => a.View == ViewKind.Const);
+        }
+
+        if (constant >= 0)
+        {
+            // It finds out whether an object is a T.
+            var found = new DiagnosticBag();
+            Place at = generic.RequestedBy!;
+            found.Add(new Diagnostic(Codes.CastToConst, at.Source, at.Syntax.Span, [arguments[constant].Name]));
+            ReportInstance(function, found);
+            return;
+        }
+
         TypeSymbol[] canonical = [.. arguments];
         if (!generic.Shared.IsExact && !(generic.IsValue && Array.IndexOf(generic.Shared.NeedsHandle, true) >= 0))
         {
