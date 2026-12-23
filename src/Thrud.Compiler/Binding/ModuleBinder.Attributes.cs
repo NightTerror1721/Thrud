@@ -274,7 +274,7 @@ internal sealed partial class ModuleBinder
             {
                 _module.Attributes.Add(new KeptAttribute(syntax.Span.Start, target, on, parameter, type.Name, type, made!.Function, arguments)
                 {
-                    Factory = _context.Reflects && _module.Reference is null ? FactoryOf(made, syntax) : null,
+                    Factory = _context.Reflects && _module.Reference is null && IsReflected(on) ? FactoryOf(made, syntax) : null,
                 });
             }
         }

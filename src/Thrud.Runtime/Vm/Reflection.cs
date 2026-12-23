@@ -125,6 +125,9 @@ internal sealed unsafe class Reflection(Instance instance)
         public readonly ReflectedMember Member = member;
         public ulong Object;
 
+        /// <summary>For a part of a method or a case, which one has it; <see cref="Index"/> is then its place there.</summary>
+        public MemberEntry? Whole;
+
         /// <summary>For a field, whether its layout was compared with that of the type.</summary>
         public bool IsChecked;
     }
@@ -266,7 +269,7 @@ internal sealed unsafe class Reflection(Instance instance)
 
         // Interfaces have those of the ones they extend; a class declares those of its interfaces itself.
         var line = new List<TypeEntry>();
-        if (entry.Members is not null && entry.Type != null && entry.Type->Kind == TypeKind.Interface)
+        if (entry.Members is { IsInterface: true })
         {
             line.AddRange(entry.Interfaces);
         }
@@ -607,10 +610,20 @@ internal sealed unsafe class Reflection(Instance instance)
 
             entry = member.Owner;
             attributes = member.Member.Attributes;
-            if (entry.Definition is { Members: { } declared } definition && member.Index >= 0 && ListOf(declared, member.List) is var list && member.Index < list.Length)
+            if (entry.Definition is { Members: { } declared } definition)
             {
-                entry = definition;
-                attributes = list[member.Index].Attributes;
+                // Those of a generic type are of the type as declared, which has the same members in the same order.
+                ReflectedMember[] list = ListOf(declared, member.List);
+                if (member.Whole is { } whole)
+                {
+                    list = whole.Index < list.Length ? list[whole.Index].Parts : [];
+                }
+
+                if (member.Index < list.Length)
+                {
+                    entry = definition;
+                    attributes = list[member.Index].Attributes;
+                }
             }
         }
 
@@ -803,6 +816,13 @@ internal sealed unsafe class Reflection(Instance instance)
         return entry;
     }
 
+    private MemberEntry AddPart(MemberEntry whole, int index, ReflectedMember part)
+    {
+        MemberEntry entry = Add(whole.Owner, whole.List, index, part);
+        entry.Whole = whole;
+        return entry;
+    }
+
     /// <summary>The object of a type, with a count for who asks.</summary>
     private Status ObjectOf(TypeEntry entry, ulong* result)
     {
@@ -919,8 +939,9 @@ internal sealed unsafe class Reflection(Instance instance)
     private Status PartsOf(MemberEntry entry, ulong* result)
     {
         var objects = new List<ulong>();
-        foreach (ReflectedMember part in entry.Member.Parts)
+        for (int i = 0; i < entry.Member.Parts.Length; i++)
         {
+            ReflectedMember part = entry.Member.Parts[i];
             ulong type = 0;
             Status status = TypeOf(entry, part) is { } known ? ObjectOf(known, &type) : Status.Ok;
             if (status != Status.Ok)
@@ -939,7 +960,7 @@ internal sealed unsafe class Reflection(Instance instance)
                 return Status.OutOfMemory;
             }
 
-            *data = new ParamObjectData { Name = name, Type = type, Id = Add(entry.Owner, entry.List, -1, part).Id };
+            *data = new ParamObjectData { Name = name, Type = type, Id = AddPart(entry, i, part).Id };
             objects.Add(made);
         }
 

@@ -172,6 +172,10 @@ internal sealed partial class ModuleBinder
 
     // Attributes.
 
+    /// <summary>Whether reflection gives what has an attribute: a type or one of its members, and so the parameters of its methods.</summary>
+    private static bool IsReflected(Symbol? on) =>
+        on is StructSymbol or FieldSymbol or PropertySymbol or EnumCaseSymbol or FunctionSymbol { Owner: not null, FunctionKind: FunctionKind.Method or FunctionKind.Static } or GlobalSymbol { Owner: not null };
+
     /// <summary>The function that makes an attribute, which runs when a script asks for it.</summary>
     private FunctionSymbol FactoryOf(BoundExpression made, AttributeSyntax syntax)
     {

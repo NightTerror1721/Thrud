@@ -1668,7 +1668,7 @@ The module goes from 277 to 448 KB, and loads in the same 3.4 ms, since the attr
 - **`typeof(items[0])`** is read by the parser as a fixed array: the binder turns it into an element when `items` is a value.
 - **Attributes as objects.** Each one kept gets a function that makes it, from the call that the binder already had. `attribute<A>()` finds the function and calls it as a function value; `attributes` is a loop that the compiler adds to the module that uses it.
 - **The records** are written after the code, when the types that the file has are known. Fields of value types bring the class that holds them as `any`, for `f.read`.
-- **Diagnostics:** none new. `Type()` and `HostException()` are TH2091, whose text changed; before, the second gave no error and the emitter failed.
+- **Diagnostics:** none new. `Type()` and `HostException()` are TH2091, whose text changed.
 - **Literals** were looked for one by one when added to a file, so many cost their square. Now there is a dictionary: the file of texts (`--stages text`) is emitted in 12.5 ms instead of 14.2.
 - **Limits:** the `Type` of a generator or a coroutine held in an `any` is `coroutine`; a static field of a generic type that no code uses has no value to read, and `read` throws `InvalidOperationException`; the fields of `Exception` are not listed; attributes do not see type parameters, so `typeof(T)` is not an argument of one.
 

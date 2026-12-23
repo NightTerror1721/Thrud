@@ -137,7 +137,10 @@ internal static partial class ModuleEmitter
                     (f.FunctionKind == FunctionKind.Method ? 0 : ReflectedFlags.Static) | (f.IsOverride ? ReflectedFlags.Overrides : 0), -1, 0, -1,
                     [.. f.Parameters.Select(p => new ReflectedMember(p.Name, IndexOf(p.Type), ReflectedVisibility.Public, 0, -1, 0, -1, [], AttributesOf(f, p.Name)))], AttributesOf(f)))],
                 [.. type.Cases.Select(c => new ReflectedMember(c.Name, -1, ReflectedVisibility.Public, 0, type.Type.IsSimpleEnum ? c.Value.AsInt64 : c.Ordinal, 0, -1,
-                    [.. c.Fields.Select(f => new ReflectedMember(f.Name, IndexOf(f.Type), ReflectedVisibility.Public, 0, -1, 0, -1, [], []))], AttributesOf(c)))]);
+                    [.. c.Fields.Select(f => new ReflectedMember(f.Name, IndexOf(f.Type), ReflectedVisibility.Public, 0, -1, 0, -1, [], []))], AttributesOf(c)))])
+            {
+                IsInterface = type.IsInterface,
+            };
             _types[index] = _types[index] with { Members = members };
         }
 

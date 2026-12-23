@@ -53,7 +53,11 @@ internal sealed record ReflectedType(string Key, string Name, string Module, Ref
 
 /// <summary>The members that a type declares, in the order of the source.</summary>
 internal sealed record ReflectedMembers(
-    ReflectedAttribute[] Attributes, ReflectedMember[] Fields, ReflectedMember[] Properties, ReflectedMember[] Methods, ReflectedMember[] Cases);
+    ReflectedAttribute[] Attributes, ReflectedMember[] Fields, ReflectedMember[] Properties, ReflectedMember[] Methods, ReflectedMember[] Cases)
+{
+    /// <summary>Whether they are of an interface, whose lists have those of the ones it extends too.</summary>
+    public bool IsInterface { get; init; }
+}
 
 /// <param name="Type">Of the field, the property, the parameter or the result; -1 for none.</param>
 /// <param name="Value">For a case, its value; for a field, its offset in the object or the value; for a static one, the index of its global, or -1.</param>
@@ -94,7 +98,7 @@ internal sealed record ReflectionData(string Package, IReadOnlyList<ReflectedTyp
                 body.Packed(contract);
             }
 
-            body.Byte(type.Members is null ? (byte)0 : (byte)1);
+            body.Byte(type.Members is null ? (byte)0 : type.Members.IsInterface ? (byte)2 : (byte)1);
             if (type.Members is { } members)
             {
                 WriteAttributes(members.Attributes);
@@ -178,10 +182,11 @@ internal sealed record ReflectionData(string Package, IReadOnlyList<ReflectedTyp
                 interfaces[n] = Known(ref r, types.Length);
             }
 
-            ReflectedMembers? members = r.Byte() switch
+            byte kind = r.Byte();
+            ReflectedMembers? members = kind switch
             {
                 0 => null,
-                1 => new ReflectedMembers(Attributes(ref r), Members(ref r, 0), Members(ref r, 0), Members(ref r, 0), Members(ref r, 0)),
+                1 or 2 => new ReflectedMembers(Attributes(ref r), Members(ref r, 0), Members(ref r, 0), Members(ref r, 0), Members(ref r, 0)) { IsInterface = kind == 2 },
                 _ => throw Invalid(),
             };
             types[i] = new ReflectedType(key, name, module, members, type, box, parent, definition, interfaces);

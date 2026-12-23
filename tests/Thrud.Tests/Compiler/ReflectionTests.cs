@@ -409,6 +409,38 @@ public sealed class ReflectionTests
          ck(failed, "No module uses test::Lone<int>.n, so it has no value.", "static of a generic")
         """);
 
+    [Fact]
+    public void ValuesOfTheStructsOfAnotherModule() => Check("""
+        import lib.{Point, boxed}
+        """, """
+         let own: any = Point(3)
+         let f = typeof(Point).fields[0]
+         ck($"{f.read(own)?.toString() ?? "-"} {f.read(boxed())?.toString() ?? "-"} {f.read(own)?.toString() ?? "-"}", "3 8 3", "boxes of both")
+        """, ("lib", """
+        public struct Point { public var x: int }
+        public fn boxed() -> any => Point(8)
+        public fn kind() -> Type => typeof(Point)
+        """));
+
+    [Fact]
+    public void AttributesOfTheParametersOfAGenericType() => Check("""
+        class Rate: Attribute { public let n: int
+         public constructor(n: int) { this.n = n } }
+        class Pool<T> { public fn add([Rate(4)] x: T) -> int => 1 }
+        """, """
+         let p = typeof(Pool<int>).methods[0].parameters[0]
+         ck($"{p.name} {p.attribute<Rate>()?.n ?? 0} {p.attributes.length}", "x 4 1", "of a parameter")
+        """);
+
+    [Fact]
+    public void InterfacesHaveWhatTheyExtend() => Check("""
+        interface Gives<out T> { fn give() -> T }
+        interface Both<T>: Gives<T> { fn take(x: T) }
+        """, """
+         let t = typeof(Both<string>)
+         ck($"{t.interfaces.length} {t.methods.length} {t.methods[0].name} {t.methods[0].returnType?.name ?? "-"} {t.methods[1].name}", "1 2 give string take", "generic interfaces that nothing implements")
+        """);
+
     [Theory]
     [InlineData("fn f() -> string => nameof(nothing)", "TH2003")]
     [InlineData("class C { }\n fn f() -> string => nameof(C.nothing)", "TH2042")]
@@ -422,6 +454,7 @@ public sealed class ReflectionTests
     [InlineData("fn f() -> Exception => HostException()", "TH2091")]
     [InlineData("class Of: Attribute { public constructor(t: Type) { } }\n[Of(typeof(T))] class G<T> { }", "TH2003")]
     [InlineData("class Of: Attribute { public constructor(t: Type) { } }\nclass G<T> { [Of(typeof(T))] var x: int = 1 }", "TH2003")]
+    [InlineData("fn of<T>(x: T) -> Type => typeof(x)\nfn f(n: int?) -> Type => of(n)", "TH2159")]
     [InlineData("fn f<T>() { const n = sizeof(T) }", "TH4001")]
     public void WhatIsWrong(string source, string code) => Assert.Equal([code], CompiledScript.Codes(source));
 
