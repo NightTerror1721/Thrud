@@ -181,14 +181,9 @@ internal sealed partial class Binder
     }
 
     /// <summary>The same of a function that is called, and of a result that <c>[MustUse]</c> and nothing takes.</summary>
-    private void NoteCall(FunctionSymbol function, SyntaxNode syntax, bool isAlone)
+    private void NoteCall(FunctionSymbol function, SyntaxNode syntax)
     {
-        if (function.Owner is null || isAlone)
-        {
-            // One after a value or a type was noted when it was looked at.
-            NoteUse(function, syntax);
-        }
-
+        NoteUse(function, syntax);
         if (syntax == _statement && !IsInstance && !function.ReturnType.IsVoid && _owner.NoteOf(function).MustUse)
         {
             Error(Codes.MustUse, syntax, function.Name);

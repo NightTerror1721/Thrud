@@ -122,12 +122,7 @@ internal sealed partial class Binder
         }
 
         Record(syntax, name, chosen);
-        if (chosen.Owner is null)
-        {
-            // One of a type was noted when it was looked at.
-            NoteUse(chosen, syntax);
-        }
-
+        NoteUse(chosen, syntax);
         return chosen;
     }
 

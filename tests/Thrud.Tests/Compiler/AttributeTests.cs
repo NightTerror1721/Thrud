@@ -328,6 +328,54 @@ public sealed class AttributeTests
     [InlineData("class Has2 { fn f() -> Color => Color.Green }")]
     public void ItIsNoneInCodeThatIsToo(string source) => Assert.Empty(Found(Old + source));
 
+    /// <summary>Only what is chosen is used: the other overloads, and the other accessor, say nothing.</summary>
+    [Theory]
+    [InlineData("free(\"\")", 0)]
+    [InlineData("free(1)", 1)]
+    [InlineData("c.m(\"\")", 0)]
+    [InlineData("c.m(1)", 1)]
+    [InlineData("C.s(\"\")", 0)]
+    [InlineData("C.s(1)", 1)]
+    [InlineData("let _x = C()", 0)]
+    [InlineData("let _x = C(1)", 1)]
+    [InlineData("let _x: fn(string) = free", 0)]
+    [InlineData("let _x: fn(int) = free", 1)]
+    [InlineData("let _x: fn(string) = c.m", 0)]
+    [InlineData("let _x: fn(int) = c.m", 1)]
+    [InlineData("let _x = c.p", 0)]
+    [InlineData("c.p = 1", 1)]
+    [InlineData("c.p += 1", 1)]
+    [InlineData("let _x = c.q", 0)]
+    [InlineData("c.q = 1", 1)]
+    [InlineData("let _x = c + c", 1)]
+    [InlineData("let _x = c[0]", 1)]
+    [InlineData("let _x = 1.twice()", 1)]
+    [InlineData("each(() => { free(1) })", 1)]
+    public void WhatIsNotChosenIsNotUsed(string use, int warnings)
+    {
+        const string Declared = """
+            [Obsolete] fn free(_n: int) { }
+            fn free(_s: string) { }
+            fn each(f: fn()) { f() }
+            fn each(f: fn() -> int) { _ = f() }
+            class C {
+                constructor() { }
+                [Obsolete] constructor(_n: int) { }
+                [Obsolete] fn m(_n: int) { }
+                fn m(_s: string) { }
+                [Obsolete] static fn s(_n: int) { }
+                static fn s(_s: string) { }
+                prop p: int { get; [Obsolete] set } = 1
+                prop q: int { get => 1; [Obsolete] set { } }
+                [Obsolete] operator +(a: C, _b: C) -> C => a
+                [Obsolete] prop this[i: int]: int => i
+            }
+            extend int { [Obsolete] readonly fn twice() -> int => this * 2 }
+
+            """;
+        Assert.Equal(Enumerable.Repeat("TH9014", warnings), CompiledScript.Codes($"{Declared}fn t(c: C) {{ {use} }}").Where(c => c != "TH9003"));
+    }
+
     private const string Must = """
         [MustUse] fn f() -> int => 1
         class C { [MustUse] fn m() -> int => 1; [MustUse] fn over(_n: int) -> int => 1; fn over(_s: string) -> int => 1 }

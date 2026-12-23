@@ -2247,7 +2247,7 @@ internal sealed partial class Binder
 
         if (_owner.HasNotes)
         {
-            NoteCall(function, syntax, implicitReceiver);
+            NoteCall(function, syntax);
         }
 
         // The receiver: a method needs one, a static function or a constructor has none.

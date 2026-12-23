@@ -77,7 +77,12 @@ internal sealed partial class Binder
             return false;
         }
 
-        NoteUse(member, at);
+        if (member is not FunctionSymbol { Property: null })
+        {
+            // Of the overloads, what is looked at may not be the one that is used: that is noted when it is chosen.
+            NoteUse(member, at);
+        }
+
         return true;
 
         static bool DerivesFromAny(StructSymbol? type, StructSymbol owner)
